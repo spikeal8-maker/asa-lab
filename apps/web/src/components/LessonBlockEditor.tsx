@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
-import type { LessonBlock } from '../api';
+import type { LessonBlock, LibraryAssignment } from '../api';
+import { checkTaskImage, checkTaskFile } from '../learning/lesson-attachments';
+import { lessonVideoSource } from '../learning/lesson-video';
 import { CanonicalPracticePicker } from './CanonicalPracticePicker';
 import { CanonicalManualMaterialPicker } from './CanonicalManualMaterialPicker';
 import { Dropdown } from './Dropdown';
@@ -24,11 +26,18 @@ export interface LessonActivityOption {
 }
 
 function localMediaUrl(value: string): boolean {
-  return ASSET_URL.test(value) && !value.includes('..');
+  return ASSET_URL.test(value) && !value.includes('..') && !/%(?:2e|5c|2f)/i.test(value);
 }
 
 function fileUrl(value: string): boolean {
-  return value.startsWith('https://') || localMediaUrl(value);
+  if (localMediaUrl(value)) return true;
+  if (!value.startsWith('https://') || value.length > 2_000) return false;
+  try {
+    const link = new URL(value);
+    return !!link.hostname && !link.username && !link.password;
+  } catch {
+    return false;
+  }
 }
 
 /** Preview only links that the existing CourseVersion validator can publish. */
@@ -248,21 +257,40 @@ const ADD_OPTIONS: Array<{ type: LessonBlock['type']; label: string }> = [
   { type: 'manual-material', label: 'Материал из библиотеки' },
 ];
 
+const VIDEO_LABEL = 'Видео · внешняя ссылка';
+
+function isLinkedVideo(block: LessonBlock): boolean {
+  return block.type === 'file' && (block.label === VIDEO_LABEL || !!lessonVideoSource(block.url));
+}
+
 function blockLabel(block: LessonBlock): string {
+  if (isLinkedVideo(block)) return 'Видео по ссылке';
   return ADD_OPTIONS.find((entry) => entry.type === block.type)?.label ?? 'Блок';
 }
 
 export function LessonBlockEditor({
   blocks,
   onChange,
+  legacyAssignments,
   onRegisterNestedLeaveGuard,
 }: {
+  readonly legacyAssignments?: readonly LibraryAssignment[] | undefined;
   readonly blocks: readonly LessonBlock[];
   readonly onRegisterNestedLeaveGuard?: (id: string, guard: (() => boolean) | null) => void;
   readonly activities: readonly LessonActivityOption[];
   readonly onChange: (blocks: LessonBlock[]) => void;
 }): JSX.Element {
   const editorRef = useRef<HTMLElement>(null);
+  const [panel, setPanel] = useState<'material' | 'library' | null>(null);
+  const [opening, setOpening] = useState<{
+    id: string;
+    mode: 'create' | 'select';
+    file?: File;
+  } | null>(null);
+  const [issue, setIssue] = useState<string | null>(null);
+  const attachment = useRef<HTMLInputElement>(null);
+  const video = useRef<HTMLInputElement>(null);
+  const limit = blocks.length >= MAX_LESSON_BLOCKS;
   const draggedBlock = useRef<string | null>(null);
   const [dropBlock, setDropBlock] = useState<string | null>(null);
   function endDrag() {
@@ -273,6 +301,97 @@ export function LessonBlockEditor({
     blockId: string;
     placement: 'before' | 'after';
   } | null>(null);
+
+  function add(block: LessonBlock, at = blocks.length) {
+    if (limit) return;
+    setPanel(null);
+    setIssue(null);
+    const updated = [...blocks];
+    updated.splice(at, 0, block);
+    onChange(updated);
+    if (block.type !== 'activity' && block.type !== 'manual-material') focusInput(block.id);
+  }
+
+  function focusInput(id: string) {
+    requestAnimationFrame(() => {
+      const card = [
+        ...(editorRef.current?.querySelectorAll<HTMLElement>('[data-course-block-id]') ?? []),
+      ].find((entry) => entry.dataset.courseBlockId === id);
+      card?.querySelector<HTMLElement>('textarea,input')?.focus();
+    });
+  }
+
+  function addTranscript(index: number) {
+    if (blocks.length + 2 > MAX_LESSON_BLOCKS) return;
+    const next = [...blocks];
+    const text = createLessonBlock('paragraph');
+    next.splice(
+      index + 1,
+      0,
+      { id: nextId(), type: 'heading', level: 3, text: 'Расшифровка видео', hidden: false },
+      text,
+    );
+    onChange(next);
+    focusInput(text.id);
+  }
+
+  function addVideo() {
+    add({ id: nextId(), type: 'file', label: VIDEO_LABEL, url: '', hidden: false });
+  }
+
+  function openPicker(
+    type: 'activity' | 'manual-material',
+    mode: 'create' | 'select',
+    file?: File,
+    at?: number,
+  ) {
+    if (limit) return;
+    const block = createLessonBlock(type);
+    setOpening({ id: block.id, mode, ...(file ? { file } : {}) });
+    add(block, at);
+    if (mode === 'select') focusInput(block.id);
+  }
+
+  function addAttachment(files: FileList | null, target?: EventTarget | null, videoOnly = false) {
+    if (!files?.length) return;
+    if (limit) return setIssue('В уроке уже 40 блоков. Создайте ещё один урок.');
+    if (files.length !== 1) return setIssue('Добавляйте по одному файлу за раз.');
+    const file = files[0]!;
+    if (videoOnly && !/\.mp4$/iu.test(file.name))
+      return setIssue('Выберите видео MP4 (H.264) до 50 МБ.');
+    const problem = file.type.startsWith('image/') ? checkTaskImage(file) : checkTaskFile(file);
+    if (problem) return setIssue(problem);
+    const id =
+      target instanceof Element
+        ? target.closest<HTMLElement>('[data-course-block-id]')?.dataset.courseBlockId
+        : null;
+    const index = blocks.findIndex((block) => block.id === id);
+    openPicker('manual-material', 'create', file, index < 0 ? blocks.length : index + 1);
+  }
+
+  function selection(block: Extract<LessonBlock, { type: 'manual-material' | 'activity' }>) {
+    const selectionLimit = MAX_LESSON_BLOCKS - blocks.length + 1;
+    function apply(ids: readonly string[]) {
+      if (!ids.length || ids.length > selectionLimit) return;
+      const selected = ids.map((versionId, index) => ({
+        ...block,
+        id: index === 0 ? block.id : nextId(),
+        learningActivityVersionId: versionId,
+      }));
+      if (opening?.id === block.id) setOpening(null);
+      onChange(blocks.flatMap((entry) => (entry.id === block.id ? selected : [entry])));
+    }
+    return {
+      selectionLimit,
+      onSelectMany: apply,
+      onChange: (id: string) => apply([id]),
+      onCancelAutoOpen: () => {
+        if (opening?.id !== block.id || block.learningActivityVersionId) return;
+        setOpening(null);
+        onChange(deleteLessonBlock(blocks, block.id));
+      },
+    };
+  }
 
   function replace(id: string, block: LessonBlock): void {
     onChange(blocks.map((entry) => (entry.id === id ? block : entry)));
@@ -295,6 +414,33 @@ export function LessonBlockEditor({
     <section
       ref={editorRef}
       className="lesson-block-editor"
+      onDragOver={(event) => {
+        if (
+          !event.currentTarget.contains(event.target as Node) ||
+          !event.dataTransfer?.types?.includes('Files')
+        )
+          return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+      }}
+      onDrop={(event) => {
+        if (
+          !event.currentTarget.contains(event.target as Node) ||
+          !event.dataTransfer?.files?.length
+        )
+          return;
+        event.preventDefault();
+        addAttachment(event.dataTransfer.files, event.target);
+      }}
+      onPaste={(event) => {
+        if (
+          !event.currentTarget.contains(event.target as Node) ||
+          !event.clipboardData?.files?.length
+        )
+          return;
+        event.preventDefault();
+        addAttachment(event.clipboardData.files, event.target);
+      }}
       aria-labelledby="lesson-block-editor-title"
       data-course-field="blocks"
       tabIndex={-1}
@@ -309,11 +455,97 @@ export function LessonBlockEditor({
         </span>
       </div>
 
+      <div className="lesson-quick-add">
+        <div className="lesson-quick-actions" role="group" aria-label="Новый блок">
+          <button
+            type="button"
+            disabled={limit}
+            aria-expanded={panel === 'material'}
+            onClick={() => setPanel(panel === 'material' ? null : 'material')}
+          >
+            + Материал
+          </button>
+          <button type="button" disabled={limit} onClick={() => openPicker('activity', 'create')}>
+            + Задание
+          </button>
+          <button
+            type="button"
+            disabled={limit}
+            aria-expanded={panel === 'library'}
+            onClick={() => setPanel(panel === 'library' ? null : 'library')}
+          >
+            Из библиотеки
+          </button>
+        </div>
+        {panel === 'library' && !limit ? (
+          <div className="lesson-quick-options" role="group" aria-label="Из библиотеки">
+            <button type="button" onClick={() => openPicker('manual-material', 'select')}>
+              Выбрать материалы
+            </button>
+            <button type="button" onClick={() => openPicker('activity', 'select')}>
+              Выбрать задания
+            </button>
+          </div>
+        ) : null}
+        {panel === 'material' && !limit ? (
+          <div className="lesson-quick-options" role="group" aria-label="Новый материал">
+            <button type="button" onClick={() => add(createLessonBlock('paragraph'))}>
+              Текст
+            </button>
+            <button type="button" onClick={() => attachment.current?.click()}>
+              Загрузить вложение
+            </button>
+            <button type="button" onClick={() => video.current?.click()}>
+              Загрузить видео
+            </button>
+            <button type="button" onClick={addVideo}>
+              Видео по ссылке
+            </button>
+            <button type="button" onClick={() => add(createLessonBlock('file'))}>
+              Ссылка
+            </button>
+            <button type="button" onClick={() => openPicker('manual-material', 'create')}>
+              Создать материал в библиотеке
+            </button>
+            <small>
+              Изображения до 20 МБ, PDF до 25 МБ, видео MP4 (H.264), аудио и документы до 50 МБ. Для
+              внешних видео подойдут ссылки RUTUBE и VK Видео.
+            </small>
+          </div>
+        ) : null}
+        <input
+          hidden
+          ref={attachment}
+          type="file"
+          aria-label="Файл материала"
+          accept=".png,.jpg,.jpeg,.webp,.mp4,.wav,.mp3,.pdf,.docx,.pptx,.xlsx,.txt,.csv,.sb3,.stl,.ino,.zip"
+          onChange={(event) => {
+            addAttachment(event.target.files);
+            event.target.value = '';
+          }}
+        />
+        <input
+          hidden
+          ref={video}
+          type="file"
+          aria-label="Видео MP4"
+          accept=".mp4,video/mp4"
+          onChange={(event) => {
+            addAttachment(event.target.files, null, true);
+            event.target.value = '';
+          }}
+        />
+        {issue ? <p role="alert">{issue}</p> : null}
+      </div>
+
       <div className="lesson-block-list" data-testid="lesson-block-list">
         {blocks.length === 0 ? (
           <div className="lesson-block-empty">
             <strong>Страница пока пустая</strong>
-            <span>Добавьте текст, медиа, практику или полезную ссылку.</span>
+            <span>
+              Добавьте материал или задание. Можно перетащить сюда файл или вставить изображение из
+              буфера.
+            </span>
           </div>
         ) : null}
         {blocks.map((block, index) => (
@@ -665,11 +897,11 @@ export function LessonBlockEditor({
               <div data-course-field="learningActivityVersionId">
                 <CanonicalPracticePicker
                   allowResponses
+                  {...(legacyAssignments ? { legacyAssignments } : {})}
+                  autoOpen={opening?.id === block.id ? opening.mode : undefined}
                   {...(onRegisterNestedLeaveGuard ? { onRegisterNestedLeaveGuard } : {})}
                   value={block.learningActivityVersionId}
-                  onChange={(versionId) =>
-                    onChange(setLessonActivityVersion(blocks, block.id, versionId))
-                  }
+                  {...selection(block)}
                 />
               </div>
             ) : null}
@@ -678,17 +910,20 @@ export function LessonBlockEditor({
               <div data-course-field="learningActivityVersionId">
                 <CanonicalPracticePicker
                   materialOnly
+                  autoOpen={
+                    opening?.id === block.id && opening.mode === 'create' ? 'create' : undefined
+                  }
+                  initialFile={opening?.id === block.id ? opening.file : undefined}
                   {...(onRegisterNestedLeaveGuard ? { onRegisterNestedLeaveGuard } : {})}
                   value={block.learningActivityVersionId}
-                  onChange={(versionId) =>
-                    onChange(setLessonActivityVersion(blocks, block.id, versionId))
-                  }
+                  {...selection(block)}
                 />
                 <CanonicalManualMaterialPicker
-                  value={block.learningActivityVersionId}
-                  onChange={(versionId) =>
-                    onChange(setLessonActivityVersion(blocks, block.id, versionId))
+                  autoOpen={
+                    opening?.id === block.id && opening.mode === 'select' ? 'select' : undefined
                   }
+                  value={block.learningActivityVersionId}
+                  {...selection(block)}
                 />
               </div>
             ) : null}
@@ -752,25 +987,51 @@ export function LessonBlockEditor({
             {block.type === 'file' ? (
               <div className="lesson-block-fields is-split">
                 <input
-                  aria-label="Ссылка на файл"
+                  aria-label={isLinkedVideo(block) ? 'Ссылка на видео' : 'Ссылка на файл'}
                   data-course-field="url"
                   type="text"
                   value={block.url}
                   maxLength={2_000}
-                  placeholder="https://… или /assets/…"
-                  onChange={(event) => replace(block.id, { ...block, url: event.target.value })}
+                  placeholder={
+                    block.label === VIDEO_LABEL
+                      ? 'https://rutube.ru/video/… или https://vkvideo.ru/video…'
+                      : 'https://… или /assets/…'
+                  }
+                  onChange={(event) =>
+                    replace(block.id, { ...block, url: event.target.value.trim() })
+                  }
                 />
                 <GrowingTextarea
-                  aria-label="Название файла"
+                  aria-label={isLinkedVideo(block) ? 'Название видео' : 'Название файла'}
                   data-course-field="label"
                   value={block.label}
                   maxLength={300}
-                  placeholder="Например, Памятка PDF"
+                  placeholder={isLinkedVideo(block) ? 'Название видео' : 'Например, Памятка PDF'}
                   onChange={(event) => replace(block.id, { ...block, label: event.target.value })}
                 />
               </div>
             ) : null}
+            {block.type === 'file' &&
+            block.label === VIDEO_LABEL &&
+            !lessonVideoSource(block.url) ? (
+              <small className="lesson-block-url-hint">
+                {block.url
+                  ? 'Не удалось распознать видео. Ссылка HTTPS откроется в новой вкладке.'
+                  : 'Вставьте ссылку на RUTUBE или VK Видео и проверьте плеер перед публикацией.'}
+              </small>
+            ) : null}
             {isMediaLessonBlock(block) && <InlineMediaPreview block={block} index={index} />}
+            {(block.type === 'video' || (block.type === 'file' && lessonVideoSource(block.url))) &&
+            blocks.length + 2 <= MAX_LESSON_BLOCKS &&
+            blocks[index + 1]?.type !== 'heading' ? (
+              <button
+                type="button"
+                className="lesson-video-resume"
+                onClick={() => addTranscript(index)}
+              >
+                Добавить расшифровку
+              </button>
+            ) : null}
           </article>
         ))}
       </div>
@@ -804,15 +1065,7 @@ export function LessonBlockEditor({
               role="menuitem"
               disabled={blocks.length >= MAX_LESSON_BLOCKS}
               onClick={() => {
-                onChange([
-                  ...blocks,
-                  {
-                    ...createLessonBlock('file'),
-                    type: 'file',
-                    url: '',
-                    label: 'Видео · внешняя ссылка',
-                  },
-                ]);
+                addVideo();
                 close();
               }}
             >
@@ -822,9 +1075,9 @@ export function LessonBlockEditor({
         )}
       </Dropdown>
       <small className="lesson-block-url-hint">
-        Для загрузки изображения, MP4 (H.264), MP3, WAV (PCM) или документа выберите «Материал из
-        библиотеки» и «Создать материал с вложением». Файлы до 50 МБ, PDF до 25 МБ. Ссылки HTTPS
-        открываются отдельно.
+        {limit
+          ? 'В уроке уже 40 блоков.'
+          : 'Чтобы вставить файл после блока, перетащите его на этот блок.'}
       </small>
     </section>
   );

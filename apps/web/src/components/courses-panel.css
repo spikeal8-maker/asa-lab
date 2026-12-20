@@ -2315,3 +2315,192 @@
   padding: 0;
   border: 0;
 }
+
+/* The editor stays readable when the host panel is narrower than the viewport. */
+.courses-toolbar.courses-toolbar-actions {
+  justify-content: flex-start;
+}
+.courses-toolbar > .author-actions {
+  margin-inline-start: auto;
+}
+.course-list-search {
+  width: min(100%, 34rem);
+  justify-self: start;
+}
+.course-form-hint {
+  margin: 0;
+  color: #425b66;
+  line-height: 1.5;
+}
+.courses-list > li > .author-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.course-document-editor .course-header-actions .course-deliver-button {
+  color: #fff;
+  background: #086687;
+  border-color: #086687;
+}
+.course-document-editor .course-header-actions .course-deliver-button:enabled:hover {
+  background: #0b3558;
+}
+.course-document-editor .course-header-actions .course-student-trigger {
+  border-color: #b4d7e2;
+  color: #075f7f;
+  background: #eff9fb;
+}
+.course-picker-filters,
+.course-picker-batch {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.course-picker-filters > label {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.course-picker-filters :is(input, select),
+.course-assign-dialog .course-student-filter {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid #b9cbd3;
+  border-radius: 8px;
+  background: #fff;
+  color: #193747;
+  font: inherit;
+}
+.course-practice-options li input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  margin: 0;
+  accent-color: #086687;
+}
+.course-practice-options li button,
+.course-picker-batch button,
+.course-practice-options > button {
+  width: auto;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid #bbd0dc;
+  border-radius: 8px;
+  margin: 0;
+  background: #fff;
+  color: #0b3558;
+  font-weight: 600;
+  white-space: normal;
+  cursor: pointer;
+}
+.course-picker-batch .btn-primary {
+  background: #086687;
+  color: #fff;
+  border-color: #086687;
+}
+.course-picker-batch,
+.course-picker-legacy {
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+.course-picker-batch > span {
+  flex-basis: 100%;
+}
+.course-delivery-snapshot,
+.course-delivery-summary {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  margin-block: 12px;
+  padding: 12px 14px;
+  background: #eef7fb;
+  color: #123f60;
+  border-radius: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.course-delivery-snapshot > strong {
+  font-size: 16px;
+}
+.course-delivery-snapshot summary,
+.course-picker-legacy summary {
+  padding-block: 6px;
+  font-weight: 650;
+  color: #095a79;
+  cursor: pointer;
+}
+.course-delivery-snapshot ol {
+  margin: 6px 0;
+  padding-left: 1.5em;
+}
+.course-delivery-snapshot small {
+  font-size: 13px;
+}
+dialog.modal.course-assign-dialog {
+  max-width: min(560px, calc(100vw - 24px));
+  color: var(--ink, #193747);
+  overscroll-behavior: contain;
+}
+dialog.course-assign-dialog::backdrop {
+  background: rgb(15 41 64 / 48%);
+}
+.course-assign-dialog .course-field select {
+  max-width: 100%;
+  min-width: 0;
+}
+.course-assign-dialog .learning-learner-picker {
+  max-height: min(36dvh, 20rem);
+  min-width: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 761px) and (max-width: 1140px) {
+  .courses-list > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .courses-list > li > .author-actions {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .courses-list > li > .course-row-menu {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .course-document-editor .course-header-actions {
+    gap: 6px;
+  }
+  .course-document-editor .course-header-actions button {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 760px) {
+  .course-document-editor .course-header-actions button {
+    padding-inline: 8px;
+    min-height: 42px;
+  }
+  .course-document-editor .course-header-actions > button {
+    min-width: min-content;
+    white-space: normal;
+  }
+  .course-document-editor .course-header-actions .course-save-slot {
+    flex-basis: 115px;
+  }
+  .course-assign-dialog {
+    padding: 16px;
+  }
+}
+.course-outline-draft {
+  padding: 10px 12px;
+  margin-block: 8px;
+  color: #075f7f;
+  background: #e5f4fa;
+  border-radius: 8px;
+  border-inline-start: 3px solid #087fa4;
+  font-size: 13px;
+  font-weight: 600;
+}

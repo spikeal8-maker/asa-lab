@@ -1,0 +1,110 @@
+.essay-source,
+.essay-ai {
+  display: grid;
+  min-width: 0;
+  max-width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  color: var(--asa-ink-900);
+  margin-block: 8px;
+}
+.essay-tools-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.essay-tools-row > :is(button, a) {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.essay-source > textarea,
+.essay-source-listing {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  background: #10263a;
+  color: #f5fcff;
+  font:
+    14px/1.55 ui-monospace,
+    Consolas,
+    monospace;
+  border: 1px solid var(--asa-ink-700);
+  border-radius: 10px;
+  tab-size: 4;
+  padding: 14px;
+}
+.essay-source > textarea {
+  min-height: 190px;
+  resize: vertical;
+  white-space: pre;
+}
+.essay-source-listing {
+  display: flex;
+  gap: 16px;
+  max-height: 55vh;
+  overflow: auto;
+}
+.essay-source-listing pre {
+  font: inherit;
+  margin: 0;
+  white-space: pre;
+  color: inherit;
+}
+.essay-source-listing pre:first-child {
+  user-select: none;
+  color: #9eb7cb;
+  text-align: right;
+}
+.essay-source-listing .source-keyword {
+  color: #8ce2ff;
+}
+.essay-source-listing .source-string {
+  color: #a7e8a2;
+}
+.essay-source-listing .source-comment {
+  color: #b9c8da;
+  font-style: italic;
+}
+.essay-source-listing .source-number {
+  color: #ffd795;
+}
+.essay-ai {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--asa-cyan-100);
+}
+.essay-ai p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.essay-ai-fields,
+.essay-ai-fields label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+.essay-ai-fields select,
+.essay-ai-fields textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  font: inherit;
+  border: 1px solid var(--asa-slate-300);
+  border-radius: var(--asa-radius-sm);
+}
+.essay-ai-selection {
+  padding: 10px;
+  border-left: 3px solid var(--asa-cyan-600);
+  background: var(--asa-white);
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}

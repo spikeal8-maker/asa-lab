@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpException,
   Inject,
   Param,
@@ -830,6 +831,26 @@ export class LearningAssessmentsController {
         409,
       );
     return matches[0]['detail'];
+  }
+
+  @Get(':classroomId/attempts/:attemptId/games')
+  @Header('Cache-Control', 'private, no-store')
+  async gameEvidence(
+    @Req() request: FastifyRequest,
+    @Param('classroomId') classroomId: string,
+    @Param('attemptId') attemptId: string,
+  ) {
+    const context = await this.requireEducator(request);
+    this.requireUuid(classroomId, 'classroom');
+    this.requireUuid(attemptId, 'attempt');
+    const result = await this.requirePool().query(
+      'SELECT learning_teacher_essay_games($1,$2,$3) AS evidence',
+      [context.accountId, classroomId, attemptId],
+    );
+    const evidence = result.rows[0]?.['evidence'];
+    if (!evidence)
+      throw new HttpException(error('submission_unavailable', 'Ответ недоступен.'), 404);
+    return evidence;
   }
 
   @Get(':classroomId/attempts/:attemptId/submission')

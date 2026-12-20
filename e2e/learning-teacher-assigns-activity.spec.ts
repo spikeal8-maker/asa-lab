@@ -30,6 +30,22 @@ let sequence = 0;
 const keys = new Map<string, string>();
 test.use({ actionTimeout: 12000 });
 
+// Learning works outside MAX. Allow an offline run without depending on the host SDK.
+async function isolateMessenger(page: Page) {
+  if (process.env['ASA_E2E_OFFLINE_MAX'] === '1') {
+    await page.route('https://st.max.ru/js/max-web-app.js', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/javascript',
+        body: '',
+      }),
+    );
+  }
+}
+test.beforeEach(async ({ page }) => {
+  await isolateMessenger(page);
+});
+
 test.beforeAll(async () => {
   admin = e2eAdminPool();
   teacher = await seedTeacher(admin, 'learning-vs-001-browser');
@@ -177,6 +193,7 @@ async function learnerAssignments(
 ): Promise<{ context: import('@playwright/test').BrowserContext; page: Page }> {
   const context = await browser.newContext();
   const page = await context.newPage();
+  await isolateMessenger(page);
   await page.goto(`/#/join-class?code=${encodeURIComponent(joinCode)}`);
   await expect(page.getByLabel('Код ученика', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Продолжить', exact: true })).toHaveCount(0);
@@ -821,4 +838,146 @@ test('A6 PDF material stays readable through exact direct assignment versions', 
   });
   await learnerA.context.close();
   await learnerB.context.close();
+});
+
+test('Reading without an answer goes from class to student and back to the lesson report', async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(180000);
+  const title = 'Как измерять освещённость';
+  const instructions = 'Найдите на схеме датчик света. Подумайте, почему показания изменяются.';
+  const joinCode = await createClassWithStudents(page, 'Свет и датчики', [
+    { label: 'Ирина', handle: 'reading-learner' },
+  ]);
+  await openAssignments(page);
+  await page.getByRole('button', { name: 'Выдать задание', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Назначить задание' });
+  await dialog.getByRole('button', { name: 'Только изучить' }).click();
+  await dialog.getByLabel('Название', { exact: true }).fill(title);
+  await dialog.getByLabel('Материал для чтения').fill(instructions);
+  for (const width of [320, 390, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 820 });
+    await expect
+      .poll(() => dialog.evaluate((node) => node.scrollWidth - node.clientWidth))
+      .toBeLessThanOrEqual(1);
+  }
+  await dialog.getByRole('button', { name: 'Выдать материал' }).click();
+  await expect(dialog).toBeHidden();
+  const learner = await learnerAssignments(browser, joinCode, 'reading-learner');
+  try {
+    await learner.page
+      .getByRole('navigation', { name: 'Разделы моего обучения' })
+      .getByRole('link', { name: 'Курсы', exact: true })
+      .click();
+    const opening = learner.page.waitForResponse(
+      (response) => response.url().endsWith('/study') && response.request().method() === 'POST',
+    );
+    await learner.page.getByRole('button', { name: new RegExp(title) }).click();
+    await expect(learner.page.getByText(instructions, { exact: true })).toBeVisible();
+    expect((await opening).status()).toBe(200);
+    for (const width of [320, 390, 1024, 1440]) {
+      await learner.page.setViewportSize({ width, height: 820 });
+      await expect
+        .poll(() => learner.page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+        .toBeLessThanOrEqual(1);
+    }
+    await learner.page.getByRole('button', { name: 'Материал прочитан', exact: true }).click();
+    await expect(
+      learner.page.getByRole('button', { name: 'Снять отметку о прочтении' }),
+    ).toBeVisible();
+    await page
+      .getByRole('navigation', { name: 'Материалы класса' })
+      .getByRole('button', { name: 'Курсы', exact: true })
+      .click();
+    await page.getByRole('button', { name: new RegExp(title) }).click();
+    const report = page.getByRole('region', { name: 'Просмотры уроков' });
+    await expect(report).toContainText('Открыли 1 из 1');
+    await report.getByText('Посмотреть по ученикам').click();
+    await expect(report).toContainText('Ирина');
+    await expect(report).toContainText('Прочтение отмечено');
+  } finally {
+    await learner.context.close();
+  }
+});
+
+test('Quick written work supports revision, a frozen previous attempt and a published grade', async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(180000);
+  const title = 'Свойства алгоритма';
+  const joinCode = await createClassWithStudents(page, 'Основы программирования', [
+    { label: 'Максим', handle: 'quick-essay' },
+  ]);
+  await openAssignments(page);
+  const teacherUrl = page.url().split('?')[0]!;
+  await page.getByRole('button', { name: 'Выдать задание', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Назначить задание' });
+  await dialog.getByRole('button', { name: 'Письменный ответ' }).click();
+  await dialog.getByLabel('Название', { exact: true }).fill(title);
+  await dialog.getByLabel('Условие', { exact: true }).fill('Назовите два свойства алгоритма.');
+  await dialog.getByLabel('Максимум баллов').fill('10');
+  await dialog.getByRole('button', { name: 'Выдать классу', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const learner = await learnerAssignments(browser, joinCode, 'quick-essay');
+  try {
+    const editor = learner.page.getByTestId('essay-response-editor');
+    const open = learner.page.getByRole('button', {
+      name: 'Открыть письменный ответ',
+      exact: true,
+    });
+    await open.click();
+    async function submit(text: string) {
+      await editor.getByLabel('Ваш письменный ответ', { exact: true }).fill(text);
+      const saved = learner.page.waitForResponse(
+        (resp) => resp.request().method() === 'POST' && resp.url().endsWith('/submit') && resp.ok(),
+      );
+      await editor.getByRole('button', { name: 'Сдать ответ', exact: true }).click();
+      const data = await (await saved).json();
+      await expect(editor.getByRole('status')).toContainText('Ответ сдан');
+      return data.attempt.id as string;
+    }
+    await editor.getByRole('button', { name: 'Написать ответ', exact: true }).click();
+    const first = 'Дискретность.';
+    const original = await submit(first);
+    const cell = page.getByRole('button', { name: new RegExp('^Максим · ' + title) });
+    const review = page.getByRole('region', { name: 'Проверка сдачи' });
+    async function check(answer: string) {
+      await page.goto(teacherUrl);
+      await page
+        .getByRole('navigation', { name: 'Разделы класса' })
+        .getByRole('button', { name: 'Журнал', exact: true })
+        .click();
+      await page.getByRole('button', { name: 'Задания', exact: true }).click();
+      await cell.click();
+      await expect(review.getByTestId('submission-essay-text')).toHaveText(answer);
+    }
+    await check(first);
+    await review.getByLabel('Причина возврата или исправления').fill('Добавьте второе свойство.');
+    await review.getByRole('button', { name: 'Вернуть на доработку', exact: true }).click();
+    await expect(review.getByText('Ревизия 1 · На доработке')).toBeVisible();
+    await learner.page.reload();
+    await open.click();
+    await editor.getByRole('button', { name: 'Начать доработку', exact: true }).click();
+    const second = 'Дискретность и определённость.';
+    expect(await submit(second)).not.toBe(original);
+    await check(second);
+    await review.getByLabel('Баллы из 10', { exact: true }).fill('10');
+    await review.getByLabel('Отзыв', { exact: true }).fill('Теперь оба свойства указаны.');
+    await review.getByRole('button', { name: 'Принять и оценить', exact: true }).click();
+    await expect(cell).toContainText('10/10');
+    await review.getByLabel('Попытка', { exact: true }).selectOption(original);
+    await expect(review.getByTestId('submission-essay-text')).toHaveText(first);
+    await learner.page.reload();
+    await learner.page
+      .getByRole('navigation', { name: 'Разделы моего обучения' })
+      .getByRole('link', { name: 'Результаты', exact: true })
+      .click();
+    await expect(
+      learner.page.getByText('Теперь оба свойства указаны.', { exact: false }).first(),
+    ).toBeVisible();
+  } finally {
+    await learner.context.close();
+  }
 });

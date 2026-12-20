@@ -1,3 +1,4 @@
+import { recordStudy } from './lesson-study.js';
 import { isLearningTaskFileContentType } from './learning-file-transport.js';
 import { sendTaskImage } from './learning-task-image.js';
 import {
@@ -1528,6 +1529,31 @@ export class ClassroomJoinController {
         canonicalSnapshot.courseProjectionsByRun,
       ),
     };
+  }
+
+  @Post('account/course-runs/:runId/lessons/:lessonId/study')
+  @HttpCode(200)
+  async accountStudy(
+    @Req() request: FastifyRequest,
+    @Param('runId') runId: string,
+    @Param('lessonId') lessonId: string,
+    @Body() body: unknown,
+  ) {
+    const context = await this.activeContext.resolve(request.cookies[SESSION_COOKIE]);
+    if (!context) throw new HttpException(error('unauthorized', 'no active session'), 401);
+    return recordStudy(this.requirePool(), { accountId: context.accountId }, runId, lessonId, body);
+  }
+
+  @Post('me/course-runs/:runId/lessons/:lessonId/study')
+  @HttpCode(200)
+  async seatStudy(
+    @Req() request: FastifyRequest,
+    @Param('runId') runId: string,
+    @Param('lessonId') lessonId: string,
+    @Body() body: unknown,
+  ) {
+    const seat = await this.currentSeat(request);
+    return recordStudy(this.requirePool(), { seatId: seat.seat_id }, runId, lessonId, body);
   }
 
   @Post('account/course-runs/:runId/lessons/:lessonId/progress')

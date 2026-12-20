@@ -98,6 +98,7 @@ import { LearningWorkContextController } from './learning-work-context.controlle
 import { LearningStartController } from './learning-start.controller.js';
 import { LearningFileAnswersController } from './learning-file-answers.controller.js';
 import { LearningEssayAttemptsController } from './learning-essay-attempts.controller.js';
+import { RoboticsEvidenceController } from './robotics-evidence.controller.js';
 import { LearningContentController } from './learning-content.controller.js';
 import { LearningQuizAttemptsController } from './learning-quiz-attempts.controller.js';
 import { LearningRemindersService } from './learning-reminders.service.js';
@@ -304,6 +305,7 @@ export class AppModule {
         LearningWorkContextController,
         LearningStartController,
         LearningEssayAttemptsController,
+        RoboticsEvidenceController,
         LearningFileAnswersController,
         LearningQuizAttemptsController,
         LearningContentController,

@@ -1,6 +1,22 @@
+import {
+  visiblePinnedOccurrence,
+  visibleCourseLessonPractices,
+  nextCourseAction,
+  courseBookmarkKey,
+  readCourseBookmark,
+  publishedMark,
+  saveCourseBookmark,
+  learningActionHref,
+} from '../learning/learner-next-action';
+export {
+  courseActivityOccurrenceForBlock,
+  visibleCourseLessonPractices,
+} from '../learning/learner-next-action';
+import type { OwnProgressActor } from '../creator-portal/personal-progress-core';
+import { LessonStudyTracker } from './LessonStudyTracker';
 import { QuizResponsePlayer } from './QuizResponsePlayer';
 import { openAssignmentWork, submitSavedAssignment } from '../learning/submit-saved-assignment';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
 import {
   api,
   type CourseActivityOccurrence,
@@ -58,41 +74,11 @@ export function courseAssignmentShape(
   };
 }
 
-export function courseActivityOccurrenceForBlock(
-  lesson: SeatCourseRunLesson,
-  blockId: string,
-): CourseActivityOccurrence | null {
-  const matches = lesson.activityOccurrences.filter((occurrence) => occurrence.blockId === blockId);
-  return matches.length === 1 ? (matches[0] ?? null) : null;
-}
-
-function visiblePinnedOccurrence(
-  lesson: SeatCourseRunLesson,
-  blockId: string,
-): CourseActivityOccurrence | null {
-  const pins = lesson.blocks.filter(
-    (block) => block.type === 'activity' && !block.hidden && block.id === blockId,
-  );
-  const pin = pins.length === 1 ? pins[0] : null;
-  if (pin?.type !== 'activity') return null;
-  const occurrence = courseActivityOccurrenceForBlock(lesson, blockId);
-  return occurrence && occurrence.learningActivityVersionId === pin.learningActivityVersionId
-    ? occurrence
-    : null;
-}
-
-/** Visible practices follow the published lesson block order and exact occurrence ID. */
-export function visibleCourseLessonPractices(
-  lesson: SeatCourseRunLesson,
-): CourseActivityOccurrence[] {
-  return lesson.blocks.flatMap((block) => {
-    if (block.type !== 'activity' || block.hidden) return [];
-    const occurrence = visiblePinnedOccurrence(lesson, block.id);
-    return occurrence ? [occurrence] : [];
-  });
-}
-
 function courseActivityStatus(occurrence: CourseActivityOccurrence): string {
+  if (occurrence.requirement === 'excused' || occurrence.canonicalState?.flags?.includes('excused'))
+    return 'Освобождение';
+  if (occurrence.requirement === 'not_assigned') return 'Не назначено';
+  if (occurrence.requirement === 'unknown') return 'Уточните доступ у преподавателя';
   if (occurrence.workOriginAmbiguous && occurrence.projectId) return 'Работа пока недоступна';
   return (
     canonicalLearningLabel(occurrence.canonicalState) ??
@@ -133,7 +119,7 @@ function courseActivityTypeLabel(
   if (kind === 'file') return 'Файловый ответ';
   if (kind === 'essay' || moduleKey === null) return 'Письменный ответ';
   if (moduleKey === 'electronics') return 'Electronics';
-  if (moduleKey === 'three-d') return '3D';
+  if (moduleKey === 'three-d') return '3D-моделирование';
   return moduleKey;
 }
 
@@ -195,12 +181,44 @@ function lessonSummary(lesson: SeatCourseRunLesson) {
   return pending.join(' · ') || 'Проверьте результаты';
 }
 
+function courseStepText(run: SeatCourseRun, action: ReturnType<typeof nextCourseAction>) {
+  if (action) {
+    const label =
+      action.state === 'revise' ? 'Исправить' : action.state === 'resume' ? 'Продолжить' : 'Начать';
+    return label + ' · ' + action.title;
+  }
+  const lessons = run.sections.flatMap((section) => section.lessons);
+  if (courseCompletion(lessons).complete) return 'Курс завершён';
+  if (run.status === 'closed') return 'Курс закрыт';
+  const work = coursePracticeProgress(lessons);
+  if (
+    work.waitingReview > 0 &&
+    work.completed + work.waitingReview === work.total &&
+    !work.unavailable
+  )
+    return 'Ожидайте проверки';
+  return 'Посмотреть уроки';
+}
+
+function lessonScroller(article: HTMLElement): HTMLElement {
+  for (let parent = article.parentElement; parent; parent = parent.parentElement) {
+    if (
+      /auto|scroll/.test(window.getComputedStyle(parent).overflowY) &&
+      parent.scrollHeight > parent.clientHeight
+    )
+      return parent;
+  }
+  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+}
+
 export function SeatCourses({
   onOpenProject,
+  actor,
   source = 'seat',
   completedOnly = false,
 }: {
   readonly onOpenProject: (projectId: string, moduleKey: string) => void;
+  readonly actor?: OwnProgressActor | undefined;
   readonly source?: 'seat' | 'account';
   readonly completedOnly?: boolean;
 }): JSX.Element | null {
@@ -221,6 +239,11 @@ export function SeatCourses({
     lessonId: string;
     blockId: string;
   } | null>(null);
+  const contentsId = useId();
+  const [contentsOpen, setContentsOpen] = useState(false);
+  const articleRef = useRef<HTMLElement>(null);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const focusLesson = useRef(false);
   const practiceTargetRef = useRef<HTMLDivElement>(null);
   const destination = useLearningDestination();
   const consumed = useRef<string | null>(null);
@@ -240,8 +263,13 @@ export function SeatCourses({
     if (!target) return;
     consumed.current = key;
     if (!mayLeaveResponse()) return;
+    const run = runs.find((item) => item.id === target.runId);
+    const resume =
+      run && !target.lessonId
+        ? nextCourseAction(run, readCourseBookmark(courseBookmarkKey(actor, run)), Date.now())
+        : null;
     setOpenRunId(target.runId);
-    setOpenLessonId(target.lessonId);
+    setOpenLessonId(target.lessonId ?? resume?.lessonId ?? null);
     setPendingPractice(
       target.blockId && target.lessonId
         ? {
@@ -249,24 +277,36 @@ export function SeatCourses({
             lessonId: target.lessonId,
             blockId: target.blockId,
           }
-        : null,
+        : resume?.blockId && resume.lessonId
+          ? { runId: target.runId, lessonId: resume.lessonId, blockId: resume.blockId }
+          : null,
     );
-  }, [runs, targetRun, targetAssignment, targetLesson, mayLeaveResponse]);
+  }, [runs, targetRun, targetAssignment, targetLesson, mayLeaveResponse, actor]);
   const [busy, setBusy] = useState<string | null>(null);
   const starter = useRef(new AtomicLearningStarter());
   const [error, setError] = useState<string | null>(null);
   const time = useSchoolTime();
 
+  const request = useRef(0);
   const reload = useCallback(async () => {
+    const current = ++request.current;
     setError(null);
-    const result =
-      source === 'account' ? await api.accountCourseRuns() : await api.seatCourseRuns();
-    if (result.ok) setRuns(result.data.items);
-    if (!result.ok) setError(result.error.message);
+    try {
+      const result =
+        source === 'account' ? await api.accountCourseRuns() : await api.seatCourseRuns();
+      if (current !== request.current) return;
+      if (result.ok) setRuns(result.data.items);
+      if (!result.ok) setError(result.error.message);
+    } catch {
+      if (current === request.current) setError('Не удалось загрузить курсы.');
+    }
   }, [source]);
 
   useEffect(() => {
     void reload();
+    return () => {
+      request.current++;
+    };
   }, [reload]);
 
   const visibleRuns = runs?.filter(
@@ -288,19 +328,102 @@ export function SeatCourses({
   const practice = useMemo(() => coursePracticeProgress(lessons), [lessons]);
   const remaining = lessons.filter((item) => !lessonComplete(item) && !lessonExcused(item));
 
+  const bookmarkKey = openRun?.status === 'open' ? courseBookmarkKey(actor, openRun) : null;
+  const currentLessonId = openLesson?.id;
+
+  useEffect(() => {
+    const article = articleRef.current;
+    if (!article || !currentLessonId) return;
+    const saved = readCourseBookmark(bookmarkKey);
+    const restore =
+      saved?.lessonId === currentLessonId && !practiceTargetRef.current && !focusLesson.current;
+    if (restore && saved.position > 0) {
+      const scroller = lessonScroller(article);
+      const origin =
+        scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top;
+      scroller.scrollTop += article.getBoundingClientRect().top - origin + saved.position;
+    } else if (focusLesson.current && !practiceTargetRef.current) {
+      article.focus({ preventScroll: true });
+      article.scrollIntoView?.({ block: 'start' });
+    }
+    focusLesson.current = false;
+    if (!bookmarkKey) return;
+    let blockId: string | null = null;
+    let timer: number | undefined;
+    const remember = () => {
+      const scroller = lessonScroller(article);
+      const origin =
+        scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top;
+      const position = Math.max(0, Math.round(origin - article.getBoundingClientRect().top));
+      saveCourseBookmark(bookmarkKey, { lessonId: currentLessonId, blockId, position });
+    };
+    // Capture the exact practice before a project editor takes over the screen.
+    const focus = (event: Event) => {
+      if (!(event.target instanceof Element)) return;
+      blockId =
+        event.target.closest<HTMLElement>('[data-course-block]')?.dataset.courseBlock ?? null;
+      remember();
+    };
+    const scroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(remember, 220);
+    };
+    remember();
+    article.addEventListener('focusin', focus);
+    article.addEventListener('click', focus, true);
+    window.addEventListener('scroll', scroll, true);
+    window.addEventListener('pagehide', remember);
+    return () => {
+      window.clearTimeout(timer);
+      article.removeEventListener('focusin', focus);
+      article.removeEventListener('click', focus, true);
+      window.removeEventListener('scroll', scroll, true);
+      window.removeEventListener('pagehide', remember);
+    };
+  }, [bookmarkKey, currentLessonId]);
+
   useEffect(() => {
     if (
       !pendingPractice ||
       pendingPractice.runId !== openRunId ||
-      pendingPractice.lessonId !== openLesson?.id
+      pendingPractice.lessonId !== currentLessonId
     )
       return;
     const target = practiceTargetRef.current;
-    if (!target) return;
-    target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: 'center' });
+    if (target) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView?.({ block: 'center' });
+    }
     setPendingPractice(null);
-  }, [openRunId, openLesson?.id, pendingPractice]);
+  }, [openRunId, currentLessonId, pendingPractice]);
+
+  function selectLesson(run: SeatCourseRun, lessonId: string, blockId: string | null = null) {
+    if (lessonId !== currentLessonId && !mayLeaveResponse()) return;
+    const lesson = run.sections
+      .flatMap((section) => section.lessons)
+      .find((item) => item.id === lessonId);
+    if (!lesson) return;
+    if (detailsRef.current) detailsRef.current.open = false;
+    setContentsOpen(false);
+    if (currentLessonId === lessonId && !blockId) {
+      articleRef.current?.focus({ preventScroll: true });
+      articleRef.current?.scrollIntoView?.({ block: 'start' });
+    } else focusLesson.current = !!openRun;
+    setOpenRunId(run.id);
+    setOpenLessonId(lessonId);
+    setPendingPractice(blockId ? { runId: run.id, lessonId, blockId } : null);
+    if (!completedOnly && window.location.hash.startsWith('#/learning')) {
+      const assignmentId = blockId
+        ? (visiblePinnedOccurrence(lesson, blockId)?.classroomAssignmentId ?? null)
+        : null;
+      // Do not remount a live response editor when its heading or practice receives focus.
+      window.history.replaceState(
+        window.history.state,
+        '',
+        learningActionHref({ runId: run.id, lessonId, assignmentId }, window.location.hash),
+      );
+    }
+  }
 
   async function startActivity(
     occurrence: CourseActivityOccurrence,
@@ -372,6 +495,8 @@ export function SeatCourses({
     return <p>{completedOnly ? 'Завершённых курсов пока нет.' : 'Курсы пока не назначены.'}</p>;
 
   if (openRun && openLesson) {
+    const next = nextCourseAction(openRun, readCourseBookmark(bookmarkKey), Date.now());
+    const jump = next?.lessonId && (next.lessonId !== openLesson.id || next.blockId) ? next : null;
     const assignment =
       openLesson.kind === 'assignment' ? courseAssignmentShape(openRun, openLesson) : null;
     return (
@@ -392,18 +517,34 @@ export function SeatCourses({
               if (!mayLeaveResponse()) return;
               setPendingPractice(null);
               setOpenRunId(null);
+              setOpenLessonId(null);
+              setContentsOpen(false);
+              if (window.location.hash.startsWith('#/learning')) {
+                const params = new URLSearchParams(window.location.hash.split('?')[1]);
+                for (const key of ['courseRun', 'lesson', 'attempt', 'assignment'])
+                  params.delete(key);
+                params.set('view', completedOnly ? 'completed' : 'courses');
+                window.history.replaceState(
+                  window.history.state,
+                  '',
+                  '#/learning?' + params.toString(),
+                );
+              }
             }}
           >
             ← Мои курсы
           </button>
           <div>
-            <span className="course-eyebrow">Курс · v{openRun.versionNumber}</span>
+            <span className="course-eyebrow">
+              {openRun.classroomTitle} · Курс · v{openRun.versionNumber}
+            </span>
             <h2>{openRun.title}</h2>
             <p>
-              Пройдено {completedLessonCount} из {completion.total}
+              {completion.total
+                ? `Пройдено ${completedLessonCount} из ${completion.total} уроков`
+                : 'Нет обязательных занятий'}
               {completion.excused > 0 ? ` · освобождено: ${completion.excused}` : ''}
-              {completion.total === 0 ? ' · нет обязательных уроков для расчёта' : ''}
-              {openRun.dueAt ? ` · до ${time.date(openRun.dueAt)}` : ' · без общего срока'}
+              {openRun.dueAt ? ` · до ${time.longDateTime(openRun.dueAt)}` : ' · без общего срока'}
             </p>
             <div
               className="seat-course-progress"
@@ -421,7 +562,7 @@ export function SeatCourses({
             </div>
           </div>
         </header>
-        <details className="course-results-summary" key={openRun.id}>
+        <details ref={detailsRef} className="course-results-summary" key={openRun.id}>
           <summary>
             <strong>
               {completion.complete
@@ -448,11 +589,7 @@ export function SeatCourses({
                   <button
                     type="button"
                     className="btn-secondary"
-                    onClick={() => {
-                      if (lesson.id !== openLesson.id && !mayLeaveResponse()) return;
-                      setPendingPractice(null);
-                      setOpenLessonId(lesson.id);
-                    }}
+                    onClick={() => selectLesson(openRun, lesson.id)}
                   >
                     {lesson.title}
                   </button>
@@ -487,7 +624,23 @@ export function SeatCourses({
           </ol>
         </details>
         <div className="seat-course-layout">
-          <aside aria-label="Содержание курса">
+          <button
+            type="button"
+            className="seat-course-contents-toggle"
+            aria-expanded={contentsOpen}
+            aria-controls={contentsId}
+            onClick={() => setContentsOpen((value) => !value)}
+          >
+            <span>
+              Урок {openLessonIndex + 1} из {lessons.length}
+            </span>
+            <strong>{contentsOpen ? 'Скрыть содержание' : 'Содержание'}</strong>
+          </button>
+          <aside
+            id={contentsId}
+            className={contentsOpen ? 'is-expanded' : undefined}
+            aria-label="Содержание курса"
+          >
             {openRun.sections.map((section) => (
               <section key={section.id}>
                 <strong>{section.title}</strong>
@@ -496,14 +649,13 @@ export function SeatCourses({
                     <li key={lesson.id}>
                       <button
                         type="button"
+                        aria-current={lesson.id === openLesson.id ? 'step' : undefined}
                         className={lesson.id === openLesson.id ? 'active' : undefined}
-                        onClick={() => {
-                          if (lesson.id !== openLesson.id && !mayLeaveResponse()) return;
-                          setPendingPractice(null);
-                          setOpenLessonId(lesson.id);
-                        }}
+                        onClick={() => selectLesson(openRun, lesson.id)}
                       >
-                        <span>{lesson.kind === 'assignment' ? '◆' : '●'}</span>
+                        <span aria-hidden="true">
+                          {lessonComplete(lesson) ? '✓' : lesson.kind === 'assignment' ? '◆' : '●'}
+                        </span>
                         <span>
                           {lesson.title}
                           <small>
@@ -527,15 +679,7 @@ export function SeatCourses({
                             <li key={occurrence.blockId}>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  if (lesson.id !== openLesson.id && !mayLeaveResponse()) return;
-                                  setOpenLessonId(lesson.id);
-                                  setPendingPractice({
-                                    runId: openRun.id,
-                                    lessonId: lesson.id,
-                                    blockId: occurrence.blockId,
-                                  });
-                                }}
+                                onClick={() => selectLesson(openRun, lesson.id, occurrence.blockId)}
                               >
                                 <span>{occurrence.title}</span>
                                 <small>
@@ -556,51 +700,160 @@ export function SeatCourses({
               </section>
             ))}
           </aside>
-          <article className="seat-course-lesson">
-            <span className="course-eyebrow">
-              {openLesson.kind === 'assignment' ? 'Практическое задание' : 'Материал'}
-            </span>
-            <h3>{openLesson.title}</h3>
-            {openLesson.kind === 'material' &&
-            openLesson.blocks.some((block) => block.type === 'activity' && !block.hidden) ? (
-              <p className="seat-course-material-progress" role="status">
-                {materialStatus(openLesson)}
-              </p>
-            ) : null}
-            {openLesson.summary ? (
-              <p className="seat-course-summary">{openLesson.summary}</p>
-            ) : null}
-            <LessonBlocks
-              mediaScopeKey={JSON.stringify([openRun.id, openLesson.id])}
-              blocks={openLesson.blocks}
-              legacyContent={openLesson.content}
-              renderMaterial={(block) => (
-                <SeatManualMaterial
-                  runId={openRun.id}
-                  lessonId={openLesson.id}
-                  blockId={block.id}
-                  versionId={block.learningActivityVersionId}
-                />
-              )}
-              renderActivity={(block) => {
-                const occurrence = visiblePinnedOccurrence(openLesson, block.id);
-                if (!occurrence) {
-                  return (
-                    <>
-                      <strong>Практика</strong>
-                      <small>Практика пока недоступна.</small>
-                    </>
-                  );
-                }
-                if (
-                  occurrence.activityKind === 'essay' ||
-                  occurrence.activityKind === 'quiz' ||
-                  occurrence.activityKind === 'file'
-                ) {
+          <article
+            ref={articleRef}
+            tabIndex={-1}
+            className="seat-course-lesson"
+            aria-label={openLesson.title}
+          >
+            <LessonStudyTracker
+              disabled={openRun.status==='closed'}
+              key={JSON.stringify([openRun.id, openLesson.id])}
+              courseRunId={openRun.id}
+              lessonId={openLesson.id}
+              account={source === 'account'}
+            >
+              <span className="course-eyebrow">
+                {openLesson.kind === 'assignment' ? 'Практическое задание' : 'Материал'}
+              </span>
+              <h3>{openLesson.title}</h3>
+              {assignment ? (
+                <p className="seat-course-material-progress">
+                  {canonicalLearningLabel(assignment.canonicalState) ??
+                    (assignment.submittedAt
+                      ? 'Сдано'
+                      : assignment.projectId
+                        ? 'В работе'
+                        : 'Не начато')}
+                  {publishedMark(assignment.canonicalState)
+                    ? ' · ' + publishedMark(assignment.canonicalState)
+                    : null}
+                  {assignment.dueAt && assignment.dueAt !== openRun.dueAt
+                    ? ' · до ' + time.longDateTime(assignment.dueAt)
+                    : null}
+                </p>
+              ) : null}
+              {openLesson.estimatedMinutes ? (
+                <small>Около {openLesson.estimatedMinutes} мин</small>
+              ) : null}
+              {openRun.status === 'closed' ? (
+                <p className="seat-course-notice">
+                  Курс закрыт. Материалы доступны для повторения.
+                </p>
+              ) : null}
+              {jump && jump.lessonId ? (
+                <button
+                  className="seat-course-next"
+                  type="button"
+                  onClick={() => selectLesson(openRun, jump.lessonId!, jump.blockId)}
+                >
+                  {courseStepText(openRun, jump)} →
+                </button>
+              ) : null}
+              {!next &&
+              !completion.complete &&
+              openRun.status === 'open' &&
+              practice.waitingReview > 0 ? (
+                <p className="seat-course-notice">
+                  На проверке · {practice.waitingReview}. Результаты появятся после проверки
+                  преподавателем.
+                </p>
+              ) : null}
+              {openLesson.kind === 'material' &&
+              openLesson.blocks.some((block) => block.type === 'activity' && !block.hidden) ? (
+                <p className="seat-course-material-progress" role="status">
+                  {materialStatus(openLesson)}
+                </p>
+              ) : null}
+              {openLesson.summary ? (
+                <p className="seat-course-summary">{openLesson.summary}</p>
+              ) : null}
+              <LessonBlocks
+                mediaScopeKey={JSON.stringify([openRun.id, openLesson.id])}
+                blocks={openLesson.blocks}
+                legacyContent={openLesson.content}
+                renderMaterial={(block) => (
+                  <SeatManualMaterial
+                    runId={openRun.id}
+                    lessonId={openLesson.id}
+                    blockId={block.id}
+                    versionId={block.learningActivityVersionId}
+                  />
+                )}
+                renderActivity={(block) => {
+                  const occurrence = visiblePinnedOccurrence(openLesson, block.id);
+                  if (!occurrence) {
+                    return (
+                      <>
+                        <strong>Практика</strong>
+                        <small>Практика пока недоступна.</small>
+                      </>
+                    );
+                  }
+                  if (
+                    occurrence.activityKind === 'essay' ||
+                    occurrence.activityKind === 'quiz' ||
+                    occurrence.activityKind === 'file'
+                  ) {
+                    return (
+                      <div
+                        className="seat-course-activity"
+                        data-testid="course-activity-runtime"
+                        data-course-block={block.id}
+                        data-assignment-id={occurrence.classroomAssignmentId}
+                        ref={
+                          pendingPractice?.runId === openRun.id &&
+                          pendingPractice.lessonId === openLesson.id &&
+                          pendingPractice.blockId === block.id
+                            ? practiceTargetRef
+                            : undefined
+                        }
+                        tabIndex={-1}
+                      >
+                        <div className="seat-course-activity-main">
+                          <span className="course-eyebrow">
+                            {courseActivityTypeLabel(occurrence.moduleKey, occurrence.activityKind)}
+                          </span>
+                          <strong>{occurrence.title}</strong>
+                          <small>{courseActivityStatus(occurrence)}</small>
+                        </div>
+                        <AssignmentGoal goal={occurrence.goal} />
+                        {occurrence.blocks ? <TaskBlocks blocks={occurrence.blocks} /> : null}
+                        {occurrence.activityKind === 'quiz' ? (
+                          <QuizResponsePlayer
+                            key={occurrence.activityRunId}
+                            activityRunId={occurrence.activityRunId}
+                            renderedTaskBlocks={occurrence.blocks ?? null}
+                            onChanged={reload}
+                            onRegisterLeaveGuard={registerResponseGuard}
+                          />
+                        ) : occurrence.activityKind === 'file' ? (
+                          <FileResponseEditor
+                            activityRunId={occurrence.activityRunId}
+                            activityVersionId={occurrence.learningActivityVersionId}
+                            onChanged={reload}
+                            onRegisterLeaveGuard={registerResponseGuard}
+                          />
+                        ) : (
+                          <EssayResponseEditor
+                            key={occurrence.activityRunId}
+                            activityRunId={occurrence.activityRunId}
+                            activityVersionId={occurrence.learningActivityVersionId}
+                            onChanged={reload}
+                            onRegisterLeaveGuard={registerResponseGuard}
+                          />
+                        )}
+                      </div>
+                    );
+                  }
+                  const activityAssignment = courseActivityAssignmentShape(openRun, occurrence);
+                  const busyKey = `activity:${occurrence.activityRunId}`;
+                  const activityStatus = courseActivityStatus(occurrence);
                   return (
                     <div
                       className="seat-course-activity"
                       data-testid="course-activity-runtime"
+                      data-course-block={block.id}
                       data-assignment-id={occurrence.classroomAssignmentId}
                       ref={
                         pendingPractice?.runId === openRun.id &&
@@ -612,295 +865,262 @@ export function SeatCourses({
                       tabIndex={-1}
                     >
                       <div className="seat-course-activity-main">
-                        <span className="course-eyebrow">
-                          {courseActivityTypeLabel(occurrence.moduleKey, occurrence.activityKind)}
-                        </span>
-                        <strong>{occurrence.title}</strong>
-                        <small>{courseActivityStatus(occurrence)}</small>
+                        <span className="course-eyebrow">Практика</span>
+                        <strong>{activityAssignment.title}</strong>
+                        <small>
+                          {courseActivityTypeLabel(activityAssignment.moduleKey)} · {activityStatus}
+                          {publishedMark(activityAssignment.canonicalState)
+                            ? ' · ' + publishedMark(activityAssignment.canonicalState)
+                            : null}
+                        </small>
                       </div>
-                      <AssignmentGoal goal={occurrence.goal} />
-                      {occurrence.blocks ? <TaskBlocks blocks={occurrence.blocks} /> : null}
-                      {occurrence.activityKind === 'quiz' ? (
-                        <QuizResponsePlayer
-                          key={occurrence.activityRunId}
-                          activityRunId={occurrence.activityRunId}
-                          renderedTaskBlocks={occurrence.blocks ?? null}
-                          onChanged={reload}
-                          onRegisterLeaveGuard={registerResponseGuard}
-                        />
-                      ) : occurrence.activityKind === 'file' ? (
-                        <FileResponseEditor
-                          activityRunId={occurrence.activityRunId}
-                          activityVersionId={occurrence.learningActivityVersionId}
-                          onChanged={reload}
-                          onRegisterLeaveGuard={registerResponseGuard}
-                        />
-                      ) : (
-                        <EssayResponseEditor
-                          key={occurrence.activityRunId}
-                          activityRunId={occurrence.activityRunId}
-                          activityVersionId={occurrence.learningActivityVersionId}
-                          onChanged={reload}
-                          onRegisterLeaveGuard={registerResponseGuard}
-                        />
-                      )}
-                    </div>
-                  );
-                }
-                const activityAssignment = courseActivityAssignmentShape(openRun, occurrence);
-                const busyKey = `activity:${occurrence.activityRunId}`;
-                const activityStatus = courseActivityStatus(occurrence);
-                return (
-                  <div
-                    className="seat-course-activity"
-                    data-testid="course-activity-runtime"
-                    data-assignment-id={occurrence.classroomAssignmentId}
-                    ref={
-                      pendingPractice?.runId === openRun.id &&
-                      pendingPractice.lessonId === openLesson.id &&
-                      pendingPractice.blockId === block.id
-                        ? practiceTargetRef
-                        : undefined
-                    }
-                    tabIndex={-1}
-                  >
-                    <div className="seat-course-activity-main">
-                      <span className="course-eyebrow">Практика</span>
-                      <strong>{activityAssignment.title}</strong>
-                      <small>
-                        {courseActivityTypeLabel(activityAssignment.moduleKey)} · {activityStatus}
-                      </small>
-                    </div>
-                    <AssignmentGoal goal={activityAssignment.goal} />
-                    {activityAssignment.blocks === null ? (
-                      <p className="account-hint">Содержание откроется в назначенное время.</p>
-                    ) : activityAssignment.blocks ? (
-                      <TaskBlocks blocks={activityAssignment.blocks} />
-                    ) : null}
-                    {activityAssignment.sampleImage ? (
-                      <AssignmentView assignment={activityAssignment} compact sampleOnly />
-                    ) : null}
-                    <div className="seat-course-activity-actions">
-                      {occurrence.workOriginAmbiguous && activityAssignment.projectId ? (
-                        <p className="account-hint" role="status">
-                          Старая работа по общему заданию не привязана к этой практике.
-                        </p>
-                      ) : activityAssignment.projectId ? (
-                        <>
-                          <button
-                            type="button"
-                            className="portal-create-button"
-                            onClick={async () =>
-                              setError(await openAssignmentWork(activityAssignment, onOpenProject))
-                            }
-                          >
-                            Открыть работу
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            disabled={
-                              busy === busyKey ||
-                              (activityAssignment.canonicalState
-                                ? canonicalSubmissionLocked(activityAssignment.canonicalState)
-                                : activityAssignment.submittedAt !== null)
-                            }
-                            onClick={async () => {
-                              if (
-                                activityAssignment.canonicalState?.workflowState ===
-                                'changes_requested'
-                              ) {
+                      <AssignmentGoal goal={activityAssignment.goal} />
+                      {activityAssignment.dueAt && activityAssignment.dueAt !== openRun.dueAt ? (
+                        <small>Сдать до {time.longDateTime(activityAssignment.dueAt)}</small>
+                      ) : null}
+                      {activityAssignment.submittedAt ? (
+                        <small>Сдано {time.dateTime(activityAssignment.submittedAt)}</small>
+                      ) : activityAssignment.updatedAt ? (
+                        <small>Сохранено {time.dateTime(activityAssignment.updatedAt)}</small>
+                      ) : null}
+                      {activityAssignment.blocks === null ? (
+                        <p className="account-hint">Содержание откроется в назначенное время.</p>
+                      ) : activityAssignment.blocks ? (
+                        <TaskBlocks blocks={activityAssignment.blocks} />
+                      ) : null}
+                      {activityAssignment.sampleImage ? (
+                        <AssignmentView assignment={activityAssignment} compact sampleOnly />
+                      ) : null}
+                      <div className="seat-course-activity-actions">
+                        {occurrence.workOriginAmbiguous && activityAssignment.projectId ? (
+                          <p className="account-hint" role="status">
+                            Старая работа по общему заданию не привязана к этой практике.
+                          </p>
+                        ) : activityAssignment.projectId ? (
+                          <>
+                            <button
+                              type="button"
+                              className="portal-create-button"
+                              onClick={async () =>
                                 setError(
                                   await openAssignmentWork(activityAssignment, onOpenProject),
-                                );
-                                return;
+                                )
                               }
-                              setBusy(busyKey);
-                              const result = await submitSavedAssignment(activityAssignment);
-                              setBusy(null);
-                              if (result.ok) await reload();
-                              else setError(result.error.message);
-                            }}
-                          >
-                            {activityAssignment.canonicalState
-                              ? activityAssignment.canonicalState.workflowState ===
-                                'changes_requested'
-                                ? 'Начать доработку'
-                                : canonicalSubmissionLocked(activityAssignment.canonicalState)
+                            >
+                              Открыть работу
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              disabled={
+                                busy === busyKey ||
+                                openRun.status === 'closed' ||
+                                (activityAssignment.canonicalState
+                                  ? canonicalSubmissionLocked(activityAssignment.canonicalState)
+                                  : activityAssignment.submittedAt !== null)
+                              }
+                              onClick={async () => {
+                                if (
+                                  activityAssignment.canonicalState?.workflowState ===
+                                  'changes_requested'
+                                ) {
+                                  setError(
+                                    await openAssignmentWork(activityAssignment, onOpenProject),
+                                  );
+                                  return;
+                                }
+                                setBusy(busyKey);
+                                const result = await submitSavedAssignment(activityAssignment);
+                                setBusy(null);
+                                if (result.ok) await reload();
+                                else setError(result.error.message);
+                              }}
+                            >
+                              {activityAssignment.canonicalState
+                                ? activityAssignment.canonicalState.workflowState ===
+                                  'changes_requested'
+                                  ? 'Начать доработку'
+                                  : canonicalSubmissionLocked(activityAssignment.canonicalState)
+                                    ? 'Работа сдана'
+                                    : 'Сдать'
+                                : activityAssignment.submittedAt
                                   ? 'Работа сдана'
-                                  : 'Сдать'
-                              : activityAssignment.submittedAt
-                                ? 'Работа сдана'
-                                : 'Сдать'}
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          {occurrence.workOriginAmbiguous ? (
-                            <p className="account-hint" role="status">
-                              Старая работа по общему заданию недоступна; новую практику можно
-                              начать по её точному запуску.
-                            </p>
-                          ) : null}
-                          <button
-                            type="button"
-                            className="portal-create-button"
-                            disabled={
-                              busy === busyKey ||
-                              openRun.status === 'closed' ||
-                              !occurrence.activityRunId
-                            }
-                            onClick={() => void startActivity(occurrence, busyKey)}
-                          >
-                            {busy === busyKey
-                              ? 'Готовим…'
-                              : occurrence.activityRunId
-                                ? 'Начать'
-                                : 'Пока недоступно'}
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              }}
-            />
-            {assignment ? (
-              <>
-                <AssignmentView
-                  assignment={assignment}
-                  aside={
-                    assignment.projectId ? (
-                      <figure className="seat-assignment-work">
-                        {assignment.snapshotRevision === null ? (
-                          <span className="seat-assignment-work-empty">
-                            Работа открыта, но пока пустая.
-                          </span>
+                                  : 'Сдать'}
+                            </button>
+                          </>
                         ) : (
-                          <img
-                            src={`/api/projects/${encodeURIComponent(
-                              assignment.projectId,
-                            )}/snapshot?rev=${assignment.snapshotRevision}`}
-                            alt="Ваша работа"
-                            loading="lazy"
-                          />
+                          <>
+                            {occurrence.workOriginAmbiguous ? (
+                              <p className="account-hint" role="status">
+                                Старая работа по общему заданию недоступна; новую практику можно
+                                начать по её точному запуску.
+                              </p>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="portal-create-button"
+                              disabled={
+                                busy === busyKey ||
+                                openRun.status === 'closed' ||
+                                occurrence.blocks === null ||
+                                (occurrence.requirement !== undefined &&
+                                  occurrence.requirement !== 'required') ||
+                                !occurrence.activityRunId
+                              }
+                              onClick={() => void startActivity(occurrence, busyKey)}
+                            >
+                              {busy === busyKey
+                                ? 'Готовим…'
+                                : occurrence.activityRunId
+                                  ? 'Начать'
+                                  : 'Пока недоступно'}
+                            </button>
+                          </>
                         )}
-                        <figcaption>
-                          {assignment.updatedAt
-                            ? `Вы работали ${time.dateTime(assignment.updatedAt)}`
-                            : 'Ваша работа'}
-                        </figcaption>
-                      </figure>
-                    ) : null
-                  }
-                />
-                <div className="seat-course-actions">
-                  {assignment.projectId ? (
-                    <>
+                      </div>
+                    </div>
+                  );
+                }}
+              />
+              {assignment ? (
+                <>
+                  <AssignmentView
+                    assignment={assignment}
+                    aside={
+                      assignment.projectId ? (
+                        <figure className="seat-assignment-work">
+                          {assignment.snapshotRevision === null ? (
+                            <span className="seat-assignment-work-empty">
+                              Работа открыта, но пока пустая.
+                            </span>
+                          ) : (
+                            <img
+                              src={`/api/projects/${encodeURIComponent(
+                                assignment.projectId,
+                              )}/snapshot?rev=${assignment.snapshotRevision}`}
+                              alt="Ваша работа"
+                              loading="lazy"
+                            />
+                          )}
+                          <figcaption>
+                            {assignment.updatedAt
+                              ? `Вы работали ${time.dateTime(assignment.updatedAt)}`
+                              : 'Ваша работа'}
+                          </figcaption>
+                        </figure>
+                      ) : null
+                    }
+                  />
+                  <div className="seat-course-actions">
+                    {assignment.projectId ? (
+                      <>
+                        <button
+                          type="button"
+                          className="portal-create-button"
+                          onClick={async () =>
+                            setError(await openAssignmentWork(assignment, onOpenProject))
+                          }
+                        >
+                          Открыть работу
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={
+                            busy === openLesson.id ||
+                            openRun.status === 'closed' ||
+                            (assignment.canonicalState
+                              ? canonicalSubmissionLocked(assignment.canonicalState)
+                              : assignment.submittedAt !== null)
+                          }
+                          onClick={async () => {
+                            if (assignment.canonicalState?.workflowState === 'changes_requested') {
+                              setError(await openAssignmentWork(assignment, onOpenProject));
+                              return;
+                            }
+                            setBusy(openLesson.id);
+                            const result = await submitSavedAssignment(assignment);
+                            setBusy(null);
+                            if (result.ok) await reload();
+                            else setError(result.error.message);
+                          }}
+                        >
+                          {assignment.canonicalState
+                            ? assignment.canonicalState.workflowState === 'changes_requested'
+                              ? 'Начать доработку'
+                              : canonicalSubmissionLocked(assignment.canonicalState)
+                                ? 'Работа сдана'
+                                : 'Сдать'
+                            : assignment.submittedAt
+                              ? 'Работа сдана'
+                              : 'Сдать'}
+                        </button>
+                      </>
+                    ) : assignment.courseStartAllowed ? (
                       <button
                         type="button"
                         className="portal-create-button"
-                        onClick={async () =>
-                          setError(await openAssignmentWork(assignment, onOpenProject))
-                        }
-                      >
-                        Открыть работу
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-secondary"
                         disabled={
                           busy === openLesson.id ||
-                          (assignment.canonicalState
-                            ? canonicalSubmissionLocked(assignment.canonicalState)
-                            : assignment.submittedAt !== null)
+                          openRun.status === 'closed' ||
+                          !assignment.activityRunId
                         }
-                        onClick={async () => {
-                          if (assignment.canonicalState?.workflowState === 'changes_requested') {
-                            setError(await openAssignmentWork(assignment, onOpenProject));
-                            return;
-                          }
-                          setBusy(openLesson.id);
-                          const result = await submitSavedAssignment(assignment);
-                          setBusy(null);
-                          if (result.ok) await reload();
-                          else setError(result.error.message);
-                        }}
+                        onClick={() => void startLesson(openLesson)}
                       >
-                        {assignment.canonicalState
-                          ? assignment.canonicalState.workflowState === 'changes_requested'
-                            ? 'Начать доработку'
-                            : canonicalSubmissionLocked(assignment.canonicalState)
-                              ? 'Работа сдана'
-                              : 'Сдать'
-                          : assignment.submittedAt
-                            ? 'Работа сдана'
-                            : 'Сдать'}
+                        {busy === openLesson.id ? 'Начинаем…' : 'Начать задание'}
                       </button>
-                    </>
-                  ) : assignment.courseStartAllowed ? (
-                    <button
-                      type="button"
-                      className="portal-create-button"
-                      disabled={busy === openLesson.id || !assignment.activityRunId}
-                      onClick={() => void startLesson(openLesson)}
-                    >
-                      {busy === openLesson.id ? 'Начинаем…' : 'Начать задание'}
-                    </button>
-                  ) : (
-                    <p className="seat-assignment-unavailable" role="status">
-                      Начать новую работу по этому уроку пока нельзя. Уже начатая работа остаётся
-                      доступной в курсе.
-                    </p>
-                  )}
+                    ) : (
+                      <p className="seat-assignment-unavailable" role="status">
+                        Начать новую работу по этому уроку пока нельзя. Уже начатая работа остаётся
+                        доступной в курсе.
+                      </p>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="seat-course-actions">
+                  <button
+                    type="button"
+                    className={openLesson.completedAt ? 'btn-secondary' : 'portal-create-button'}
+                    disabled={busy === openLesson.id || openRun.status === 'closed'}
+                    onClick={() => void markMaterial(openLesson, openLesson.completedAt === null)}
+                  >
+                    {busy === openLesson.id
+                      ? 'Сохраняем…'
+                      : openLesson.completedAt
+                        ? 'Снять отметку о прочтении'
+                        : 'Материал прочитан'}
+                  </button>
                 </div>
-              </>
-            ) : (
-              <div className="seat-course-actions">
+              )}
+              <nav className="seat-course-step-nav" aria-label="Переход между уроками">
                 <button
                   type="button"
-                  className={openLesson.completedAt ? 'btn-secondary' : 'portal-create-button'}
-                  disabled={busy === openLesson.id || openRun.status === 'closed'}
-                  onClick={() => void markMaterial(openLesson, openLesson.completedAt === null)}
+                  className="btn-secondary"
+                  disabled={openLessonIndex <= 0}
+                  onClick={() => {
+                    const previous = lessons[openLessonIndex - 1];
+                    if (previous) selectLesson(openRun, previous.id);
+                  }}
                 >
-                  {busy === openLesson.id
-                    ? 'Сохраняем…'
-                    : openLesson.completedAt
-                      ? 'Снять отметку о прочтении'
-                      : 'Материал прочитан'}
+                  ← Назад
                 </button>
-              </div>
-            )}
-            <nav className="seat-course-step-nav" aria-label="Переход между уроками">
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={openLessonIndex <= 0}
-                onClick={() => {
-                  if (!mayLeaveResponse()) return;
-                  setPendingPractice(null);
-                  setOpenLessonId(lessons[openLessonIndex - 1]?.id ?? null);
-                }}
-              >
-                ← Назад
-              </button>
-              <span>
-                {openLessonIndex + 1} из {lessons.length}
-              </span>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={openLessonIndex < 0 || openLessonIndex >= lessons.length - 1}
-                onClick={() => {
-                  if (!mayLeaveResponse()) return;
-
-                  setPendingPractice(null);
-                  setOpenLessonId(lessons[openLessonIndex + 1]?.id ?? null);
-                }}
-              >
-                Далее →
-              </button>
-            </nav>
+                <span>
+                  {openLessonIndex + 1} из {lessons.length}
+                </span>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={openLessonIndex < 0 || openLessonIndex >= lessons.length - 1}
+                  onClick={() => {
+                    const following = lessons[openLessonIndex + 1];
+                    if (following) selectLesson(openRun, following.id);
+                  }}
+                >
+                  Далее →
+                </button>
+              </nav>
+            </LessonStudyTracker>
           </article>
         </div>
       </section>
@@ -911,7 +1131,6 @@ export function SeatCourses({
     <section className="seat-courses" aria-labelledby="seat-courses-title">
       <div>
         <h2 id="seat-courses-title">Мои курсы</h2>
-        <p>Проходите уроки по порядку и возвращайтесь к начатой практике.</p>
       </div>
       <ul data-testid="seat-courses">
         {visibleRuns.map((run) => {
@@ -919,34 +1138,50 @@ export function SeatCourses({
           const assignments = coursePracticeProgress(lessons);
           const completion = courseCompletion(lessons);
           const completed = completion.completed;
+          const bookmark = readCourseBookmark(courseBookmarkKey(actor, run));
+          const action = nextCourseAction(run, bookmark, Date.now());
+          const destinationId =
+            action?.lessonId ??
+            lessons.find((lesson) => lesson.id === bookmark?.lessonId)?.id ??
+            lessons.find((lesson) => !lessonExcused(lesson) && !lessonComplete(lesson))?.id ??
+            lessons[0]?.id;
           return (
             <li key={run.id}>
               <button
                 type="button"
+                disabled={!destinationId}
                 onClick={() => {
-                  setOpenRunId(run.id);
-                  setOpenLessonId(
-                    lessons.find((lesson) => !lessonExcused(lesson) && !lessonComplete(lesson))
-                      ?.id ??
-                      lessons[0]?.id ??
-                      null,
-                  );
+                  if (destinationId) selectLesson(run, destinationId, action?.blockId);
                 }}
               >
-                <span className="classroom-course-mark">{run.title.slice(0, 1).toUpperCase()}</span>
+                <span className="classroom-course-mark" aria-hidden="true">
+                  {run.title.slice(0, 1).toUpperCase()}
+                </span>
                 <span>
+                  <small>
+                    {run.classroomTitle} ·{' '}
+                    {run.dueAt ? `До ${time.longDateTime(run.dueAt)}` : 'Без срока'}
+                  </small>
                   <strong>{run.title}</strong>
                   <small>
-                    Пройдено {completed} из {completion.total}
+                    {completion.total
+                      ? `Пройдено ${completed} из ${completion.total} уроков`
+                      : 'Нет обязательных занятий'}
                     {completion.excused > 0 ? ` · освобождено: ${completion.excused}` : ''}
-                    {completion.total === 0 ? ' · нет обязательных уроков для расчёта' : ''}
                     {assignments.total > 0
                       ? ` · практика ${assignments.completed}/${assignments.total}`
                       : ''}
-                    {completion.complete ? ' · Курс завершён' : ''}
+                    {assignments.waitingReview > 0
+                      ? ` · на проверке: ${assignments.waitingReview}`
+                      : ''}
                   </small>
+                  {completion.total > 0 ? (
+                    <span className="seat-course-progress" aria-hidden="true">
+                      <span style={{ width: `${(completed * 100) / completion.total}%` }} />
+                    </span>
+                  ) : null}
                 </span>
-                <span>{run.dueAt ? `До ${time.date(run.dueAt)}` : 'Без срока'}</span>
+                <span>{destinationId ? courseStepText(run, action) : 'Нет доступных уроков'}</span>
               </button>
             </li>
           );

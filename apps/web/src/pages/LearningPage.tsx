@@ -2,6 +2,14 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { api, type ClassroomStudentSession, type LearnerResult, type SeatCourseRun } from '../api';
 import { SeatAssignments } from '../components/SeatAssignments';
 import { SeatCourses } from '../components/SeatCourses';
+import { SelfStudyCourses } from '../components/SelfStudyCourses';
+import { useSchoolTime } from '../components/school-time';
+import {
+  learnerActions,
+  actionReason,
+  learningActionHref,
+  type LearningAction,
+} from '../learning/learner-next-action';
 import {
   SeatQuizzes,
   type SeatQuizDrafts,
@@ -186,32 +194,62 @@ function LearningWorkspace({
       active = false;
     };
   }, [assignment, lookupKey, lookupRetry, seat]);
+  const links =
+    overviewEmpty && !seat && tab === 'overview'
+      ? sections.filter(
+          ([id]) => id === 'overview' || id === 'courses' || id === 'classes' || id === 'self',
+        )
+      : sections;
   const navigation = (
-    <nav
-      aria-label="Разделы моего обучения"
-      className="learning-workspace-nav asa-system-tabs"
-      onFocusCapture={(event) => {
-        const anchor = event.target;
-        const rail = event.currentTarget;
-        if (!(anchor instanceof HTMLAnchorElement)) return;
-        const visible = rail.getBoundingClientRect();
-        const focused = anchor.getBoundingClientRect();
-        if (focused.left < visible.left) rail.scrollLeft -= visible.left - focused.left + 4;
-        else if (focused.right > visible.right)
-          rail.scrollLeft += focused.right - visible.right + 4;
-      }}
-    >
-      {(overviewEmpty && !seat && tab === 'overview'
-        ? sections.filter(
-            ([id]) => id === 'overview' || id === 'courses' || id === 'classes' || id === 'self',
-          )
-        : sections
-      ).map(([id, title]) => (
-        <a key={id} href={sectionHref(id)} aria-current={tab === id ? 'page' : undefined}>
-          {title}
-        </a>
-      ))}
-    </nav>
+    <div className="learning-workspace-switcher">
+      <nav
+        aria-label="Разделы моего обучения"
+        className="learning-workspace-nav asa-system-tabs"
+        onFocusCapture={(event) => {
+          const anchor = event.target;
+          const rail = event.currentTarget;
+          if (!(anchor instanceof HTMLAnchorElement)) return;
+          const visible = rail.getBoundingClientRect();
+          const focused = anchor.getBoundingClientRect();
+          if (focused.left < visible.left) rail.scrollLeft -= visible.left - focused.left + 4;
+          else if (focused.right > visible.right)
+            rail.scrollLeft += focused.right - visible.right + 4;
+        }}
+      >
+        {links.map(([id, title]) => (
+          <a
+            key={id}
+            href={sectionHref(id)}
+            aria-current={tab === id ? 'page' : undefined}
+            ref={(node) => {
+              if (!node || tab !== id) return;
+              const rail = node.parentElement;
+              if (rail && node.offsetLeft + node.offsetWidth > rail.clientWidth)
+                rail.scrollLeft = node.offsetLeft - 6;
+            }}
+          >
+            {title}
+          </a>
+        ))}
+      </nav>
+      <select
+        className="learning-more"
+        value=""
+        aria-label="Ещё разделы обучения"
+        onChange={(event) => {
+          window.location.hash = event.target.value;
+        }}
+      >
+        <option value="" disabled>
+          Ещё
+        </option>
+        {links.map(([id, title]) => (
+          <option key={id} value={sectionHref(id)}>
+            {title}
+          </option>
+        ))}
+      </select>
+    </div>
   );
 
   return (
@@ -219,11 +257,7 @@ function LearningWorkspace({
       <header className="learning-workspace-heading">
         <div>
           <h1>Моё обучение</h1>
-          <p>
-            {seat
-              ? `Класс «${seat.classroom.title}»`
-              : 'Ваши занятия, работы и достижения в одном месте'}
-          </p>
+          {seat ? <p>Класс «{seat.classroom.title}»</p> : null}
         </div>
         <a href={sectionHref('classes')}>{seat ? 'Мой класс' : 'Войти в класс'}</a>
       </header>
@@ -244,24 +278,28 @@ function LearningWorkspace({
             <p role="status">Загружаем задание…</p>
           )
         ) : tab === 'overview' ? (
-          <LearningOverview seat={seat !== null} actor={actor} onEmptyChange={setOverviewEmpty} />
+          <LearningOverview
+            classroomTitle={seat?.classroom.title ?? ''}
+            seat={seat !== null}
+            actor={actor}
+            onEmptyChange={setOverviewEmpty}
+          />
         ) : tab === 'self' ? (
-          <section className="learning-empty" aria-label="Самостоятельное обучение">
-            <h2>Учитесь в своём темпе</h2>
-            <p>
-              Выбирайте открытые материалы в «Знаниях». Личный прогресс самостоятельных курсов пока
-              не поддерживается.
-            </p>
-            {!seat ? (
-              <a className="btn-secondary" href="#/knowledge">
-                Открыть знания
-              </a>
-            ) : (
-              <p>Сейчас для вашего учебного профиля доступны занятия преподавателя.</p>
-            )}
-          </section>
+          !seat ? (
+            <SelfStudyCourses />
+          ) : (
+            <section className="learning-empty" aria-label="Самостоятельное обучение">
+              <h2>Учитесь в своём темпе</h2>
+              <p>
+                Для вашего учебного профиля доступны занятия преподавателя. Открытые курсы в
+                «Знаниях» можно проходить с личной учётной записью.
+              </p>
+              <a href={sectionHref('courses')}>Перейти к моим курсам</a>
+            </section>
+          )
         ) : !seat ? (
           <AttendedClassesPage
+            actor={actor}
             onOpenProject={onOpenProject}
             mode="learning"
             embedded
@@ -271,12 +309,12 @@ function LearningWorkspace({
         ) : tab === 'results' ? (
           <SeatResults />
         ) : tab === 'courses' ? (
-          <SeatCourses onOpenProject={onOpenProject} />
+          <SeatCourses actor={actor} onOpenProject={onOpenProject} />
         ) : tab === 'assignments' ? (
           <SeatWorkSection onOpenProject={onOpenProject} quizDrafts={quizDrafts} />
         ) : tab === 'completed' ? (
           <>
-            <SeatCourses onOpenProject={onOpenProject} completedOnly />
+            <SeatCourses actor={actor} onOpenProject={onOpenProject} completedOnly />
             <CompletedSeatResults />
           </>
         ) : (
@@ -293,12 +331,83 @@ function LearningWorkspace({
   );
 }
 
+function LearningNextSteps({
+  actions,
+  now,
+  results,
+}: {
+  readonly actions: readonly LearningAction[];
+  readonly now: number;
+  readonly results: readonly LearnerResult[];
+}) {
+  const time = useSchoolTime();
+  const first = actions[0];
+  if (!first) return null;
+  const feedback =
+    first.state === 'revise' && first.assignmentId
+      ? results.find(
+          (item) =>
+            item.assignmentId === first.assignmentId &&
+            item.canonicalState?.workflowState === 'changes_requested',
+        )?.feedback
+      : null;
+  const context = (item: LearningAction) =>
+    [item.classroomTitle, item.courseTitle, item.progress].filter(Boolean).join(' · ');
+  const deadline = (item: LearningAction) =>
+    item.dueAt ? 'Срок · ' + time.longDateTime(item.dueAt) : 'Без срока';
+  // Leave space for a different reason instead of repeating several identical reminders.
+  const reasons = new Set([actionReason(first, now)]);
+  const secondary = actions
+    .slice(1)
+    .filter((item) => {
+      const reason = actionReason(item, now);
+      if (reason === 'Следующий шаг' || reasons.has(reason)) return false;
+      reasons.add(reason);
+      return true;
+    })
+    .slice(0, 2);
+  return (
+    <section aria-labelledby="learning-next-title" className="learning-next">
+      <div className="learning-next-main">
+        <div>
+          <span className="learning-next-reason">{actionReason(first, now)}</span>
+          <h2 id="learning-next-title">{first.title}</h2>
+          {context(first) ? <p>{context(first)}</p> : null}
+          <p>{deadline(first)}</p>
+          {feedback ? <blockquote>{feedback}</blockquote> : null}
+        </div>
+        <a className="learning-next-open" href={learningActionHref(first, window.location.hash)}>
+          {first.state === 'revise'
+            ? 'Исправить работу'
+            : first.state === 'resume'
+              ? 'Продолжить'
+              : 'Начать'}{' '}
+          <span aria-hidden="true">→</span>
+        </a>
+      </div>
+      {secondary.map((item) => (
+        <a
+          className="learning-next-other"
+          key={learningActionHref(item, '')}
+          href={learningActionHref(item, window.location.hash)}
+        >
+          <span>{actionReason(item, now)}</span>
+          <strong>{item.title}</strong>
+          <small>{[item.classroomTitle, deadline(item)].filter(Boolean).join(' · ')}</small>
+        </a>
+      ))}
+    </section>
+  );
+}
+
 function LearningOverview({
   seat,
+  classroomTitle,
   actor,
   onEmptyChange,
 }: {
   readonly seat: boolean;
+  readonly classroomTitle: string;
   readonly actor: OwnProgressActor;
   readonly onEmptyChange: (empty: boolean) => void;
 }): JSX.Element {
@@ -350,8 +459,17 @@ function LearningOverview({
   const hasAssignments = (data.assignments?.length ?? 0) > 0;
   const hasResults = (data.results?.length ?? 0) > 0;
   const hasGroups = progress.groups.length > 0;
+  const now = Date.now();
+  const actions = learnerActions(
+    data.assignments ?? [],
+    data.courses ?? [],
+    actor,
+    classroomTitle,
+    now,
+  );
   return (
     <>
+      <LearningNextSteps actions={actions} now={now} results={data.results ?? []} />
       {hasGroups ||
       progress.summary.error ||
       progress.summary.data?.groups.availability === 'unavailable' ? (
@@ -430,10 +548,11 @@ function LearningOverview({
               <ul>
                 {data.results?.slice(0, 3).map((item) => (
                   <li key={item.assignmentId}>
-                    <strong>{item.assignmentTitle}</strong>
+                    <a href={assignmentHref(item.assignmentId)}>{item.assignmentTitle}</a>
                     <small>
                       {item.classroomTitle} · попытка {item.attemptNumber}
                     </small>
+                    {item.feedback ? <p>{item.feedback}</p> : null}
                     <span>
                       {(item.canonicalState
                         ? item.canonicalState.selectedResult?.displayGrade

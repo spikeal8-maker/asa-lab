@@ -1,3 +1,4 @@
+import { effectiveDeadline, publishedMark } from '../learning/learner-next-action';
 import { EssayResponseEditor } from '../components/EssayResponseEditor';
 import { FileResponseEditor } from '../components/FileResponseEditor';
 import { QuizResponsePlayer } from '../components/QuizResponsePlayer';
@@ -5,6 +6,7 @@ import { openAssignmentWork, submitSavedAssignment } from '../learning/submit-sa
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type AttendedClass, type SeatAssignment } from '../api';
 import { AssignmentView } from '../components/AssignmentView';
+import type { OwnProgressActor } from '../creator-portal/personal-progress-core';
 import { SeatCourses } from '../components/SeatCourses';
 import { ClassCodeField } from '../components/ClassCodeField';
 import { ClassroomJoinRequests } from '../components/ClassroomJoinRequests';
@@ -33,11 +35,13 @@ import {
 export function AttendedClassesPage({
   onOpenProject,
   mode = 'classes',
+  actor,
   completedOnly = false,
   embedded = false,
   section = 'all',
 }: {
   readonly onOpenProject: (projectId: string, moduleKey: string) => void;
+  readonly actor?: OwnProgressActor;
   readonly mode?: 'classes' | 'learning';
   readonly completedOnly?: boolean;
   readonly embedded?: boolean;
@@ -64,6 +68,19 @@ export function AttendedClassesPage({
     setOpenId(id);
   }
   const destination = useLearningDestination();
+  const focusedAssignment = useRef<string | null>(null);
+  const focusRequested = (button: HTMLButtonElement | null) => {
+    if (
+      !button ||
+      !openId ||
+      openId !== destination.assignment ||
+      openId === focusedAssignment.current
+    )
+      return;
+    focusedAssignment.current = openId;
+    button.focus({ preventScroll: true });
+    button.scrollIntoView?.({ block: 'center' });
+  };
   useEffect(() => {
     if (destination.assignment) openAssignment(destination.assignment);
   }, [destination.assignment]);
@@ -273,7 +290,12 @@ export function AttendedClassesPage({
 
       {mode === 'learning' &&
       (section === 'all' || section === 'courses' || section === 'completed') ? (
-        <SeatCourses source="account" onOpenProject={onOpenProject} completedOnly={completedOnly} />
+        <SeatCourses
+          actor={actor}
+          source="account"
+          onOpenProject={onOpenProject}
+          completedOnly={completedOnly}
+        />
       ) : null}
       {showAssignments &&
       completedOnly &&
@@ -308,7 +330,7 @@ export function AttendedClassesPage({
                   const target = event.target as HTMLElement;
                   if (
                     target.closest(
-                      'button, a, input, label, textarea, .essay-response, .file-response, .quiz-player',
+                      'button, a, input, label, textarea, select, summary, .quiz-player, .essay-response, .file-response',
                     )
                   )
                     return;
@@ -329,6 +351,7 @@ export function AttendedClassesPage({
                   <button
                     type="button"
                     className="seat-assignment-open"
+                    ref={openId === assignment.id ? focusRequested : undefined}
                     aria-expanded={openId === assignment.id}
                     onClick={() => openAssignment(openId === assignment.id ? null : assignment.id)}
                   >
@@ -336,7 +359,10 @@ export function AttendedClassesPage({
                   </button>
                   <span>
                     {assignment.classroomTitle}
-                    {assignment.dueAt ? ` · сдать до ${time.date(assignment.dueAt)}` : ''}
+                    {effectiveDeadline(assignment)
+                      ? ` · сдать до ${time.longDateTime(effectiveDeadline(assignment))}`
+                      : ' · без срока'}
+                    {assignment.status === 'closed' ? ' · задание закрыто' : ''}
                   </span>
                   <span
                     className={`seat-assignment-state${canonicalLearningClass(assignment.canonicalState) || (assignment.submittedAt ? ' is-done' : assignment.projectId ? ' is-working' : '')}`}
@@ -347,6 +373,9 @@ export function AttendedClassesPage({
                         : assignment.projectId
                           ? 'В работе'
                           : 'Не начато')}
+                    {publishedMark(assignment.canonicalState)
+                      ? ' · ' + publishedMark(assignment.canonicalState)
+                      : null}
                   </span>
                   {openId === assignment.id ? (
                     <div className="seat-assignment-full">
@@ -427,6 +456,7 @@ export function AttendedClassesPage({
                         className="btn-secondary"
                         disabled={
                           busy ||
+                          assignment.status === 'closed' ||
                           (assignment.canonicalState
                             ? canonicalSubmissionLocked(assignment.canonicalState)
                             : assignment.submittedAt !== null)
