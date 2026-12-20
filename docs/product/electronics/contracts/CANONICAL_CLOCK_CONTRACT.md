@@ -320,6 +320,15 @@ same non-overlapping order and unique longest blank, all displays can use the
 last completed sweep at that cursor. This rule never infers a number or reads
 a programme variable. Incomplete evidence retains per-channel presentation.
 
+For normal-speed pointer input, two successive movements of one potentiometer
+can arrive during the same outstanding calculation, while the presentation
+clock stays still. When the direction reverses, the editor uses the elapsed
+input arrival time to place the return after the turning point. This applies
+only to unsent samples. The gap is capped at half one observation window and
+the spacing adjustment cannot extend beyond the pending window. The ordered
+trace remains authoritative. Replay, explicit pacing and simultaneous edits
+retain their original ordering. A pause or clock reanchor clears the interval.
+
 During a continuous potentiometer drag, a contiguous seven-segment observation
 may be published at its committed time if every queued input is a later wiper
 sample and the programme is unchanged. For a wiper-only request with a display,

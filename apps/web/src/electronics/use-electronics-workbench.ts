@@ -681,14 +681,18 @@ export function useElectronicsWorkbenchHost(
       const currentDocument = runtimeDocumentRef.current;
       if (horizon !== null && currentDocument) {
         requestedHorizonMicrosecondsRef.current = horizon;
-        simulationWorkerRef.current?.update(currentDocument, horizon);
+        simulationWorkerRef.current?.update(
+          currentDocument,
+          horizon,
+          simulationPacing.explicit ? undefined : Math.round(window.performance.now() * 1000),
+        );
       }
     }, 10);
     return () => {
       active = false;
       window.clearInterval(interval);
     };
-  }, [projectId, simulationRunning]);
+  }, [projectId, simulationRunning, simulationPacing]);
 
   useEffect(() => {
     let controller = simulationWorkerRef.current;
@@ -1359,8 +1363,11 @@ export function useElectronicsWorkbenchHost(
   useEffect(() => {
     if (!runtimeDocument || !simulationRunning) return;
     const horizon = requestedHorizonMicrosecondsRef.current;
-    simulationCommandRef.current?.((worker) => worker.update(runtimeDocument, horizon));
-  }, [runtimeDocument, simulationRunning]);
+    const receivedUs = simulationPacing.explicit
+      ? undefined
+      : Math.round(window.performance.now() * 1000);
+    simulationCommandRef.current?.((worker) => worker.update(runtimeDocument, horizon, receivedUs));
+  }, [runtimeDocument, simulationRunning, simulationPacing]);
 
   function sendArduinoSerialRx(boardId: string, text: string): void {
     if (!simulationRunning || !text) return;

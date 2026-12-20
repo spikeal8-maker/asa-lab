@@ -304,8 +304,9 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(simulationLoaderSource).toContain("await import('./live-simulation-worker-controller')");
     expect(controllerModuleSource).not.toContain('new ElectronicsLiveSimulationWorkerController()');
     expect(controllerModuleSource).toContain(
-      'simulationCommandRef.current?.((worker) => worker.update(runtimeDocument, horizon))',
+      'simulationCommandRef.current?.((worker) => worker.update(runtimeDocument, horizon, receivedUs))',
     );
+    expect(controllerModuleSource).toContain('const receivedUs = simulationPacing.explicit');
     expect(controllerModuleSource).toContain(
       'simulationCommandRef.current?.((worker) => worker.restart(currentRuntimeDocument))',
     );

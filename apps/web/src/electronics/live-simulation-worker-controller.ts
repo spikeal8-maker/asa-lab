@@ -326,6 +326,7 @@ export class ElectronicsLiveSimulationWorkerController {
   private inputBudgetExhausted = false;
   private publishedInputBudget: LiveSimulationInputBudget | null = null;
   private lastInputEventAtMicroseconds = -1;
+  private wiperTravel: { receivedUs: number; direction: number } | undefined;
   private readonly lastButtonEdge = new Map<string, number>();
   private horizonOffsetMicroseconds = 0;
   private acknowledgedWake: ArduinoWake | null = null;
@@ -357,7 +358,7 @@ export class ElectronicsLiveSimulationWorkerController {
 
   constructor(
     private readonly executor: ElectronicsSimulationWorkerExecutor = new ElectronicsSimulationWorkerClient(),
-    private readonly buttonTiming: 'exact' | 'pointer' = 'exact',
+    private readonly inputTiming: 'exact' | 'pointer' = 'exact',
   ) {}
 
   start(
@@ -381,7 +382,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.beginGeneration(document, 0);
   }
 
-  update(document: SchematicDocument, hostHorizonMicroseconds: number): void {
+  update(document: SchematicDocument, hostHorizonMicroseconds: number, receivedUs?: number): void {
     if (
       this.generationId === null ||
       !Number.isSafeInteger(hostHorizonMicroseconds) ||
@@ -410,7 +411,7 @@ export class ElectronicsLiveSimulationWorkerController {
     const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     const eventAtMicroseconds = Math.max(committed + 1, this.lastInputEventAtMicroseconds + 1);
     let events = timedRuntimeEvents(previousDocument, document, eventAtMicroseconds);
-    if (this.buttonTiming === 'pointer' && events.length) {
+    if (this.inputTiming === 'pointer' && events.length) {
       const edges = events.filter(
         (e) =>
           e.operation === 'state' &&
@@ -420,6 +421,41 @@ export class ElectronicsLiveSimulationWorkerController {
       for (const edge of edges) {
         const last = this.lastButtonEdge.get(edge.targetId);
         if (last !== undefined) at = Math.max(at, last + BUTTON_LEVEL_MIN_US);
+      }
+      // Two edits during one Worker request can share a held presentation
+      // clock. Keep the measured time at a change of direction so a sampled
+      // input can see the turn. Leave half the observation for the return.
+      const next = events.length === 1 ? events[0] : undefined;
+      const previous = this.pendingInputEvents.at(-1);
+      const prior = this.wiperTravel;
+      this.wiperTravel = undefined;
+      if (
+        next?.operation === 'wiperPosition' &&
+        typeof next.payload === 'number' &&
+        !this.paused &&
+        receivedUs !== undefined &&
+        Number.isSafeInteger(receivedUs) &&
+        receivedUs >= 0
+      ) {
+        const start =
+          previousDocument.components.find((c) => c.id === next.targetId)?.wiperPosition ?? 0.5;
+        const direction = Math.sign(next.payload - start);
+        if (
+          prior &&
+          previous?.operation === 'wiperPosition' &&
+          previous.targetId === next.targetId &&
+          direction * prior.direction < 0 &&
+          receivedUs > prior.receivedUs
+        ) {
+          const gap = Math.min(
+            receivedUs - prior.receivedUs,
+            Math.floor(this.observationWindowMicroseconds / 2),
+          );
+          const end =
+            this.pendingInputEvents[0]!.atMicroseconds + this.observationWindowMicroseconds - 1;
+          at = Math.max(at, Math.min(previous.atMicroseconds + gap, end));
+        }
+        this.wiperTravel = { receivedUs, direction };
       }
       // One document edit is one simultaneous group, including other inputs.
       if (at !== eventAtMicroseconds) events = events.map((e) => ({ ...e, atMicroseconds: at }));
@@ -522,6 +558,7 @@ export class ElectronicsLiveSimulationWorkerController {
   /** A host transition drops obsolete wall demand, never input/continuation work. */
   reanchorHostDemand(): void {
     this.hostDemandRevision++;
+    this.wiperTravel = undefined;
     this.balancedWakeDeadline = null;
     this.releaseWakeReservation();
     this.latestTarget =
@@ -533,6 +570,7 @@ export class ElectronicsLiveSimulationWorkerController {
   setPaused(paused: boolean, reanchor?: (committedMicroseconds: number) => void): void {
     this.paused = paused;
     if (paused) {
+      this.wiperTravel = undefined;
       this.balancedWakeDeadline = null;
       this.releaseWakeReservation();
       return;
@@ -615,6 +653,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.inputBudgetExhausted = false;
     this.publishedInputBudget = null;
     this.lastInputEventAtMicroseconds = -1;
+    this.wiperTravel = undefined;
     this.lastButtonEdge.clear();
     this.firstPositiveObservation = false;
   }
