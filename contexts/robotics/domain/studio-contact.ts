@@ -121,7 +121,7 @@ export function armMechanism(engine: World, objects: Map<string, Body>) {
   const parts = new Map<string, Body>();
   const names = new Map<Body, string>();
   const contacts: { part: string; point: number[]; force: number[] }[] = [];
-  let held: { body: Body; patch: ReturnType<typeof grip> } | undefined;
+  let held: { body: Body; patch: ReturnType<typeof grip>; relative: Quaternion } | undefined;
   const tool = new Body({ type: Body.KINEMATIC, allowSleep: false, collisionFilterMask: 0 });
   engine.addBody(tool);
   return {
@@ -178,9 +178,14 @@ export function armMechanism(engine: World, objects: Map<string, Body>) {
                 center.vadd(yaw(c.axis).vmult(new Vec3((side * c.span) / 2, edge * 0.006))),
               ),
             );
-        held = { body, patch: grip(engine, tool, body, points, PAD_GROUP) };
+        // Preserve the orientation at pickup when the horizontal wrist rotates.
+        const relative = yaw(-hand.angle).mult(body.quaternion);
+        held = { body, patch: grip(engine, tool, body, points, PAD_GROUP), relative };
       }
-      return Math.max(speed, move(tool, new Vec3(hand.x, hand.y, hand.z), yaw(hand.angle), dt));
+      return Math.max(
+        speed,
+        move(tool, new Vec3(hand.x, hand.y, hand.z), yaw(hand.angle).mult(held.relative), dt),
+      );
     },
     // Accumulate normal reactions on the actual link over a fixed tick.
     // The GS multipliers already have force units. Hand constraints on a

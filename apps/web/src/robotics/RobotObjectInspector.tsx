@@ -1,4 +1,6 @@
 import {
+  supportBottom,
+  bodyExtents,
   isRoboticsWorldV3,
   terrainHeight,
   setRoboticsPhysicsMode,
@@ -114,7 +116,49 @@ export function RobotObjectInspector({
   const load = ball ?? body;
   const bottom = (item: RoboticsBody | RoboticsBall) =>
     item.baseHeightMeters ?? terrainHeight(world.field.obstacles, item.xMeters, item.yMeters);
-  const top = (item: RoboticsBody) => bottom(item) + item.heightMeters;
+  const top = (item: RoboticsBody) =>
+    load ? supportBottom(item, bottom(item), load) : bottom(item) + 2 * bodyExtents(item).z;
+  function tilt(axis: 'tiltXRadians' | 'tiltYRadians', value: number) {
+    if (!body || !isRoboticsWorldV3(world)) return false;
+    const next = setRoboticsPhysicsMode(world, 'spatial');
+    const changed = { ...body, [axis]: radians(value) };
+    const under = next.field.bodies.find(
+      (s) =>
+        s.id !== body.id &&
+        s.xMeters === body.xMeters &&
+        s.yMeters === body.yMeters &&
+        Math.abs(top(s) - bottom(body)) < 1e-7,
+    );
+    if (under) changed.baseHeightMeters = supportBottom(under, bottom(under), changed);
+    // Follow the existing centred stack, never pull unrelated neighbours up.
+    const pending: [RoboticsBody, RoboticsBody][] = [[body, changed]];
+    const revised = new Map<string, RoboticsBody>([[body.id, changed]]);
+    const balls = [...next.field.balls];
+    for (const [before, after] of pending) {
+      const rests = (item: RoboticsBody | RoboticsBall) =>
+        item.xMeters === before.xMeters &&
+        item.yMeters === before.yMeters &&
+        bottom(item) > bottom(before) &&
+        Math.abs(supportBottom(before, bottom(before), item) - bottom(item)) < 1e-7;
+      for (const child of next.field.bodies) {
+        if (revised.has(child.id) || !rests(child)) continue;
+        const raised = { ...child, baseHeightMeters: supportBottom(after, bottom(after), child) };
+        revised.set(child.id, raised);
+        pending.push([child, raised]);
+      }
+      for (const [i, ball] of balls.entries())
+        if (rests(ball))
+          balls[i] = { ...ball, baseHeightMeters: supportBottom(after, bottom(after), ball) };
+    }
+    return onCommit({
+      ...next,
+      field: {
+        ...next.field,
+        balls,
+        bodies: next.field.bodies.map((item) => revised.get(item.id) ?? item),
+      },
+    });
+  }
   function placeOn(support: RoboticsBody | undefined, baseHeightMeters: number, findFree = false) {
     if (!load || !isRoboticsWorldV3(world)) return false;
     const next = setRoboticsPhysicsMode(world, 'spatial');
@@ -138,9 +182,7 @@ export function RobotObjectInspector({
     // Taking an item off a stack must leave its support in place. Look for
     // clearance beside that stack and validate the entire scene before moving.
     const radius = (item: RoboticsBody | RoboticsBall) =>
-      'radiusMeters' in item
-        ? item.radiusMeters
-        : Math.hypot(item.widthMeters, item.depthMeters) / 2;
+      'kind' in item ? Math.hypot(bodyExtents(item).x, bodyExtents(item).y) : item.radiusMeters;
     const below = next.field.bodies.filter(
       (b) =>
         b.id !== load.id &&
@@ -318,6 +360,28 @@ export function RobotObjectInspector({
       {load && isRoboticsWorldV3(world) && (
         <fieldset className="studio-object-level" disabled={running}>
           <legend>Размещение в 3D</legend>
+          {body && (
+            <div className="studio-tilt-angles">
+              {numeric(
+                'Наклон X',
+                degrees(body.tiltXRadians ?? 0),
+                -180,
+                180,
+                (v) => tilt('tiltXRadians', v),
+                1,
+                '°',
+              )}
+              {numeric(
+                'Наклон Y',
+                degrees(body.tiltYRadians ?? 0),
+                -180,
+                180,
+                (v) => tilt('tiltYRadians', v),
+                1,
+                '°',
+              )}
+            </div>
+          )}
           <label className="robotics-select-field">
             Поставить на
             <select
@@ -354,7 +418,7 @@ export function RobotObjectInspector({
           )}
           <p className="robotics-help">
             {spatial
-              ? 'Высота до нижней грани. Без опоры предмет упадёт при запуске.'
+              ? 'Высота до нижней точки с учётом наклона. Без опоры предмет упадёт при запуске.'
               : 'Размещение по высоте включит динамику 3D.'}
           </p>
         </fieldset>

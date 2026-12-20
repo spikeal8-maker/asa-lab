@@ -1,5 +1,11 @@
+import { bodyExtents, tilted, intersectsBody } from './world-tilt.js';
 import { obstacleFootprints } from './world-terrain.js';
-import type { RoboticsBody, RoboticsPoint, RoboticsWorldV3Document } from './world-document.js';
+import type {
+  RoboticsBall,
+  RoboticsBody,
+  RoboticsPoint,
+  RoboticsWorldV3Document,
+} from './world-document.js';
 import {
   circleRectangle,
   spatialBottom,
@@ -68,7 +74,11 @@ export function validateRoboticsWorldV3Geometry(
     )
       return 'Цветная зона выходит за границы поля.';
   const spatial = world.physicsProfile === 'rigid-body-3d-v1';
-  const occupied: (Shape & { bottom?: number; top?: number })[] = [
+  const occupied: (Shape & {
+    bottom?: number;
+    top?: number;
+    item?: RoboticsBody | RoboticsBall;
+  })[] = [
     ...(placement === 'active'
       ? [{ kind: 'rect' as const, rectangle: robotRectangle(world, world.initialPose) }]
       : []),
@@ -79,13 +89,20 @@ export function validateRoboticsWorldV3Geometry(
     ...world.field.balls.map((ball) => ({
       kind: 'circle' as const,
       point: ball,
+      item: ball,
       radius: ball.radiusMeters,
       bottom: spatialBottom(world, ball),
       top: spatialBottom(world, ball) + 2 * ball.radiusMeters,
     })),
   ];
   for (const body of world.field.bodies) {
-    const shape = bodyShape(body);
+    const half = bodyExtents(body);
+    const shape: Shape = tilted(body)
+      ? {
+          kind: 'rect',
+          rectangle: { x: body.xMeters, y: body.yMeters, halfX: half.x, halfY: half.y, angle: 0 },
+        }
+      : bodyShape(body);
     const boundary =
       shape.kind === 'rect'
         ? rectangleBoundaryGap(world, shape.rectangle)
@@ -97,18 +114,21 @@ export function validateRoboticsWorldV3Geometry(
           );
     if (boundary < -1e-8) return `Предмет «${body.label ?? body.id}» выходит за границы поля.`;
     const bottom = spatialBottom(world, body),
-      top = bottom + body.heightMeters;
+      top = bottom + 2 * half.z;
     if (
-      occupied.some(
-        (other) =>
+      occupied.some((other) => {
+        if (spatial && other.item && (tilted(body) || ('kind' in other.item && tilted(other.item))))
+          return intersectsBody(body, other.item, bottom, other.bottom ?? 0);
+        return (
           (!spatial ||
             other.top === undefined ||
             (bottom < other.top - 1e-8 && top > (other.bottom ?? 0) + 1e-8)) &&
-          gap(shape, other) < -1e-8,
-      )
+          gap(shape, other) < -1e-8
+        );
+      })
     )
       return `Предмет «${body.label ?? body.id}» пересекает другое тело.`;
-    occupied.push({ ...shape, bottom, top });
+    occupied.push({ ...shape, bottom, top, item: body });
   }
   return null;
 }

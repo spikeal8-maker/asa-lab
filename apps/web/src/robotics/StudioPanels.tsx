@@ -1198,6 +1198,7 @@ export function StudioObjectCard({
           <i style={{ backgroundColor: finish.color }} />
           <select
             aria-label="Материал предмета"
+            disabled={locked}
             value={finish.material}
             onChange={(event) => change(size, event.target.value as RoboticsObjectMaterial)}
           >
@@ -1208,6 +1209,21 @@ export function StudioObjectCard({
             ))}
           </select>
         </label>
+      </div>
+      <div className="studio-material-swatches" role="group" aria-label="Материалы">
+        {ROBOTICS_OBJECT_MATERIALS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            aria-label={materialLabel[id]}
+            title={materialLabel[id]}
+            aria-pressed={finish.material === id}
+            disabled={locked}
+            onClick={() => change(size, id)}
+          >
+            <i style={{ backgroundColor: finishes[id][0] }} />
+          </button>
+        ))}
       </div>
       {error && <p role="alert">{error}</p>}
       {info && (

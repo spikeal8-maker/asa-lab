@@ -1,8 +1,11 @@
+import { extendedStudioText, parseStudioText } from './studio-text';
 import { armExecutable, checkArmInputs } from './studio-program-dock';
 import { readArmSensor } from './studio-arm-sensors';
 import { rangeMount, projectDrive, driveAssembly } from './studio-dynamics';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
+  rangeSockets,
+  socketReading,
   createLessonMachine,
   type LessonInput,
   hasLessonBlocks,
@@ -82,6 +85,14 @@ function lessonGraph(project: RoboticsProject, strict = false) {
       if (lesson) return lesson;
     } catch {
       continue;
+    }
+  }
+  const text = d.mode === 'cpp' ? d.cppSource : d.source;
+  if (text && extendedStudioText(text)) {
+    try {
+      return parseStudioText(text, d.mode === 'cpp');
+    } catch (e) {
+      if (strict) throw e;
     }
   }
   return undefined;
@@ -331,7 +342,14 @@ export function createMechanicalSession(
               ],
           }
         : {}),
-      distance: () => {
+      distance: (port = 1) => {
+        if (port !== 1) {
+          const mount = rangeSockets(world, assembly).find((m) => m.port === port);
+          if (!mount) throw Error('Подключите дальномер к разъёму Д' + port + ' в сборке робота.');
+          const value = socketReading(world, mount, state);
+          if (value.status === 'invalid') throw Error(value.message);
+          return value.status === 'ok' ? value.distanceMeters * 100 : 999;
+        }
         if (measuredArm) return readArmSensor(world, state, measuredArm, 'distance').cm;
         if (rover?.parts?.sensor === null) throw Error('Для этой программы установите дальномер.');
         const range = measureRoboticsDistance(

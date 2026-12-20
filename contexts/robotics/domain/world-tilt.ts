@@ -1,0 +1,209 @@
+import type { RoboticsBody, RoboticsBall } from './world-document.js';
+import type { SpatialTransform } from './world-physics.js';
+
+type Projection = Pick<
+  RoboticsBody,
+  'headingRadians' | 'tiltXRadians' | 'tiltYRadians' | 'heightMeters'
+> &
+  (
+    | { kind: 'box'; widthMeters: number; depthMeters: number }
+    | { kind: 'can'; radiusMeters: number }
+  );
+type Axis = readonly [number, number, number];
+type Rotation = SpatialTransform['rotation'];
+const dot = (a: Axis, b: Axis) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: Axis, b: Axis): Axis => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const x: Axis = [1, 0, 0],
+  y: Axis = [0, 1, 0],
+  z: Axis = [0, 0, 1];
+const epsilon = 1e-8;
+export const tilted = (body: Projection) => !!(body.tiltXRadians || body.tiltYRadians);
+
+// Local roll, then pitch, then the field heading. The solver, ray tests
+// and drawing all receive this same quaternion in x,y,z,w order.
+export function bodyRotation(body: Projection, heading = body.headingRadians): Rotation {
+  const a = (body.tiltXRadians ?? 0) / 2,
+    b = (body.tiltYRadians ?? 0) / 2,
+    c = heading / 2;
+  const ca = Math.cos(a),
+    sa = Math.sin(a),
+    cb = Math.cos(b),
+    sb = Math.sin(b),
+    cc = Math.cos(c),
+    sc = Math.sin(c);
+  return [
+    sa * cb * cc - ca * sb * sc,
+    ca * sb * cc + sa * cb * sc,
+    ca * cb * sc - sa * sb * cc,
+    ca * cb * cc + sa * sb * sc,
+  ];
+}
+function basis([a, b, c, w]: Rotation): [Axis, Axis, Axis] {
+  return [
+    [1 - 2 * (b * b + c * c), 2 * (a * b + c * w), 2 * (a * c - b * w)],
+    [2 * (a * b - c * w), 1 - 2 * (a * a + c * c), 2 * (b * c + a * w)],
+    [2 * (a * c + b * w), 2 * (b * c - a * w), 1 - 2 * (a * a + b * b)],
+  ];
+}
+export function bodyExtents(body: Projection, rotation = bodyRotation(body)) {
+  const [i, j, k] = basis(rotation);
+  const project = (axis: Axis) =>
+    (Math.abs(dot(k, axis)) * body.heightMeters) / 2 +
+    (body.kind === 'box'
+      ? (Math.abs(dot(i, axis)) * body.widthMeters + Math.abs(dot(j, axis)) * body.depthMeters) / 2
+      : Math.hypot(dot(i, axis), dot(j, axis)) * body.radiusMeters);
+  return { x: project(x), y: project(y), z: project(z) };
+}
+export function bodyTransform(body: Projection, bottom: number): SpatialTransform {
+  const rotation = bodyRotation(body);
+  return {
+    centerZMeters: bottom + bodyExtents(body, rotation).z,
+    rotation,
+    velocityZMetersPerSecond: 0,
+    spin: [0, 0, 0],
+  };
+}
+
+// Exact support function for a box and the 24-sided convex can used
+// by Cannon. Opposite faces and parallel edges share a separating axis.
+function solid(body: RoboticsBody) {
+  const axes = basis(bodyRotation(body)),
+    [i, j, k] = axes;
+  if (body.kind === 'box')
+    return {
+      faces: axes,
+      edges: axes,
+      radius: (n: Axis) =>
+        (Math.abs(dot(n, i)) * body.widthMeters +
+          Math.abs(dot(n, j)) * body.depthMeters +
+          Math.abs(dot(n, k)) * body.heightMeters) /
+        2,
+    };
+  const rim = (index: number): Axis => {
+    const angle = (index * Math.PI) / 12;
+    const a = Math.cos(angle),
+      b = Math.sin(angle);
+    return [i[0] * a + j[0] * b, i[1] * a + j[1] * b, i[2] * a + j[2] * b];
+  };
+  const radial = Array.from({ length: 12 }, (_, n) => rim(n + 0.5));
+  const vertices = radial.map((_, n) => rim(n));
+  return {
+    faces: [k, ...radial],
+    edges: [k, ...radial.map((axis) => cross(axis, k))],
+    radius: (n: Axis) => {
+      let r = 0;
+      for (const v of vertices) r = Math.max(r, Math.abs(dot(n, v)));
+      return r * body.radiusMeters + (Math.abs(dot(n, k)) * body.heightMeters) / 2;
+    },
+  };
+}
+// The open interval of vertical centre offsets for which two shapes
+// intersect at the given horizontal offset. Endpoints are legal contact.
+function verticalBand(a: RoboticsBody, b: RoboticsBody, dx: number, dy: number) {
+  const first = solid(a),
+    second = solid(b);
+  let low = -Infinity,
+    high = Infinity;
+  function clip(n: Axis) {
+    const len = Math.hypot(...n);
+    if (len < 1e-10) return true;
+    const r = first.radius(n) + second.radius(n);
+    const p = dx * n[0] + dy * n[1];
+    if (Math.abs(n[2]) < len * 1e-10) return Math.abs(p) < r - epsilon * len;
+    const start = (-r - p) / n[2],
+      end = (r - p) / n[2];
+    low = Math.max(low, Math.min(start, end));
+    high = Math.min(high, Math.max(start, end));
+    return high > low;
+  }
+  for (const n of [...first.faces, ...second.faces]) if (!clip(n)) return;
+  for (const u of first.edges) for (const v of second.edges) if (!clip(cross(u, v))) return;
+  return { low, high };
+}
+export function intersectsBody(
+  a: RoboticsBody,
+  b: RoboticsBody | RoboticsBall,
+  baseA: number,
+  baseB: number,
+) {
+  const dx = b.xMeters - a.xMeters,
+    dy = b.yMeters - a.yMeters;
+  const extent = bodyExtents(a);
+  const halfB =
+    'kind' in b ? bodyExtents(b) : { x: b.radiusMeters, y: b.radiusMeters, z: b.radiusMeters };
+  const dz = baseB + halfB.z - baseA - extent.z;
+  if (
+    Math.abs(dx) >= extent.x + halfB.x - epsilon ||
+    Math.abs(dy) >= extent.y + halfB.y - epsilon ||
+    Math.abs(dz) >= extent.z + halfB.z - epsilon
+  )
+    return false;
+  if ('kind' in b) {
+    const band = verticalBand(a, b, dx, dy);
+    return !!band && dz > band.low + epsilon && dz < band.high - epsilon;
+  }
+  const [i, j, k] = basis(bodyRotation(a)),
+    delta: Axis = [dx, dy, dz];
+  const u = Math.abs(dot(i, delta)),
+    v = Math.abs(dot(j, delta)),
+    w = Math.max(0, Math.abs(dot(k, delta)) - a.heightMeters / 2);
+  const radial =
+    a.kind === 'box'
+      ? Math.hypot(Math.max(0, u - a.widthMeters / 2), Math.max(0, v - a.depthMeters / 2))
+      : Math.max(0, Math.hypot(u, v) - a.radiusMeters);
+  return Math.hypot(radial, w) < b.radiusMeters - epsilon;
+}
+export function supportBottom(
+  support: RoboticsBody,
+  base: number,
+  load: RoboticsBody | RoboticsBall,
+) {
+  const half = bodyExtents(support).z;
+  if (!tilted(support) && (!('kind' in load) || !tilted(load))) return base + 2 * half;
+  if ('kind' in load) {
+    const band = verticalBand(support, load, 0, 0);
+    return Math.max(0, base + half + (band?.high ?? half) - bodyExtents(load).z);
+  }
+  // A sphere can first touch an edge, not necessarily the highest corner.
+  const ball = { ...load, xMeters: support.xMeters, yMeters: support.yMeters };
+  let lo = base + half - load.radiusMeters,
+    hi = base + 2 * half;
+  for (let i = 0; i < 42; i++) {
+    const middle = (hi + lo) / 2;
+    if (intersectsBody(support, ball, base, middle)) lo = middle;
+    else hi = middle;
+  }
+  return Math.max(0, hi + epsilon);
+}
+
+/** Resolve a resting part's upward face, including a box lying on either side. */
+export function graspSurface(body: RoboticsBody, rotation = bodyRotation(body)) {
+  const axes = basis(rotation);
+  if (body.kind === 'can') {
+    const up = axes[2][2];
+    return {
+      height: body.heightMeters,
+      width: 2 * body.radiusMeters,
+      depth: 2 * body.radiusMeters,
+      flat: Math.abs(up) > 0.995,
+      heading: 0,
+    };
+  }
+  const size = [body.widthMeters, body.depthMeters, body.heightMeters];
+  let top = 2;
+  for (const axis of [0, 1]) if (Math.abs(axes[axis]![2]) > Math.abs(axes[top]![2])) top = axis;
+  const first = (top + 1) % 3,
+    second = (top + 2) % 3;
+  const direction = axes[first]!;
+  return {
+    height: size[top]!,
+    width: size[first]!,
+    depth: size[second]!,
+    flat: Math.abs(axes[top]![2]) > 0.995,
+    heading: Math.atan2(direction[1], direction[0]),
+  };
+}

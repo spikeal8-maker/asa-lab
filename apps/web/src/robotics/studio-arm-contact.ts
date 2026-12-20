@@ -1,3 +1,4 @@
+import { graspSurface } from '@asa-lab/robotics/world-document';
 import { createSpatialPhysics } from '@asa-lab/robotics/runtime';
 import { isRoboticsWorldV3 } from './world';
 import { STUDIO_ARM_TOOLS } from '@asa-lab/robotics/document';
@@ -15,6 +16,7 @@ export function armTable({ world }: RoboticsProject) {
       ? createSpatialPhysics(world, undefined, true)
       : undefined;
   const items = new Map(world.field.bodies?.map((body) => [body.id, body]));
+  let onPaper = false;
   let missed: string | undefined;
   let dropped: Grip | undefined;
   let held:
@@ -26,6 +28,7 @@ export function armTable({ world }: RoboticsProject) {
         dy: number;
         dz: number;
         heading: number;
+        height: number;
         gripYaw: number;
         ax: number;
         ay: number;
@@ -60,27 +63,28 @@ export function armTable({ world }: RoboticsProject) {
       const shape = items.get(body.id);
       if (!shape || (shape.kind === 'box' && shape.fixed)) return body;
       const z = body.elevationMeters ?? 0;
-      const c = Math.cos(body.headingRadians),
-        s = Math.sin(body.headingRadians);
+      const face = graspSurface(
+        { ...shape, headingRadians: body.headingRadians },
+        body.spatial?.rotation,
+      );
+      const c = Math.cos(face.heading),
+        s = Math.sin(face.heading);
       const dx = body.xMeters - px,
         dy = body.yMeters - py;
-      const alignment = yaw - body.headingRadians;
+      const alignment = yaw - face.heading;
       const span =
         shape.kind === 'can'
           ? shape.radiusMeters * 2
-          : Math.abs(Math.cos(alignment)) * shape.widthMeters +
-            Math.abs(Math.sin(alignment)) * shape.depthMeters;
+          : Math.abs(Math.cos(alignment)) * face.width + Math.abs(Math.sin(alignment)) * face.depth;
       const across = dx * Math.cos(yaw) + dy * Math.sin(yaw);
       const along = dy * Math.cos(yaw) - dx * Math.sin(yaw);
-      const upright =
-        !body.spatial ||
-        1 - 2 * (body.spatial.rotation[0] ** 2 + body.spatial.rotation[1] ** 2) > 0.995;
+      const upright = face.flat;
       const vertical = tcp.clone().set(0, 1, 0).applyQuaternion(toolRotation).y;
       const centered =
         shape.kind === 'can'
           ? Math.hypot(dx, dy) <= shape.radiusMeters - 0.008
-          : Math.abs(dx * c + dy * s) <= shape.widthMeters / 2 - (suction ? 0.008 : 0) &&
-            Math.abs(dy * c - dx * s) <= shape.depthMeters / 2 - (suction ? 0.008 : 0);
+          : Math.abs(dx * c + dy * s) <= face.width / 2 - (suction ? 0.008 : 0) &&
+            Math.abs(dy * c - dx * s) <= face.depth / 2 - (suction ? 0.008 : 0);
       // A nominal 8 kPa pressure difference on a 16 mm cup, or two
       // 3 N pads limited by Coulomb friction. Limits are estimates.
       const support = Math.min(
@@ -94,7 +98,7 @@ export function armTable({ world }: RoboticsProject) {
         gap <= span &&
         previousGap >= span &&
         span <= 0.066;
-      const clearance = tcp.y - z - shape.heightMeters;
+      const clearance = tcp.y - z - face.height;
       // Both opposed pads must reach the part. A suction cup also needs
       // its entire lip on a face and the approach normal to that face.
       const touching = !spatial
@@ -134,6 +138,7 @@ export function armTable({ world }: RoboticsProject) {
             dy,
             dz: z - tcp.y,
             heading: body.headingRadians,
+            height: face.height,
             gripYaw: yaw,
             ax: 0,
             ay: 0,
@@ -241,9 +246,18 @@ export function armTable({ world }: RoboticsProject) {
     let trail = state.trail;
     if (arm.tool === 'pen' && arm.toolActive && tcp.y <= 0.003 && tcp.y >= -0.006) {
       const last = trail.at(-1);
-      if (!last || Math.hypot(last.xMeters - px, last.yMeters - py) > 0.0005)
-        trail = [...trail.slice(-799), { xMeters: px, yMeters: py, headingRadians: 0 }];
-    }
+      if (!onPaper || !last || Math.hypot(last.xMeters - px, last.yMeters - py) > 0.0005)
+        trail = [
+          ...trail.slice(-799),
+          {
+            xMeters: px,
+            yMeters: py,
+            headingRadians: 0,
+            ...(!onPaper ? { penStart: true as const } : {}),
+          },
+        ];
+      onPaper = true;
+    } else onPaper = false;
     const grip = grasp as Grip;
     const goal = bodies?.find((b) => b.id === grip.id);
     const hand = goal
@@ -251,7 +265,7 @@ export function armTable({ world }: RoboticsProject) {
           id: goal.id,
           x: goal.xMeters,
           y: goal.yMeters,
-          z: (goal.elevationMeters ?? 0) + items.get(goal.id)!.heightMeters / 2,
+          z: (goal.elevationMeters ?? 0) + (held?.height ?? items.get(goal.id)!.heightMeters) / 2,
           angle: goal.headingRadians,
           force: grip.forceN,
           contact: {
@@ -259,7 +273,7 @@ export function armTable({ world }: RoboticsProject) {
             y: py,
             z: Math.min(
               tcp.y + (suction ? 0 : 0.008),
-              (goal.elevationMeters ?? 0) + items.get(goal.id)!.heightMeters,
+              (goal.elevationMeters ?? 0) + (held?.height ?? items.get(goal.id)!.heightMeters),
             ),
             axis: yaw,
             span: held?.opening ?? gap,
@@ -370,6 +384,7 @@ export function armTable({ world }: RoboticsProject) {
       grasp,
       jointReactionsNm: reaction,
       trail,
+      penTrace: true,
       atMicroseconds: us,
       physicsAtMicroseconds: us,
     };

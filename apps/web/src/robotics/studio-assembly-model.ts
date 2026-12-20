@@ -1,3 +1,6 @@
+import { rangeHardware } from './studio-sensors';
+import type { StudioRangeMount } from '@asa-lab/robotics/world-document';
+import { metricScale, type SideMetricScale } from './studio-metric';
 import { kitBalance } from './studio-dynamics';
 import { bindWheelPivots, mountAxles, platformSettings, driveLayout } from './studio-axles';
 import {
@@ -267,10 +270,16 @@ export class StudioAssemblyViewport {
   private changingCamera = false;
   private view: StudioAssemblyView = 'perspective';
 
+  private sensors: THREE.Group | undefined;
+  private cssWidth = 0;
+  private cssHeight = 0;
+  private displayKey = '';
+
   constructor(
     private readonly canvas: HTMLCanvasElement,
     software = false,
     private readonly onFailure?: () => void,
+    private readonly onScale?: (scale: SideMetricScale | null) => void,
   ) {
     this.renderer = studioRenderer(canvas, { software, lowPower: true });
     configureRenderer(this.renderer);
@@ -353,6 +362,18 @@ export class StudioAssemblyViewport {
     if (this.current && !contextLost(this.renderer)) {
       this.canvas.dataset.assemblyReady = 'true';
     }
+    if (this.onScale && this.current) {
+      // The construction camera pans with a full-size view offset. This shifts
+      // the projection centre but leaves the scale at the orbit target unchanged.
+      const { cssWidth: w, cssHeight: h, camera } = this;
+      const y =
+        camera.position.distanceTo(this.controls.target) *
+        Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const x = y * camera.aspect;
+      this.onScale(
+        h > 0 ? metricScale((2 * y) / (h * camera.zoom), [-x, x, y, -y, camera.zoom, w, h]) : null,
+      );
+    }
     this.canvas.dataset.orbit = this.camera.position
       .toArray()
       .map((v) => v.toFixed(5))
@@ -394,6 +415,16 @@ export class StudioAssemblyViewport {
       2.5,
       Math.sqrt(maxCanvasPixels / (width * height)),
     );
+    if (
+      this.cssWidth === width &&
+      this.cssHeight === height &&
+      this.renderer.getPixelRatio() === ratio
+    ) {
+      this.render();
+      return;
+    }
+    this.cssWidth = width;
+    this.cssHeight = height;
     if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
     // Three rounds its viewport and floors the backing size at fractional DPR.
@@ -451,6 +482,11 @@ export class StudioAssemblyViewport {
     delete this.canvas.dataset.supportTriangle;
     delete this.canvas.dataset.wheelRotation;
     this.setRoverDragging(false);
+    if (this.sensors) {
+      this.scene.remove(this.sensors);
+      disposeObject(this.sensors);
+      this.sensors = undefined;
+    }
     if (this.current) this.scene.remove(this.current);
     if (this.arm) disposeObject(this.arm.group);
     if (this.nativeRover) disposeObject(this.nativeRover.group);
@@ -461,6 +497,7 @@ export class StudioAssemblyViewport {
     delete this.canvas.dataset.axles;
     this.roverKey = '';
     this.current = undefined;
+    this.displayKey = '';
     this.arm = undefined;
     this.armKey = '';
     this.ev3Wheels = [];
@@ -479,6 +516,7 @@ export class StudioAssemblyViewport {
       if (this.bounds.isEmpty())
         this.bounds.set(new THREE.Vector3(-0.06, 0, -0.06), new THREE.Vector3(0.06, 0.04, 0.06));
     } else this.bounds.setFromObject(this.current);
+    if (this.sensors) this.bounds.expandByObject(this.sensors);
     this.bounds.getCenter(this.center);
     if (!(this.renderer instanceof StudioCpuRenderer)) this.renderer.shadowMap.needsUpdate = true;
     if (resetCamera) {
@@ -686,9 +724,28 @@ export class StudioAssemblyViewport {
     selectedSlot?: string,
     centerMass = false,
     ev3S2 = true,
+    mounts: readonly StudioRangeMount[] = [],
   ) {
     if (this.disposed) return;
     const serial = ++this.sequence;
+    const displayKey = JSON.stringify([
+      id,
+      config,
+      roverSettings,
+      selectedSlot,
+      centerMass,
+      ev3S2,
+      mounts,
+    ]);
+    if (
+      this.current &&
+      this.preset === id &&
+      this.displayKey === displayKey &&
+      this.canvas.dataset.assemblyReady === 'true'
+    ) {
+      this.render();
+      return;
+    }
     const switching = this.preset !== id;
     const needsFit = switching || !this.current;
     this.preset = id;
@@ -758,6 +815,32 @@ export class StudioAssemblyViewport {
         this.current = next.group;
         this.scene.add(next.group);
       }
+      if (this.sensors) {
+        this.scene.remove(this.sensors);
+        disposeObject(this.sensors);
+        this.sensors = undefined;
+      }
+      if (mounts.length) {
+        const nominalX = id === 'round' ? 0.043 : 0.0363;
+        const nominalZ = id === 'round' ? -0.0085 : -0.01410570562;
+        const left = roverSettings?.placements?.motorLeft,
+          right = roverSettings?.placements?.motorRight;
+        const devices = rangeHardware(mounts);
+        devices.quaternion.setFromRotationMatrix(
+          new THREE.Matrix4().makeBasis(
+            new THREE.Vector3(0, 0, -1),
+            new THREE.Vector3(-1, 0, 0),
+            new THREE.Vector3(0, 1, 0),
+          ),
+        );
+        devices.position.set(
+          ((left?.x ?? -nominalX) + (right?.x ?? nominalX)) / 2,
+          0,
+          ((left?.z ?? nominalZ) + (right?.z ?? nominalZ)) / 2,
+        );
+        this.sensors = devices;
+        this.scene.add(devices);
+      }
       this.nativeRover?.update(explode, selectedSlot, centerMass && !this.kitSupport);
       if (this.kitSupport) this.kitSupport.visible = centerMass && explode < 0.01;
       this.canvas.dataset.supportTriangle = String(
@@ -790,6 +873,7 @@ export class StudioAssemblyViewport {
           this.renderer.shadowMap.needsUpdate = true;
       }
     }
+    this.displayKey = displayKey;
     this.canvas.dataset.assemblyPreset = id;
     this.updateModelBounds(needsFit);
     // Complete a new or reactivated model's first frame before exposing it

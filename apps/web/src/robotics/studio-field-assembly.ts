@@ -38,7 +38,7 @@ export function studioFieldKey(assembly: StudioAssemblyDocument): string {
     delete options.explode;
     // Once the articulated SG90 is mounted, its angle is a pose, not a new mesh.
     if (selected === 'user' && options.servoAngle !== undefined) options.servoAngle = 0;
-    return selected + JSON.stringify(options);
+    return selected + (assembly.garage?.active ?? '') + JSON.stringify(options);
   }
   const arm = assembly.arms[selected];
   return selected + JSON.stringify([arm?.tool, arm?.sensors]);

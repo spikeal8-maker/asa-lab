@@ -1,3 +1,4 @@
+import { rangeSockets, socketReading } from '@asa-lab/robotics/document';
 import { readArmSensor } from './studio-arm-sensors';
 import { fittedDrive, rangeMount } from './studio-dynamics';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -69,6 +70,7 @@ interface RobotAssemblyPanelProps {
 }
 
 type InstrumentProps = {
+  inline?: boolean;
   assembly: StudioAssemblyDocument | undefined;
   state: ReturnType<typeof createRoboticsWorldState>;
   distance: ReturnType<typeof measureRoboticsDistance>;
@@ -77,7 +79,13 @@ type InstrumentProps = {
 function motorValue(x: number, digits = 0) {
   return x.toFixed(digits).replace('.', ',');
 }
-export function StudioInstruments({ assembly, state, distance, world }: InstrumentProps) {
+export function StudioInstruments({
+  assembly,
+  state,
+  distance,
+  world,
+  inline = false,
+}: InstrumentProps) {
   const field = world.field;
   const [expanded, setExpanded] = useState(false);
   const popup = useRef<HTMLDialogElement>(null);
@@ -106,11 +114,11 @@ export function StudioInstruments({ assembly, state, distance, world }: Instrume
   }, []);
   const preference = preferences[id] ?? 'auto';
   const near =
-    arm?.sensors.distance && (expanded || preference === 'range')
+    arm?.sensors.distance && (inline || expanded || preference === 'range')
       ? readArmSensor(world, state, arm, 'distance')
       : null;
   const tint =
-    arm?.sensors.color && (expanded || preference === 'rgb')
+    arm?.sensors.color && (inline || expanded || preference === 'rgb')
       ? readArmSensor(world, state, arm, 'color')
       : null;
   const hasRange = !arm && rover?.parts?.sensor !== null;
@@ -153,6 +161,18 @@ export function StudioInstruments({ assembly, state, distance, world }: Instrume
     );
   } else {
     if (hasRange) options.push(['range', 'Расстояние', range]);
+    for (const mount of rangeSockets(world, assembly)) {
+      const sample = socketReading(world, mount, state);
+      options.push([
+        'range' + mount.port,
+        'Д' + mount.port + ' · расстояние',
+        !mount.enabled
+          ? 'Отключён'
+          : sample.status === 'ok'
+            ? motorValue(sample.distanceMeters * 100, 1) + ' см'
+            : 'Нет эха',
+      ]);
+    }
     for (const surface of surfaces)
       options.push([
         surface.port,
@@ -174,6 +194,17 @@ export function StudioInstruments({ assembly, state, distance, world }: Instrume
     if (id === 'ev3')
       options.push(['fork', 'A · Вилка', motorValue(lift?.degrees ?? 105, 1) + '°']);
   }
+  if (inline)
+    return (
+      <dl className="studio-float-readings">
+        {options.map(([key, label, value]) => (
+          <div key={key}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    );
   const pinned = options.find(([key]) => key === preference);
   const status =
     lift?.blocked ||
@@ -550,7 +581,13 @@ export function RobotAssemblyPanel({
   return (
     <>
       {(showInspector || visited) && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <span className="studio-assembly-progress" role="status">
+              Открываем конструктор…
+            </span>
+          }
+        >
           <StudioAssemblyInspector
             allowExport={props.allowExport ?? false}
             active={Boolean(showInspector && props.active)}
@@ -560,6 +597,7 @@ export function RobotAssemblyPanel({
             liveState={props.liveState}
             running={props.running}
             onCommit={props.onStudioAssemblyChange}
+            onWorld={props.onCommit}
           />
         </Suspense>
       )}

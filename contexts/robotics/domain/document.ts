@@ -1,4 +1,10 @@
-export { usesStudioPing, pingRangeError, studioRangeReading } from './studio-range.js';
+export {
+  rangeSockets,
+  socketReading,
+  usesStudioPing,
+  pingRangeError,
+  studioRangeReading,
+} from './studio-range.js';
 import { studioRobotGeometry } from './studio-geometry.js';
 export {
   studioAxleError,

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   createInitialRoboticsProject,
   parseRoboticsProject,
+  rangeSockets,
+  socketReading,
   pingRangeError,
   studioRangeReading,
   usesStudioPing,
@@ -148,5 +150,56 @@ describe('Studio ultrasonic range', () => {
     const hc = round('sensor-hcsr04', 1.95, source);
     const later = createMechanicalSession(hc)(500_000).state;
     expect(measureRoboticsDistance(hc.world, later.pose).distanceMeters).toBeGreaterThan(3);
+  });
+});
+
+describe('Independent rover transducers', () => {
+  const base = round('sensor-hcsr04', 1.2, 'print(sensors.distance_cm(2))\nwait(1)');
+  const left = {
+    owner: 'round',
+    port: 2 as const,
+    sensor: 'hc-sr04' as const,
+    forward: 0,
+    left: 0.07,
+    height: 0.08,
+    angle: Math.PI / 2,
+    enabled: true,
+  };
+  const right = { ...left, port: 3 as const, left: -0.07, angle: -Math.PI / 2 };
+  const world = {
+    ...base.world,
+    initialPose: { ...base.world.initialPose, headingRadians: 0, yMeters: 1.8 },
+    rangeMounts: [left, right, { ...left, owner: 'user' }],
+  };
+  it('keeps sockets isolated through project storage and reports independent echoes', () => {
+    const parsed = parseRoboticsProject(JSON.parse(JSON.stringify({ ...base, world })));
+    if (!parsed.ok) throw Error(parsed.message);
+    const loaded = parsed.project.world;
+    expect(rangeSockets(loaded, base.studioAssembly)).toEqual([left, right]);
+    const a = socketReading(loaded, left),
+      b = socketReading(loaded, right);
+    if (a.status !== 'ok' || b.status !== 'ok') throw Error(JSON.stringify([a, b]));
+    expect(a.distanceMeters).toBeCloseTo(loaded.field.heightMeters - 1.87, 3);
+    expect(b.distanceMeters).toBeCloseTo(1.73, 3);
+    expect(socketReading(loaded, { ...right, enabled: false }).status).toBe('invalid');
+  });
+  it('runs a typed D2 request against the mounted transducer', () => {
+    const values: string[] = [];
+    createMechanicalSession({ ...base, world }, undefined, (message) => values.push(message))(
+      10000,
+    );
+    expect(Number(values[0])).toBeCloseTo((world.field.heightMeters - 1.87) * 100, 1);
+  });
+  it('rejects duplicate sockets and nonfinite offsets', () => {
+    for (const mounts of [
+      [left, left],
+      [{ ...left, height: NaN }],
+      [{ ...left, angle: 9 }],
+      [{ ...left, port: 1 }],
+    ]) {
+      expect(parseRoboticsProject({ ...base, world: { ...world, rangeMounts: mounts } }).ok).toBe(
+        false,
+      );
+    }
   });
 });

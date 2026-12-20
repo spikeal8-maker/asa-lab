@@ -308,6 +308,9 @@ async function selectFieldObject(page: Page, key: string): Promise<void> {
     await expect(shape).toBeVisible();
     await shape.click({ timeout: 15_000 });
   }
+  const card = page.locator('#robotics-panel-field .studio-object-card');
+  if (await card.isVisible())
+    await card.getByRole('button', { name: 'Свойства', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Параметры выбранного объекта' })).toBeVisible();
 }
 
@@ -1104,6 +1107,10 @@ test('Studio workspace visual matches the field and code layout on desktop and r
   geometry.navigation = navigation;
   geometry.play = await requireBox(shell.getByRole('button', { name: 'Запустить', exact: true }));
   geometry.language = await requireBox(form);
+  expect(geometry.language.x).toBeGreaterThan(toolbar.x + toolbar.width / 2);
+  expect(geometry.language.x + geometry.language.width).toBeLessThanOrEqual(
+    (await requireBox(shell.locator('.studio-inspector-toggle:visible'))).x,
+  );
   geometry.categories = await requireBox(blocks.getByRole('group', { name: 'Категории блоков' }));
   geometry.start = await requireBox(blocks.locator('[data-id="studio-start"]'));
   geometry.loop = await requireBox(blocks.locator('[data-id="studio-forever"]'));
@@ -1135,7 +1142,7 @@ test('Studio workspace visual matches the field and code layout on desktop and r
     for (const axis of ['x', 'y', 'width', 'height'] as const) {
       // Keep v29 sizing. Position depends on the new header and palette.
       if (
-        (key === 'navigation' && axis === 'x') ||
+        ((key === 'navigation' || key === 'language') && axis === 'x') ||
         (key === 'play' && (axis === 'x' || axis === 'y'))
       )
         continue;
@@ -1957,8 +1964,8 @@ test('Studio drags calibrated objects as 3D meshes in top and perspective views'
       .toMatchObject({ kind, valid: true, meshCount: 1 });
     await expect(viewport.locator('[data-field-ghost]')).toHaveCount(0);
     await page.mouse.up();
-    await expect(properties).toBeVisible();
-    await expect(properties).toContainText(heading);
+    await expect(palette).toBeVisible();
+    await expect(properties).toBeHidden();
     await expect(scene).toHaveAttribute('data-placement-preview', 'null');
     const field = (await saved(page, projectId)).draft.document.world.field;
     expect(kind === 'ball' ? field.balls : field.bodies).toContainEqual(
@@ -1969,9 +1976,19 @@ test('Studio drags calibrated objects as 3D meshes in top and perspective views'
     if (kind === 'box') {
       await width.fill('10');
       await width.press('Enter');
+    }
+    await controls.getByRole('button', { name: 'Свойства', exact: true }).click();
+    await expect(properties).toBeVisible();
+    await expect(properties).toContainText(heading);
+    if (kind === 'box') {
       await expect(
         properties.getByRole('spinbutton', { name: 'Длина бруска', exact: true }),
       ).toHaveValue('0.1');
+    }
+    await properties.getByRole('button', { name: 'Закрыть параметры объекта' }).click();
+    await expect(palette).toBeVisible();
+    await expect(controls).toBeVisible();
+    if (kind === 'box') {
       await controls
         .getByRole('button', { name: 'Повернуть вокруг X на 90°', exact: true })
         .click();
