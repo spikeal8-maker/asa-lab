@@ -29,7 +29,7 @@ export function ClassroomLearning({
   const [tab, setTab] = useState<'courses' | 'assignments' | 'quizzes'>(
     destination.classwork && !destination.courseRun ? 'assignments' : 'courses',
   );
-  const [assignmentRefresh, setAssignmentRefresh] = useState(0);
+  const [deliveryRefresh, setDeliveryRefresh] = useState(0);
   function openReview(
     assignmentId: string,
     seatId: string,
@@ -54,10 +54,10 @@ export function ClassroomLearning({
       <ClassroomAssignmentIssuer
         classroomId={classroomId}
         archived={archived}
-        onAssigned={() => {
+        onAssigned={(destinationTab) => {
           refreshClass();
-          setTab('assignments');
-          setAssignmentRefresh((value) => value + 1);
+          setTab(destinationTab);
+          setDeliveryRefresh((value) => value + 1);
         }}
       />
       <SystemTabs
@@ -69,6 +69,7 @@ export function ClassroomLearning({
       />
       {tab === 'courses' ? (
         <ClassroomCourses
+          key={deliveryRefresh}
           classroomId={classroomId}
           archived={archived}
           onChanged={refreshClass}
@@ -77,7 +78,7 @@ export function ClassroomLearning({
         />
       ) : tab === 'assignments' ? (
         <ClassroomAssignments
-          key={assignmentRefresh}
+          key={deliveryRefresh}
           focusAssignmentId={destination.classwork}
           classroomId={classroomId}
           archived={archived}

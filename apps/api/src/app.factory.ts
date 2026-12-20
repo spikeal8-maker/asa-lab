@@ -74,7 +74,8 @@ const SECURITY_HEADERS = {
     "img-src 'self' data: blob:",
     // Lesson attachments use local object URLs for audio, video and the native PDF frame.
     "media-src 'self' blob:",
-    "frame-src 'self' blob:",
+    // Keep local PDF frames and restrict external lesson players to their embed paths.
+    "frame-src 'self' blob: https://rutube.ru/play/embed/ https://vkvideo.ru/video_ext.php",
     "font-src 'self' data:",
     // Monaco and the browser-side electronics toolchain bootstrap their local
     // module workers from object URLs. These URLs contain bytes created by this

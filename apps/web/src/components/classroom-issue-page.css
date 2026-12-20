@@ -1,0 +1,209 @@
+/* The class is already known. Show the page builder and the quick form together. */
+.modal.learning-assign-dialog.class-issue-page {
+  --issue-pad: clamp(14px, 2vw, 24px);
+  padding: var(--issue-pad) var(--issue-pad) 0;
+  scroll-padding-block: 18px 92px;
+  overscroll-behavior: contain;
+  border-radius: var(--asa-radius-lg);
+}
+
+.class-issue-page > header p {
+  color: var(--asa-slate-700);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.class-issue-page .class-issue-start {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.class-issue-page .class-issue-start > button,
+.class-issue-page .class-issue-confirm {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--asa-slate-200);
+  border-radius: var(--asa-radius-md);
+  background: var(--asa-white);
+  color: var(--asa-ink-900);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.class-issue-page .class-issue-start > button {
+  cursor: pointer;
+  box-shadow: var(--asa-shadow-sm);
+}
+
+.class-issue-page .class-issue-start > button:enabled:hover {
+  border-color: var(--asa-cyan-600);
+  background: var(--asa-cyan-100);
+}
+
+.class-issue-page .class-issue-start > button:focus-visible {
+  outline: 2px solid var(--asa-cyan-600);
+  outline-offset: 2px;
+}
+
+.class-issue-page .class-issue-start > button > span:last-child {
+  margin-inline-start: auto;
+  color: var(--asa-ink-700);
+  font-size: 20px;
+}
+
+.class-issue-page .class-issue-start > button:first-child {
+  background: #0777ac;
+  color: var(--asa-white);
+  border-color: #0777ac;
+}
+
+.class-issue-page .class-issue-start > button:first-child :is(small, span:last-child) {
+  color: var(--asa-white);
+}
+
+.class-issue-page .class-issue-start > button:first-child:enabled:hover {
+  background: #075d89;
+}
+
+.class-issue-page .class-issue-start .author-icon.is-essay {
+  background: #ffffff24;
+  color: var(--asa-white);
+}
+
+.class-issue-page :is(.class-issue-start, .class-issue-confirm) small {
+  display: block;
+  margin-block: 3px;
+  color: var(--asa-slate-700);
+  font-weight: 400;
+  font-size: 13px;
+}
+
+.class-issue-page .class-issue-drafts > summary {
+  cursor: pointer;
+  color: var(--asa-ink-700);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.class-issue-page .class-issue-drafts[open] > * + * {
+  padding-top: 9px;
+}
+
+.class-issue-page .class-issue-drafts[open] > button {
+  padding: 9px 14px;
+  margin-block-start: 8px;
+}
+
+.class-issue-page .learning-assign-preview {
+  max-height: min(240px, 30dvh);
+  line-height: 1.55;
+}
+
+.class-issue-page .issue-audience {
+  padding: 16px;
+  background: var(--asa-slate-100);
+  border-radius: var(--asa-radius-md);
+}
+
+.class-issue-page .issue-audience .learning-audience-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  min-width: 0;
+}
+
+.class-issue-page .issue-audience .learning-learner-picker {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  background: var(--asa-white);
+}
+
+.class-issue-page .issue-audience .learning-learner-picker label {
+  padding: 3px 6px;
+  border-radius: var(--asa-radius-sm);
+}
+
+.class-issue-page .issue-audience .learning-learner-picker label:has(:checked) {
+  background: var(--asa-cyan-100);
+}
+
+.class-issue-page .issue-audience .issue-summary {
+  margin: 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--asa-slate-300);
+  border-radius: 0;
+}
+
+.class-issue-page.issue-classroom form > footer {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  padding: 14px var(--issue-pad);
+  margin-inline: calc(-1 * var(--issue-pad));
+  border-top: 1px solid var(--asa-slate-200);
+  background: var(--asa-white);
+  align-items: center;
+}
+
+.class-issue-page form > footer > button {
+  min-height: 42px;
+  margin: 0;
+}
+
+.classroom-assignment-editor-backdrop
+  .course-editor-dialog.classroom-assignment-editor[data-screen='true'] {
+  width: min(1220px, calc(100% - 24px));
+  padding: clamp(10px, 2vw, 24px);
+  max-height: calc(100dvh - 24px);
+  background: var(--asa-slate-100);
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 680px) {
+  .modal-backdrop:has(> .class-issue-page) {
+    padding: 0;
+  }
+
+  .modal.learning-assign-dialog.issue-classroom.class-issue-page,
+  .classroom-assignment-editor-backdrop
+    .course-editor-dialog.classroom-assignment-editor[data-screen='true'] {
+    width: 100%;
+    border: 0;
+    border-radius: 0;
+    max-height: 100dvh;
+  }
+
+  .class-issue-page .class-issue-start {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    margin: 12px 0;
+  }
+
+  .class-issue-page .class-issue-start > button,
+  .class-issue-page .class-issue-confirm {
+    padding: 10px;
+    gap: 8px;
+    font-size: 15px;
+  }
+
+  .class-issue-page .author-icon {
+    width: 34px;
+    height: 34px;
+  }
+
+  .class-issue-page .issue-audience {
+    padding: 12px;
+  }
+
+  .class-issue-page.issue-classroom form > footer {
+    padding-block: 10px max(10px, env(safe-area-inset-bottom));
+  }
+}

@@ -1,0 +1,352 @@
+fieldset.atp {
+  --atp-blue: #066e9f;
+  --atp-line: #ccdee8;
+  --atp-soft: #edf7fd;
+  container-type: inline-size;
+  min-inline-size: 0;
+  width: 100%;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+  color: #203a4b;
+}
+
+.atp .atp-primary {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.atp .atp-tool,
+.atp .atp-upload,
+.atp .atp-bar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: auto;
+  min-width: 0;
+  min-height: 34px;
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #365164;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.atp .atp-primary .atp-tool {
+  flex-direction: column;
+  min-height: 72px;
+  padding: 8px 2px;
+  border-color: var(--atp-line);
+  border-radius: 10px;
+  color: #19506e;
+  background: #f6fbfe;
+}
+
+.atp .atp-tool svg {
+  flex-shrink: 0;
+  color: var(--atp-blue);
+}
+
+.atp .atp-primary svg {
+  width: 24px;
+  height: 24px;
+}
+
+.atp .atp-more,
+.atp .atp-line,
+.atp .atp-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.atp .atp-more {
+  margin-top: 6px;
+}
+
+.atp .atp-more button:last-child {
+  margin-left: auto;
+  color: var(--atp-blue);
+}
+
+.atp .atp-more svg,
+.atp .atp-upload svg {
+  width: 17px;
+  height: 17px;
+}
+
+.atp .atp-menu {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 4px;
+  padding: 8px;
+  margin-top: 4px;
+  border: 1px solid var(--atp-line);
+  border-radius: 12px;
+  background: white;
+  box-shadow: 0 4px 18px #0b41570e;
+}
+
+.atp .atp-menu button {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.atp .atp-stack,
+.atp .atp-block,
+.atp .atp-label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+}
+
+.atp .atp-stack:not(:empty) {
+  margin-bottom: 14px;
+}
+
+.atp .atp-block {
+  border: 1px solid var(--atp-line);
+  border-radius: 12px;
+  background: white;
+  padding: 12px;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 110px;
+}
+
+.atp .atp-block:focus-within {
+  border-color: #72b9dc;
+}
+
+.atp .atp-before {
+  box-shadow: 0 -4px var(--atp-blue);
+}
+
+.atp .atp-after {
+  box-shadow: 0 4px var(--atp-blue);
+}
+
+.atp .atp-bar {
+  flex-wrap: nowrap;
+  gap: 2px;
+  margin: -6px -4px -4px;
+  font-size: 14px;
+}
+
+.atp .atp-bar strong {
+  color: #204964;
+  margin-right: auto;
+  padding-left: 5px;
+}
+
+.atp .atp-bar button {
+  width: 34px;
+  flex-shrink: 0;
+  padding: 6px;
+}
+
+.atp .atp-grip {
+  display: grid;
+  place-items: center;
+  min-height: 34px;
+  color: #6a8b9c;
+  cursor: grab;
+}
+
+.atp .atp-grip:active {
+  cursor: grabbing;
+}
+
+.atp .atp-line {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.atp .atp-label {
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.atp .atp-field {
+  flex: 1 1 240px;
+  min-width: 0;
+  width: 100%;
+  min-height: 40px;
+  box-sizing: border-box;
+  border: 1px solid #b9cedb;
+  border-radius: 8px;
+  padding: 9px 11px;
+  margin: 0;
+  font: inherit;
+  font-weight: 400;
+  font-size: 15px;
+  line-height: 1.5;
+  color: #18374c;
+  background: #fff;
+  resize: vertical;
+  scroll-margin-block: 110px;
+}
+
+.atp .atp-field::placeholder {
+  color: #667884;
+  opacity: 1;
+}
+
+.atp .atp-heading {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.atp .atp-callout {
+  border-left: 4px solid #eab64d;
+  background: #fffbee;
+}
+
+.atp .atp-code {
+  font:
+    14px/1.5 ui-monospace,
+    Consolas,
+    monospace;
+  color: #eef6fc;
+  background: #132e43;
+  tab-size: 2;
+}
+
+.atp .atp-code::placeholder {
+  color: #c2d9e8;
+}
+
+.atp .atp-block > small,
+.atp .atp-line small,
+.atp .atp-tools > small {
+  color: #526a7c;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.atp .atp-tools > [role='alert'],
+.atp .atp-block > [role='alert'] {
+  color: #b12437;
+}
+
+.atp .atp-media {
+  display: block;
+  width: 100%;
+  max-height: 430px;
+  border-radius: 9px;
+  background: #f6f9fb;
+  object-fit: contain;
+}
+
+.atp .atp-upload {
+  position: relative;
+  color: var(--atp-blue);
+  background: var(--atp-soft);
+}
+
+.atp .atp-upload input[type='file'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.atp .atp-tool:hover:not(:disabled),
+.atp .atp-upload:hover,
+.atp .atp-bar button:hover:not(:disabled) {
+  background: #e5f4fd;
+  color: #00547c;
+  border-color: #71bfdf;
+}
+
+.atp .atp-remove:hover:not(:disabled) {
+  background: #ffeff0;
+  color: #b12437;
+  border-color: #efc6cc;
+}
+
+.atp button:focus-visible,
+.atp .atp-upload:focus-within,
+.atp .atp-field:focus,
+.atp .atp-block:focus-visible {
+  outline: 2px solid var(--atp-blue);
+  outline-offset: 2px;
+}
+
+.atp button:disabled,
+.atp:disabled .atp-upload {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@container (max-width: 650px) {
+  .atp .atp-primary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .atp .atp-primary .atp-tool {
+    min-height: 60px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .atp .atp-more {
+    gap: 0;
+  }
+  .atp .atp-more button {
+    padding: 6px;
+    min-height: 40px;
+  }
+}
+
+@container (max-width: 460px) {
+  .atp .atp-primary .atp-tool {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    font-size: 12px;
+  }
+  .atp .atp-field {
+    font-size: 16px;
+  }
+  .atp .atp-more button:last-child {
+    margin-left: 0;
+  }
+}
+
+@container (max-width: 305px) {
+  .atp .atp-primary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .atp .atp-block {
+    padding: 9px;
+  }
+  .atp .atp-grip {
+    display: none;
+  }
+}
+
+.atp textarea.atp-field:not(.atp-code) {
+  field-sizing: content;
+  min-height: 5.5rem;
+  max-height: min(55dvh, 32rem);
+}
+
+.atp textarea.atp-field.atp-heading {
+  min-height: 2.8rem;
+}

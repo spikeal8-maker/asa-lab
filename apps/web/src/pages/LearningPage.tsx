@@ -5,6 +5,7 @@ import { SeatCourses } from '../components/SeatCourses';
 import { SelfStudyCourses } from '../components/SelfStudyCourses';
 import { useSchoolTime } from '../components/school-time';
 import {
+  directReading,
   learnerActions,
   actionReason,
   learningActionHref,
@@ -30,9 +31,9 @@ import './my-learning-workspace.css';
 
 const sections = [
   ['overview', 'Обзор'],
-  ['results', 'Результаты'],
-  ['courses', 'Курсы'],
   ['assignments', 'Задания'],
+  ['courses', 'Курсы'],
+  ['results', 'Результаты'],
   ['classes', 'Классы'],
   ['completed', 'Завершённое'],
   ['self', 'Самостоятельно'],
@@ -302,6 +303,7 @@ function LearningWorkspace({
             actor={actor}
             onOpenProject={onOpenProject}
             mode="learning"
+            coursesHref={sectionHref('courses')}
             embedded
             section={tab}
             completedOnly={tab === 'completed'}
@@ -377,11 +379,13 @@ function LearningNextSteps({
           {feedback ? <blockquote>{feedback}</blockquote> : null}
         </div>
         <a className="learning-next-open" href={learningActionHref(first, window.location.hash)}>
-          {first.state === 'revise'
-            ? 'Исправить работу'
-            : first.state === 'resume'
-              ? 'Продолжить'
-              : 'Начать'}{' '}
+          {first.reading
+            ? 'Открыть материал'
+            : first.state === 'revise'
+              ? 'Исправить работу'
+              : first.state === 'resume'
+                ? 'Продолжить'
+                : 'Начать'}{' '}
           <span aria-hidden="true">→</span>
         </a>
       </div>
@@ -452,7 +456,7 @@ function LearningOverview({
   const metricItems = (
     [
       ['assignments', 'Задания', data.assignments],
-      ['courses', 'Курсы', data.courses],
+      ['courses', data.courses?.some(directReading) ? 'Курсы и материалы' : 'Курсы', data.courses],
       ['results', 'Результаты', data.results],
     ] as const
   ).filter(([, , items]) => (items?.length ?? 0) > 0);
@@ -601,7 +605,12 @@ function SeatWorkSection({
         </p>
       ) : null}
       {counts.every((count) => count === 0) ? (
-        <p>Заданий и тестов пока нет. Преподаватель выдаст их в вашем классе.</p>
+        <div className="learning-overview-empty">
+          <p>Заданий и тестов пока нет. Материалы для чтения находятся в разделе «Курсы».</p>
+          <a className="btn-secondary" href={sectionHref('courses')}>
+            Открыть курсы и материалы
+          </a>
+        </div>
       ) : null}
       <SeatAssignments onOpenProject={onOpenProject} reloadSignal={retry} onLoad={workLoaded} />
       <SeatQuizzes reloadSignal={retry} onLoad={quizzesLoaded} drafts={quizDrafts} />

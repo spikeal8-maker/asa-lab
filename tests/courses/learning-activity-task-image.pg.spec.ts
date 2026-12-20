@@ -135,6 +135,69 @@ afterAll(async () => {
 });
 
 describe('A2d immutable ordered task image', () => {
+  it('appends multiple images and files, replaces only the selected slot and restores all pinned bytes', async () => {
+    const id = await createActivity();
+    const params = [principalId, owner.tenantId, id];
+    const put = async (revision: number, index: number, name: string, kind: 'image' | 'file') => {
+      const bytes = Buffer.from(kind === 'image' ? name : '%PDF-' + name);
+      const result = await asApp((client) =>
+        kind === 'image'
+          ? client.query(
+              "SELECT * FROM learning_activity_draft_task_image_set($1,$2,$3,$4,$5,'image/png',$6::integer)",
+              [...params, revision, bytes, index],
+            )
+          : client.query(
+              "SELECT * FROM learning_activity_draft_task_file_set($1,$2,$3,$4,$5,$6,'application/pdf',$7::integer)",
+              [...params, revision, bytes, name + '.pdf', index],
+            ),
+      );
+      return result.rows[0] as { result_code: string; content_hash: string };
+    };
+    const a = await put(1, -1, 'A', 'image');
+    const b = await put(2, -1, 'B', 'image');
+    const c = await put(3, -1, 'C', 'file');
+    const d = await put(4, -1, 'D', 'file');
+    for (const row of [a, b, c, d]) expect(row.result_code).toBe('ok');
+    const v1 = await publish(id, 5);
+    const pins = async (version: string) =>
+      (
+        await admin.query(
+          'SELECT content_hash FROM learning_activity_version_media WHERE activity_version_id=$1 ORDER BY content_hash',
+          [version],
+        )
+      ).rows.map((row) => row.content_hash);
+    const original = [a, b, c, d].map((row) => row.content_hash).sort();
+    expect(await pins(v1.activity_version_id)).toEqual(original);
+    expect((await put(4, 1, 'E', 'image')).result_code).toBe('revision_conflict');
+    expect((await put(5, 2, 'E', 'image')).result_code).toBe('invalid_draft');
+    const next = await put(5, 1, 'E', 'image');
+    expect(next.result_code).toBe('ok');
+    const v2 = await publish(id, 6);
+    expect(await pins(v2.activity_version_id)).toEqual(
+      [a, next, c, d].map((row) => row.content_hash).sort(),
+    );
+    expect(await pins(v1.activity_version_id)).toEqual(original);
+    for (const img of [a, b]) {
+      const read = await asApp((client) =>
+        client.query('SELECT * FROM learning_activity_version_task_image_get($1,$2,$3,$4,$5)', [
+          ...params,
+          v1.activity_version_id,
+          img.content_hash,
+        ]),
+      );
+      expect(read.rows[0].content_hash).toBe(img.content_hash);
+    }
+    const restored = await admin.query(
+      'SELECT * FROM learning_activity_draft_from_version($1,$2,$3,$4,6)',
+      [...params, v1.activity_version_id],
+    );
+    expect(restored.rows[0].result_code).toBe('ok');
+    const draft = await admin.query(
+      'SELECT content_hash FROM learning_activity_draft_media WHERE activity_id=$1 ORDER BY content_hash',
+      [id],
+    );
+    expect(draft.rows.map((row) => row.content_hash)).toEqual(original);
+  });
   it('pins bytes and digest across replacement, removal, retry, and direct learner reads', async () => {
     const activityId = await createActivity();
     const imageA = Buffer.from('first-class-task-image-A');

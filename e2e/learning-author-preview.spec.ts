@@ -30,16 +30,14 @@ async function expectCompactTaskEditor(page: Page, width: number): Promise<void>
         const title = element
           .querySelector('[aria-label="Название задания"]')!
           .getBoundingClientRect();
-        const toolbar = element
-          .querySelector('.assignment-document-topbar')!
-          .getBoundingClientRect();
+        const toolbar = element.querySelector('.compose-bar')!.getBoundingClientRect();
         return title.top - toolbar.bottom;
       }),
     )
     .toBeGreaterThanOrEqual(0);
   await expect(editor.getByRole('group', { name: 'Действия задания', exact: true })).toHaveCount(1);
   const layout = await editor.evaluate((element) => {
-    const toolbar = element.querySelector('.assignment-document-topbar')!;
+    const toolbar = element.querySelector('.compose-bar')!;
     const title = element.querySelector<HTMLTextAreaElement>('[aria-label="Название задания"]')!;
     const body = element.querySelector<HTMLTextAreaElement>('[aria-label="Содержание"]')!;
     return {
@@ -59,13 +57,15 @@ async function expectCompactTaskEditor(page: Page, width: number): Promise<void>
   });
   expect(layout.toolbarHeight, JSON.stringify(layout)).toBeLessThanOrEqual(width < 761 ? 130 : 96);
   expect(layout.titleFont).toBeLessThanOrEqual(20);
-  expect(layout.bodyFont).toBeLessThanOrEqual(14);
+  expect(layout.bodyFont).toBe(16);
   for (const button of layout.buttons) {
     expect(button.x, JSON.stringify(button)).toBeGreaterThanOrEqual(0);
     expect(button.right, JSON.stringify(button)).toBeLessThanOrEqual(width);
     expect(button.width, JSON.stringify(button)).toBeLessThanOrEqual(180);
   }
-  expect(await editor.locator('.assignment-document-meta button').count()).toBe(0);
+  const state = editor.locator('.compose-state');
+  await expect(state).toBeVisible();
+  await expect(state.getByRole('button')).toHaveCount(0);
 }
 
 test('exact saved and published learner preview ignores late responses and creates no commands', async ({
@@ -92,14 +92,18 @@ test('exact saved and published learner preview ignores late responses and creat
   for (const width of [1440, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await expectCompactTaskEditor(page, width);
-    expect(
-      await page
-        .getByLabel('Название задания', { exact: true })
-        .evaluate((field) => field.clientHeight),
-    ).toBeLessThanOrEqual(40);
-    expect(
-      await page.getByLabel('Содержание', { exact: true }).evaluate((field) => field.clientHeight),
-    ).toBeLessThanOrEqual(80);
+    // The redesigned empty fields reserve a title line and a short instruction.
+    // On narrow screens the placeholder may wrap to a second title line.
+    const titleHeight = await page
+      .getByLabel('Название задания', { exact: true })
+      .evaluate((field) => field.clientHeight);
+    expect(titleHeight).toBeGreaterThanOrEqual(50);
+    expect(titleHeight).toBeLessThanOrEqual(width < 761 ? 72 : 52);
+    const bodyHeight = await page
+      .getByLabel('Содержание', { exact: true })
+      .evaluate((field) => field.clientHeight);
+    expect(bodyHeight).toBeGreaterThanOrEqual(108);
+    expect(bodyHeight).toBeLessThanOrEqual(126);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByLabel('Название задания', { exact: true }).fill('Published V1');
@@ -327,7 +331,7 @@ test('exact saved and published learner preview ignores late responses and creat
     'Unsaved navigation guard',
   );
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toBeVisible();
   await page
     .getByRole('navigation', { name: 'Разделы курсов и заданий' })
     .getByRole('button', { name: 'Курсы', exact: true })
@@ -885,6 +889,10 @@ test('content-first image and PDF keep the new draft selectable as a project pra
   await page.getByRole('button', { name: 'Подключить авторство', exact: true }).click();
   await page.goto('/#/challenges');
   await page.getByRole('button', { name: /Новое задание/ }).click();
+  await page
+    .getByRole('group', { name: 'Тип задания' })
+    .getByRole('button', { name: 'Проект', exact: true })
+    .click();
   await page.getByLabel('Название задания', { exact: true }).fill(title);
   const activityCreates: string[] = [];
   page.on('request', (request) => {
@@ -910,19 +918,27 @@ test('content-first image and PDF keep the new draft selectable as a project pra
   await expect(page.getByText('content-first.pdf · ожидает сохранения')).toBeVisible();
   expect(activityCreates).toHaveLength(0);
   // This account has authoring permission only. Publishing must never expose a roster.
-  await expect(page.getByRole('button', { name: 'Назначить', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Опубликовать', exact: true })).toBeDisabled();
+  await expect(
+    page.getByRole('button', { name: /^(Назначить|Выбрать класс|Выдать задание)$/ }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Опубликовать', exact: true }).click();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Выберите среду для проекта.' }),
+  ).toBeVisible();
+  expect(activityCreates).toHaveLength(0);
   await openAssignmentSettings(page);
   await page
     .getByRole('dialog', { name: 'Настройки' })
     .getByLabel('Среда проекта')
     .selectOption('electronics');
   await closeAssignmentSettings(page);
-  await page.getByRole('button', { name: 'Создать задание', exact: true }).click();
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
+  await page.getByRole('button', { name: 'Сохранить черновик', exact: true }).click();
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toBeVisible();
   expect(activityCreates).toHaveLength(1);
   await expect(page.getByRole('button', { name: 'Опубликовать', exact: true })).toBeEnabled();
-  await expect(page.getByRole('button', { name: 'Назначить', exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: /^(Назначить|Выбрать класс|Выдать задание)$/ }),
+  ).toHaveCount(0);
   await page.reload();
   await openExistingAssignmentEditor(page, title);
   await previewAssignmentAs(page, 'draft');
@@ -957,8 +973,8 @@ test('first-class image block survives draft reload and pins exact published byt
   await openNewAssignmentEditor(page);
   await page.getByLabel('Название задания', { exact: true }).fill(title);
   await page.getByLabel('Содержание', { exact: true }).fill('Сначала прочитайте инструкцию.');
-  await page.getByRole('button', { name: 'Создать задание', exact: true }).click();
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
+  await page.getByRole('button', { name: 'Сохранить черновик', exact: true }).click();
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toBeVisible();
   await page.getByRole('button', { name: '+ Добавить содержимое', exact: true }).click();
   await page.getByLabel('Файл блока изображения').setInputFiles({
     name: 'task-a.png',
@@ -1120,8 +1136,8 @@ test('teacher draft image persists, replaces and deletes', async ({ page }) => {
   await fileInput.setInputFiles({ name: 'image-a.png', mimeType: 'image/png', buffer: imageA });
   await expect(page.getByRole('img', { name: 'Схема / изображение задания' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Создать задание', exact: true }).click();
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
+  await page.getByRole('button', { name: 'Сохранить черновик', exact: true }).click();
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toBeVisible();
 
   await page.reload();
   await openExistingAssignmentEditor(page, title);
@@ -1146,7 +1162,7 @@ test('teacher draft image persists, replaces and deletes', async ({ page }) => {
     .getByLabel('Файл схемы или изображения', { exact: true })
     .setInputFiles({ name: 'image-b.png', mimeType: 'image/png', buffer: imageB });
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toBeVisible();
 
   await page.reload();
   await openExistingAssignmentEditor(page, title);
@@ -1243,7 +1259,7 @@ test('published task image stays immutable across versions', async ({ page }) =>
     buffer: imageB,
   });
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toBeVisible();
 
   await previewAssignmentAs(page, 'draft');
   const reopenedPreviewDrawer = page.getByRole('dialog', { name: 'Как увидит ученик' });

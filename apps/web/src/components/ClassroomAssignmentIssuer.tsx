@@ -22,7 +22,7 @@ import {
 
 type AssignmentStep = { audience?: AssignmentAudience } & (
   | { kind: 'pick'; prepared?: AssignmentDraft }
-  | { kind: 'edit'; draftId?: string; initialTask?: AuthoredActivityDraft }
+  | { kind: 'edit'; draftId?: string; initialTask?: AuthoredActivityDraft; materialOnly?: boolean }
 );
 
 type AssignmentFlow = AssignmentStep & {
@@ -40,7 +40,7 @@ export function ClassroomAssignmentIssuer({
 }: {
   readonly classroomId: string;
   readonly archived: boolean;
-  readonly onAssigned?: () => void;
+  readonly onAssigned?: (destination: 'courses' | 'assignments') => void;
   readonly compact?: boolean;
 }): JSX.Element {
   const [flow, setFlow] = useState<AssignmentFlow | null>(null);
@@ -153,13 +153,17 @@ export function ClassroomAssignmentIssuer({
     editorLeaveGuard.current = null;
   }
 
-  function finishAssignment(source: AssignmentFlow, message: string) {
+  function finishAssignment(
+    source: AssignmentFlow,
+    message: string,
+    destination: 'courses' | 'assignments',
+  ) {
     const ticket = source.scope.finish(source.stage);
     if (!ticket) return;
     // onAssigned is the dialog's confirmed API-success boundary. An obsolete
     // scope or stage reaches none of these UI mutations or the publisher.
     source.publish(message);
-    onAssigned?.();
+    onAssigned?.(destination);
     pendingFocus.current = { source, ticket };
     setFlow(null);
     editorLeaveGuard.current = null;
@@ -207,6 +211,7 @@ export function ClassroomAssignmentIssuer({
                   changeStep(currentFlow, {
                     kind: 'edit',
                     draftId: currentFlow.prepared.id,
+                    materialOnly: currentFlow.prepared.materialOnly === true,
                     audience,
                   });
                 } else closeFlow(currentFlow);
@@ -223,8 +228,9 @@ export function ClassroomAssignmentIssuer({
                 finishAssignment(
                   currentFlow,
                   study
-                    ? `Материал «${title}» выдан. Откройте раздел курсов класса, чтобы увидеть прогресс.`
+                    ? `Материал «${title}» выдан. Получателей сейчас · ${count}. Прогресс доступен в разделе «Курсы» класса.`
                     : `Задание «${title}» выдано${wholeClass ? ' всему классу' : ''}. Получателей: ${count}.`,
+                  study ? 'courses' : 'assignments',
                 )
               }
             />,
@@ -238,7 +244,15 @@ export function ClassroomAssignmentIssuer({
                 open
                 screen
                 showHeader={false}
-                title={currentFlow.draftId ? 'Редактор задания класса' : 'Новое задание класса'}
+                title={
+                  currentFlow.materialOnly || currentFlow.initialTask?.kind === 'manual'
+                    ? currentFlow.draftId
+                      ? 'Редактор материала класса'
+                      : 'Новый материал класса'
+                    : currentFlow.draftId
+                      ? 'Редактор задания класса'
+                      : 'Новое задание класса'
+                }
                 closeLabel="Вернуться к классу"
                 className="classroom-assignment-editor"
                 onClose={() => {
