@@ -4380,7 +4380,7 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
   for (const [index, occurrence] of outlinePractices.entries()) {
     await expect(practiceLinks.nth(index)).toContainText(occurrence.title);
     await expect(practiceLinks.nth(index)).toContainText(
-      index === 0 ? 'Electronics · Не начато' : '3D · Не начато',
+      index === 0 ? 'Electronics · Не начато' : '3D-моделирование · Не начато',
     );
   }
   const contentsToggle = player.locator('.seat-course-contents-toggle');
@@ -4673,7 +4673,11 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
   const sharedActivity = player
     .locator('.lesson-activity-block')
     .filter({ hasText: electronicsTitle });
-  await sharedActivity.scrollIntoViewIfNeeded();
+  // Open the real mobile outline. A title under the fixed header still
+  // counts as intersecting the viewport, so also check its position below.
+  await showOutline();
+  await practiceLinks.first().click();
+  await expect(sharedActivity.locator('.seat-course-activity')).toBeFocused();
   const sharedHeading = sharedActivity.locator('.seat-course-activity-main');
   const sharedExplanation = sharedActivity.getByRole('status');
   await expect(sharedHeading).toBeInViewport({ ratio: 1 });

@@ -398,7 +398,8 @@ export function SeatCourses({
     const target = practiceTargetRef.current;
     if (target) {
       target.focus({ preventScroll: true });
-      target.scrollIntoView?.({ block: 'center' });
+      // Align even tall practice cards below the fixed portal bar using scroll-margin.
+      target.scrollIntoView?.({ block: 'start' });
     }
     setPendingPractice(null);
   }, [openRunId, currentLessonId, pendingPractice]);
