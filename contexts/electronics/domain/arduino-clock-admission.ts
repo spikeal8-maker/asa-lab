@@ -16,11 +16,18 @@ export function ordinaryOwnedGraph(value: unknown, visited = new Set<object>()):
   });
 }
 
-function ordinaryOwnedSource(source: unknown): boolean {
+function ordinaryOwnedSource(source: unknown, displayScan = false): boolean {
   // Conservative syntax exclusion, before compilation/support analysis. These
   // routes can consult mutable public support/peripheral tables. The existing
   // prepared AST later proves every executed expression and command separately.
-  return typeof source === 'string' && !/#|\b[A-Za-z_]\w*\s*\.|\bServo\b|->/.test(source);
+  if (typeof source !== 'string') return false;
+  // Only the private electrical scan checks the live Serial definitions.
+  // Keep includes, unknown member calls and peripherals on the generic path.
+  if (displayScan && /\bSerial\b/.test(source)) {
+    const plain = source.replace(/\bSerial\.(?:begin|print|println|available|read)\s*\(/g, '(');
+    return !/[.#]|\bServo\b|->/.test(plain);
+  }
+  return !/#|\b[A-Za-z_]\w*\s*\.|\bServo\b|->/.test(source);
 }
 
 export function strictOwnedDocument(
@@ -55,7 +62,7 @@ export function strictOwnedDocument(
       return false;
     if (type === 'arduino-uno' && component.kind === 'visual') {
       boards++;
-      if (!ordinaryOwnedSource(arduinoSourceFor(component))) return false;
+      if (!ordinaryOwnedSource(arduinoSourceFor(component), rawDisplay && scanned)) return false;
     } else if (
       rawDisplay &&
       scanned &&
@@ -103,6 +110,7 @@ export function ordinaryOwnedContinuation(serialized: unknown, passiveEdits = fa
           previous.inputs.every(
             (event) =>
               (event.property === 'state' && typeof event.value === 'boolean') ||
+              (event.property === 'serialRx' && typeof event.value === 'string') ||
               (event.property === 'wiperPosition' &&
                 typeof event.value === 'number' &&
                 Number.isFinite(event.value)),
@@ -118,8 +126,8 @@ export function ordinaryOwnedContinuation(serialized: unknown, passiveEdits = fa
           runtime &&
           (board.loadedSource === undefined ||
             board.loadedSource === null ||
-            ordinaryOwnedSource(board.loadedSource)) &&
-          !runtime.serial &&
+            ordinaryOwnedSource(board.loadedSource, passiveEdits)) &&
+          (passiveEdits || !runtime.serial) &&
           !runtime.servo &&
           !runtime.pulseWait &&
           !runtime.ultrasonicAdapter &&

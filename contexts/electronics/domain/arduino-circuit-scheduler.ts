@@ -25,7 +25,10 @@ import {
   type ArduinoTerminalVoltages,
   type ArduinoPinMode,
 } from './arduino-program-runtime.js';
-import { analyseArduinoSourceSupport } from './arduino-capabilities.js';
+import {
+  analyseArduinoSourceSupport,
+  serialDefinitionsAreOriginal,
+} from './arduino-capabilities.js';
 import { observeArduinoInputs } from './arduino-adc-observation.js';
 import {
   ARDUINO_SERIAL_RX_INGRESS_TEXT_LIMIT,
@@ -518,7 +521,22 @@ function matchesOwnedRuntime(
 }
 
 const scanModelsAreOriginal = () =>
-  npnDefinitionsAreOriginal() && passiveScanIdentitiesAreOriginal();
+  npnDefinitionsAreOriginal() &&
+  passiveScanIdentitiesAreOriginal() &&
+  serialDefinitionsAreOriginal();
+
+function usesPassiveScan(document: ElectronicsDocument): boolean {
+  return (
+    document.components.some((c) => c.kind === 'breadboard') ||
+    (document.components.some((c) => c.kind === 'seven-segment') &&
+      document.components.some(
+        (c) =>
+          c.componentTypeId === 'transistor-npn' ||
+          c.kind === 'button' ||
+          c.kind === 'potentiometer',
+      ))
+  );
+}
 function originalOwnedProducers(): boolean {
   // The two stable module literals must reject strict components before touching
   // their unused methods. Descriptor reads never execute a replacement getter.
@@ -576,11 +594,7 @@ export function createOwnedArduinoCircuitClockRequest(
       privateGraph &&
       !admitted &&
       !rawDisplay &&
-      (document.components.some((component) => component.kind === 'breadboard') ||
-        (document.components.some((component) => component.kind === 'seven-segment') &&
-          document.components.some(
-            (component) => component.componentTypeId === 'transistor-npn',
-          ))) &&
+      usesPassiveScan(document) &&
       strictOwnedDocument(document, true, true) &&
       (!request.state?.continuation ||
         ordinaryOwnedContinuation(request.state.continuation.serializedState, true)) &&
@@ -1372,10 +1386,7 @@ function* iterateArduinoCircuitClock(
   // solve. It belongs to exactly one solved GPIO and transistor state. Reuse
   // its KCL and power check, never the clock or heat values.
   const scanQuality =
-    ownedPreparation &&
-    document.components.some(
-      (c) => c.componentTypeId === 'transistor-npn' || c.kind === 'breadboard',
-    )
+    ownedPreparation && usesPassiveScan(document)
       ? new WeakMap<SolveResult['nodes'], ReturnType<typeof verifyCircuitQuality>>()
       : undefined;
   const withQuality = (
@@ -1446,12 +1457,7 @@ function* iterateArduinoCircuitClock(
   const preparation = () => {
     if (!ownedPreparation) return undefined;
     if (solveDocument !== activeDocument || !solvePreparation) {
-      solvePreparation = prepareCircuitSolve(
-        activeDocument,
-        activeDocument.components.some(
-          (c) => c.componentTypeId === 'transistor-npn' || c.kind === 'breadboard',
-        ),
-      );
+      solvePreparation = prepareCircuitSolve(activeDocument, usesPassiveScan(activeDocument));
       solveDocument = activeDocument;
       ownedPreparation.solveDocument = activeDocument;
       ownedPreparation.solve = solvePreparation;

@@ -791,17 +791,20 @@ export class ElectronicsLiveSimulationWorkerController {
       return this.wakeReservation !== null;
     }
     this.wakeReservation = { token, cancel };
-    // A new two-span sleep has just one refresh before the edge. Prepare
-    // its fixed physics too so a late host tick doesn't leave the Worker
-    // busy at the edge. Keep longer holds idle until their actual wake.
-    const twoSpans =
-      balanced && this.balancedWakeDeadline !== wake.dueMicroseconds && gap <= 2 * window;
+    // Prepare the last refresh of a two-span sleep. For a longer hold
+    // do so only if the measured lag consumes the remaining slack in
+    // those two windows. Admission still uses the real host clock.
+    const prepareRefresh =
+      balanced &&
+      gap > window &&
+      gap <= 2 * window &&
+      (this.balancedWakeDeadline !== wake.dueMicroseconds || gap + preparationLead > 2 * window);
     this.balancedWakeDeadline = balanced ? wake.dueMicroseconds : null;
     const document = this.canonicalDocument;
     const runtimeDocument = this.lastRuntimeDocument;
     if (
       coalesceIdlePolls &&
-      (due === wake.dueMicroseconds || twoSpans) &&
+      (due === wake.dueMicroseconds || prepareRefresh) &&
       document &&
       runtimeDocument &&
       this.executor.prepareAdvance

@@ -85,6 +85,25 @@ export const ARDUINO_TEXT_COMMAND_SUPPORT = {
 
 export type ArduinoTextCommand = keyof typeof ARDUINO_TEXT_COMMAND_SUPPORT;
 
+// A private display request may retain its source analysis across worker
+// slices. The public command table is mutable, even inside an existing entry.
+const serialDefinitions = (
+  ['Serial.begin', 'Serial.print', 'Serial.println', 'Serial.available', 'Serial.read'] as const
+).map((command) => {
+  const definition = ARDUINO_TEXT_COMMAND_SUPPORT[command];
+  return { command, definition, status: definition.status, summary: definition.summary };
+});
+
+export function serialDefinitionsAreOriginal(): boolean {
+  return serialDefinitions.every(
+    ({ command, definition, status, summary }) =>
+      Object.getOwnPropertyDescriptor(ARDUINO_TEXT_COMMAND_SUPPORT, command)?.value ===
+        definition &&
+      Object.getOwnPropertyDescriptor(definition, 'status')?.value === status &&
+      Object.getOwnPropertyDescriptor(definition, 'summary')?.value === summary,
+  );
+}
+
 /**
  * The supported Arduino C++ subset is wider than the function registry above.
  * Keep language constructs here so the reference panel and tests use the same

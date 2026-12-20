@@ -772,6 +772,62 @@ describe('Arduino wake reservation', () => {
     controller.dispose();
   });
 
+  it('prepares a late refresh when a 100 ms sleep has consumed the slack of both remaining windows', async () => {
+    const executor = Object.assign(new FakeExecutor(), {
+      prepareAdvance: vi.fn().mockReturnValueOnce('refresh').mockReturnValue('edge'),
+      discardPreparedAdvance: vi.fn(),
+    });
+    const source = withSketch(quietSource.replaceAll('delay(60)', 'delay(100)'));
+    const { controller, scheduleArduinoWake, complete, setHorizon } = await start(
+      true,
+      source,
+      false,
+      executor,
+    );
+    // Captured demand and Worker receipts. The host then missed a refresh
+    // from 82 to 113 ms, crossing the real wake at 100004 us.
+    for (const [i, [request, receipt]] of (
+      [
+        [25900, 35100],
+        [50900, 58100],
+      ] as const
+    ).entries()) {
+      setHorizon(request);
+      scheduleArduinoWake.mock.calls[i]![1]();
+      setHorizon(receipt);
+      await complete();
+    }
+    expect(controller.committedHorizonMicroseconds).toBe(50900);
+    expect(executor.prepareAdvance).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Number),
+      expect.anything(),
+      expect.anything(),
+      75452,
+    );
+    setHorizon(75900);
+    scheduleArduinoWake.mock.calls[2]![1]();
+    expect(executor.advances.at(-1)).toMatchObject({
+      requestedHorizonMicroseconds: 75900,
+      preparedRequestId: 'refresh',
+    });
+    setHorizon(91100);
+    await complete();
+    expect(scheduleArduinoWake.mock.calls[3]![0]).toBe(100004);
+    setHorizon(115700);
+    scheduleArduinoWake.mock.calls[3]![1]();
+    expect(executor.advances.at(-1)).toMatchObject({
+      requestedHorizonMicroseconds: 100900,
+      preparedRequestId: 'edge',
+    });
+    expect(controller.committedHorizonMicroseconds).toBe(75900);
+    const edge = await complete();
+    expect(edge.ledTemporal?.arduinoIndicators?.[0]?.samples).toContainEqual({
+      atMicroseconds: 100004,
+      voltage: 0,
+    });
+    controller.dispose();
+  });
+
   it('prepares a confirmed short LED wake on a delayed first receipt without publishing ahead of wall time', async () => {
     // Captured 20 ms blink. The first response reached the page at 9.7 ms,
     // just outside the final poll. The next frame occupied the main thread.
