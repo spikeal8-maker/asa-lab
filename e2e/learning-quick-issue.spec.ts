@@ -107,6 +107,83 @@ test('Reading without an answer goes from class to student and back to the lesso
   }
 });
 
+test('Из класса · материал с HTML получает только выбранный ученик, преподаватель видит прочтение', async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(180000);
+  const title = 'Памятка по единицам информации';
+  const instructions = 'Прочитайте памятку и найдите соотношение байта и бита.';
+  const joinCode = await createClassWithStudents(page, 'Информатика · 7Б', [
+    { label: 'Мария', handle: 'class-html-reader' },
+    { label: 'Роман', handle: 'class-html-excluded' },
+  ]);
+  await openAssignments(page);
+  await page.getByRole('button', { name: 'Выдать задание', exact: true }).click();
+  const picker = page.getByRole('dialog', { name: 'Назначить задание', exact: true });
+  await picker.getByRole('radio', { name: 'Выбранные ученики' }).check();
+  await picker.getByRole('checkbox', { name: 'Мария' }).check();
+  await picker.getByRole('button', { name: 'Создать материал', exact: true }).click();
+
+  const editor = page.getByRole('dialog', { name: 'Новый материал класса', exact: true });
+  await editor.getByLabel('Название материала', { exact: true }).fill(title);
+  await editor.getByLabel('Содержание', { exact: true }).fill(instructions);
+  await editor.getByRole('button', { name: 'HTML', exact: true }).click();
+  await editor
+    .getByLabel('HTML-код блока 1', { exact: true })
+    .fill('<article><h2>Единицы информации</h2><p>1 байт = 8 бит</p></article>');
+  await editor.getByRole('button', { name: 'К выдаче', exact: true }).click();
+  const confirm = page.getByRole('dialog', { name: 'Выдать материал', exact: true });
+  await expect(confirm.getByText(title, { exact: true })).toBeVisible();
+  await expect(confirm.getByRole('radio', { name: 'Выбранные ученики' })).toBeChecked();
+  await expect(confirm.getByRole('checkbox', { name: 'Мария' })).toBeChecked();
+  await expect(confirm.getByRole('checkbox', { name: 'Роман' })).not.toBeChecked();
+  await confirm.getByRole('button', { name: 'Выдать материал', exact: true }).click();
+  await expect(confirm).toBeHidden();
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Материалы класса' })
+      .getByRole('button', { name: 'Курсы', exact: true }),
+  ).toHaveAttribute('aria-current', 'page');
+  const issued = page.getByRole('button', { name: new RegExp(title) });
+  await expect(issued).toBeVisible();
+
+  const reader = await learnerAssignments(browser, joinCode, 'class-html-reader');
+  try {
+    const student = reader.page;
+    await student.getByRole('link', { name: 'Открыть курсы и материалы', exact: true }).click();
+    await student.getByRole('button', { name: new RegExp(title) }).click();
+    await expect(student.getByText(instructions, { exact: true })).toBeVisible();
+    const html = student.frameLocator('iframe[title="Страница HTML"]');
+    await expect(html.getByRole('heading', { name: 'Единицы информации' })).toBeVisible();
+    await expect(html.getByText('1 байт = 8 бит', { exact: true })).toBeVisible();
+    await student.getByRole('button', { name: 'Материал прочитан', exact: true }).click();
+    await expect(student.getByRole('button', { name: 'Снять отметку о прочтении' })).toBeVisible();
+  } finally {
+    await reader.context.close();
+  }
+
+  const excluded = await learnerAssignments(browser, joinCode, 'class-html-excluded');
+  try {
+    await excluded.page
+      .getByRole('link', { name: 'Открыть курсы и материалы', exact: true })
+      .click();
+    await expect(
+      excluded.page.getByText('Курсы пока не назначены.', { exact: true }),
+    ).toBeVisible();
+    await expect(excluded.page.getByText(title, { exact: true })).toHaveCount(0);
+  } finally {
+    await excluded.context.close();
+  }
+
+  await issued.click();
+  const report = page.getByRole('region', { name: 'Просмотры уроков' });
+  await report.getByText('Посмотреть по ученикам', { exact: true }).click();
+  await expect(report.getByRole('listitem').filter({ hasText: 'Мария' })).toContainText(
+    'Прочтение отмечено',
+  );
+});
+
 for (const robot of [false, true]) {
   const name = robot
     ? 'Robot remains attached after revision and the teacher can inspect its circuit and grade'

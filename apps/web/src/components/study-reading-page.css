@@ -1,0 +1,296 @@
+/* One student page for the classroom profile and an enrolled account. */
+ul.student-assignment-list {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+ul.student-assignment-list > li {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px 22px;
+  border: 1px solid #d9e5ec;
+  border-radius: 16px;
+  background: #fff;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+ul.student-assignment-list > li:hover {
+  border-color: #8dc8df;
+}
+
+ul.student-assignment-list > li.is-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  padding: clamp(16px, 3.2cqi, 34px);
+  border-color: #b5d8e8;
+  background: #fff;
+  box-shadow: 0 6px 24px #123d580a;
+  cursor: auto;
+}
+
+.student-assignment-head {
+  flex: 1 1 min(24rem, 100%);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 14px;
+}
+
+.student-assignment-heading {
+  flex: 1 1 min(18rem, 100%);
+  min-width: 0;
+}
+
+.student-assignment-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-size: 13px;
+  color: #506676;
+  line-height: 1.45;
+}
+
+.student-assignment-meta .seat-assignment-state {
+  margin: 0;
+}
+
+.student-assignment-kind {
+  color: #056d96;
+  font-weight: 700;
+}
+
+.student-assignment-heading > h3 {
+  margin: 6px 0 0;
+  font-size: 19px;
+  line-height: 1.3;
+}
+
+.student-assignment-heading .seat-assignment-open {
+  color: var(--asa-ink-900, #0b3558);
+  font: inherit;
+  font-weight: 750;
+  max-width: 100%;
+  min-height: 32px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  scroll-margin: 80px;
+}
+
+.student-assignment-heading .seat-assignment-open[aria-expanded='true']:hover {
+  color: #075f87;
+  text-decoration: none;
+}
+.student-assignment-list .seat-assignment-work-empty {
+  min-height: 0;
+  padding: 16px;
+  height: auto;
+  aspect-ratio: auto;
+}
+
+.student-assignment-heading .seat-assignment-open svg {
+  color: #0d779f;
+  vertical-align: middle;
+  margin-inline-start: 8px;
+}
+.student-assignment-heading .seat-assignment-open[aria-expanded='true'] {
+  font-size: clamp(22px, 3.8cqi, 31px);
+}
+.student-assignment-heading .seat-assignment-open[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.student-assignment-list .seat-assignment-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.student-assignment-list button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.student-assignment-list .seat-assignment-full {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 26px;
+  margin: 0;
+  border-top: 1px solid #e4edf2;
+  padding-top: 20px;
+  color: #243e4d;
+  font-size: 16px;
+  line-height: 1.6;
+  min-width: 0;
+}
+
+/* Historic card rules apply to any nested li. Keep authored lists as lists. */
+.student-assignment-list .seat-assignment-full ul {
+  margin: 0;
+  padding-inline-start: 1.5em;
+  list-style: disc;
+}
+.student-assignment-list .seat-assignment-full li {
+  display: list-item;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: auto;
+}
+
+.student-assignment-list > li.is-open:has(.student-response) > .student-assignment-head,
+.student-assignment-list > li.is-open:has(.student-response) > .seat-assignment-full,
+.seat-course-player.is-reading .seat-course-lesson {
+  width: 100%;
+  max-width: 54rem;
+  justify-self: center;
+  box-sizing: border-box;
+}
+.student-assignment-list .task-blocks,
+.seat-course-player.is-reading .task-blocks {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+.student-response {
+  scroll-margin-block: 86px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid #dbe8ee;
+  padding-top: 20px;
+  min-width: 0;
+}
+
+.student-response h4 {
+  margin: 0;
+  font-size: 19px;
+  color: var(--asa-ink-900, #0b3558);
+}
+.student-response .essay-response {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.student-response .essay-response > label {
+  display: grid;
+  gap: 6px;
+}
+.student-response .essay-response > label textarea {
+  padding: 14px;
+  border: 1px solid #a6c2d2;
+  border-radius: 10px;
+  color: #233c4b;
+  font: inherit;
+  line-height: 1.55;
+}
+.student-response .essay-response > small {
+  color: #506676;
+}
+.student-response
+  .essay-response
+  > .seat-course-activity-actions
+  > button:only-child:not(:disabled) {
+  color: #fff;
+  background: #0877a8;
+  border-color: #0877a8;
+}
+.student-response .essay-response > .seat-course-activity-actions > button:only-child:hover {
+  background: #075f87;
+}
+
+@container (max-width: 650px) {
+  .student-assignment-list > li,
+  .student-assignment-list > li.is-open {
+    padding: 15px;
+    border-radius: 12px;
+  }
+  .student-assignment-head,
+  .student-assignment-list .seat-assignment-actions {
+    gap: 10px;
+  }
+  .student-assignment-list .seat-assignment-actions,
+  .student-response-jump {
+    flex-basis: 100%;
+  }
+  .student-assignment-list .seat-assignment-actions button {
+    flex: 1 1 auto;
+  }
+  .student-assignment-list .assignment-view {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .student-assignment-heading > h3 {
+    font-size: 17px;
+  }
+  .student-assignment-meta {
+    gap: 5px 9px;
+    font-size: 12px;
+  }
+}
+
+/* The author gave a single page, so present it as one article. */
+.seat-courses > ul > li.is-reading .classroom-course-mark {
+  background: #e2f6f2;
+  color: #027762;
+}
+.seat-courses > ul > li.is-reading strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.seat-course-player.is-reading {
+  width: 100%;
+  max-width: 62rem;
+  justify-self: center;
+}
+.seat-course-player.is-reading .seat-course-player-head {
+  display: flex;
+  gap: 10px 20px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.seat-course-player.is-reading .seat-course-layout {
+  min-height: auto;
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: 16px;
+  box-shadow: 0 6px 24px #123d580a;
+}
+.seat-course-player.is-reading .seat-course-lesson {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 18px;
+  padding: clamp(16px, 3.5vw, 36px);
+  font-size: 16px;
+}
+.seat-course-player.is-reading .seat-course-lesson > div > h3:first-of-type {
+  font-size: clamp(23px, 3vw, 32px);
+  line-height: 1.25;
+}
+.seat-course-player.is-reading .lesson-material-block {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.seat-course-player.is-reading .seat-course-actions {
+  padding-top: 18px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  color: #4c6273;
+  font-size: 14px;
+}
+.seat-course-player.is-reading .seat-course-lesson small {
+  line-height: 1.5;
+  color: #516876;
+}

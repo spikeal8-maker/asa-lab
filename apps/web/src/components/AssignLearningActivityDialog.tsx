@@ -10,6 +10,7 @@ import { newClientId } from '../client-id';
 import { assignmentDateTime } from '../learning/assignment-date-time';
 
 import {
+  activityDefaults,
   blankTask,
   createQuickPublication,
   responseNames,
@@ -17,7 +18,9 @@ import {
   validTask,
 } from '../learning/teacher-quick-issue';
 import { publishStudyMaterial } from '../learning/study-material';
+import { MaterialIcon } from './AuthoringStart';
 import { IssueSummary, ReadyTaskPicker, TeacherQuickIssue } from './TeacherQuickIssue';
+import './classroom-issue-page.css';
 
 export interface AssignmentAudience {
   readonly audienceType: 'whole_class' | 'named_learners';
@@ -49,7 +52,8 @@ export function AssignLearningActivityDialog({
   const [activities, setActivities] = useState<LearningAssignableActivity[] | null>(null);
   const [students, setStudents] = useState<ClassroomStudentSeat[] | null>(null);
   const [activityVersionId, setActivityVersionId] = useState('');
-  const [drafts, setDrafts] = useState<{ id: string; title: string }[]>([]);
+  const [drafts, setDrafts] = useState<{ id: string; title: string; kind: string }[]>([]);
+  const [rosterQuery, setRosterQuery] = useState('');
   const [draftError, setDraftError] = useState(false);
   const [draftId, setDraftId] = useState('');
   const [audienceType, setAudienceType] = useState<'whole_class' | 'named_learners'>(
@@ -87,7 +91,8 @@ export function AssignLearningActivityDialog({
         result.data.items.filter(
           (item) =>
             item.currentPublishedVersionId === null &&
-            (item.kind === 'project' ||
+            (item.kind === 'manual' ||
+              item.kind === 'project' ||
               item.kind === 'quiz' ||
               item.kind === 'file' ||
               item.kind === 'essay'),
@@ -132,7 +137,13 @@ export function AssignLearningActivityDialog({
   );
 
   const quick = !prepared && !activity;
-  const study = quick && task.kind === 'study';
+  const study = prepared?.materialOnly === true || (quick && task.kind === 'study');
+  const hasText = !!(task.title || task.instructions);
+  const matchingStudents = students?.filter((student) =>
+    student.displayLabel
+      .toLocaleLowerCase('ru-RU')
+      .includes(rosterQuery.trim().toLocaleLowerCase('ru-RU')),
+  );
   const targetCount =
     audienceType === 'whole_class' ? (students?.length ?? 0) : selectedSeats.length;
   const locked = !!published || (!!error && !!request.current);
@@ -144,6 +155,15 @@ export function AssignLearningActivityDialog({
       (selectedSeats.length > 0 &&
         selectedSeats.every((id) => students.some((student) => student.id === id))));
 
+  function openPage(material: boolean) {
+    const initialTask: AuthoredActivityDraft | undefined = material
+      ? { ...activityDefaults, kind: 'manual', title: task.title, instructions: task.instructions }
+      : hasText || task.kind === 'file' || task.maxPoints
+        ? taskDraft(task, task.kind === 'file' ? 'file' : 'essay')
+        : undefined;
+    onCreate(undefined, initialTask, choices);
+  }
+
   function close() {
     if (busy) return;
     if (
@@ -151,13 +171,7 @@ export function AssignLearningActivityDialog({
       !window.confirm('Выдача не подтверждена. Лучше повторить её в этом окне. Всё равно закрыть?')
     )
       return;
-    if (
-      !locked &&
-      quick &&
-      (task.title || task.instructions) &&
-      !window.confirm('Закрыть без сохранения условия?')
-    )
-      return;
+    if (!locked && quick && hasText && !window.confirm('Закрыть без сохранения условия?')) return;
     onClose(choices);
   }
 
@@ -171,28 +185,8 @@ export function AssignLearningActivityDialog({
     }
     setBusy(true);
     setError(null);
-    if (study) {
-      const input = {
-        classroomId,
-        title: task.title.trim(),
-        instructions: task.instructions.trim(),
-        ...(audienceType === 'named_learners' ? { learnerIds: [...selectedSeats].sort() } : {}),
-        ...(date.instant ? { dueAt: date.instant } : {}),
-      };
-      const payload = JSON.stringify(input);
-      if (request.current?.payload !== payload) request.current = { payload, id: newClientId() };
-      const result = await publishStudyMaterial({ ...input, requestKey: request.current.id });
-      if (!activeStage.current) return;
-      setBusy(false);
-      if (!result.ok) {
-        setError(result.error.message || 'Не удалось выдать материал.');
-        return;
-      }
-      onAssigned(input.title, targetCount, audienceType === 'whole_class', true);
-      return;
-    }
     let version = published ?? activity?.versionId;
-    if (quick && !version) {
+    if (quick && !study && !version) {
       const result = await publishQuick(task, () => activeStage.current);
       if (!activeStage.current) return;
       if (!result?.ok) {
@@ -208,11 +202,34 @@ export function AssignLearningActivityDialog({
       if (!activeStage.current) return;
       if (!result.ok) {
         setBusy(false);
-        setError(result.error.message || 'Не удалось опубликовать задание.');
+        setError(
+          result.error.message ||
+            (study ? 'Не удалось подготовить материал.' : 'Не удалось опубликовать задание.'),
+        );
         return;
       }
       version = result.data.id;
       setPublished(version);
+    }
+    if (study) {
+      const input = {
+        classroomId,
+        title: (prepared?.title ?? task.title).trim(),
+        ...(version ? { materialVersionId: version } : { instructions: task.instructions.trim() }),
+        ...(audienceType === 'named_learners' ? { learnerIds: [...selectedSeats].sort() } : {}),
+        ...(date.instant ? { dueAt: date.instant } : {}),
+      };
+      const payload = JSON.stringify(input);
+      if (request.current?.payload !== payload) request.current = { payload, id: newClientId() };
+      const result = await publishStudyMaterial({ ...input, requestKey: request.current.id });
+      if (!activeStage.current) return;
+      setBusy(false);
+      if (!result.ok) {
+        setError(result.error.message || 'Не удалось выдать материал.');
+        return;
+      }
+      onAssigned(input.title, targetCount, audienceType === 'whole_class', true);
+      return;
     }
     if (!version) {
       setBusy(false);
@@ -248,7 +265,7 @@ export function AssignLearningActivityDialog({
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={busy ? undefined : close}>
       <section
-        className="modal learning-assign-dialog issue-classroom"
+        className="modal learning-assign-dialog issue-classroom class-issue-page"
         role="dialog"
         aria-modal="true"
         aria-labelledby="learning-assign-title"
@@ -259,77 +276,60 @@ export function AssignLearningActivityDialog({
       >
         <header>
           <div>
-            <h2 id="learning-assign-title">Назначить задание</h2>
+            <h2 id="learning-assign-title">
+              {prepared?.materialOnly ? 'Выдать материал' : 'Назначить задание'}
+            </h2>
             <p>
               {prepared
                 ? published
                   ? busy
-                    ? 'Идёт выдача задания.'
-                    : 'Версия опубликована. Повторите выдачу.'
-                  : 'Версия будет опубликована только после подтверждения выдачи.'
-                : 'Создайте новое или выберите готовое задание для класса.'}
+                    ? 'Отправляем в «Моё обучение»…'
+                    : 'Страница сохранена. Повторите выдачу.'
+                  : 'Проверьте получателей и срок. Страница появится у них в «Моём обучении».'
+                : 'Соберите страницу с изображениями, видео и HTML или напишите короткое условие ниже.'}
             </p>
           </div>
           <button
             type="button"
             ref={closeButton}
             className="modal-close"
-            aria-label="Закрыть"
+            aria-label={prepared ? 'Вернуться в редактор' : 'Закрыть'}
             onClick={close}
             disabled={busy}
           >
             ×
           </button>
         </header>
-        {prepared ? null : (
-          <div className="classroom-assignment-issue" hidden={locked}>
+        {quick && !locked && (
+          <div className="class-issue-start">
             <button
               type="button"
-              className="btn-secondary"
-              onClick={() =>
-                onCreate(
-                  undefined,
-                  task.title || task.instructions
-                    ? taskDraft(task, task.kind === 'study' ? 'essay' : task.kind)
-                    : undefined,
-                  choices,
-                )
-              }
-              disabled={busy || locked}
+              aria-label={hasText ? 'Оформить задание' : 'Создать новое задание'}
+              aria-describedby="class-issue-assignment-note"
+              onClick={() => openPage(false)}
+              disabled={busy}
             >
-              Создать новое задание<span aria-hidden="true"> · редактор</span>
+              <MaterialIcon kind="essay" />
+              <span>
+                {hasText ? 'Оформить задание' : 'Создать новое задание'}
+                <small id="class-issue-assignment-note">С ответом, тестом или проектом</small>
+              </span>
+              <span aria-hidden="true">→</span>
             </button>
-            {drafts.length > 0 && !task.title && !task.instructions ? (
-              <details>
-                <summary>Продолжить черновик</summary>
-                <label className="learning-assign-field">
-                  Черновик
-                  <select
-                    aria-label="Черновик"
-                    value={draftId}
-                    onChange={(event) => setDraftId(event.target.value)}
-                  >
-                    <option value="" disabled>
-                      Выберите черновик
-                    </option>
-                    {drafts.map((draft) => (
-                      <option key={draft.id} value={draft.id}>
-                        {draft.title}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={!draftId || busy || locked}
-                  onClick={() => onCreate(draftId, undefined, choices)}
-                >
-                  Открыть черновик
-                </button>
-              </details>
-            ) : null}
-            {draftError ? <p role="status">Черновики временно недоступны.</p> : null}
+            <button
+              type="button"
+              aria-label={hasText ? 'Оформить материал' : 'Создать материал'}
+              aria-describedby="class-issue-material-note"
+              onClick={() => openPage(true)}
+              disabled={busy}
+            >
+              <MaterialIcon kind="course" />
+              <span>
+                {hasText ? 'Оформить материал' : 'Создать материал'}
+                <small id="class-issue-material-note">Для изучения без сдачи работы</small>
+              </span>
+              <span aria-hidden="true">→</span>
+            </button>
           </div>
         )}
         {error ? (
@@ -357,9 +357,54 @@ export function AssignLearningActivityDialog({
           <form onSubmit={(event) => void submit(event)}>
             <div className="issue-contents">
               {prepared ? (
-                <strong>{prepared.title}</strong>
+                <div className="class-issue-confirm">
+                  <MaterialIcon kind={study ? 'course' : 'essay'} />
+                  <div>
+                    <small>{study ? 'Материал для изучения' : 'Задание'}</small>
+                    <strong>{prepared.title}</strong>
+                  </div>
+                </div>
               ) : (
                 <>
+                  {drafts.length > 0 && !locked && quick ? (
+                    <details className="class-issue-drafts">
+                      <summary>Продолжить черновик</summary>
+                      <label className="learning-assign-field">
+                        Черновик
+                        <select
+                          aria-label="Черновик"
+                          value={draftId}
+                          disabled={busy}
+                          onChange={(event) => setDraftId(event.target.value)}
+                        >
+                          <option value="" disabled>
+                            Выберите черновик
+                          </option>
+                          {drafts.map((draft) => (
+                            <option key={draft.id} value={draft.id}>
+                              {draft.kind === 'manual' ? 'Материал · ' : ''}
+                              {draft.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={!draftId || busy || locked}
+                        onClick={() => {
+                          if (
+                            !hasText ||
+                            window.confirm('Открыть черновик без сохранения набранного текста?')
+                          )
+                            onCreate(draftId, undefined, choices);
+                        }}
+                      >
+                        Открыть черновик
+                      </button>
+                    </details>
+                  ) : null}
+                  {draftError ? <p role="status">Черновики временно недоступны.</p> : null}
                   {activities.length ? (
                     <ReadyTaskPicker
                       items={activities}
@@ -405,38 +450,60 @@ export function AssignLearningActivityDialog({
                 </label>
               </fieldset>
               {audienceType === 'named_learners' ? (
-                <div className="learning-learner-picker" aria-label="Ученики">
-                  {!students.length ? <p>В классе нет доступных учеников.</p> : null}
-                  {selectedSeats.some((id) => !students.some((student) => student.id === id)) && (
-                    <p role="alert">
-                      Состав класса изменился.
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        onClick={() => setSelectedSeats([])}
-                      >
-                        Выбрать заново
-                      </button>
-                    </p>
-                  )}
-                  {students.map((student) => (
-                    <label key={student.id}>
+                <>
+                  {students.length > 8 && (
+                    <label className="learning-assign-field">
+                      <span className="sr-only">Поиск по списку класса</span>
                       <input
-                        type="checkbox"
+                        type="search"
+                        value={rosterQuery}
                         disabled={busy || locked}
-                        checked={selectedSeats.includes(student.id)}
-                        onChange={(event) =>
-                          setSelectedSeats((current) =>
-                            event.target.checked
-                              ? [...current, student.id]
-                              : current.filter((id) => id !== student.id),
-                          )
-                        }
+                        placeholder="Найти ученика"
+                        onChange={(event) => setRosterQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') event.preventDefault();
+                          if (event.key === 'Escape' && rosterQuery) event.stopPropagation();
+                        }}
                       />
-                      {student.displayLabel}
                     </label>
-                  ))}
-                </div>
+                  )}
+                  <div className="learning-learner-picker" aria-label="Ученики">
+                    {students.length > 0 && !matchingStudents?.length ? (
+                      <p role="status">Никого не нашли. Измените запрос.</p>
+                    ) : null}
+                    {!students.length ? <p>В классе нет доступных учеников.</p> : null}
+                    {selectedSeats.some((id) => !students.some((student) => student.id === id)) && (
+                      <p role="alert">
+                        Состав класса изменился.
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={busy || locked}
+                          onClick={() => setSelectedSeats([])}
+                        >
+                          Выбрать заново
+                        </button>
+                      </p>
+                    )}
+                    {matchingStudents?.map((student) => (
+                      <label key={student.id}>
+                        <input
+                          type="checkbox"
+                          disabled={busy || locked}
+                          checked={selectedSeats.includes(student.id)}
+                          onChange={(event) =>
+                            setSelectedSeats((current) =>
+                              event.target.checked
+                                ? [...current, student.id]
+                                : current.filter((id) => id !== student.id),
+                            )
+                          }
+                        />
+                        {student.displayLabel}
+                      </label>
+                    ))}
+                  </div>
+                </>
               ) : null}
               <label className="learning-assign-field">
                 <span>Срок</span>
@@ -448,19 +515,21 @@ export function AssignLearningActivityDialog({
                   onChange={(event) => setDueAt(event.target.value)}
                 />
                 <small>
-                  Дата и время: {Intl.DateTimeFormat().resolvedOptions().timeZone}. Пусто — без
-                  срока.
+                  {Intl.DateTimeFormat().resolvedOptions().timeZone} · оставьте пустым, если срока
+                  нет.
                 </small>
               </label>
               <IssueSummary
                 title={quick ? task.title : ''}
                 instructions={task.instructions}
                 mode={
-                  quick
-                    ? responseNames[task.kind]
-                    : activity
-                      ? responseNames[activity.kind]
-                      : undefined
+                  study
+                    ? responseNames.study
+                    : quick
+                      ? responseNames[task.kind]
+                      : activity
+                        ? responseNames[activity.kind]
+                        : undefined
                 }
                 count={targetCount}
                 dueAt={dueAt}
@@ -477,15 +546,15 @@ export function AssignLearningActivityDialog({
                   ? 'Назначаем…'
                   : locked
                     ? 'Повторить выдачу'
-                    : prepared
-                      ? 'Опубликовать и назначить'
-                      : quick
-                        ? study
-                          ? 'Выдать материал'
-                          : audienceType === 'whole_class'
+                    : study
+                      ? 'Выдать материал'
+                      : prepared
+                        ? 'Опубликовать и назначить'
+                        : quick
+                          ? audienceType === 'whole_class'
                             ? 'Выдать классу'
                             : 'Выдать выбранным'
-                        : 'Назначить'}
+                          : 'Назначить'}
               </button>
             </footer>
           </form>

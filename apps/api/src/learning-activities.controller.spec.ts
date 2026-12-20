@@ -502,7 +502,7 @@ describe('canonical learning activity API', () => {
     expect(invalid.query).not.toHaveBeenCalled();
   });
 
-  it('accepts one hashed image block and rejects untrusted image fields', async () => {
+  it('accepts several hashed image blocks and rejects untrusted image fields', async () => {
     const api = target({ rows: [{ result_code: 'ok', draft_revision: 2 }] });
     const base = {
       title: 'Circuit',
@@ -512,13 +512,12 @@ describe('canonical learning activity API', () => {
       expectedRevision: 1,
     };
     const image = { type: 'image', alt: 'LED circuit', contentHash: 'a'.repeat(64) };
-    await api.value.putDraft(request(), ACTIVITY_ID, { ...base, blocks: [image] });
-    expect(api.query.mock.calls.at(-1)?.[1]?.at(-1)).toBe(JSON.stringify([image]));
+    await api.value.putDraft(request(), ACTIVITY_ID, { ...base, blocks: [image, image] });
+    expect(api.query.mock.calls.at(-1)?.[1]?.at(-1)).toBe(JSON.stringify([image, image]));
     for (const blocks of [
       [{ ...image, src: 'https://evil.test/image' }],
       [{ ...image, contentHash: 'bad' }],
       [{ ...image, alt: '' }],
-      [image, image],
     ]) {
       await expect(
         api.value.putDraft(request(), ACTIVITY_ID, { ...base, blocks }),
@@ -540,7 +539,7 @@ describe('canonical learning activity API', () => {
     });
     expect(upload.query).toHaveBeenCalledWith(
       expect.stringContaining('learning_activity_draft_task_image_set'),
-      [PRINCIPAL_ID, TENANT_ID, ACTIVITY_ID, 1, expect.any(Buffer), 'image/png'],
+      [PRINCIPAL_ID, TENANT_ID, ACTIVITY_ID, 1, expect.any(Buffer), 'image/png', null],
     );
     const outsider = target({ educator: false });
     await expect(
@@ -578,7 +577,7 @@ describe('canonical learning activity API', () => {
     ).resolves.toMatchObject({ draftRevision: 2 });
     expect(api.query).toHaveBeenLastCalledWith(
       expect.stringContaining('learning_activity_draft_task_file_set'),
-      [PRINCIPAL_ID, TENANT_ID, ACTIVITY_ID, 1, pdf, 'Руководство.pdf', 'application/pdf'],
+      [PRINCIPAL_ID, TENANT_ID, ACTIVITY_ID, 1, pdf, 'Руководство.pdf', 'application/pdf', null],
     );
 
     const tooLarge = { ...upload, headers: { ...upload.headers, 'content-length': '25000001' } };
@@ -610,6 +609,7 @@ describe('canonical learning activity API', () => {
           'content-type': LEARNING_FILE_CONTENT_TYPE,
           'content-length': String(bytes.length),
           'x-asa-file-name': encodeURIComponent(name),
+          'x-asa-task-block': '-1',
         },
       } as FastifyRequest;
       await expect(
@@ -623,6 +623,7 @@ describe('canonical learning activity API', () => {
         bytes,
         ...(contentType === 'text/plain' ? [name] : []),
         contentType,
+        -1,
       ]);
     }
   });
@@ -646,7 +647,7 @@ describe('canonical learning activity API', () => {
     });
     expect(api.query).toHaveBeenCalledWith(
       expect.stringContaining('learning_activity_draft_task_file_set'),
-      [PRINCIPAL_ID, TENANT_ID, ACTIVITY_ID, 1, valid, 'guide.pdf', 'application/pdf'],
+      [PRINCIPAL_ID, TENANT_ID, ACTIVITY_ID, 1, valid, 'guide.pdf', 'application/pdf', null],
     );
     const oversized = Buffer.concat([valid, Buffer.from([0])]);
     for (const bad of [

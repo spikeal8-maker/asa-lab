@@ -1,5 +1,6 @@
 import {
   visiblePinnedOccurrence,
+  directReading,
   visibleCourseLessonPractices,
   nextCourseAction,
   courseBookmarkKey,
@@ -42,6 +43,7 @@ import { LessonBlocks } from './LessonBlocks';
 import { useSchoolTime } from './school-time';
 import { AtomicLearningStarter } from '../learning/atomic-learning-start';
 import './seat-courses.css';
+import './study-reading-page.css';
 import {
   canonicalLearningLabel,
   canonicalSubmissionLocked,
@@ -128,40 +130,63 @@ function SeatManualMaterial({
   lessonId,
   blockId,
   versionId,
+  onReadingLoaded,
 }: {
   readonly runId: string;
   readonly lessonId: string;
   readonly blockId: string;
   readonly versionId: string;
+  readonly onReadingLoaded?: ((loaded: boolean) => void) | undefined;
 }): JSX.Element {
   const [material, setMaterial] = useState<CourseManualMaterial | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
     setMaterial(null);
-    setError(null);
-    void api.courseManualMaterial(runId, lessonId, blockId).then((result) => {
-      if (!active) return;
-      if (!result.ok) {
-        setError(result.error.message);
-        return;
+    setFailed(false);
+    async function load() {
+      try {
+        const result = await api.courseManualMaterial(runId, lessonId, blockId);
+        if (!active) return;
+        if (!result.ok || result.data.source.id !== versionId || !result.data.blocks.length) {
+          setFailed(true);
+          return;
+        }
+        setMaterial(result.data);
+        onReadingLoaded?.(true);
+      } catch {
+        if (active) setFailed(true);
       }
-      if (result.data.source.id !== versionId) {
-        setError('Версия материала изменилась. Обновите курс.');
-        return;
-      }
-      setMaterial(result.data);
-    });
+    }
+    void load();
     return () => {
       active = false;
+      onReadingLoaded?.(false);
     };
-  }, [runId, lessonId, blockId, versionId]);
-  if (error) return <p role="status">Материал пока недоступен.</p>;
+  }, [runId, lessonId, blockId, versionId, retry, onReadingLoaded]);
+  if (failed)
+    return (
+      <div className="seat-material-error" role="alert">
+        Материал пока недоступен.{' '}
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => setRetry((value) => value + 1)}
+        >
+          Загрузить ещё раз
+        </button>
+      </div>
+    );
   if (!material) return <p role="status">Загружаем материал…</p>;
   return (
     <div className="seat-course-manual-material" data-testid="seat-course-manual-material">
-      <strong>{material.title}</strong>
-      <small>Опубликованная версия {material.source.versionNumber}</small>
+      {!onReadingLoaded && (
+        <>
+          <strong>{material.title}</strong>
+          <small>Опубликованная версия {material.source.versionNumber}</small>
+        </>
+      )}
       <TaskBlocks blocks={material.blocks} />
     </div>
   );
@@ -238,6 +263,7 @@ export function SeatCourses({
     () => [...responseGuards.current.values()].every((guard) => guard()),
     [],
   );
+  const [readingLoaded, setReadingLoaded] = useState(false);
   const [openRunId, setOpenRunId] = useState<string | null>(null);
   const [openLessonId, setOpenLessonId] = useState<string | null>(null);
   const [pendingPractice, setPendingPractice] = useState<{
@@ -502,12 +528,18 @@ export function SeatCourses({
     return <p>{completedOnly ? 'Завершённых курсов пока нет.' : 'Курсы пока не назначены.'}</p>;
 
   if (openRun && openLesson) {
+    const reading = directReading(openRun);
+    // A failed version read is neither a lesson visit nor active study time.
+    const readingUnavailable = reading?.type === 'manual-material' && !readingLoaded;
     const next = nextCourseAction(openRun, readCourseBookmark(bookmarkKey), Date.now());
     const jump = next?.lessonId && (next.lessonId !== openLesson.id || next.blockId) ? next : null;
     const assignment =
       openLesson.kind === 'assignment' ? courseAssignmentShape(openRun, openLesson) : null;
     return (
-      <section className="seat-course-player" data-testid="seat-course-player">
+      <section
+        className={reading ? 'seat-course-player is-reading' : 'seat-course-player'}
+        data-testid="seat-course-player"
+      >
         {error ? (
           <p role="alert" className="form-error">
             {error}{' '}
@@ -541,170 +573,201 @@ export function SeatCourses({
           >
             ← Мои курсы
           </button>
-          <div>
-            <span className="course-eyebrow">
-              {openRun.classroomTitle} · Курс · v{openRun.versionNumber}
-            </span>
-            <h2>{openRun.title}</h2>
-            <p>
-              {courseProgressLabel(completedLessonCount, completion.total)}
-              {completion.excused > 0 ? ` · освобождено: ${completion.excused}` : ''}
-              {openRun.dueAt ? ` · до ${time.longDateTime(openRun.dueAt)}` : ' · без общего срока'}
-            </p>
-            <div
-              className="seat-course-progress"
-              role="progressbar"
-              aria-label="Прогресс курса"
-              aria-valuemin={0}
-              aria-valuemax={completion.total || 1}
-              aria-valuenow={completedLessonCount}
-            >
+          {reading ? (
+            <div className="student-assignment-meta">
+              <span className="student-assignment-kind">Материал</span>
+              <span>{openRun.classroomTitle}</span>
+              {openRun.dueAt && <span>До {time.longDateTime(openRun.dueAt)}</span>}
               <span
-                style={{
-                  width: `${completion.total ? (completedLessonCount / completion.total) * 100 : 0}%`,
-                }}
-              />
+                className={
+                  openLesson.completedAt ? 'seat-assignment-state is-done' : 'seat-assignment-state'
+                }
+              >
+                {openLesson.completedAt ? 'Прочитано' : 'Без сдачи ответа'}
+              </span>
             </div>
-          </div>
+          ) : (
+            <div>
+              <span className="course-eyebrow">
+                {openRun.classroomTitle} · Курс · v{openRun.versionNumber}
+              </span>
+              <h2>{openRun.title}</h2>
+              <p>
+                {courseProgressLabel(completedLessonCount, completion.total)}
+                {completion.excused > 0 ? ` · освобождено: ${completion.excused}` : ''}
+                {openRun.dueAt
+                  ? ` · до ${time.longDateTime(openRun.dueAt)}`
+                  : ' · без общего срока'}
+              </p>
+              <div
+                className="seat-course-progress"
+                role="progressbar"
+                aria-label="Прогресс курса"
+                aria-valuemin={0}
+                aria-valuemax={completion.total || 1}
+                aria-valuenow={completedLessonCount}
+              >
+                <span
+                  style={{
+                    width: `${completion.total ? (completedLessonCount / completion.total) * 100 : 0}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </header>
-        <details ref={detailsRef} className="course-results-summary" key={openRun.id}>
-          <summary>
-            <strong>
-              {completion.complete
-                ? 'Курс завершён'
-                : openRun.status === 'closed'
-                  ? 'Курс закрыт'
-                  : remaining.length
-                    ? 'Что осталось пройти'
-                    : 'Итоги курса'}
-            </strong>
-            <span>
-              {practice.total > 0
-                ? 'Выполнено практик: ' + practice.completed + ' из ' + practice.total
-                : 'Результаты по урокам'}
-              {practice.waitingReview > 0 ? ' · на проверке: ' + practice.waitingReview : ''}
-              {practice.changesRequested > 0 ? ' · на доработке: ' + practice.changesRequested : ''}
-            </span>
-          </summary>
-          <ol>
-            {lessons.map((lesson) => {
-              const result = lesson.canonicalState?.selectedResult;
-              return (
-                <li key={lesson.id}>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => selectLesson(openRun, lesson.id)}
-                  >
-                    {lesson.title}
-                  </button>
-                  <span>{lessonSummary(lesson)}</span>
-                  {result ? (
-                    <small>
-                      {result.displayGrade ??
-                        (result.rawPoints != null && result.maxPoints != null
-                          ? result.rawPoints + ' / ' + result.maxPoints
-                          : '')}
-                    </small>
-                  ) : null}
-                  {visibleCourseLessonPractices(lesson).map((work) => {
-                    const grade = work.canonicalState?.selectedResult;
-                    return (
-                      <small key={work.blockId}>
-                        {work.title} ·{' '}
-                        {work.requirement === 'excused'
-                          ? 'Освобождение'
-                          : courseActivityStatus(work)}
-                        {grade?.displayGrade
-                          ? ' · ' + grade.displayGrade
-                          : grade?.rawPoints != null && grade.maxPoints != null
-                            ? ' · ' + grade.rawPoints + ' / ' + grade.maxPoints
-                            : ''}
+        {!reading && (
+          <details ref={detailsRef} className="course-results-summary" key={openRun.id}>
+            <summary>
+              <strong>
+                {completion.complete
+                  ? 'Курс завершён'
+                  : openRun.status === 'closed'
+                    ? 'Курс закрыт'
+                    : remaining.length
+                      ? 'Что осталось пройти'
+                      : 'Итоги курса'}
+              </strong>
+              <span>
+                {practice.total > 0
+                  ? 'Выполнено практик: ' + practice.completed + ' из ' + practice.total
+                  : 'Результаты по урокам'}
+                {practice.waitingReview > 0 ? ' · на проверке: ' + practice.waitingReview : ''}
+                {practice.changesRequested > 0
+                  ? ' · на доработке: ' + practice.changesRequested
+                  : ''}
+              </span>
+            </summary>
+            <ol>
+              {lessons.map((lesson) => {
+                const result = lesson.canonicalState?.selectedResult;
+                return (
+                  <li key={lesson.id}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => selectLesson(openRun, lesson.id)}
+                    >
+                      {lesson.title}
+                    </button>
+                    <span>{lessonSummary(lesson)}</span>
+                    {result ? (
+                      <small>
+                        {result.displayGrade ??
+                          (result.rawPoints != null && result.maxPoints != null
+                            ? result.rawPoints + ' / ' + result.maxPoints
+                            : '')}
                       </small>
-                    );
-                  })}
-                </li>
-              );
-            })}
-          </ol>
-        </details>
+                    ) : null}
+                    {visibleCourseLessonPractices(lesson).map((work) => {
+                      const grade = work.canonicalState?.selectedResult;
+                      return (
+                        <small key={work.blockId}>
+                          {work.title} ·{' '}
+                          {work.requirement === 'excused'
+                            ? 'Освобождение'
+                            : courseActivityStatus(work)}
+                          {grade?.displayGrade
+                            ? ' · ' + grade.displayGrade
+                            : grade?.rawPoints != null && grade.maxPoints != null
+                              ? ' · ' + grade.rawPoints + ' / ' + grade.maxPoints
+                              : ''}
+                        </small>
+                      );
+                    })}
+                  </li>
+                );
+              })}
+            </ol>
+          </details>
+        )}
         <div className="seat-course-layout">
-          <button
-            type="button"
-            className="seat-course-contents-toggle"
-            aria-expanded={contentsOpen}
-            aria-controls={contentsId}
-            onClick={() => setContentsOpen((value) => !value)}
-          >
-            <span>
-              Урок {openLessonIndex + 1} из {lessons.length}
-            </span>
-            <strong>{contentsOpen ? 'Скрыть содержание' : 'Содержание'}</strong>
-          </button>
-          <aside
-            id={contentsId}
-            className={contentsOpen ? 'is-expanded' : undefined}
-            aria-label="Содержание курса"
-          >
-            {openRun.sections.map((section) => (
-              <section key={section.id}>
-                <strong>{section.title}</strong>
-                <ol>
-                  {section.lessons.map((lesson) => (
-                    <li key={lesson.id}>
-                      <button
-                        type="button"
-                        aria-current={lesson.id === openLesson.id ? 'step' : undefined}
-                        className={lesson.id === openLesson.id ? 'active' : undefined}
-                        onClick={() => selectLesson(openRun, lesson.id)}
-                      >
-                        <span aria-hidden="true">
-                          {lessonComplete(lesson) ? '✓' : lesson.kind === 'assignment' ? '◆' : '●'}
-                        </span>
-                        <span>
-                          {lesson.title}
-                          <small>
-                            {lesson.kind === 'material'
-                              ? materialStatus(lesson)
-                              : (canonicalLearningLabel(lesson.canonicalState) ??
-                                (lesson.submittedAt
-                                  ? 'Сдано'
-                                  : lesson.projectId
-                                    ? 'В работе'
-                                    : 'Практика'))}
-                          </small>
-                        </span>
-                      </button>
-                      {visibleCourseLessonPractices(lesson).length > 0 ? (
-                        <ul
-                          className="seat-course-practice-links"
-                          aria-label={`Практики урока «${lesson.title}»`}
-                        >
-                          {visibleCourseLessonPractices(lesson).map((occurrence) => (
-                            <li key={occurrence.blockId}>
-                              <button
-                                type="button"
-                                onClick={() => selectLesson(openRun, lesson.id, occurrence.blockId)}
-                              >
-                                <span>{occurrence.title}</span>
-                                <small>
-                                  {courseActivityTypeLabel(
-                                    occurrence.moduleKey,
-                                    occurrence.activityKind,
-                                  )}{' '}
-                                  · {courseActivityStatus(occurrence)}
-                                </small>
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </li>
-                  ))}
-                </ol>
-              </section>
-            ))}
-          </aside>
+          {!reading && (
+            <>
+              <button
+                type="button"
+                className="seat-course-contents-toggle"
+                aria-expanded={contentsOpen}
+                aria-controls={contentsId}
+                onClick={() => setContentsOpen((value) => !value)}
+              >
+                <span>
+                  Урок {openLessonIndex + 1} из {lessons.length}
+                </span>
+                <strong>{contentsOpen ? 'Скрыть содержание' : 'Содержание'}</strong>
+              </button>
+              <aside
+                id={contentsId}
+                className={contentsOpen ? 'is-expanded' : undefined}
+                aria-label="Содержание курса"
+              >
+                {openRun.sections.map((section) => (
+                  <section key={section.id}>
+                    <strong>{section.title}</strong>
+                    <ol>
+                      {section.lessons.map((lesson) => (
+                        <li key={lesson.id}>
+                          <button
+                            type="button"
+                            aria-current={lesson.id === openLesson.id ? 'step' : undefined}
+                            className={lesson.id === openLesson.id ? 'active' : undefined}
+                            onClick={() => selectLesson(openRun, lesson.id)}
+                          >
+                            <span aria-hidden="true">
+                              {lessonComplete(lesson)
+                                ? '✓'
+                                : lesson.kind === 'assignment'
+                                  ? '◆'
+                                  : '●'}
+                            </span>
+                            <span>
+                              {lesson.title}
+                              <small>
+                                {lesson.kind === 'material'
+                                  ? materialStatus(lesson)
+                                  : (canonicalLearningLabel(lesson.canonicalState) ??
+                                    (lesson.submittedAt
+                                      ? 'Сдано'
+                                      : lesson.projectId
+                                        ? 'В работе'
+                                        : 'Практика'))}
+                              </small>
+                            </span>
+                          </button>
+                          {visibleCourseLessonPractices(lesson).length > 0 ? (
+                            <ul
+                              className="seat-course-practice-links"
+                              aria-label={`Практики урока «${lesson.title}»`}
+                            >
+                              {visibleCourseLessonPractices(lesson).map((occurrence) => (
+                                <li key={occurrence.blockId}>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      selectLesson(openRun, lesson.id, occurrence.blockId)
+                                    }
+                                  >
+                                    <span>{occurrence.title}</span>
+                                    <small>
+                                      {courseActivityTypeLabel(
+                                        occurrence.moduleKey,
+                                        occurrence.activityKind,
+                                      )}{' '}
+                                      · {courseActivityStatus(occurrence)}
+                                    </small>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+                ))}
+              </aside>
+            </>
+          )}
           <article
             ref={articleRef}
             tabIndex={-1}
@@ -712,15 +775,17 @@ export function SeatCourses({
             aria-label={openLesson.title}
           >
             <LessonStudyTracker
-              disabled={openRun.status === 'closed'}
+              disabled={openRun.status === 'closed' || readingUnavailable}
               key={JSON.stringify([openRun.id, openLesson.id])}
               courseRunId={openRun.id}
               lessonId={openLesson.id}
               account={source === 'account'}
             >
-              <span className="course-eyebrow">
-                {openLesson.kind === 'assignment' ? 'Практическое задание' : 'Материал'}
-              </span>
+              {!reading && (
+                <span className="course-eyebrow">
+                  {openLesson.kind === 'assignment' ? 'Практическое задание' : 'Материал'}
+                </span>
+              )}
               <h3>{openLesson.title}</h3>
               {assignment ? (
                 <p className="seat-course-material-progress">
@@ -743,7 +808,9 @@ export function SeatCourses({
               ) : null}
               {openRun.status === 'closed' ? (
                 <p className="seat-course-notice">
-                  Курс закрыт. Материалы доступны для повторения.
+                  {reading
+                    ? 'Материал закрыт для отметок. Его можно перечитать.'
+                    : 'Курс закрыт. Материалы доступны для повторения.'}
                 </p>
               ) : null}
               {jump && jump.lessonId ? (
@@ -783,6 +850,7 @@ export function SeatCourses({
                     lessonId={openLesson.id}
                     blockId={block.id}
                     versionId={block.learningActivityVersionId}
+                    onReadingLoaded={reading ? setReadingLoaded : undefined}
                   />
                 )}
                 renderActivity={(block) => {
@@ -1088,10 +1156,19 @@ export function SeatCourses({
                 </>
               ) : (
                 <div className="seat-course-actions">
+                  {reading && openRun.status === 'open' && (
+                    <span role="status">
+                      {openLesson.completedAt
+                        ? 'Преподаватель видит отметку о прочтении.'
+                        : 'Закончили? Отметьте прочтение для преподавателя.'}
+                    </span>
+                  )}
                   <button
                     type="button"
                     className={openLesson.completedAt ? 'btn-secondary' : 'portal-create-button'}
-                    disabled={busy === openLesson.id || openRun.status === 'closed'}
+                    disabled={
+                      busy === openLesson.id || openRun.status === 'closed' || readingUnavailable
+                    }
                     onClick={() => void markMaterial(openLesson, openLesson.completedAt === null)}
                   >
                     {busy === openLesson.id
@@ -1141,11 +1218,14 @@ export function SeatCourses({
   return (
     <section className="seat-courses" aria-labelledby="seat-courses-title">
       <div>
-        <h2 id="seat-courses-title">Мои курсы</h2>
+        <h2 id="seat-courses-title">
+          {visibleRuns.some(directReading) ? 'Мои курсы и материалы' : 'Мои курсы'}
+        </h2>
       </div>
       <ul data-testid="seat-courses">
         {visibleRuns.map((run) => {
           const lessons = run.sections.flatMap((section) => section.lessons);
+          const reading = directReading(run);
           const assignments = coursePracticeProgress(lessons);
           const completion = courseCompletion(lessons);
           const completed = completion.completed;
@@ -1157,7 +1237,7 @@ export function SeatCourses({
             lessons.find((lesson) => !lessonExcused(lesson) && !lessonComplete(lesson))?.id ??
             lessons[0]?.id;
           return (
-            <li key={run.id}>
+            <li key={run.id} className={reading ? 'is-reading' : undefined}>
               <button
                 type="button"
                 disabled={!destinationId}
@@ -1166,31 +1246,60 @@ export function SeatCourses({
                 }}
               >
                 <span className="classroom-course-mark" aria-hidden="true">
-                  {run.title.slice(0, 1).toUpperCase()}
+                  {reading ? (
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      width="23"
+                      height="23"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                    >
+                      <path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v14" />
+                    </svg>
+                  ) : (
+                    run.title.slice(0, 1).toUpperCase()
+                  )}
                 </span>
                 <span>
                   <small>
+                    {reading && 'Материал · '}
                     {run.classroomTitle} ·{' '}
                     {run.dueAt ? `До ${time.longDateTime(run.dueAt)}` : 'Без срока'}
                   </small>
                   <strong>{run.title}</strong>
-                  <small>
-                    {courseProgressLabel(completed, completion.total)}
-                    {completion.excused > 0 ? ` · освобождено: ${completion.excused}` : ''}
-                    {assignments.total > 0
-                      ? ` · практика ${assignments.completed}/${assignments.total}`
-                      : ''}
-                    {assignments.waitingReview > 0
-                      ? ` · на проверке: ${assignments.waitingReview}`
-                      : ''}
-                  </small>
-                  {completion.total > 0 ? (
+                  {reading ? (
+                    <small>
+                      {lessons[0]?.completedAt ? 'Прочитано' : 'Прочитайте и отметьте выполнение'}
+                    </small>
+                  ) : (
+                    <small>
+                      {courseProgressLabel(completed, completion.total)}
+                      {completion.excused > 0 ? ` · освобождено: ${completion.excused}` : ''}
+                      {assignments.total > 0
+                        ? ` · практика ${assignments.completed}/${assignments.total}`
+                        : ''}
+                      {assignments.waitingReview > 0
+                        ? ` · на проверке: ${assignments.waitingReview}`
+                        : ''}
+                    </small>
+                  )}
+                  {!reading && completion.total > 0 ? (
                     <span className="seat-course-progress" aria-hidden="true">
                       <span style={{ width: `${(completed * 100) / completion.total}%` }} />
                     </span>
                   ) : null}
                 </span>
-                <span>{destinationId ? courseStepText(run, action) : 'Нет доступных уроков'}</span>
+                <span>
+                  {reading
+                    ? 'Открыть материал →'
+                    : destinationId
+                      ? courseStepText(run, action)
+                      : 'Нет доступных уроков'}
+                </span>
               </button>
             </li>
           );

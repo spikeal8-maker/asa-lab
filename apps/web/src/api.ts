@@ -2446,11 +2446,17 @@ export const api = {
         body: JSON.stringify({ expectedRevision, imageDataUrl }),
       },
     ),
-  saveAuthoredActivityTaskImage: (id: string, expectedRevision: number, imageDataUrl: string) =>
+  saveAuthoredActivityTaskImage: (
+    id: string,
+    expectedRevision: number,
+    imageDataUrl: string,
+    slot = -1,
+  ) =>
     call<{ draftRevision: number; contentHash: string; url: string }>(
       `/api/learning/activities/${encodeURIComponent(id)}/draft-task-image`,
       {
         method: 'PUT',
+        headers: { 'X-Asa-Task-Block': String(slot) },
         body: JSON.stringify({ expectedRevision, imageDataUrl }),
       },
     ),
@@ -2459,15 +2465,22 @@ export const api = {
     expectedRevision: number,
     fileName: string,
     fileDataUrl: string,
+    slot = -1,
   ) =>
     call<{ draftRevision: number; contentHash: string; url: string }>(
       `/api/learning/activities/${encodeURIComponent(id)}/draft-task-file`,
       {
         method: 'PUT',
+        headers: { 'X-Asa-Task-Block': String(slot) },
         body: JSON.stringify({ expectedRevision, fileName, fileDataUrl }),
       },
     ),
-  uploadLargeAuthoredActivityTaskPdf: (id: string, expectedRevision: number, file: File) =>
+  uploadLargeAuthoredActivityTaskPdf: (
+    id: string,
+    expectedRevision: number,
+    file: File,
+    slot = -1,
+  ) =>
     call<{ draftRevision: number; contentHash: string; url: string }>(
       `/api/learning/activities/${encodeURIComponent(id)}/draft-task-pdf/${expectedRevision}`,
       {
@@ -2475,11 +2488,17 @@ export const api = {
         headers: {
           'Content-Type': 'application/vnd.asa.learning-file',
           'X-Asa-File-Name': encodeURIComponent(file.name),
+          'X-Asa-Task-Block': String(slot),
         },
         body: file,
       },
     ),
-  uploadAuthoredActivityTaskAttachment: (id: string, expectedRevision: number, file: File) =>
+  uploadAuthoredActivityTaskAttachment: (
+    id: string,
+    expectedRevision: number,
+    file: File,
+    slot = -1,
+  ) =>
     call<{ draftRevision: number; contentHash: string; url: string }>(
       `/api/learning/activities/${encodeURIComponent(id)}/draft-task-attachment/${expectedRevision}`,
       {
@@ -2487,6 +2506,7 @@ export const api = {
         headers: {
           'Content-Type': 'application/vnd.asa.learning-file',
           'X-Asa-File-Name': encodeURIComponent(file.name),
+          'X-Asa-Task-Block': String(slot),
         },
         body: file,
       },

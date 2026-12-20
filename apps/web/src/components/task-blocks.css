@@ -1,9 +1,149 @@
-.task-block-file:has(.course-inline-media) {
-  flex-wrap: wrap;
+.task-blocks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
   min-width: 0;
+  color: var(--ink, #1c3242);
+  font-size: 1rem;
+  line-height: 1.65;
+}
+.task-blocks > * {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.task-blocks .task-block-heading {
+  margin: 0;
+  font-size: clamp(1.1rem, 1rem + 0.35vw, 1.35rem);
+  font-weight: 700;
+  line-height: 1.35;
+  color: #133c56;
+}
+.task-blocks .task-block-heading:not(:first-child) {
+  margin-top: 0.55rem;
+}
+.task-block-heading + :is(.task-block-paragraph, .task-block-list) {
+  margin-top: -0.45rem;
+}
+.task-block-paragraph,
+.task-block-callout,
+.task-block-list li {
+  white-space: pre-wrap;
+  tab-size: 2;
+}
+.task-block-paragraph,
+.task-block-list {
+  max-width: min(100%, 78ch);
+}
+.task-block-callout {
+  padding: 0.8rem 1rem;
+  border-inline-start: 4px solid #117cae;
+  background: #ecf7fd;
+  color: #134866;
+  border-radius: 0.4rem;
+}
+.task-block-list {
+  display: grid;
+  gap: 0.4rem;
+  padding-inline-start: 1.45rem;
+}
+.task-block-list li::marker {
+  color: #0079aa;
+}
+.task-block-link a {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 0.35rem 0.8rem;
+  box-sizing: border-box;
+  color: #075d85;
+  font-weight: 600;
+  text-decoration: none;
+  background: #f3f9fc;
+  border: 1px solid #c7e0ed;
+  border-radius: 9px;
+}
+.task-block-link a:hover span:first-child {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.task-block-link small {
+  color: #4c6576;
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+.task-block-file,
+.task-block-html {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.75rem;
+  min-width: 0;
+  padding: 0.85rem;
+  background: #f7fafc;
+  border: 1px solid #d4e1ea;
+  border-radius: 12px;
+}
+.task-block-file-type {
+  padding: 0.18rem 0.45rem;
+  background: #dceef7;
+  color: #0b5479;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border-radius: 6px;
+}
+.task-block-file-name {
+  flex: 1 1 11rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.task-block-file button,
+.task-block-html figcaption button,
+.task-block-image-actions button {
+  min-height: 38px;
+  max-width: 100%;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid #bfd5e3;
+  border-radius: 8px;
+  background: #fff;
+  color: #0b587e;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: normal;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.task-block-file button:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+.task-block-file button:not(:disabled):hover,
+.task-block-html figcaption button:hover,
+.task-block-image-actions button:hover {
+  border-color: #0d81b6;
+  background: #eef8fc;
+}
+.task-blocks :is(a, button):focus-visible,
+.task-block-html :is(button, pre):focus-visible {
+  outline: 3px solid #0087bb;
+  outline-offset: 2px;
+}
+.task-blocks [role='alert'],
+.task-block-html [role='alert'] {
+  flex-basis: 100%;
+  margin: 0;
+  color: #9d261e;
+  font-size: 0.9rem;
 }
 .course-inline-media {
-  grid-column: 1/-1;
   flex: 1 0 100%;
   min-width: 0;
   order: 5;
@@ -11,81 +151,110 @@
 .course-inline-media :is(video, audio) {
   display: block;
   width: 100%;
-  max-width: 100%;
   max-height: 65vh;
-  border-radius: 10px;
+  border-radius: 9px;
 }
-.task-blocks {
-  display: grid;
-  gap: 0.75rem;
-  min-width: 0;
+.course-inline-media video {
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #122f43;
 }
-.task-blocks > * {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.task-block-heading {
-  font-size: 1.05rem;
-  line-height: 1.4;
-}
-.task-block-paragraph,
-.task-block-callout {
-  white-space: pre-wrap;
-  line-height: 1.55;
-}
-.task-block-callout {
-  border-inline-start: 3px solid var(--accent, #5872d9);
-  padding: 0.65rem 0.85rem;
-  background: var(--surface-muted, #f3f5fa);
-  border-radius: 0.25rem;
-}
-.task-block-list {
-  padding-inline-start: 1.5rem;
-  display: grid;
-  gap: 0.25rem;
-}
-.task-block-link a {
-  overflow-wrap: anywhere;
-}
-
-.task-block-file {
+.course-inline-media [role='status'] {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem 0.75rem;
-  min-width: 0;
-  padding: 0.65rem;
-  border: 1px solid var(--border, #d6d9e3);
-  border-radius: 0.5rem;
-}
-.task-block-file-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-weight: 600;
-}
-.task-block-file button {
-  max-width: 100%;
-}
-.task-block-file [role='alert'] {
-  flex-basis: 100%;
+  gap: 0.5rem;
+  flex-wrap: wrap;
   margin: 0;
 }
-
-.task-block-image {
+.task-blocks .lesson-video-start {
+  aspect-ratio: auto;
+  min-height: clamp(8rem, 20vw, 12rem);
+  background: radial-gradient(ellipse at 50% 110%, #185775, #102b3f 80%);
+}
+.task-blocks .lesson-video-start button:first-of-type {
+  color: #0b5479;
+  background: #fff;
+  border-color: #fff;
+}
+.task-blocks .lesson-video-start button span {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  border-block: 0.4rem solid transparent;
+  border-inline-start: 0.65rem solid currentColor;
+  font-size: 0;
+  vertical-align: middle;
+}
+.task-blocks .lesson-external-video figcaption strong {
+  flex: 1 1 12rem;
+}
+.task-block-html {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  gap: 0.65rem;
+}
+.task-block-html figcaption {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.task-block-html figcaption strong {
+  margin-inline-end: auto;
+  color: #10415d;
+  font-size: 0.9rem;
+}
+.task-block-html iframe,
+.task-block-html pre {
+  display: block;
+  width: 100%;
   min-width: 0;
+  height: clamp(11rem, 26vh, 14rem);
+  padding: 0.65rem;
+  margin: 0;
+  box-sizing: border-box;
+  border: 1px solid #d6e3eb;
+  border-radius: 8px;
+  background: #fff;
+}
+.task-block-html.is-expanded :is(iframe, pre) {
+  height: 78dvh;
+}
+.task-block-html pre {
+  background: #102b3f;
+  color: #e9f4fb;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+}
+.task-block-html small,
+.task-block-image figcaption,
+.task-html-empty {
+  color: #4c6576;
+  font-size: 0.85rem;
+  line-height: 1.45;
 }
 .task-block-image-open {
-  display: block;
-  max-width: 100%;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
   padding: 0;
-  border: 0;
-  background: transparent;
+  border: 1px solid #d6e3eb;
+  background: #f6f9fb;
+  border-radius: 12px;
+  overflow: hidden;
   cursor: zoom-in;
 }
-.task-block-image-open:focus-visible,
-.task-block-image-actions button:focus-visible {
-  outline: 2px solid var(--accent, #5872d9);
-  outline-offset: 3px;
+.task-block-image-open picture {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
 }
 .task-block-image img,
 .task-block-editor-image {
@@ -93,15 +262,35 @@
   max-width: 100%;
   max-height: 30rem;
   object-fit: contain;
-  border-radius: 0.4rem;
+}
+.task-block-zoom-label {
+  position: absolute;
+  bottom: 0.55rem;
+  right: 0.55rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.6rem;
+  color: #fff;
+  background: rgba(16, 43, 63, 0.86);
+  border-radius: 7px;
+  font-size: 0.82rem;
+  line-height: 1.2;
+}
+.task-block-image-open:hover .task-block-zoom-label {
+  background: #066f9d;
 }
 .task-block-image-actions {
   display: flex;
-  margin-top: 0.4rem;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  margin-top: 0.45rem;
 }
-.task-block-image-actions button {
-  min-height: 36px;
-  cursor: pointer;
+.task-block-image-actions > span {
+  flex: 1 1 10rem;
+  overflow-wrap: anywhere;
 }
 .task-block-image-lightbox {
   position: fixed;
@@ -155,11 +344,6 @@
   max-width: none;
   max-height: none;
   object-fit: contain;
-}
-.task-block-image figcaption {
-  margin-top: 0.35rem;
-  font-size: 0.9rem;
-  color: var(--muted-color, #5b6575);
 }
 .task-block-editor-image {
   max-height: 12rem;

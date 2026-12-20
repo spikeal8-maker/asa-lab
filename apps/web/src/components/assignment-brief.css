@@ -366,28 +366,44 @@
   height: 16px;
 }
 
+/* Keep corner hit targets inside the rounded, clipped panel. */
 .assignment-brief-resize-top-left {
-  top: -5px;
-  left: -5px;
+  top: 0;
+  left: 0;
   cursor: nwse-resize;
 }
 
 .assignment-brief-resize-top-right {
-  top: -5px;
-  right: -5px;
+  top: 0;
+  right: 0;
   cursor: nesw-resize;
 }
 
 .assignment-brief-resize-bottom-left {
-  bottom: -5px;
-  left: -5px;
+  bottom: 0;
+  left: 0;
   cursor: nesw-resize;
 }
 
 .assignment-brief-resize-bottom-right {
-  right: -5px;
-  bottom: -5px;
+  right: 0;
+  bottom: 0;
   cursor: nwse-resize;
+}
+
+.assignment-brief-resize-bottom-right::after {
+  content: '';
+  position: absolute;
+  inset: 0 3px 3px 0;
+  background: linear-gradient(
+    135deg,
+    transparent 48%,
+    #678699 48% 56%,
+    transparent 56% 68%,
+    #678699 68% 76%,
+    transparent 76%
+  );
+  pointer-events: none;
 }
 
 @media (max-width: 720px) {

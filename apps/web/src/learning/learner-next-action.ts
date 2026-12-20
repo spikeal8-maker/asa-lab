@@ -8,6 +8,24 @@ import type {
 import type { OwnProgressActor } from '../creator-portal/personal-progress-core';
 import { courseCompletion } from './course-completion';
 
+// issue_study_material publishes a single immutable "reading" block. Do not collapse
+// one-lesson courses with a table of contents, practice or another kind of block.
+export function directReading(run: SeatCourseRun) {
+  const section = run.sections[0];
+  const lesson = section?.lessons[0];
+  const block = lesson?.blocks?.[0];
+  return run.sections.length === 1 &&
+    section?.lessons.length === 1 &&
+    lesson?.kind === 'material' &&
+    lesson.title === run.title &&
+    lesson.blocks?.length === 1 &&
+    block?.id === 'reading' &&
+    !block.hidden &&
+    (block.type === 'paragraph' || block.type === 'manual-material')
+    ? block
+    : null;
+}
+
 export function courseActivityOccurrenceForBlock(
   lesson: SeatCourseRunLesson,
   blockId: string,
@@ -87,6 +105,7 @@ export function saveCourseBookmark(key: string | null, value: Omit<CourseBookmar
 }
 
 export interface LearningAction {
+  reading?: boolean;
   title: string;
   classroomTitle: string;
   courseTitle: string | null;
@@ -128,7 +147,8 @@ export function actionReason(action: LearningAction, now: number) {
   if (action.state === 'revise') return 'Нужна доработка';
   const due = dateValue(action.dueAt);
   if (due < now) return 'Срок прошёл';
-  if (due <= now + 48 * 3600_000) return 'Скоро сдавать';
+  if (due <= now + 48 * 3600_000) return action.reading ? 'Скоро срок прочтения' : 'Скоро сдавать';
+  if (action.reading) return 'Материал от преподавателя';
   if (action.state === 'resume') return 'В работе';
   return 'Следующий шаг';
 }
@@ -199,6 +219,7 @@ export function nextCourseAction(
     if (lesson.kind === 'material' && !lesson.completedAt) {
       actions.push({
         ...base,
+        ...(directReading(run) ? { reading: true, courseTitle: null, progress: null } : {}),
         title: lesson.title,
         assignmentId: null,
         dueAt: run.dueAt,
