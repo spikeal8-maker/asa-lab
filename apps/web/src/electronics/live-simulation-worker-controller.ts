@@ -1136,7 +1136,8 @@ export class ElectronicsLiveSimulationWorkerController {
     if (isStartup) {
       this.firstPositiveObservation = this.callbacks?.readHostHorizonMicroseconds !== undefined;
       this.startupTarget = null;
-      // A clocked optical host may spend the next task mounting its dark frame.
+      // Only the editor schedules optical wakes. Read-only players drive
+      // frames from RAF and expect a reply for every computation request.
       // Let the Worker validate the accepted zero checkpoint in parallel. A
       // one-microsecond lower bound stops before the first MCU instruction.
       // Only a later positive host reading can claim this preparation.
@@ -1144,6 +1145,8 @@ export class ElectronicsLiveSimulationWorkerController {
       if (
         this.firstPositiveObservation &&
         this.callbacks?.onInitialReady &&
+        this.callbacks.scheduleArduinoWake &&
+        this.callbacks.allowIdlePollCoalescing &&
         advance.state.continuation?.clockProfileId === 'electrothermal-events-v2' &&
         advance.ledTemporal?.components.length &&
         !this.paused &&
