@@ -12,6 +12,7 @@ import { ProjectCard } from '../modules/ProjectCard';
 import { ProjectProperties } from '../components/ProjectProperties';
 import { ProjectHistoryDialog } from '../components/ProjectHistoryDialog';
 import { CollectPicker } from '../components/CollectPicker';
+import '../modules/project-list.css';
 
 type SortMode = 'recent' | 'oldest' | 'title';
 type LayoutMode = 'grid' | 'list';

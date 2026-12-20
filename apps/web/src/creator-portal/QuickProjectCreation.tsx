@@ -3,13 +3,7 @@ import { api, type ModuleSummary, type Project } from '../api';
 import { newClientId } from '../client-id';
 import { portalSessionEpoch } from '../portal-requests';
 import { ProjectModuleIcon } from '../modules/ProjectModuleIcon';
-import {
-  checkCadRelease,
-  chooseCadProject,
-  validCadChoice,
-  type CadEditor,
-  type CadChoice,
-} from './cad-launch';
+import { validCadChoice, type CadEditor, type CadChoice } from './cad-choice';
 
 export const HOME_MODULES = ['three-d', 'electronics', 'blocks', 'robotics'] as const;
 export type HomeModule = (typeof HOME_MODULES)[number];
@@ -178,6 +172,8 @@ export function QuickProjectCreation({
       }
       if (next?.editor || (!next && module === 'three-d' && cadEnabled)) {
         try {
+          const { chooseCadProject, checkCadRelease } = await import('./cad-launch');
+          if (!current()) return;
           const choice = next?.editor
             ? { editor: next.editor, kind: next.kind ?? 'part' }
             : await chooseCadProject();

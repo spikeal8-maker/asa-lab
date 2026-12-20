@@ -84,26 +84,37 @@
 	handle @cspReport {
 		respond 204
 	}
-	# The pilot has its own static runtime, never a second session or API.
-	# Keep the prefix for deep links, Wasm and the portal's chooser script.
-	@cad {
-		path /cad /cad/*
-		expression `{env.ASA_CAD_MOUNT} == "1"`
-	}
+	# Default installations carry the editor in the same web image. The local
+	# pilot may substitute a candidate container on the private network.
+	@cad path /cad /cad/*
 	handle @cad {
 		@write not method GET HEAD
 		respond @write 405
-		# In the portal, a user must never land in the standalone local store.
-		@standalone path /cad /cad/ /cad/kompas/* /cad/fusion/* /cad/vassalite/* /cad/dev/*
+		# Keep standalone creation and local storage outside the portal.
+		@standalone path /cad /cad/ /cad/index.html /cad/kompas/* /cad/fusion/* /cad/vassalite/* /cad/dev/*
 		redir @standalone "/#/projects" 302
 		header X-Robots-Tag "noindex, nofollow"
-		reverse_proxy asa-cad-web:8080 {
-			header_up -Cookie
-			header_up -Authorization
-			header_down -Set-Cookie
-			header_down -X-Frame-Options
-			header_down -X-Content-Type-Options
-			header_down -Referrer-Policy
+		route {
+			@candidate expression `{env.ASA_CAD_MOUNT} == "1"`
+			reverse_proxy @candidate asa-cad-web:8080 {
+				header_up -Cookie
+				header_up -Authorization
+				header_down -Set-Cookie
+				header_down -X-Frame-Options
+				header_down -X-Content-Type-Options
+				header_down -Referrer-Policy
+			}
+			root * /srv
+			header {
+				Cross-Origin-Opener-Policy same-origin
+				Cross-Origin-Embedder-Policy require-corp
+				Cache-Control no-cache
+			}
+			@cadHashed path_regexp cadHashed ^/cad/.*[.-][a-fA-F0-9]{8,}\.[A-Za-z0-9]+$
+			header @cadHashed Cache-Control "public, max-age=31536000, immutable"
+			@cadDocument path /cad/projects/* /cad/view/*
+			rewrite @cadDocument /cad/index.html
+			file_server
 		}
 	}
 	# Embedded component assets share the ASA entry point; this is not a second site.

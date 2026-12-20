@@ -218,6 +218,12 @@ function section(key: string) {
 function createButton(key: string) {
   return section(key).querySelector<HTMLButtonElement>('.home-create-button')!;
 }
+async function startCadCreation(clicks = 1) {
+  await act(async () => {
+    for (let i = 0; i < clicks; i++) createButton('three-d').click();
+    await vi.dynamicImportSettled();
+  });
+}
 beforeEach(() => {
   reactTestGlobal.IS_REACT_ACT_ENVIRONMENT = true;
   host = document.createElement('div');
@@ -639,17 +645,14 @@ describe('Home session and creation boundaries', () => {
     window.chooseAsaCadEditor = picker;
     await render();
     expect(picker).not.toHaveBeenCalled();
-    await act(async () => {
-      createButton('three-d').click();
-      createButton('three-d').click();
-    });
+    await startCadCreation(2);
     expect(picker).toHaveBeenCalledOnce();
     expect(create).not.toHaveBeenCalled();
     await act(async () => choice.resolve(null));
     expect(createButton('three-d').disabled).toBe(false);
     expect(host.querySelector('.portal-create-notice')).toBeNull();
     vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 503 }));
-    await act(async () => createButton('three-d').click());
+    await startCadCreation();
     expect(host.querySelector('.portal-create-notice')?.textContent).toContain(
       'подключить ASA-CAD',
     );
@@ -668,7 +671,7 @@ describe('Home session and creation boundaries', () => {
     const picker = vi.fn().mockResolvedValue('fusion');
     window.chooseAsaCadEditor = picker;
     await render();
-    await act(async () => createButton('three-d').click());
+    await startCadCreation();
     expect(create).toHaveBeenCalledExactlyOnceWith({
       scope: 'personal',
       module: 'cad',
@@ -695,7 +698,7 @@ describe('Home session and creation boundaries', () => {
     const choice = deferred<string>();
     window.chooseAsaCadEditor = () => choice.promise;
     await render();
-    await act(async () => createButton('three-d').click());
+    await startCadCreation();
     await act(async () => {
       setPortalSessionKey('other-cad-session');
       choice.resolve('kompas');
@@ -725,7 +728,7 @@ describe('Home session and creation boundaries', () => {
     expect(links.length).toBeGreaterThan(0);
     for (const link of links)
       expect(link.getAttribute('href')).toBe('/cad/projects/frame?returnTo=%2Fhome');
-    await act(async () => createButton('three-d').click());
+    await startCadCreation();
     expect(create).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         module: 'cad',
