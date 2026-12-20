@@ -52,22 +52,17 @@ export function ProjectCover({
       <button
         type="button"
         className={className + ' project-cover-button'}
+        data-module={project.moduleKey}
         aria-label={`Предпросмотр работы ${project.title}`}
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       >
         {children}
-        <span
-          aria-hidden="true"
-          className={
-            project.moduleKey === 'cad'
-              ? 'project-cover-view cad-open-preview'
-              : 'project-cover-view'
-          }
-        >
-          <ViewIcon />
-          {project.moduleKey === 'cad' && 'Смотреть'}
-        </span>
+        {project.moduleKey !== 'cad' && (
+          <span aria-hidden="true" className="project-cover-view">
+            <ViewIcon />
+          </span>
+        )}
       </button>
       {open && (
         <OwnProjectDialog

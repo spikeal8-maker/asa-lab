@@ -223,7 +223,13 @@ export async function runCadLegacyCopy(
       if (typeof title !== 'string') conflict();
       let converted;
       try {
-        converted = convertLegacyModel(source.document_json, title, cadProjectId);
+        const metadata = previous?.checkpoint.metadata as Record<string, unknown> | undefined;
+        converted = convertLegacyModel(
+          source.document_json,
+          title,
+          cadProjectId,
+          previous && metadata?.legacyGeometry === undefined ? 1 : 2,
+        );
       } catch (error) {
         if (error instanceof UnsupportedLegacyModel)
           throw new CadCopyError('cad_copy_unsupported', error.message, 422);

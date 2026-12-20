@@ -1,20 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { call } from '../api-call';
-import { bindThreeDCardGestures } from '../three-d/three-d-card-gestures';
+import { bindCadCard, type Handle, type Mount } from './cad-card';
 import '../three-d/three-d-presentation.css';
 import './cad-preview.css';
 
-type Handle = { dispose(): void; point?(x: number, y: number): void };
 type Outcome = 'empty' | 'failed' | 'loading' | 'ready';
-type Mount = (
-  container: HTMLElement,
-  document: unknown,
-  options: {
-    passive: boolean;
-    ready(): void;
-    unavailable(reason: 'empty' | 'failed'): void;
-  },
-) => Handle;
 declare global {
   interface Window {
     mountAsaCadPreview?: Mount;
@@ -148,7 +138,16 @@ export function CadPreview({
         ref={host}
         hidden={state === 'failed' || state === 'empty'}
       />
-      {state === 'loading' && <p role="status">Подготавливаем {drawing ? 'чертёж' : 'модель'}…</p>}
+      {state === 'loading' && (
+        <div
+          className="cad-preview-pending"
+          role="status"
+          aria-label={drawing ? 'Загрузка чертежа' : 'Загрузка модели'}
+        >
+          {fallback}
+          <i aria-hidden="true" />
+        </div>
+      )}
       {state === 'failed' && (
         <div className="cad-preview-fallback">
           {fallback}
@@ -162,11 +161,6 @@ export function CadPreview({
           {fallback}
           <p>В этой версии нет видимых тел.</p>
         </div>
-      )}
-      {state === 'ready' && !drawing && (
-        <span className="cad-preview-tip">
-          Вращайте мышью или пальцем · Двойное нажатие вернёт исходный вид
-        </span>
       )}
     </section>
   );
@@ -211,58 +205,9 @@ export function CadHover({ source, children }: { source: Source; children: React
     const parent = element.current,
       host = stage.current;
     if (!parent || !host) return;
-    let controller: AbortController | undefined, view: Handle | undefined;
-    let u = 0,
-      v = 0,
-      frame = 0;
-    const stop = () => {
-      cancelAnimationFrame(frame);
-      controller?.abort();
-      view?.dispose();
-      view = undefined;
-      host.classList.remove('is-ready');
-    };
-    const events = bindThreeDCardGestures(parent, {
-      stop,
-      point(x, y) {
-        u = x;
-        v = y;
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(() => view?.point?.(x, y));
-      },
-      start() {
-        stop();
-        const { signal } = (controller = new AbortController());
-        const src: Source =
-          kind === 'project'
-            ? { kind, id, version }
-            : { kind, id, revisionId: version, revisionNo };
-        void authorisedModel(src, signal)
-          .then(async (model) => {
-            if (!model || signal.aborted) return;
-            const mount = await load();
-            if (signal.aborted) return;
-            view = mount(host, model, {
-              passive: true,
-              ready() {
-                if (signal.aborted) return;
-                view?.point?.(u, v);
-                host.classList.add('is-ready');
-              },
-              unavailable() {
-                if (!signal.aborted) stop();
-              },
-            });
-          })
-          .catch(() => {
-            if (!signal.aborted) stop();
-          });
-      },
-    });
-    return () => {
-      events();
-      stop();
-    };
+    const src: Source =
+      kind === 'project' ? { kind, id, version } : { kind, id, revisionId: version, revisionNo };
+    return bindCadCard(parent, host, load, (signal) => authorisedModel(src, signal));
   }, [kind, id, version, revisionNo]);
   return (
     <div className="three-d-hover-preview" ref={element} data-testid="cad-hover">

@@ -1,8 +1,9 @@
 import { acquireHoverPreview } from './hover-preview-lease';
 
 type Preview = {
-  start: () => void;
+  start: (input: 'pointer' | 'touch') => void;
   point: (x: number, y: number) => void;
+  hoverDelay?: number;
   stop: () => void;
 };
 
@@ -29,10 +30,10 @@ export function bindThreeDCardGestures(element: HTMLElement, preview: Preview) {
     release = null;
     preview.stop();
   }
-  function start() {
+  function start(input: 'pointer' | 'touch') {
     if (release || motion.matches || document.hidden) return;
     release = acquireHoverPreview(stop);
-    preview.start();
+    preview.start(input);
   }
   function hover(event: PointerEvent) {
     if (event.pointerType === 'touch' || touch || motion.matches || document.hidden) return;
@@ -40,7 +41,8 @@ export function bindThreeDCardGestures(element: HTMLElement, preview: Preview) {
     if (rect.width <= 0 || rect.height <= 0) return;
     const clamp = (value: number) => Math.max(-1, Math.min(1, value));
     yaw = clamp((2 * (event.clientX - rect.left)) / rect.width - 1);
-    preview.point(yaw, clamp((2 * (event.clientY - rect.top)) / rect.height - 1));
+    const pitch = clamp((2 * (event.clientY - rect.top)) / rect.height - 1);
+    preview.point(yaw, pitch);
     // A card can mount under the cursor while the list is loading. A move
     // then arrives without an enter. Do not restart the delay on every move.
     scheduleHover();
@@ -49,8 +51,8 @@ export function bindThreeDCardGestures(element: HTMLElement, preview: Preview) {
     if (timer || release) return;
     timer = window.setTimeout(() => {
       timer = 0;
-      start();
-    }, 180);
+      start('pointer');
+    }, preview.hoverDelay ?? 180);
   }
   function down(event: PointerEvent) {
     suppressClick = false;
@@ -79,7 +81,7 @@ export function bindThreeDCardGestures(element: HTMLElement, preview: Preview) {
       if (Math.abs(dx) <= Math.abs(dy)) return stop();
       touch.rotating = true;
       suppressClick = true;
-      start();
+      start('touch');
     }
     // hoverCameraDirection uses pi/5 per unit. One image width turns 180°.
     yaw = touch.initial + (5 * dx) / Math.max(1, element.getBoundingClientRect().width);

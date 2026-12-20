@@ -164,6 +164,10 @@ export function ProjectPreview({
   fallback: ReactNode;
 }): JSX.Element {
   const content = <ProjectStaticPreview project={project} module={module} fallback={fallback} />;
+  // The paper already has the right scale and margins. Only open the SVG
+  // when explicitly requested. A drawing has no rotation gesture.
+  if (project.moduleKey === 'cad' && project.preview?.descriptor?.kind === 'drawing')
+    return content;
   if (project.moduleKey === 'cad' && project.status !== 'trashed')
     return (
       <CadHover source={{ kind: 'project', id: project.id, version: project.updatedAt }}>

@@ -1,6 +1,8 @@
 import { parseThreeDDocument, type ThreeDNode } from '@asa-lab/three-d';
 import { cadModule } from './cad-module.js';
 import { emptyCadDocument } from './cad-document.js';
+import { legacyFacets, legacyText, unsupported } from './cad-legacy-facets.js';
+export { UnsupportedLegacyModel } from './cad-legacy-facets.js';
 
 type Vec = [number, number, number];
 type Basis = [Vec, Vec, Vec];
@@ -11,14 +13,9 @@ type Group = {
   mode: 'group' | 'common' | 'union';
   children: Block[];
   transparent?: boolean;
+  opacity?: number;
 };
 type Block = ReturnType<typeof block>;
-
-export class UnsupportedLegacyModel extends Error {}
-
-function unsupported(reason: string): never {
-  throw new UnsupportedLegacyModel(reason);
-}
 
 // Three.js uses intrinsic XYZ angles with Y up. CAD uses Z up. Convert both
 // ends of the rotation (the local axes and the world frame) by (x,-z,y).
@@ -44,7 +41,9 @@ function basisOf({ rotation, scale }: ThreeDNode['transform']): Basis {
   return [signed(u, sy * sz), signed(v, sz), signed(w, sy)];
 }
 
-function profile(node: ThreeDNode, width: number, notes: Set<string>) {
+// Earlier checkpoints used analytic revolutions. Replay only their original
+// conversion on verification, never upgrade the first checkpoint in place.
+function originalProfile(node: ThreeDNode, width: number, notes: Set<string>) {
   const { primitive, parameters: p, sides } = node;
   if (node.bevel !== 0) unsupported('Скругления старого редактора нельзя воспроизвести точно.');
   if (primitive === 'box' || primitive === 'roof' || primitive === 'wedge')
@@ -83,20 +82,53 @@ function profile(node: ThreeDNode, width: number, notes: Set<string>) {
   return { kind, wall, round: true };
 }
 
-function block(node: ThreeDNode, notes: Set<string>) {
+type Conversion = { version: 1 | 2; notes: Set<string>; faces: number };
+function block(node: ThreeDNode, state: Conversion) {
+  const { notes } = state;
   const { position, scale } = node.transform;
   let width = node.dimensions.width * Math.abs(scale.x);
   let length = node.dimensions.depth * Math.abs(scale.z);
   const height = node.dimensions.height * Math.abs(scale.y);
   if (![width, length, height].every((v) => v >= 0.01 && v <= 100000))
     unsupported('Проверьте размеры и масштаб в исходнике.');
-  const { kind, wall, round, reverse } = profile(node, width, notes);
+  const mirrored = scale.x * scale.y * scale.z < 0;
+  const native =
+    node.primitive === 'roof' ||
+    node.primitive === 'wedge' ||
+    (node.primitive === 'box' && node.bevel === 0) ||
+    ((node.primitive === 'cylinder' || node.primitive === 'polygon') &&
+      node.bevel === 0 &&
+      [3, 4, 5, 6, 8].includes(node.sides));
+  const {
+    kind,
+    wall,
+    round,
+    reverse,
+    extra,
+  }: {
+    kind: string;
+    wall: number;
+    round?: boolean;
+    reverse?: boolean;
+    extra?: Record<string, unknown>;
+  } =
+    state.version === 1 || native
+      ? originalProfile(node, width, notes)
+      : node.primitive === 'text'
+        ? { kind: 'text', wall: 1, extra: legacyText(node, mirrored) }
+        : node.primitive === 'round-roof' && node.sides % 2 === 0
+          ? { kind: 'roundRoof', wall: 1, extra: { segments: node.sides } }
+          : {
+              kind: 'imported',
+              wall: 1,
+              extra: { source: legacyFacets(node, mirrored, notes, state) },
+            };
   const axes = basisOf(node.transform);
   let [u, v] = axes;
   const w = axes[2];
   const negate = ([x, y, z]: Vec): Vec => [-x, -y, -z];
   // The old wedge rises towards +Z, while a CAD wedge rises towards -X.
-  if (kind === 'wedge') {
+  if (kind === 'wedge' || kind === 'roundRoof') {
     [u, v] = [v, negate(u)];
     [width, length] = [length, width];
   } else if (reverse) {
@@ -112,9 +144,10 @@ function block(node: ThreeDNode, notes: Set<string>) {
     z = position.y - (w[2] * height) / 2;
   if (![x, y, z].every((n) => Math.abs(n) <= 100000))
     unsupported('Координаты фигуры выходят за пределы CAD.');
-  if (node.opacity !== 1 && node.opacity !== 0.45 && node.opacity !== 0.38)
+  if (state.version === 1 && node.opacity !== 1 && node.opacity !== 0.45 && node.opacity !== 0.38)
     unsupported('Нестандартная прозрачность пока не поддерживается.');
-  if (node.opacity === 0.45) notes.add('Прозрачные фигуры используют уровень прозрачности CAD.');
+  if (state.version === 1 && node.opacity === 0.45)
+    notes.add('Прозрачные фигуры используют уровень прозрачности CAD.');
   return {
     id: node.id,
     name: node.name,
@@ -122,6 +155,7 @@ function block(node: ThreeDNode, notes: Set<string>) {
     hidden: !node.visible,
     locked: node.locked,
     transparent: node.opacity < 1,
+    ...(state.version === 2 && node.opacity < 1 ? { opacity: node.opacity } : {}),
     z,
     shape: {
       kind,
@@ -135,18 +169,19 @@ function block(node: ThreeDNode, notes: Set<string>) {
       wall,
       basis,
       ...(round ? { independent: true } : {}),
+      ...extra,
     },
   };
 }
 
-function objectsOf(nodes: readonly ThreeDNode[], notes: Set<string>) {
+function objectsOf(nodes: readonly ThreeDNode[], state: Conversion) {
   const roots: (Block | Group)[] = [];
   const groups = new Map<string, Group>();
   const ids = new Set(nodes.map((n) => n.id));
   for (const node of nodes) {
     if (node.id.length > 120 || !node.id.trim() || node.name.length > 96 || !node.name.trim())
       unsupported('Недопустимая длина имени или идентификатора фигуры.');
-    const item = block(node, notes);
+    const item = block(node, state);
     const id = node.groupId ?? node.bundleId;
     if (!id) {
       roots.push(item);
@@ -194,19 +229,26 @@ function objectsOf(nodes: readonly ThreeDNode[], notes: Set<string>) {
     if (!body) unsupported('Для булевой операции нужно хотя бы одно тело.');
     group.color = body.color;
     group.transparent = body.transparent;
+    if (body.opacity !== undefined) group.opacity = body.opacity;
   }
   return roots;
 }
 
 // A stable destination id lets verification independently rebuild the exact
 // initial document, without consulting the user's current CAD geometry.
-export function convertLegacyModel(input: unknown, title: string, cadProjectId: string) {
+export function convertLegacyModel(
+  input: unknown,
+  title: string,
+  cadProjectId: string,
+  version: 1 | 2 = 2,
+) {
   const parsed = parseThreeDDocument(input);
   if (!parsed.ok) unsupported(parsed.message);
   const notes = new Set<string>();
-  const objects = objectsOf(parsed.value.nodes, notes);
+  const objects = objectsOf(parsed.value.nodes, { version, notes, faces: 0 });
   const document = {
     ...emptyCadDocument('part', 'vassalite'),
+    ...(version === 2 ? { metadata: { cadEditor: 'vassalite', legacyGeometry: 2 } } : {}),
     documentId: 'doc_' + cadProjectId,
     title,
     features: objects.length

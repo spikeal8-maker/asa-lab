@@ -1,31 +1,27 @@
 .work-preview:has(.cad-preview) .own-preview-editor {
   touch-action: manipulation;
 }
-.project-card-frame .project-cover-view.cad-open-preview {
-  display: inline-flex;
-  gap: 5px;
-  width: auto;
-  border-radius: 14px;
-  padding: 0 8px;
-  align-items: center;
-  background: #f2f8fded;
-  color: #22587c;
-  font:
-    600 12px/1 system-ui,
-    sans-serif;
-}
-.project-cover-button:is(:focus-visible, :hover) .cad-open-preview {
-  color: #095d91;
-  background: #e3f3ff;
-}
-.creator-home .home-shelf-track .project-card:has(.cad-open-preview) .project-card-primary {
+.creator-home
+  .home-shelf-track
+  .project-card:has(.project-cover-button[data-module='cad'])
+  .project-card-primary {
   display: inline-flex;
   margin-right: auto;
   font-size: 12px;
   padding: 7px 10px;
 }
-.cad-preview,
-.cad-preview-hover {
+.three-d-hover-preview > .cad-preview-hover {
+  left: 50%;
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  background: white;
+}
+.three-d-hover-preview:has(> .cad-preview-hover.is-ready) > :not(.cad-preview-hover) {
+  visibility: hidden;
+}
+.cad-preview {
   background: radial-gradient(ellipse at 50% 38%, #fff 22%, #eef5f9 100%);
   color: #37536c;
 }
@@ -41,27 +37,44 @@
   position: absolute;
   inset: 0;
 }
-.cad-preview > p,
-.cad-preview-tip {
+.cad-preview-pending {
   position: absolute;
-  left: 50%;
-  margin: 0;
-  transform: translateX(-50%);
-  text-align: center;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
   pointer-events: none;
-  width: max-content;
-  max-width: 94%;
 }
-.cad-preview > p {
-  top: 46%;
+.cad-preview-pending > img,
+.cad-preview-pending > div {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  min-height: 0;
 }
-.cad-preview-tip {
-  bottom: 6px;
-  font-size: 12px;
-  color: #597089;
-  background: #f7fbfdeb;
-  padding: 3px 10px;
-  border-radius: 10px;
+.cad-preview-pending p {
+  display: none;
+}
+.cad-preview-pending i {
+  position: absolute;
+  bottom: 14px;
+  right: 14px;
+  width: 18px;
+  height: 18px;
+  border: 2px solid #dce8f0;
+  border-top-color: #147aa4;
+  border-radius: 50%;
+  animation: cad-wait 0.9s linear infinite;
+}
+@keyframes cad-wait {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cad-preview-pending i {
+    animation: none;
+  }
 }
 .cad-preview-fallback {
   display: grid;
@@ -88,9 +101,4 @@
 }
 .cad-preview-view button:disabled {
   opacity: 0.45;
-}
-@media (pointer: coarse) {
-  .cad-preview-tip {
-    font-size: 11px;
-  }
 }

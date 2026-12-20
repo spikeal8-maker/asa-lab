@@ -70,6 +70,10 @@ const sharedAliases = [
     replacement: fileURLToPath(new URL('./contexts/robotics/index.ts', import.meta.url)),
   },
   {
+    find: '@asa-lab/three-d/geometry',
+    replacement: fileURLToPath(new URL('./contexts/three-d/geometry/legacy.ts', import.meta.url)),
+  },
+  {
     find: '@asa-lab/three-d/operations',
     replacement: fileURLToPath(new URL('./contexts/three-d/domain/operations.ts', import.meta.url)),
   },
