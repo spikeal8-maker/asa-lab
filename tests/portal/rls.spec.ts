@@ -129,6 +129,8 @@ describe('runtime role hardening', () => {
       'blocks_asset_aliases:SELECT',
       'blocks_blobs:INSERT',
       'blocks_blobs:SELECT',
+      'cad_active_legacy_copies:SELECT',
+      'cad_legacy_copies:SELECT',
       'checkers_class_games:INSERT',
       'checkers_class_games:SELECT',
       'checkers_class_games:UPDATE',
