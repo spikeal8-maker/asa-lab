@@ -70,7 +70,7 @@ it('attaches only a selected server revision and refuses to display an unverifie
     expect(onChange).toHaveBeenCalledWith(text);
     expect(host.querySelector('summary')?.textContent).toContain('2 из 4');
     await act(async () =>
-      [...host.querySelectorAll('details button')]
+      [...host.querySelectorAll<HTMLButtonElement>('details button')]
         .find((el) => el.textContent?.includes('Версия 2'))!
         .click(),
     );
