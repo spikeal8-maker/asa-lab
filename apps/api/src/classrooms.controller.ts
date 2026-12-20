@@ -1,3 +1,4 @@
+import { issueStudyMaterial, lessonHelp, studyReport } from './lesson-study.js';
 import {
   Body,
   Controller,
@@ -699,6 +700,48 @@ export class ClassroomsController {
     if (!UUID_PATTERN.test(value)) {
       throw new HttpException(error('validation_error', `${label} is invalid`), 400);
     }
+  }
+
+  @Post(':classroomId/study-material')
+  async material(
+    @Req() request: FastifyRequest,
+    @Param('classroomId') classroomId: string,
+    @Body() body: unknown,
+  ) {
+    const context = await this.requireEducator(request);
+    this.requireUuid(classroomId, 'classroom');
+    return issueStudyMaterial(this.requirePool(), context, classroomId, body);
+  }
+
+  @Put(':classroomId/course-runs/:runId/lessons/:lessonId/help/:seatId')
+  async resolveLessonHelp(
+    @Req() request: FastifyRequest,
+    @Param('classroomId') classroomId: string,
+    @Param('runId') runId: string,
+    @Param('lessonId') lessonId: string,
+    @Param('seatId') seatId: string,
+    @Body() body: unknown,
+  ) {
+    const context = await this.requireEducator(request);
+    return lessonHelp(
+      this.requirePool(),
+      { teacherId: context.accountId, classroomId, seatId },
+      runId,
+      lessonId,
+      { body },
+    );
+  }
+
+  @Get(':classroomId/course-runs/:runId/study')
+  async lessonReport(
+    @Req() request: FastifyRequest,
+    @Param('classroomId') classroomId: string,
+    @Param('runId') runId: string,
+  ) {
+    const context = await this.requireEducator(request);
+    this.requireUuid(classroomId, 'classroom');
+    this.requireUuid(runId, 'run');
+    return studyReport(this.requirePool(), context.accountId, classroomId, runId);
   }
 
   private async summary(context: ActiveContext, classroomId: string) {

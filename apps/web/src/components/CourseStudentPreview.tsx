@@ -8,11 +8,18 @@ import './seat-courses.css';
 // One ephemeral rehearsal per author snapshot. No learner, participation or grade API.
 export function CourseStudentPreview({
   sections,
+  initialLessonId,
 }: {
+  readonly initialLessonId?: string | null;
   readonly sections: readonly CourseSection[];
 }) {
   const lessons = sections.flatMap((section) => section.lessons);
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(() =>
+    Math.max(
+      0,
+      lessons.findIndex((item) => item.id === initialLessonId),
+    ),
+  );
   const lesson = lessons[index];
   const [done, setDone] = useState<ReadonlySet<string>>(() => new Set());
   const [answers, setAnswers] = useState<Record<string, string>>({});

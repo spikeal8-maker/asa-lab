@@ -1,0 +1,50 @@
+.robot-proof {
+  display: grid;
+  align-items: start;
+  gap: 0.8rem;
+  background: #f1f7fb;
+  color: #16334e;
+  padding: 1rem;
+  border: 1px solid #c4dbea;
+  border-radius: 0.8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.robot-proof > div {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.robot-proof > p {
+  margin: 0;
+}
+.robot-proof > label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.robot-proof select {
+  width: 100%;
+  min-width: 0;
+  border-radius: 0.4rem;
+  min-height: 44px;
+}
+.robot-proof [role='alert'] {
+  color: #a32032;
+}
+.robot-proof > section {
+  min-width: 0;
+}
+.robot-proof details > summary {
+  cursor: pointer;
+  padding-block: 0.7rem;
+}
+
+.robot-proof details > button {
+  display: block;
+  text-align: start;
+  margin-top: 0.4rem;
+  max-width: 100%;
+  white-space: normal;
+}

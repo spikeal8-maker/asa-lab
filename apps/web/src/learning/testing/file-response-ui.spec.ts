@@ -179,3 +179,22 @@ it('keeps a pending replacement through a conflict and requires refresh before u
   expect(guard?.()).toBe(true);
   expect(button('Сдать файл').disabled).toBe(false);
 });
+
+it.each(['solution.py', 'source.cpp'])(
+  'allows a learner to save %s and only exposes a download',
+  async (name) => {
+    const source = new File(['// source'], name);
+    const save = vi
+      .spyOn(api, 'saveFileLearning')
+      .mockResolvedValue(
+        ok({ ...saved, attempt: { ...saved.attempt!, file: { ...savedFile, name } } }),
+      );
+    await mount();
+    expect(host.querySelector('input')?.accept.split(',')).toContain('.' + name.split('.').at(-1));
+    await select(source);
+    await click('Загрузить файл');
+    expect(save).toHaveBeenCalledWith('run', expect.objectContaining({ file: source }));
+    expect(host.querySelector('a[download]')?.textContent).toContain(name);
+    expect(host.querySelector('iframe,object,embed,script')).toBeNull();
+  },
+);

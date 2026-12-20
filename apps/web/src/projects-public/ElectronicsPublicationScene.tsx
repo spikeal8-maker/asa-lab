@@ -50,7 +50,12 @@ import './public-electronics.css';
 /** Reconstruct only validated display fields; never accept an editor property bag. */
 export function publicDisplayComponentModel(source: PublicDisplayComponent): SchematicComponent {
   const visual = source.visualProperties;
+  // Studio lists ENA and ENB as wire terminals only when their jumpers are
+  // removed. Recover the exact pads from the display pins, never editor state.
+  const driver = source.componentTypeId === 'l298n-motor-driver' && source.kind === 'visual';
   const properties = Object.freeze({
+    ...(driver && source.pinIds?.includes('ENA') ? { enaJumperInstalled: false } : {}),
+    ...(driver && source.pinIds?.includes('ENB') ? { enbJumperInstalled: false } : {}),
     ...(visual?.mirrorX !== undefined ? { mirrorX: visual.mirrorX } : {}),
     ...(visual?.mirrorY !== undefined ? { mirrorY: visual.mirrorY } : {}),
     ...(visual?.pinLayout !== undefined ? { pinLayout: visual.pinLayout } : {}),

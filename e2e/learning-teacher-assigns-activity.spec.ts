@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { PNG } from 'pngjs';
 import type pg from 'pg';
 import { collectBrowserFailures } from './browser-failures';
-import { loginWithOrganization } from './organization-login';
+import { issuanceFixture } from './learning-issuance-fixture';
+import { isolateOptionalMaxSdk, loginWithOrganization } from './organization-login';
 import { openPortalSection } from './portal-navigation';
 import {
   closeAssignmentPreview,
@@ -27,9 +28,10 @@ const policies = {
 let admin: pg.Pool;
 let teacher: SeededTeacher;
 let sequence = 0;
-const keys = new Map<string, string>();
+const { createClassWithStudents, openAssignments, learnerAssignments } = issuanceFixture(
+  () => teacher,
+);
 test.use({ actionTimeout: 12000 });
-
 test.beforeAll(async () => {
   admin = e2eAdminPool();
   teacher = await seedTeacher(admin, 'learning-vs-001-browser');
@@ -102,62 +104,15 @@ async function createPublishedProjectActivity(
   }
 }
 
-async function createClassWithStudents(
-  page: Page,
-  className: string,
-  students: ReadonlyArray<{ label: string; handle: string }>,
-  alreadyAuthenticated = false,
-): Promise<string> {
-  if (!alreadyAuthenticated) await loginWithOrganization(page, teacher);
-  await openPortalSection(page, 'Классы');
-  await page
-    .getByRole('button', { name: /^Создать(?: новый)? класс$/ })
-    .first()
-    .click();
-  const create = page.getByRole('dialog', { name: 'Создать класс' });
-  await create.getByLabel('Название класса').fill(className);
-  await create.getByRole('button', { name: 'Создать', exact: true }).click();
-  await page
-    .getByTestId('classroom-card')
-    .filter({ hasText: className })
-    .locator('.classroom-row-title')
-    .click();
-  await page.locator('.classroom-code-chip').click();
-  const joinCode = (await page.locator('.classroom-code-chip').innerText()).trim();
-  for (const student of students) {
-    await page.getByRole('button', { name: 'Добавить ученика' }).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Имя в списке класса').fill(student.label);
-    await dialog.getByRole('button', { name: 'Добавить', exact: true }).click();
-    await expect(dialog).toBeHidden();
-    const rosterRow = page.getByRole('row').filter({ hasText: student.label });
-    await rosterRow.locator('.classroom-login-handle').click();
-    const studentCode = (await rosterRow.locator('.classroom-login-handle').innerText()).trim();
-    expect(studentCode).toMatch(/^[2346789ACDEFGHJKMNPQRTUVWXYacdefghjkmnpqrtuvwxy]{6}$/);
-    keys.set(student.handle, studentCode);
-  }
-  return joinCode;
-}
-
-async function openAssignments(page: Page): Promise<void> {
-  await page
-    .getByRole('navigation', { name: 'Разделы класса' })
-    .getByRole('button', { name: 'Обучение', exact: true })
-    .click();
-  await page
-    .getByRole('navigation', { name: 'Материалы класса' })
-    .getByRole('button', { name: 'Отдельные задания', exact: true })
-    .click();
-  await expect(page.getByRole('heading', { name: 'Задания класса' })).toBeVisible();
-}
-
 async function assignFromUi(
   page: Page,
   input: { title: string; due: string; students?: string[] },
 ): Promise<void> {
   await page.getByRole('button', { name: 'Выдать задание', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Назначить задание' });
-  await dialog.getByLabel('Задание').selectOption({ label: input.title });
+  await dialog
+    .getByRole('combobox', { name: 'Задание', exact: true })
+    .selectOption({ label: input.title });
   if (input.students) {
     await dialog.getByLabel('Выбранные ученики').check();
     for (const student of input.students) await dialog.getByLabel(student).check();
@@ -168,26 +123,6 @@ async function assignFromUi(
   });
   await dialog.getByRole('button', { name: 'Назначить', exact: true }).click();
   await expect(dialog).toBeHidden();
-}
-
-async function learnerAssignments(
-  browser: Browser,
-  joinCode: string,
-  handle: string,
-): Promise<{ context: import('@playwright/test').BrowserContext; page: Page }> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.goto(`/#/join-class?code=${encodeURIComponent(joinCode)}`);
-  await expect(page.getByLabel('Код ученика', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Продолжить', exact: true })).toHaveCount(0);
-  await page.getByLabel('Код ученика', { exact: true }).fill(keys.get(handle)!);
-  await page.getByRole('button', { name: 'Войти', exact: true }).click();
-  await openPortalSection(page, 'Моё обучение');
-  await page
-    .getByRole('navigation', { name: 'Разделы моего обучения' })
-    .getByRole('link', { name: 'Задания', exact: true })
-    .click();
-  return { context, page };
 }
 
 test('teacher assigns a canonical activity to the whole class and a learner sees it', async ({
@@ -352,6 +287,7 @@ test('learner exact published task image stays pinned across v1 and v2', async (
   } as PNG);
   expect(taskImage.length).toBeGreaterThan(400_000);
 
+  await isolateOptionalMaxSdk(page.context());
   await loginWithOrganization(page, teacher);
   await openNewAssignmentEditor(page);
   await page.getByLabel('Название задания', { exact: true }).fill(title);
@@ -619,6 +555,7 @@ test('A6 PDF material stays readable through exact direct assignment versions', 
   expect(pdfA.length).toBeGreaterThan(400_000);
   const textB = Buffer.from('Schematic notes and instructions.\n');
 
+  await isolateOptionalMaxSdk(page.context());
   await loginWithOrganization(page, teacher);
   await openNewAssignmentEditor(page);
   await page.getByLabel('Название задания', { exact: true }).fill(title);

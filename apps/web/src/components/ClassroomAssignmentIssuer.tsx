@@ -1,9 +1,13 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { AuthoredActivityDraft } from '../api';
 import { createPortal } from 'react-dom';
 import type { AssignmentDraft } from '../learning/prepare-assignment';
 import { onSessionLoggedOut } from '../session-fetch';
 import { AuthoredMaterialsPage } from '../pages/AuthoredMaterialsPage';
-import { AssignLearningActivityDialog } from './AssignLearningActivityDialog';
+import {
+  AssignLearningActivityDialog,
+  type AssignmentAudience,
+} from './AssignLearningActivityDialog';
 import {
   useClassroomActionFeedback,
   useClassroomFeedbackPublisher,
@@ -16,8 +20,10 @@ import {
   type AssignmentStageToken,
 } from './classroom-assignment-lifetime';
 
-type AssignmentStep =
-  { kind: 'pick'; prepared?: AssignmentDraft } | { kind: 'edit'; draftId?: string };
+type AssignmentStep = { audience?: AssignmentAudience } & (
+  | { kind: 'pick'; prepared?: AssignmentDraft }
+  | { kind: 'edit'; draftId?: string; initialTask?: AuthoredActivityDraft }
+);
 
 type AssignmentFlow = AssignmentStep & {
   readonly owner: object;
@@ -129,7 +135,14 @@ export function ClassroomAssignmentIssuer({
     if (!stage) return;
     editorLeaveGuard.current = null;
     source.publish(null);
-    setFlow({ ...next, owner: source.owner, scope: source.scope, stage, publish: source.publish });
+    setFlow({
+      ...(source.audience ? { audience: source.audience } : {}),
+      ...next,
+      owner: source.owner,
+      scope: source.scope,
+      stage,
+      publish: source.publish,
+    });
   }
 
   function closeFlow(source: AssignmentFlow) {
@@ -188,21 +201,30 @@ export function ClassroomAssignmentIssuer({
               key={currentFlow.stage.sequence}
               classroomId={classroomId}
               prepared={currentFlow.prepared ?? null}
-              onClose={() => {
+              {...(currentFlow.audience ? { audience: currentFlow.audience } : {})}
+              onClose={(audience) => {
                 if (currentFlow.prepared) {
                   changeStep(currentFlow, {
                     kind: 'edit',
                     draftId: currentFlow.prepared.id,
+                    audience,
                   });
                 } else closeFlow(currentFlow);
               }}
-              onCreate={(draftId) => {
-                changeStep(currentFlow, draftId ? { kind: 'edit', draftId } : { kind: 'edit' });
+              onCreate={(draftId, initialTask, audience) => {
+                changeStep(currentFlow, {
+                  kind: 'edit',
+                  ...(audience ? { audience } : {}),
+                  ...(draftId ? { draftId } : {}),
+                  ...(initialTask ? { initialTask } : {}),
+                });
               }}
-              onAssigned={(title, count, wholeClass) =>
+              onAssigned={(title, count, wholeClass, study) =>
                 finishAssignment(
                   currentFlow,
-                  `Задание «${title}» выдано${wholeClass ? ' всему классу' : ''}. Получателей: ${count}.`,
+                  study
+                    ? `Материал «${title}» выдан. Откройте раздел курсов класса, чтобы увидеть прогресс.`
+                    : `Задание «${title}» выдано${wholeClass ? ' всему классу' : ''}. Получателей: ${count}.`,
                 )
               }
             />,
@@ -238,6 +260,7 @@ export function ClassroomAssignmentIssuer({
                   }}
                   classroomCreation={{
                     draftId: currentFlow.draftId ?? null,
+                    ...(currentFlow.initialTask ? { initialTask: currentFlow.initialTask } : {}),
                     onClose: () => closeFlow(currentFlow),
                     onPrepared: (prepared) => {
                       changeStep(currentFlow, { kind: 'pick', prepared });

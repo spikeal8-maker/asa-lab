@@ -1,0 +1,483 @@
+import { randomUUID } from 'node:crypto';
+import { hashSessionToken } from '../../contexts/identity/dist/index.js';
+import type pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildTestApp, inject, type NestApp } from '../portal/app';
+import { seedTeacher, testAdminPool, testAppPool, type SeededTeacher } from '../portal/helpers';
+import { acquireLearningSubmissionSuiteLock } from './learning-submission-suite-lock';
+
+interface Actor {
+  seed: SeededTeacher;
+  principalId: string;
+  accountId: string;
+  cookie: string;
+}
+let admin: pg.Pool;
+let runtime: pg.Pool;
+let api: NestApp;
+let owner: Actor;
+let foreign: Actor;
+let releaseSubmissionSuiteLock: (() => Promise<void>) | undefined;
+async function actor(label: string): Promise<Actor> {
+  const seed = await seedTeacher(admin, label);
+  const identity = (
+    await admin.query(
+      'SELECT principal_id,account_id FROM legacy_user_account_links WHERE tenant_id=$1 AND user_id=$2',
+      [seed.tenantId, seed.teacherId],
+    )
+  ).rows[0];
+  const login = await inject(api, {
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { workspace: seed.workspace, email: seed.email, password: seed.password },
+  });
+  expect(login.statusCode, login.body).toBe(200);
+  const token = login.cookies.find((cookie) => cookie.name === 'asa_session')?.value;
+  expect(token).toBeTruthy();
+  return {
+    seed,
+    principalId: identity.principal_id,
+    accountId: identity.account_id,
+    cookie: 'asa_session=' + token,
+  };
+}
+
+beforeAll(async () => {
+  // Other existing suites temporarily install submission triggers. Use their
+  // established coordination for the non-empty academic-history regression.
+  releaseSubmissionSuiteLock = await acquireLearningSubmissionSuiteLock();
+  admin = testAdminPool();
+  runtime = testAppPool();
+  const role = (
+    await runtime.query(
+      'SELECT current_user AS name, rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user',
+    )
+  ).rows[0];
+  expect(role).toEqual({ name: 'asalab_app', rolsuper: false, rolbypassrls: false });
+  api = await buildTestApp(runtime);
+  owner = await actor('lesson-study-owner');
+  foreign = await actor('lesson-study-foreign');
+}, 90_000);
+
+afterAll(async () => {
+  try {
+    if (api) await api.close();
+    else await runtime?.end();
+    await admin?.end();
+  } finally {
+    await releaseSubmissionSuiteLock?.();
+  }
+});
+
+async function seat(actor: Actor, classroomId: string) {
+  return (
+    await admin.query(
+      `INSERT INTO classroom_student_seats
+         (tenant_id,classroom_id,display_label,login_handle,normalized_login_handle,safe_mode,status,created_by)
+       VALUES($1,$2,'Ученик',$3,$3,true,'active',$4) RETURNING id`,
+      [
+        actor.seed.tenantId,
+        classroomId,
+        'read-' + randomUUID().replaceAll('-', '').slice(0, 20),
+        actor.seed.teacherId,
+      ],
+    )
+  ).rows[0].id as string;
+}
+
+async function setupClass(actor: Actor) {
+  const classroomId = (
+    await admin.query(
+      `INSERT INTO classrooms(tenant_id,school_id,academic_period_id,title,created_by)
+       VALUES($1,$2,$3,'Изучение материалов',$4) RETURNING id`,
+      [actor.seed.tenantId, actor.seed.schoolId, actor.seed.periodId, actor.seed.teacherId],
+    )
+  ).rows[0].id as string;
+  await admin.query(
+    `INSERT INTO classroom_memberships(tenant_id,classroom_id,user_id,account_id,member_role)
+     VALUES($1,$2,$3,$4,'owner')`,
+    [actor.seed.tenantId, classroomId, actor.seed.teacherId, actor.accountId],
+  );
+  const seatId = await seat(actor, classroomId);
+  return { classroomId, seatId };
+}
+
+describe('Материал без ответа и отчёт урока', () => {
+  it('выдаёт выбранному участнику один раз, отделяет чтение от открытия и проверяет аудиторию', async () => {
+    const { classroomId, seatId } = await setupClass(owner);
+    const other = await seat(owner, classroomId);
+    const url = '/api/classrooms/' + classroomId + '/study-material';
+    const payload = {
+      title: 'Изучите датчик',
+      instructions: 'Прочтите схему и найдите питание.',
+      requestKey: randomUUID(),
+      learnerIds: [seatId],
+      timeZone: 'Europe/Moscow',
+    };
+    const send = (
+      data: Omit<typeof payload, 'learnerIds'> & { learnerIds?: string[] | undefined } = payload,
+    ) => inject(api, { method: 'POST', url, headers: { cookie: owner.cookie }, payload: data });
+    const [first, replay] = await Promise.all([send(), send()]);
+    expect(first.statusCode, first.body).toBe(201);
+    expect(replay.json()).toEqual(first.json());
+    const { courseId, runId } = first.json();
+    expect(courseId).toBeTruthy();
+    expect((await send({ ...payload, title: 'Другая тема' })).statusCode).toBe(409);
+    const report = (actor: Actor) =>
+      inject(api, {
+        method: 'GET',
+        url: '/api/classrooms/' + classroomId + '/course-runs/' + runId + '/study',
+        headers: { cookie: actor.cookie },
+      });
+    const initial = await report(owner);
+    expect(initial.statusCode, initial.body).toBe(200);
+    const { items } = initial.json();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      seatId,
+      firstOpened: null,
+      activeSeconds: 0,
+      completedAt: null,
+    });
+    expect((await report(foreign)).json().items).toEqual([]);
+    const lesson = items[0].lessonId;
+    const session = randomUUID();
+    const record = async (id: string, seq: number, seconds = 0, videos: unknown[] = []) =>
+      (
+        await runtime.query('SELECT lesson_study_record($1,NULL,$2,$3,$4,$5,$6,$7) AS data', [
+          id,
+          runId,
+          lesson,
+          session,
+          seq,
+          seconds,
+          JSON.stringify(videos),
+        ])
+      ).rows[0].data;
+    expect(await record(other, 0)).toBeNull();
+    // A stale denormalized account_id must not grant access without a live identity link.
+    await admin.query('UPDATE classroom_student_seats SET account_id=$1 WHERE id=$2', [
+      foreign.accountId,
+      seatId,
+    ]);
+    const denied = await inject(api, {
+      method: 'POST',
+      url: '/api/class-join/account/course-runs/' + runId + '/lessons/' + lesson + '/study',
+      headers: { cookie: foreign.cookie },
+      payload: { session, seq: 0, seconds: 0, videos: [] },
+    });
+    expect(denied.statusCode, denied.body).toBe(404);
+    const helpUrl = '/api/class-join/me/course-runs/' + runId + '/lessons/' + lesson + '/help';
+    const deniedHelp = await inject(api, {
+      method: 'PUT',
+      url: helpUrl.replace('/me/', '/account/'),
+      headers: { cookie: foreign.cookie },
+      payload: { requested: true, revision: 0 },
+    });
+    expect(deniedHelp.statusCode, deniedHelp.body).toBe(404);
+    await admin.query('UPDATE classroom_student_seats SET account_id=NULL WHERE id=$1', [seatId]);
+    const token = randomUUID().replaceAll('-', '').repeat(2);
+    const hash = hashSessionToken(token);
+    await admin.query(
+      'INSERT INTO classroom_seat_credentials(seat_id,credential_hash,version,last_request_id,issued_by_account_id) VALUES($1,$2,1,$3,$4)',
+      [seatId, hash, randomUUID(), owner.accountId],
+    );
+    await admin.query(
+      "INSERT INTO classroom_student_sessions(seat_id,token_hash,expires_at,credential_version) VALUES($1,$2,now()+interval '1 hour',1)",
+      [seatId, hash],
+    );
+    const headers = { cookie: 'asa_student_session=' + token };
+    const hand = (requested: boolean, revision: number) =>
+      inject(api, { method: 'PUT', url: helpUrl, headers, payload: { requested, revision } });
+    const resolve = (teacher: Actor, revision: number) =>
+      inject(api, {
+        method: 'PUT',
+        url:
+          '/api/classrooms/' +
+          classroomId +
+          '/course-runs/' +
+          runId +
+          '/lessons/' +
+          lesson +
+          '/help/' +
+          seatId,
+        headers: { cookie: teacher.cookie },
+        payload: { revision },
+      });
+    const status = () => inject(api, { method: 'GET', url: helpUrl, headers });
+    const empty = await status();
+    expect(empty.statusCode, empty.body).toBe(200);
+    expect(empty.json()).toEqual({ status: 'none', revision: 0 });
+    expect(
+      (
+        await inject(api, {
+          method: 'PUT',
+          url: helpUrl,
+          headers,
+          payload: { requested: true, revision: 0, message: 'private' },
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await inject(api, {
+          method: 'PUT',
+          url: helpUrl.replace(lesson, randomUUID()),
+          headers,
+          payload: { requested: true, revision: 0 },
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await runtime.query(
+          "SELECT lesson_help_command($1,NULL,NULL,NULL,$2,$3,'request',0) AS denial",
+          [other, runId, lesson],
+        )
+      ).rows[0].denial,
+    ).toBeNull();
+    const asked = await hand(true, 0);
+    expect(asked.statusCode, asked.body).toBe(200);
+    expect(asked.json()).toEqual({ status: 'requested', revision: 1 });
+    expect((await report(owner)).json().items[0]).toMatchObject({
+      firstOpened: null,
+      completedAt: null,
+      help: { status: 'requested', revision: 1, canResolve: true },
+    });
+    expect((await resolve(foreign, 1)).statusCode).toBe(404);
+    expect((await hand(false, 1)).json()).toEqual({ status: 'withdrawn', revision: 2 });
+    expect((await report(owner)).json().items[0].help).toBeNull();
+    expect((await hand(true, 2)).json()).toEqual({ status: 'requested', revision: 3 });
+    expect((await resolve(owner, 1)).statusCode).toBe(409);
+    expect((await resolve(owner, 3)).json()).toEqual({ status: 'resolved', revision: 4 });
+    expect((await status()).json()).toEqual({ status: 'resolved', revision: 4 });
+    await expect(runtime.query('SELECT * FROM lesson_help')).rejects.toMatchObject({
+      code: '42501',
+    });
+    expect(await record(seatId, 0)).toEqual({ writable: true, positions: {} });
+    await admin.query(
+      "UPDATE lesson_study SET last_seen=now()-interval '20 seconds' WHERE lesson_id=$1",
+      [lesson],
+    );
+    await record(seatId, 1, 15);
+    await record(seatId, 1, 15);
+    const read = (await report(owner)).json().items[0];
+    expect(read.firstOpened).toBeTruthy();
+    expect(read.activeSeconds).toBe(15);
+    expect(read.completedAt).toBeNull();
+    await runtime.query('SELECT * FROM classroom_course_material_progress_set($1,$2,$3,true)', [
+      seatId,
+      runId,
+      lesson,
+    ]);
+    expect((await report(owner)).json().items[0].completedAt).toBeTruthy();
+    const bad = await send({ ...payload, requestKey: randomUUID(), learnerIds: [randomUUID()] });
+    expect(bad.statusCode, bad.body).toBe(409);
+    expect(
+      (await admin.query('SELECT id FROM courses WHERE owner_principal_id=$1', [owner.principalId]))
+        .rows,
+    ).toHaveLength(1);
+    const whole = await send({
+      ...payload,
+      requestKey: randomUUID(),
+      learnerIds: undefined,
+    });
+    expect(whole.statusCode, whole.body).toBe(201);
+    expect(
+      (
+        await runtime.query('SELECT * FROM lesson_study_report($1,$2,$3)', [
+          owner.accountId,
+          classroomId,
+          whole.json().runId,
+        ])
+      ).rows,
+    ).toHaveLength(2);
+  }, 60000);
+
+  it('объединяет отрезки повторного просмотра без зачёта перемотки и отвергает старую вкладку', async () => {
+    const { classroomId, seatId } = await setupClass(owner);
+    const principal = owner.principalId;
+    const course = (
+      await runtime.query(
+        "SELECT * FROM course_save_v2($1,$2,NULL,'Кинематика',NULL,NULL,'private',NULL,$3)",
+        [principal, owner.seed.tenantId, randomUUID()],
+      )
+    ).rows[0].id;
+    const section = (
+      await admin.query('SELECT id FROM course_sections WHERE course_id=$1', [course])
+    ).rows[0].id;
+    const block = {
+      type: 'file',
+      id: 'film',
+      url: 'https://rutube.ru/video/0123456789abcdef0123456789abcdef/',
+      label: 'Рычаг',
+    };
+    const saved = await runtime.query(
+      "SELECT course_lesson_save_v3($1,$2,$3,NULL,'Кинематика',NULL,$4::jsonb,'material',NULL,5,NULL) AS id",
+      [principal, course, section, JSON.stringify([block])],
+    );
+    expect(saved.rows[0].id).toBeTruthy();
+    const pub = await runtime.query(
+      'SELECT * FROM course_publish_v4($1,$2,course_draft_revision($1,$2),$3)',
+      [principal, course, randomUUID()],
+    );
+    expect(pub.rows[0].result_code).toBe('ok');
+    const run = (
+      await runtime.query(
+        "SELECT * FROM classroom_course_run_assign_v4($1,$2,$3,NULL,1,'whole_class','{}',$4,'Europe/Moscow')",
+        [principal, classroomId, course, randomUUID()],
+      )
+    ).rows[0].run_id;
+    const lesson = (
+      await admin.query('SELECT id FROM classroom_course_run_lessons WHERE run_id=$1', [run])
+    ).rows[0].id;
+    const first = randomUUID(),
+      second = randomUUID();
+    const record = async (session: string, seq: number, ranges: number[][] = [], seconds = seq) => {
+      const videos = ranges.length
+        ? [
+            {
+              blockId: 'film',
+              provider: 'rutube',
+              durationSeconds: 80,
+              positionSeconds: ranges.at(-1)?.[1],
+              ranges,
+            },
+          ]
+        : [];
+      return (
+        await runtime.query('SELECT lesson_study_record($1,NULL,$2,$3,$4,$5,$6,$7) AS data', [
+          seatId,
+          run,
+          lesson,
+          session,
+          seq,
+          seconds,
+          JSON.stringify(videos),
+        ])
+      ).rows[0].data;
+    };
+    await record(first, 0);
+    const early = await record(first, 1, [[0, 80]], 0);
+    expect(early.positions).toEqual({});
+    await admin.query(
+      "UPDATE lesson_study SET last_seen=now()-interval '15 seconds' WHERE lesson_id=$1",
+      [lesson],
+    );
+    await record(
+      first,
+      2,
+      [
+        [0, 10],
+        [30, 45],
+      ],
+      15,
+    );
+    expect((await record(second, 0)).positions.film.positionSeconds).toBe(45);
+    expect((await record(first, 2, [[0, 80]])).writable).toBe(false);
+    await admin.query(
+      "UPDATE lesson_study SET last_seen=now()-interval '2 seconds' WHERE lesson_id=$1",
+      [lesson],
+    );
+    await record(second, 1, [
+      [4, 12],
+      [31, 32],
+    ]);
+    await record(second, 1, [[0, 80]]);
+    const report = await runtime.query('SELECT * FROM lesson_study_report($1,$2,$3)', [
+      owner.accountId,
+      classroomId,
+      run,
+    ]);
+    expect(report.rows[0]).toMatchObject({
+      completed_at: null,
+      videos: [{ blockId: 'film', watchedSeconds: 27, durationSeconds: 80 }],
+    });
+    await expect(runtime.query('SELECT * FROM lesson_study_video')).rejects.toMatchObject({
+      code: '42501',
+    });
+  }, 60000);
+  it('в отчёте различает две выдачи одной практики внутри урока', async () => {
+    const { classroomId, seatId } = await setupClass(owner);
+    const teacher = owner.principalId;
+    const tenant = owner.seed.tenantId;
+    const student = (
+      await admin.query('SELECT principal_id FROM student_seat_principal($1)', [seatId])
+    ).rows[0].principal_id;
+    const draft = await runtime.query(
+      "SELECT * FROM learning_activity_create($1,$2,'school','private','essay','Краткий ответ','Поясните решение','graded',10,$3::jsonb,NULL,NULL,NULL,NULL,$4,NULL::jsonb,NULL::jsonb)",
+      [
+        teacher,
+        tenant,
+        JSON.stringify({
+          attemptPolicy: { maxAttempts: 1 },
+          resultSelectionPolicy: { mode: 'latest_accepted' },
+          completionPolicy: { mode: 'accepted' },
+          latePolicy: { mode: 'allow_mark_late' },
+          assessmentPolicy: { mode: 'manual' },
+          feedbackReleasePolicy: { mode: 'after_review' },
+        }),
+        randomUUID(),
+      ],
+    );
+    const version = (
+      await runtime.query('SELECT * FROM learning_activity_publish($1,$2,$3,1,$4)', [
+        teacher,
+        tenant,
+        draft.rows[0].activity_id,
+        randomUUID(),
+      ])
+    ).rows[0].activity_version_id;
+    const course = (
+      await runtime.query(
+        "SELECT * FROM course_save_v2($1,$2,NULL,'Практики',NULL,NULL,'private',NULL,$3)",
+        [teacher, tenant, randomUUID()],
+      )
+    ).rows[0].id;
+    const section = (
+      await admin.query('SELECT id FROM course_sections WHERE course_id=$1', [course])
+    ).rows[0].id;
+    const blocks = ['a', 'b'].map((id) => ({
+      id,
+      type: 'activity',
+      learningActivityVersionId: version,
+    }));
+    await runtime.query(
+      "SELECT course_lesson_save_v3($1,$2,$3,NULL,'Задачи',NULL,$4::jsonb,'material',NULL,5,NULL)",
+      [teacher, course, section, JSON.stringify(blocks)],
+    );
+    await runtime.query('SELECT * FROM course_publish_v4($1,$2,course_draft_revision($1,$2),$3)', [
+      teacher,
+      course,
+      randomUUID(),
+    ]);
+    const run = (
+      await runtime.query(
+        "SELECT * FROM classroom_course_run_assign_v4($1,$2,$3,NULL,1,'whole_class','{}',$4,'Europe/Moscow')",
+        [teacher, classroomId, course, randomUUID()],
+      )
+    ).rows[0].run_id;
+    const runs = (
+      await admin.query(
+        'SELECT id FROM activity_runs WHERE source_course_run_id=$1 ORDER BY source_course_block_id',
+        [run],
+      )
+    ).rows;
+    expect(runs).toHaveLength(2);
+    await runtime.query('SELECT learning_essay_attempt_start($1,$2,$3)', [
+      student,
+      runs[0].id,
+      randomUUID(),
+    ]);
+    const result = await inject(api, {
+      method: 'GET',
+      url: '/api/classrooms/' + classroomId + '/course-runs/' + run + '/study',
+      headers: { cookie: owner.cookie },
+    });
+    expect(result.statusCode, result.body).toBe(200);
+    expect(result.json().items[0].practices).toEqual([
+      { id: runs[0].id, title: 'Краткий ответ', status: 'in_progress' },
+      { id: runs[1].id, title: 'Краткий ответ', status: 'not_started' },
+    ]);
+  }, 60000);
+});

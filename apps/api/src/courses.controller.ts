@@ -21,6 +21,7 @@ import { effectiveAccountActions } from '@asa-lab/identity';
 import { SESSION_COOKIE, TOKENS } from './tokens.js';
 import { cataloguePreview, type CataloguePreviewRow } from './course-preview.js';
 import { checkBodyShape } from './validation.js';
+import { changeAuthorItem, listAuthorBins, mapLifecycleError } from './author-lifecycle.js';
 import { COURSE_USAGE_SQL } from './course-usage-query.js';
 import {
   LearningCanonicalProjectionService,
@@ -623,6 +624,23 @@ export class CoursesController {
 
   // Свои курсы.
 
+  @Get('courses/lifecycle/list')
+  async listBins(@Req() request: FastifyRequest) {
+    const context = await this.requireAuthor(request);
+    return listAuthorBins(this.requirePool(), context, 'course');
+  }
+
+  @Post('courses/:courseId/lifecycle')
+  async changeLifecycle(
+    @Req() request: FastifyRequest,
+    @Param('courseId') courseId: string,
+    @Body() rawBody: unknown,
+  ) {
+    const context = await this.requireAuthor(request);
+    this.requireUuid(courseId, 'course');
+    return changeAuthorItem(this.requirePool(), context, 'course', courseId, rawBody);
+  }
+
   @Get('courses')
   async list(@Req() request: FastifyRequest) {
     const context = await this.requireAuthor(request);
@@ -741,9 +759,8 @@ export class CoursesController {
     if (visibility !== null && !VISIBILITY.has(String(visibility))) {
       throw new HttpException(error('validation_error', 'Неизвестный уровень доступа.'), 400);
     }
-    const result = await this.requirePool().query(
-      `SELECT * FROM course_save_v2($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [
+    const result = await this.requirePool()
+      .query(`SELECT * FROM course_save_v2($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [
         context.principalId,
         context.tenantId,
         courseId,
@@ -753,8 +770,8 @@ export class CoursesController {
         visibility,
         shape.body['expectedRevision'] ?? null,
         shape.body['requestId'] ?? null,
-      ],
-    );
+      ])
+      .catch(mapLifecycleError);
     const id = (result.rows[0] as { id: string | null } | undefined)?.id ?? null;
     if (!id)
       throw new HttpException(
@@ -1044,28 +1061,30 @@ export class CoursesController {
     // The assignment transaction owns authorization, exact replay and the
     // course archive lock. A separate library read would race with archive
     // and reject a lawful replay of an already completed assignment.
-    const result = canonical
-      ? await this.requirePool().query(
-          timeZone === undefined
-            ? 'SELECT * FROM classroom_course_run_assign_v3($1,$2,$3,$4,$5,$6,$7::uuid[],$8)'
-            : 'SELECT * FROM classroom_course_run_assign_v4($1,$2,$3,$4,$5,$6,$7::uuid[],$8,$9)',
-          [
-            context.principalId,
-            classroomId,
-            courseId,
-            dueAt,
-            versionNumber,
-            audienceType,
-            seatIds,
-            requestId,
-            ...(timeZone === undefined ? [] : [timeZone]),
-          ],
-        )
-      : await this.requirePool().query(
-          `SELECT result_code, run_id, version_number, reused
+    const result = await (
+      canonical
+        ? this.requirePool().query(
+            timeZone === undefined
+              ? 'SELECT * FROM classroom_course_run_assign_v3($1,$2,$3,$4,$5,$6,$7::uuid[],$8)'
+              : 'SELECT * FROM classroom_course_run_assign_v4($1,$2,$3,$4,$5,$6,$7::uuid[],$8,$9)',
+            [
+              context.principalId,
+              classroomId,
+              courseId,
+              dueAt,
+              versionNumber,
+              audienceType,
+              seatIds,
+              requestId,
+              ...(timeZone === undefined ? [] : [timeZone]),
+            ],
+          )
+        : this.requirePool().query(
+            `SELECT result_code, run_id, version_number, reused
          FROM classroom_course_run_assign_v2($1, $2, $3, $4)`,
-          [context.principalId, classroomId, courseId, dueAt],
-        );
+            [context.principalId, classroomId, courseId, dueAt],
+          )
+    ).catch(mapLifecycleError);
     const row = result.rows[0] as
       | {
           result_code: string;

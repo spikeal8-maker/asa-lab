@@ -22,6 +22,7 @@ import type { AccountDirectoryPort, ActiveContext, ActiveContextUseCase } from '
 import { effectiveAccountActions } from '@asa-lab/identity';
 import { SESSION_COOKIE, TOKENS } from './tokens.js';
 import { checkBodyShape } from './validation.js';
+import { changeAuthorItem, listAuthorBins, mapLifecycleError } from './author-lifecycle.js';
 import {
   LEARNING_FILE_CONTENT_TYPE,
   describeLearningFile,
@@ -401,13 +402,30 @@ export class LearningActivitiesController {
     return new HttpException(error(code ?? 'version_sample_failed', message), 404);
   }
 
+  @Get('lifecycle/list')
+  async listBins(@Req() request: FastifyRequest) {
+    const context = await this.requireEducator(request);
+    return listAuthorBins(this.requirePool(), context, 'activity');
+  }
+
+  @Post(':activityId/lifecycle')
+  async changeLifecycle(
+    @Req() request: FastifyRequest,
+    @Param('activityId') activityId: string,
+    @Body() rawBody: unknown,
+  ) {
+    const context = await this.requireEducator(request);
+    this.requireUuid(activityId, 'activity');
+    return changeAuthorItem(this.requirePool(), context, 'activity', activityId, rawBody);
+  }
+
   @Get()
   async list(@Req() request: FastifyRequest) {
     const context = await this.requireEducator(request);
     const result = await this.requirePool().query(
       `SELECT activity_id, title, kind, result_mode, visibility_policy,
               draft_revision, current_published_version_id, archived_at
-         FROM learning_activity_list($1, $2)`,
+         FROM learning_activity_list($1, $2) WHERE archived_at IS NULL`,
       [context.principalId, context.tenantId],
     );
     return {
@@ -521,12 +539,12 @@ export class LearningActivitiesController {
                     400,
                   );
                 }
-                return client.query(createSql, createParams);
+                return client.query(createSql, createParams).catch(mapLifecycleError);
               },
               { isolationLevel: 'repeatable read' },
             ),
           )
-        : await pool.query(createSql, createParams);
+        : await pool.query(createSql, createParams).catch(mapLifecycleError);
     const row = result.rows[0];
     if (!row || row['result_code'] !== 'ok' || !row['activity_id']) {
       throw this.resultError(row?.['result_code'] as string | undefined);
