@@ -2074,6 +2074,94 @@ describe('Electronics canonical Worker controller', () => {
     }
   });
 
+  const displayWithPot = (wiperPosition: number): SchematicDocument => ({
+    ...circuit,
+    components: [
+      ...circuit.components,
+      { id: 'pot', kind: 'potentiometer', value: 10000, wiperPosition, position: { x: 75, y: 0 } },
+      { id: 'display', kind: 'seven-segment', value: 1, position: { x: 100, y: 0 } },
+    ],
+  });
+
+  it('keeps the exact wiper sample when sampling host demand pauses the simulation', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    let pauseOnRead = false;
+    controller.start('pause-pot', displayWithPot(0), {
+      inputEventLimit: 4,
+      onResult: vi.fn(),
+      onFailure: vi.fn(),
+      readHostHorizonMicroseconds: () => {
+        if (pauseOnRead) controller.setPaused(true);
+        return pauseOnRead ? 20_000 : 0;
+      },
+    });
+    await completeCanonicalStart(executor, 1);
+    pauseOnRead = true;
+    controller.update(displayWithPot(0.4), 0);
+    expect(executor.advances).toHaveLength(1);
+    expect(controller.inputBudget).toMatchObject({ pending: 1, inFlight: 0 });
+    pauseOnRead = false;
+    controller.setPaused(false);
+    expect(executor.advances.at(-1)!.inputEvents).toEqual([
+      { atMicroseconds: 1, targetId: 'pot', operation: 'wiperPosition', payload: 0.4 },
+    ]);
+    controller.dispose();
+  });
+
+  it('presents complete seven-segment scans during a continuous drag without dropping or backdating wiper samples', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const onResult = vi.fn();
+    const onFailure = vi.fn();
+    const onCommittedHorizon = vi.fn();
+    let host = 0;
+    controller.start('pot', displayWithPot(0), {
+      onResult,
+      onFailure,
+      onCommittedHorizon,
+      readHostHorizonMicroseconds: () => host,
+    });
+    await completeCanonicalStart(executor, 1);
+    onResult.mockClear();
+    onCommittedHorizon.mockClear();
+    let committed = 0;
+    host = 20_000;
+    controller.update(displayWithPot(0.1), 0);
+    for (let index = 1; index <= 5; index++) {
+      const next = executor.advances.at(-1)!;
+      const end = index === 1 ? 20_000 : committed + 25_000;
+      expect(next.inputEvents).toEqual([
+        {
+          atMicroseconds: committed + 1,
+          targetId: 'pot',
+          operation: 'wiperPosition',
+          payload: index / 10,
+        },
+      ]);
+      expect(next.requestedHorizonMicroseconds).toBe(end);
+      if (index < 5) {
+        host += 30_000;
+        controller.update(displayWithPot((index + 1) / 10), committed);
+      }
+      const ledTemporal = {
+        profile: 'ordinary-led-held-v1' as const,
+        fromMicroseconds: committed,
+        toMicroseconds: end,
+        components: [],
+        sevenSegments: [{ componentId: 'display', branches: [] }],
+      };
+      next.deferred.resolve({ ...timedAdvance('ready', end, end, index), ledTemporal });
+      await flush();
+      expect(onResult).toHaveBeenCalledTimes(index);
+      expect(onResult).toHaveBeenLastCalledWith(result(index), ledTemporal, 'dc-inputs-v1');
+      expect(onCommittedHorizon).toHaveBeenLastCalledWith(end);
+      committed = end;
+    }
+    expect(onFailure).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+
   it.each(['contiguous', 'gap', 'restart'] as const)(
     'defers a completed display scan when the next pointer input is already queued (%s)',
     async (mode) => {

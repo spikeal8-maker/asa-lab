@@ -110,14 +110,12 @@ export function strictOwnedDocument(
   return boards === 1;
 }
 
-export function ordinaryOwnedContinuation(
-  serialized: unknown,
+function ordinaryOwnedContinuation(
+  previous: ArduinoCircuitClockState | null,
   passiveEdits = false,
   allowSerial = passiveEdits,
 ): boolean {
-  if (typeof serialized !== 'string') return false;
   try {
-    const previous = JSON.parse(serialized) as ArduinoCircuitClockState;
     return (
       previous !== null &&
       Array.isArray(previous.inputs) &&
@@ -218,12 +216,19 @@ export function admitClockRequest(
   let plainProgram = false;
   try {
     const privateGraph = ordinaryOwnedGraph([document, request]) && originalOwnedProducers();
+    // All admission profiles inspect the same private checkpoint. Parsing it
+    // once here leaves the engine's independent continuation validation intact.
+    const continuation = privateGraph ? request.state?.continuation : null;
+    const serialized = continuation?.serializedState;
+    const previous =
+      privateGraph && typeof serialized === 'string'
+        ? (JSON.parse(serialized) as ArduinoCircuitClockState)
+        : null;
     const eligible =
       privateGraph &&
       (request.inputEvents === undefined ||
         (Array.isArray(request.inputEvents) && request.inputEvents.length === 0)) &&
-      (!request.state?.continuation ||
-        ordinaryOwnedContinuation(request.state.continuation.serializedState));
+      (!continuation || ordinaryOwnedContinuation(previous));
     admitted = eligible && strictOwnedDocument(document);
     rawDisplay =
       eligible &&
@@ -237,8 +242,7 @@ export function admitClockRequest(
       !rawDisplay &&
       usesPassiveScan(document) &&
       strictOwnedDocument(document, true, true) &&
-      (!request.state?.continuation ||
-        ordinaryOwnedContinuation(request.state.continuation.serializedState, true)) &&
+      (!continuation || ordinaryOwnedContinuation(previous, true)) &&
       scanModelsAreOriginal() &&
       rawDisplayElectricalDefinitionIsOriginal();
     // Serial may reuse its request-local electrical layout. Its mutable
@@ -247,8 +251,7 @@ export function admitClockRequest(
     // both sources and pending input before retaining any scan data.
     plainProgram =
       scannedDisplay &&
-      (!request.state?.continuation ||
-        ordinaryOwnedContinuation(request.state.continuation.serializedState, true, false)) &&
+      (!continuation || ordinaryOwnedContinuation(previous, true, false)) &&
       (!request.inputEvents ||
         (Array.isArray(request.inputEvents) &&
           !request.inputEvents.some((e) => e?.operation === 'serialRx'))) &&

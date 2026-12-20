@@ -337,63 +337,59 @@ function stateNumbers(result: ComponentReading): readonly number[] {
   ];
 }
 
-function allNumbers(result: SolveResult): readonly number[] {
-  return [
-    ...transientNumbers(result),
-    ...result.nodes.flatMap((node) => [node.voltage]),
-    ...componentNumbers(result),
-  ];
-}
-function componentNumbers(result: ComponentReading): readonly number[] {
-  return result.components.flatMap((component) => [
-    component.voltageDrop,
-    component.current,
-    component.power ?? 0,
-    component.internalResistanceOhm ?? 0,
-    component.internalPower ?? 0,
-    component.voltageSag ?? 0,
-    component.voltageSetpointVolt ?? 0,
-    component.currentLimitAmp ?? 0,
-    component.brightness ?? 0,
-    component.baseCurrent ?? 0,
-    component.collectorCurrent ?? 0,
-    component.emitterCurrent ?? 0,
-    component.currentGain ?? 0,
-    component.frequencyHz ?? 0,
-    component.soundLevel ?? 0,
-    component.motorRpm ?? 0,
-    component.outputRpm ?? 0,
-    component.motorAngularPhaseRadian ?? 0,
-    component.electromagneticTorqueNewtonMeter ?? 0,
-    component.outputTorqueNewtonMeter ?? 0,
-    component.outputLoadTorqueNewtonMeter ?? 0,
-    component.transmissionEfficiency ?? 0,
-    component.copperLossWatt ?? 0,
-    component.motorMechanicalPowerWatt ?? 0,
-    component.outputMechanicalPowerWatt ?? 0,
-    component.capacitanceFarad ?? 0,
-    component.chargeCoulomb ?? 0,
-    component.storedEnergyJoule ?? 0,
-    component.voltageRatingVolt ?? 0,
-    component.temperatureCelsius ?? 0,
-    component.sensorTemperatureCelsius ?? 0,
-    component.sensorMoisturePercent ?? 0,
-    component.sensorResistanceOhm ?? 0,
-    component.sensorOutputVoltageVolt ?? 0,
-    component.sensorSupplyVoltageVolt ?? 0,
-    component.sensorOutputCurrentAmp ?? 0,
-    component.thermalLoadPercent ?? 0,
-    component.accumulatedDamagePercent ?? 0,
-    component.voltageConstraintResidual ?? 0,
-    ...Object.values(component.terminalVoltages).filter(
-      (value): value is number => value !== undefined,
-    ),
-    ...Object.values(component.branchCurrents ?? {}),
-    ...Object.values(component.terminalCurrents ?? {}).filter(
-      (value): value is number => value !== undefined,
-    ),
-    ...Object.values(component.branchBrightness ?? {}),
-  ]);
+// Check one reading at a time. A large board alone can add 882 entries:
+// materializing and flattening a second array per frame delays live inputs.
+function finiteComponentReadings(result: ComponentReading): boolean {
+  const finiteOrUndefined = (value: number | undefined) =>
+    value === undefined || Number.isFinite(value);
+  return result.components.every(
+    (component) =>
+      [
+        component.voltageDrop,
+        component.current,
+        component.power ?? 0,
+        component.internalResistanceOhm ?? 0,
+        component.internalPower ?? 0,
+        component.voltageSag ?? 0,
+        component.voltageSetpointVolt ?? 0,
+        component.currentLimitAmp ?? 0,
+        component.brightness ?? 0,
+        component.baseCurrent ?? 0,
+        component.collectorCurrent ?? 0,
+        component.emitterCurrent ?? 0,
+        component.currentGain ?? 0,
+        component.frequencyHz ?? 0,
+        component.soundLevel ?? 0,
+        component.motorRpm ?? 0,
+        component.outputRpm ?? 0,
+        component.motorAngularPhaseRadian ?? 0,
+        component.electromagneticTorqueNewtonMeter ?? 0,
+        component.outputTorqueNewtonMeter ?? 0,
+        component.outputLoadTorqueNewtonMeter ?? 0,
+        component.transmissionEfficiency ?? 0,
+        component.copperLossWatt ?? 0,
+        component.motorMechanicalPowerWatt ?? 0,
+        component.outputMechanicalPowerWatt ?? 0,
+        component.capacitanceFarad ?? 0,
+        component.chargeCoulomb ?? 0,
+        component.storedEnergyJoule ?? 0,
+        component.voltageRatingVolt ?? 0,
+        component.temperatureCelsius ?? 0,
+        component.sensorTemperatureCelsius ?? 0,
+        component.sensorMoisturePercent ?? 0,
+        component.sensorResistanceOhm ?? 0,
+        component.sensorOutputVoltageVolt ?? 0,
+        component.sensorSupplyVoltageVolt ?? 0,
+        component.sensorOutputCurrentAmp ?? 0,
+        component.thermalLoadPercent ?? 0,
+        component.accumulatedDamagePercent ?? 0,
+        component.voltageConstraintResidual ?? 0,
+      ].every(Number.isFinite) &&
+      Object.values(component.terminalVoltages).every(finiteOrUndefined) &&
+      Object.values(component.branchCurrents ?? {}).every(Number.isFinite) &&
+      Object.values(component.terminalCurrents ?? {}).every(finiteOrUndefined) &&
+      Object.values(component.branchBrightness ?? {}).every(Number.isFinite),
+  );
 }
 
 export function verifyCircuitQuality(
@@ -414,10 +410,10 @@ export function verifyComponentCurrents(
   options: SimulationOptions,
 ): SimulationQuality {
   const finite =
-    'nodes' in result
-      ? allNumbers(result).every(Number.isFinite)
-      : stateNumbers(result).every(Number.isFinite) &&
-        componentNumbers(result).every(Number.isFinite);
+    ('nodes' in result
+      ? transientNumbers(result).every(Number.isFinite) &&
+        result.nodes.every((node) => Number.isFinite(node.voltage))
+      : stateNumbers(result).every(Number.isFinite)) && finiteComponentReadings(result);
   if (result.components.length === 0) {
     return {
       finite,

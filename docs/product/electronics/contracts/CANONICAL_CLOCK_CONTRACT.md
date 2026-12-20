@@ -320,11 +320,27 @@ same non-overlapping order and unique longest blank, all displays can use the
 last completed sweep at that cursor. This rule never infers a number or reads
 a programme variable. Incomplete evidence retains per-channel presentation.
 
-While a newer control input is pending, up to five completed display windows
-can accompany the next contiguous ready observation in the same generation.
+During a continuous potentiometer drag, a contiguous seven-segment observation
+may be published at its committed time if every queued input is a later wiper
+sample and the programme is unchanged. For a wiper-only request with a display,
+the controller can refresh the editor's demand at dispatch, within the existing
+50 ms presentation limit and 25 ms input observation bound. It must preserve
+the event timestamps and order, recheck the generation after sampling the host,
+and never use the host reading as proof of completed simulation time.
+
+For other pending inputs, up to five completed display windows can accompany
+the next contiguous ready observation in the same generation.
 They are ingested through normal optical validation and cannot independently
 publish a result or advance the cursor. A gap or generation change drops the
 pending windows. Faults, resets and explicit thermal failure remain authoritative.
+
+A private passive scan may reuse terminal indices only for the same verified
+wiring layout. When restoring a validated checkpoint, only the last level per
+switch or potentiometer is needed to rebuild the document from an already
+committed prefix of such events. The ordered log and all new events remain
+intact. The dedicated Worker can project the validated topology signature and
+the final observation directly into its outgoing message. The browser copies
+the message for the UI. In-process evaluation retains separate result copies.
 
 The existing whole-display thermal failure overlay reports all channels open
 and zero. Capture records the first actual failed-health sample timestamp in

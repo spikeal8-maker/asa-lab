@@ -309,12 +309,24 @@ export function SchematicEditor({
       // has been confirmed before publishing its card image.
       () => (controller.saveStatus === 'saved' ? controller.serverRevision : null),
     );
-    const stop = startProjectSnapshots(projectId);
+    // Copying every SVG style for the card can block several display scans.
+    // Stopping rearms the first timer. Hiding the page still captures immediately.
+    const stop = startProjectSnapshots(projectId, {
+      deferPeriodic: () =>
+        controller.simulationRunning && controller.simulationPacing.read().phase !== 'paused',
+    });
     return () => {
       stop();
       release();
     };
-  }, [controller.saveStatus, controller.serverRevision, controller.stageRef, projectId]);
+  }, [
+    controller.saveStatus,
+    controller.serverRevision,
+    controller.stageRef,
+    controller.simulationRunning,
+    controller.simulationPacing,
+    projectId,
+  ]);
   function updateNotes(value: string): void {
     setNotes(value);
     try {
