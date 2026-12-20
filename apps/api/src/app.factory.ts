@@ -72,7 +72,9 @@ const SECURITY_HEADERS = {
     "script-src 'self' https://st.max.ru",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
-    "media-src 'self'",
+    // Lesson attachments use local object URLs for audio, video and the native PDF frame.
+    "media-src 'self' blob:",
+    "frame-src 'self' blob:",
     "font-src 'self' data:",
     // Monaco and the browser-side electronics toolchain bootstrap their local
     // module workers from object URLs. These URLs contain bytes created by this

@@ -34,16 +34,18 @@ export function LessonPdfPreview({ blob, title }: { readonly blob: Blob; readonl
   }, [blob]);
   if (preview?.blob !== blob) return <p role="status">Готовим PDF…</p>;
   if (!preview.url) return <p role="status">Не удалось открыть PDF для просмотра.</p>;
-  return (
-    <object
-      className="lesson-pdf-preview"
-      data={preview.url}
-      type="application/pdf"
-      aria-label={title}
-    >
-      Просмотр PDF в этом браузере недоступен.
-    </object>
-  );
+  // Portal CSP prohibits object/embed. Only the typed local PDF above reaches this frame.
+  if (navigator.pdfViewerEnabled === false) {
+    return (
+      <p>
+        Просмотр PDF в этом браузере недоступен.{' '}
+        <a href={preview.url} download={title}>
+          {title}
+        </a>
+      </p>
+    );
+  }
+  return <iframe className="lesson-pdf-preview" src={preview.url} title={title} />;
 }
 
 /** The pending attachment is local until the author explicitly saves the material. */

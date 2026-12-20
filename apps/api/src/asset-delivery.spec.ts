@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type pg from 'pg';
-import { cacheControlFor, createApiApp } from './app.factory.js';
+import { cacheControlFor, contentSecurityPolicyFor, createApiApp } from './app.factory.js';
 
 const HASHED_SCRIPT = 'assets/index-DuJpyya8.js';
 const OWNER_ASSET = 'assets/arduino-uno.svg';
@@ -36,6 +36,15 @@ describe('production web policy', () => {
       expect(immutable.test('/' + path), path).toBe(true);
       expect(cacheControlFor(path), path).toContain('immutable');
     }
+  });
+
+  it('keeps plugins disabled while allowing local lesson media and PDF frames', () => {
+    const portal = /header @shell \{\s+Content-Security-Policy "([^"]+)"/.exec(caddy)?.[1];
+    const api = contentSecurityPolicyFor('https', 'asa.invalid');
+    expect(portal).toContain("object-src 'none'");
+    expect(api).toContain("object-src 'none'");
+    expect(api).toContain("frame-src 'self' blob:;");
+    expect(api).toContain("media-src 'self' blob:;");
   });
 
   it('keeps origin-specific policies separate and leaves hardware access intact', () => {
