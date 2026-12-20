@@ -1,3 +1,4 @@
+import { AiPracticeReview } from './AiPracticeReview';
 import { resolveTaskTool } from '../learning/essay-tools';
 import { SourceListing } from './SourceAnswer';
 import { ReviewedGameEvidence } from './GameEvidence';
@@ -18,6 +19,7 @@ export function EssayReview({
   if (tool === 'cpp' || tool === 'python') return <SourceListing text={text} language={tool} />;
   return (
     <>
+      {tool === 'ai' && <AiPracticeReview text={text} />}
       <p
         data-testid="submission-essay-text"
         style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}

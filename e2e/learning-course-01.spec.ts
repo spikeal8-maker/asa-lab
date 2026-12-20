@@ -1169,7 +1169,9 @@ async function assignFromUi(
 ): Promise<void> {
   await page.getByRole('button', { name: 'Выдать задание', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Назначить задание' });
-  await dialog.getByLabel('Задание').selectOption({ label: input.title });
+  await dialog
+    .getByRole('combobox', { name: 'Задание', exact: true })
+    .selectOption({ label: input.title });
   if (input.students) {
     await dialog.getByLabel('Выбранные ученики').check();
     for (const student of input.students) await dialog.getByLabel(student).check();
@@ -2970,12 +2972,10 @@ for (const module of ['electronics', 'three-d'])
       );
       expect(imageSrc).not.toContain(newer.imageHash);
       expect(fileSrc).not.toContain(newer.fileHash);
+      const pinnedLesson = learner.url();
       await learner.reload();
-      await learner
-        .getByTestId('seat-courses')
-        .getByRole('button')
-        .filter({ hasText: courseTitle })
-        .click();
+      await expect(learner).toHaveURL(pinnedLesson);
+      await expect(learner.getByTestId('seat-course-player')).toBeVisible();
       await expect(manualCard).toContainText('Account читает точную версию.');
       const pinned = await learner.request.get(base);
       expect(pinned.ok()).toBe(true);
@@ -4383,10 +4383,35 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
       index === 0 ? 'Electronics · Не начато' : '3D · Не начато',
     );
   }
+  const contentsToggle = player.locator('.seat-course-contents-toggle');
+  async function showOutline() {
+    if (
+      (await contentsToggle.isVisible()) &&
+      (await contentsToggle.getAttribute('aria-expanded')) === 'false'
+    ) {
+      await contentsToggle.click();
+      await expect(contentsToggle).toHaveAttribute('aria-expanded', 'true');
+    }
+    await expect(practiceLinks.first()).toBeVisible();
+  }
+  // Only the open lesson's study heartbeat is expected on reload. Reject
+  // project, submission, completion, and other mutating requests as before.
+  const studyPaths = new Set(
+    initialRun.sections.flatMap((section) =>
+      section.lessons.map(
+        (lesson) =>
+          '/api/class-join/me/course-runs/' + initialRun.id + '/lessons/' + lesson.id + '/study',
+      ),
+    ),
+  );
   const navigationWrites: string[] = [];
   const captureNavigationWrites = (request: Request) => {
     if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) return;
     const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST' && studyPaths.has(path)) {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      if (Object.keys(body).sort().join(',') === 'seconds,seq,session,videos') return;
+    }
     if (
       /^\/api\/(?:projects(?:\/|$)|class-join(?:\/|$)|learning(?:\/|$)|courses(?:\/|$))/.test(path)
     ) {
@@ -4398,6 +4423,7 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
     for (const width of [1440, 1024, 390, 320]) {
       await learner.page.setViewportSize({ width, height: 900 });
       for (const [index, occurrence] of outlinePractices.entries()) {
+        await showOutline();
         await practiceLinks.nth(index).click();
         const target = player.locator(
           `.seat-course-activity[data-assignment-id="${occurrence.classroomAssignmentId}"]`,
@@ -4415,6 +4441,7 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
       }
     }
     // Enter must select the same practice but never start its project.
+    await showOutline();
     await practiceLinks.first().focus();
     await practiceLinks.first().press('Enter');
     await expect(

@@ -1,4 +1,4 @@
-import { issueStudyMaterial, studyReport } from './lesson-study.js';
+import { issueStudyMaterial, lessonHelp, studyReport } from './lesson-study.js';
 import {
   Body,
   Controller,
@@ -711,6 +711,25 @@ export class ClassroomsController {
     const context = await this.requireEducator(request);
     this.requireUuid(classroomId, 'classroom');
     return issueStudyMaterial(this.requirePool(), context, classroomId, body);
+  }
+
+  @Put(':classroomId/course-runs/:runId/lessons/:lessonId/help/:seatId')
+  async resolveLessonHelp(
+    @Req() request: FastifyRequest,
+    @Param('classroomId') classroomId: string,
+    @Param('runId') runId: string,
+    @Param('lessonId') lessonId: string,
+    @Param('seatId') seatId: string,
+    @Body() body: unknown,
+  ) {
+    const context = await this.requireEducator(request);
+    return lessonHelp(
+      this.requirePool(),
+      { teacherId: context.accountId, classroomId, seatId },
+      runId,
+      lessonId,
+      { body },
+    );
   }
 
   @Get(':classroomId/course-runs/:runId/study')

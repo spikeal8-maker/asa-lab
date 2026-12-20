@@ -1,4 +1,4 @@
-import { recordStudy } from './lesson-study.js';
+import { lessonHelp, recordStudy } from './lesson-study.js';
 import { isLearningTaskFileContentType } from './learning-file-transport.js';
 import { sendTaskImage } from './learning-task-image.js';
 import {
@@ -1529,6 +1529,39 @@ export class ClassroomJoinController {
         canonicalSnapshot.courseProjectionsByRun,
       ),
     };
+  }
+
+  private async helpActor(request: FastifyRequest, scope: string) {
+    if (scope === 'me') return { seatId: (await this.currentSeat(request)).seat_id };
+    const context = await this.activeContext.resolve(request.cookies[SESSION_COOKIE]);
+    if (scope !== 'account' || !context)
+      throw new HttpException(error('unauthorized', 'no active session'), 401);
+    return { accountId: context.accountId };
+  }
+
+  @Get(':scope(account|me)/course-runs/:runId/lessons/:lessonId/help')
+  async getLessonHelp(
+    @Req() request: FastifyRequest,
+    @Param('scope') scope: string,
+    @Param('runId') runId: string,
+    @Param('lessonId') lessonId: string,
+  ) {
+    return lessonHelp(this.requirePool(), await this.helpActor(request, scope), runId, lessonId, {
+      read: true,
+    });
+  }
+
+  @Put(':scope(account|me)/course-runs/:runId/lessons/:lessonId/help')
+  async setLessonHelp(
+    @Req() request: FastifyRequest,
+    @Param('scope') scope: string,
+    @Param('runId') runId: string,
+    @Param('lessonId') lessonId: string,
+    @Body() body: unknown,
+  ) {
+    return lessonHelp(this.requirePool(), await this.helpActor(request, scope), runId, lessonId, {
+      body,
+    });
   }
 
   @Post('account/course-runs/:runId/lessons/:lessonId/study')

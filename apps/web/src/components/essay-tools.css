@@ -108,3 +108,46 @@
   overflow: auto;
   white-space: pre-wrap;
 }
+.essay-ai-work {
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px;
+  margin-block: 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--asa-slate-300);
+  border-radius: var(--asa-radius-sm);
+  background: var(--asa-white);
+  overflow-wrap: anywhere;
+}
+.essay-ai-work summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.essay-ai-work > :not(summary) {
+  margin-block-start: 10px;
+}
+.essay-ai-work small {
+  display: block;
+}
+.essay-ai-work button[aria-pressed='true'] {
+  border-color: var(--asa-cyan-600);
+  background: var(--asa-cyan-100);
+}
+.essay-ai-viewport {
+  max-width: 100%;
+  overflow: auto;
+  background: var(--asa-slate-100);
+  border-radius: var(--asa-radius-sm);
+}
+.essay-ai-viewport iframe {
+  display: block;
+  border: 0;
+  background: white;
+  width: 1024px;
+  max-width: none;
+  height: min(55vh, 540px);
+  margin-inline: auto;
+}
+.essay-ai-viewport[data-phone='true'] iframe {
+  width: 390px;
+}

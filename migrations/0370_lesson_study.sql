@@ -197,19 +197,105 @@ BEGIN
 END;
 $$;
 
+-- A learner can raise one hand per frozen lesson. Never store a message, a
+-- chat identifier or a score. A revision prevents resolving a newer request.
+CREATE TABLE public.lesson_help (
+ lesson_id uuid NOT NULL REFERENCES public.classroom_course_run_lessons(id) ON DELETE CASCADE,
+ seat_id uuid NOT NULL REFERENCES public.classroom_student_seats(id) ON DELETE CASCADE,
+ status text NOT NULL CHECK(status IN ('requested','withdrawn','resolved')),
+ revision integer NOT NULL CHECK(revision>0),
+ requested_at timestamptz NOT NULL,
+ PRIMARY KEY(lesson_id,seat_id)
+);
+REVOKE ALL ON public.lesson_help FROM PUBLIC,asalab_app;
+ALTER TABLE public.lesson_help ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.lesson_help FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION public.lesson_help_command(
+ p_seat uuid,p_account uuid,p_teacher uuid,p_class uuid,p_run uuid,p_lesson uuid,
+ p_action text,p_revision integer
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE v_seat uuid; v_help public.lesson_help%ROWTYPE;
+BEGIN
+ IF p_action IS NULL OR p_action NOT IN ('read','request','withdraw','resolve')
+    OR (p_action<>'read' AND (p_revision IS NULL OR p_revision<0)) THEN RETURN NULL; END IF;
+ IF p_action='resolve' THEN
+   IF p_account IS NOT NULL OR p_seat IS NULL OR p_class IS NULL OR p_teacher IS NULL THEN RETURN NULL; END IF;
+ ELSIF num_nonnulls(p_seat,p_account)<>1 OR p_teacher IS NOT NULL OR p_class IS NOT NULL THEN RETURN NULL;
+ END IF;
+ SELECT s.id INTO v_seat FROM public.classroom_course_runs r
+ JOIN public.classrooms c ON c.id=r.classroom_id AND c.tenant_id=r.tenant_id AND c.status='active'
+ JOIN public.classroom_student_seats s ON s.classroom_id=c.id AND s.tenant_id=c.tenant_id AND s.status='active'
+ JOIN public.classroom_course_run_lessons l ON l.run_id=r.id AND l.tenant_id=r.tenant_id
+ WHERE r.id=p_run AND l.id=p_lesson AND r.status='open' AND (r.opens_at IS NULL OR r.opens_at<=now())
+   AND (s.id=p_seat OR (s.account_id=p_account AND EXISTS(
+      SELECT 1 FROM public.principals actor WHERE actor.account_id=p_account
+       AND actor.kind='account' AND public.classroom_participant_owns(actor.id,s.id))))
+   AND public.learning_course_seat_visible(s.id,r.id)
+   AND (r.creation_request_id IS NULL OR EXISTS(
+       SELECT 1 FROM public.course_enrollments e
+       JOIN public.learner_identity_links link ON link.learner_identity_id=e.learner_identity_id
+          AND link.tenant_id=e.tenant_id AND link.school_id=e.school_id AND link.status='active'
+          AND link.disabled_at IS NULL AND link.link_kind='student_seat' AND link.seat_id=s.id
+       JOIN public.learner_identities li ON li.id=link.learner_identity_id AND li.tenant_id=link.tenant_id
+          AND li.school_id=link.school_id AND li.state='active'
+       WHERE e.course_run_id=r.id AND e.tenant_id=c.tenant_id AND e.school_id=c.school_id
+         AND e.status IN ('assigned','active')))
+   AND (p_action<>'resolve' OR (p_class=c.id AND EXISTS(
+      SELECT 1 FROM public.classroom_memberships m WHERE m.classroom_id=c.id AND m.tenant_id=c.tenant_id
+        AND m.account_id=p_teacher AND m.member_role IN ('owner','co_teacher') FOR SHARE)))
+ FOR SHARE OF c,r,s;
+ IF v_seat IS NULL THEN RETURN NULL; END IF;
+ IF p_action='read' THEN
+   SELECT * INTO v_help FROM public.lesson_help WHERE lesson_id=p_lesson AND seat_id=v_seat;
+ ELSE
+   IF p_action='request' AND p_revision=0 THEN
+     INSERT INTO public.lesson_help VALUES(p_lesson,v_seat,'requested',1,clock_timestamp())
+       ON CONFLICT DO NOTHING RETURNING * INTO v_help;
+   ELSE
+     UPDATE public.lesson_help SET revision=revision+1,
+       status=CASE p_action WHEN 'request' THEN 'requested' WHEN 'withdraw' THEN 'withdrawn' ELSE 'resolved' END,
+       requested_at=CASE WHEN p_action='request' THEN clock_timestamp() ELSE requested_at END
+     WHERE lesson_id=p_lesson AND seat_id=v_seat AND revision=p_revision
+       AND (status='requested')=(p_action<>'request') RETURNING * INTO v_help;
+   END IF;
+   IF NOT FOUND THEN RETURN jsonb_build_object('conflict',true); END IF;
+ END IF;
+ RETURN jsonb_build_object('status',coalesce(v_help.status,'none'),'revision',coalesce(v_help.revision,0));
+END;
+$$;
+REVOKE ALL ON FUNCTION public.lesson_help_command(uuid,uuid,uuid,uuid,uuid,uuid,text,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.lesson_help_command(uuid,uuid,uuid,uuid,uuid,uuid,text,integer) TO asalab_app;
+
 CREATE FUNCTION public.lesson_study_report(p_account uuid,p_class uuid,p_run uuid)
 RETURNS TABLE(lesson_id uuid,seat_id uuid,label varchar,first_opened timestamptz,
- last_seen timestamptz,active_seconds integer,completed_at timestamptz,videos jsonb)
+ last_seen timestamptz,active_seconds integer,completed_at timestamptz,videos jsonb,help jsonb,practices jsonb)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
  SELECT l.id,s.id,s.display_label,a.first_opened,a.last_seen,coalesce(a.active_seconds,0),p.completed_at,
     coalesce((SELECT jsonb_agg(jsonb_build_object(
       'blockId',v.block_id,'provider',v.provider,'durationSeconds',v.duration,
       'watchedSeconds',least(v.duration,(SELECT coalesce(sum(upper(i)-lower(i)),0) FROM unnest(v.watched) i)))
       ORDER BY v.block_id)
-      FROM public.lesson_study_video v WHERE v.lesson_id=l.id AND v.seat_id=s.id),'[]'::jsonb)
+      FROM public.lesson_study_video v WHERE v.lesson_id=l.id AND v.seat_id=s.id),'[]'::jsonb),
+    CASE WHEN h.status IN ('requested','resolved') THEN jsonb_build_object(
+      'status',h.status,'revision',h.revision,'requestedAt',h.requested_at,
+      'canResolve',c.status='active' AND r.status='open' AND s.status='active') END,
+    coalesce((SELECT jsonb_agg(jsonb_build_object(
+      'id',ar.id,'title',v.title,'assignmentId',ar.source_classroom_assignment_id)
+      ORDER BY ar.source_course_block_id NULLS FIRST,ar.id)
+      FROM public.activity_runs ar JOIN public.learning_activity_versions v
+        ON v.id=ar.learning_activity_version_id AND v.tenant_id=ar.tenant_id
+      WHERE ar.source_kind='course' AND ar.source_course_run_id=r.id AND ar.source_course_lesson_id=l.id
+        AND ar.tenant_id=r.tenant_id AND ar.classroom_id=c.id
+        AND ((ar.source_course_block_id IS NULL AND ar.source_classroom_assignment_id=l.classroom_assignment_id)
+          OR EXISTS (SELECT 1 FROM jsonb_array_elements(l.blocks) b
+            WHERE b->>'type'='activity' AND b->>'hidden' IS DISTINCT FROM 'true'
+              AND b->>'id'=ar.source_course_block_id AND b->>'learningActivityVersionId'=v.id::text))
+    ),'[]'::jsonb)
  FROM public.classroom_course_runs r JOIN public.classrooms c ON c.id=r.classroom_id AND c.tenant_id=r.tenant_id
  JOIN public.classroom_course_run_lessons l ON l.run_id=r.id AND l.tenant_id=r.tenant_id
  JOIN public.classroom_student_seats s ON s.classroom_id=c.id AND s.tenant_id=c.tenant_id
+ LEFT JOIN public.lesson_help h ON h.lesson_id=l.id AND h.seat_id=s.id
  LEFT JOIN public.lesson_study a ON a.lesson_id=l.id AND a.seat_id=s.id
  LEFT JOIN public.classroom_course_lesson_progress p ON p.lesson_id=l.id AND p.run_id=r.id AND p.seat_id=s.id
  WHERE r.id=p_run AND c.id=p_class AND s.status IN ('issued','active','suspended')

@@ -1,6 +1,11 @@
 import { HttpException } from '@nestjs/common';
 import type { ActiveContext } from '@asa-lab/identity';
 import type pg from 'pg';
+import {
+  canonicalReadsEnabled,
+  canonicalProjectionFromEvidence,
+  type EvidenceRow,
+} from './learning-canonical-projection.service.js';
 import { checkBodyShape, isPlainObject } from './validation.js';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -143,6 +148,78 @@ export async function recordStudy(
   };
 }
 
+type HelpActor =
+  | { seatId: string }
+  | { accountId: string }
+  | { teacherId: string; classroomId: string; seatId: string };
+export async function lessonHelp(
+  pool: pg.Pool,
+  actor: HelpActor,
+  runId: string,
+  lessonId: string,
+  command: { read: true } | { body: unknown },
+) {
+  const teacher = 'teacherId' in actor;
+  if (
+    !uuid.test(runId) ||
+    !uuid.test(lessonId) ||
+    (teacher && (!uuid.test(actor.classroomId) || !uuid.test(actor.seatId)))
+  )
+    reject('validation_error', 'Проверьте урок и участника.');
+  let action = 'read';
+  let revision: number | null = null;
+  if ('body' in command) {
+    const shape = checkBodyShape(command.body, teacher ? ['revision'] : ['requested', 'revision']);
+    if (
+      !shape.ok ||
+      !bounded(shape.body.revision, 2147483646) ||
+      (!teacher && typeof shape.body.requested !== 'boolean')
+    )
+      reject('validation_error', 'Проверьте запрос помощи.');
+    revision = shape.body.revision;
+    action = teacher ? 'resolve' : shape.body.requested ? 'request' : 'withdraw';
+  }
+  const { rows } = await pool.query('SELECT lesson_help_command($1,$2,$3,$4,$5,$6,$7,$8) AS help', [
+    'seatId' in actor ? actor.seatId : null,
+    'accountId' in actor ? actor.accountId : null,
+    teacher ? actor.teacherId : null,
+    teacher ? actor.classroomId : null,
+    runId,
+    lessonId,
+    action,
+    revision,
+  ]);
+  if (!rows[0]?.help) reject('course_lesson_not_found', 'Урок недоступен.', 404);
+  if (rows[0].help.conflict) reject('help_conflict', 'Запрос уже изменён. Обновите данные.', 409);
+  return rows[0].help as {
+    status: 'none' | 'requested' | 'resolved' | 'withdrawn';
+    revision: number;
+  };
+}
+
+type Practice = { id: string; title: string; assignmentId: string };
+
+function practiceState(row: EvidenceRow | null | undefined, practice: Practice, now: string) {
+  if (!row || row.classroomAssignmentId !== practice.assignmentId || !row.participation)
+    return 'unknown';
+  const { surface, participationApplicability } = canonicalProjectionFromEvidence(
+    row,
+    practice.id,
+    now,
+    'teacher',
+  );
+  if (!participationApplicability?.applicable || surface.workflowState === 'not_applicable')
+    return 'not_assigned';
+  if (participationApplicability.excused || surface.flags.includes('excused')) return 'excused';
+  if (surface.flags.includes('legacy_unresolved')) return 'unknown';
+  if (surface.workflowState === 'changes_requested' || surface.workflowState === 'in_progress')
+    return surface.workflowState;
+  if (surface.workflowState === 'waiting_review' || surface.workflowState === 'submitted')
+    return 'submitted';
+  if (surface.selectedResult?.completionValue === true) return 'accepted';
+  return surface.workflowState === 'not_started' ? 'not_started' : 'unknown';
+}
+
 export async function studyReport(
   pool: pg.Pool,
   accountId: string,
@@ -154,8 +231,28 @@ export async function studyReport(
     classroomId,
     runId,
   ]);
+  const evidence = new Map<string, EvidenceRow | null>();
+  if (rows.some((row) => row.practices?.length) && canonicalReadsEnabled()) {
+    const results = await pool.query<{ evidence: EvidenceRow }>(
+      'SELECT evidence FROM learning_canonical_evidence_for_teacher($1,$2)',
+      [accountId, classroomId],
+    );
+    for (const { evidence: item } of results.rows) {
+      if (!item.activityRunId || item.classroomId !== classroomId) continue;
+      const key = item.seatId + ':' + item.activityRunId;
+      // One handout may occur in several lessons. Ambiguous evidence is never a pass.
+      evidence.set(key, evidence.has(key) ? null : item);
+    }
+  }
+  const now = new Date().toISOString();
   return {
     items: rows.map((row) => ({
+      help: row.help,
+      practices: (row.practices as Practice[]).map((p) => ({
+        id: p.id,
+        title: p.title,
+        status: practiceState(evidence.get(row.seat_id + ':' + p.id), p, now),
+      })),
       lessonId: row.lesson_id,
       seatId: row.seat_id,
       label: row.label,

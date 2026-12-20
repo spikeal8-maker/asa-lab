@@ -20,6 +20,63 @@ ALTER TABLE public.learning_robotics_snapshots ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.learning_robotics_snapshots FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON public.learning_robotics_snapshots FROM PUBLIC,asalab_app;
 
+-- A revision may reuse exactly the snapshot in its predecessor's submitted
+-- essay. Keep a private reference instead of copying a multi-megabyte model or
+-- rewriting the learner's frozen text. No endpoint accepts a link from a client.
+CREATE TABLE public.learning_robotics_revisions (
+  tenant_id uuid NOT NULL,
+  attempt_id uuid PRIMARY KEY,
+  snapshot_id uuid NOT NULL REFERENCES public.learning_robotics_snapshots(id),
+  FOREIGN KEY (tenant_id,attempt_id) REFERENCES public.learning_attempts(tenant_id,id) ON DELETE CASCADE
+);
+ALTER TABLE public.learning_robotics_revisions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.learning_robotics_revisions FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.learning_robotics_revisions FROM PUBLIC,asalab_app;
+
+CREATE FUNCTION public.learning_robotics_snapshot_ids(p_attempt uuid) RETURNS SETOF uuid
+LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
+  SELECT id FROM public.learning_robotics_snapshots WHERE attempt_id=p_attempt
+  UNION ALL
+  SELECT snapshot_id FROM public.learning_robotics_revisions WHERE attempt_id=p_attempt;
+$$;
+REVOKE ALL ON FUNCTION public.learning_robotics_snapshot_ids(uuid) FROM PUBLIC,asalab_app;
+
+-- Only the standard revision-start transaction seeds this relation. Updating
+-- draft text, including pasting the ID of a real receipt, cannot seed it.
+CREATE FUNCTION public.learning_inherit_robotics_snapshot() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+  INSERT INTO public.learning_robotics_revisions(tenant_id,attempt_id,snapshot_id)
+  SELECT current_attempt.tenant_id,current_attempt.id,s.id
+    FROM public.learning_attempts current_attempt
+    JOIN public.learning_attempts prior ON prior.id=current_attempt.revision_of_attempt_id
+      AND prior.tenant_id=current_attempt.tenant_id AND prior.classroom_id=current_attempt.classroom_id
+      AND prior.classroom_assignment_id=current_attempt.classroom_assignment_id
+      AND prior.activity_participation_id=current_attempt.activity_participation_id
+      AND prior.learner_identity_id=current_attempt.learner_identity_id
+      AND prior.learning_activity_version_id=current_attempt.learning_activity_version_id
+      AND prior.attempt_number=current_attempt.attempt_number-1
+      AND prior.state='closed' AND prior.invalidated_at IS NULL
+    JOIN public.learning_submissions submitted ON submitted.tenant_id=prior.tenant_id
+      AND submitted.attempt_id=prior.id AND submitted.payload_manifest->>'kind'='essay'
+      AND submitted.payload_manifest->>'text'=NEW.response_text
+      AND submitted.payload_digest=encode(sha256(convert_to(NEW.response_text,'UTF8')),'hex')
+    CROSS JOIN LATERAL public.learning_robotics_snapshot_ids(prior.id) available(snapshot_id)
+    JOIN public.learning_robotics_snapshots s ON s.id=available.snapshot_id AND s.tenant_id=NEW.tenant_id
+   WHERE current_attempt.tenant_id=NEW.tenant_id AND current_attempt.id=NEW.attempt_id
+     AND current_attempt.state='in_progress' AND current_attempt.invalidated_at IS NULL
+     AND (SELECT result.review_decision FROM public.assessment_results result
+           WHERE result.tenant_id=prior.tenant_id AND result.attempt_id=prior.id
+           ORDER BY result.revision_number DESC LIMIT 1)='changes_requested'
+     AND position(('[Робот ASA Lab · '||s.id::text||']') in NEW.response_text)>0;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.learning_inherit_robotics_snapshot() FROM PUBLIC,asalab_app;
+CREATE TRIGGER learning_inherit_robotics_snapshot AFTER INSERT ON public.learning_essay_drafts
+FOR EACH ROW WHEN (NEW.revision=0 AND position('[Робот ASA Lab · ' in NEW.response_text)>0)
+EXECUTE FUNCTION public.learning_inherit_robotics_snapshot();
+
 CREATE FUNCTION public.learning_robotics_projects(p_actor uuid,p_run uuid,p_attempt uuid)
 RETURNS TABLE(project_id uuid,title varchar,revision integer,updated_at timestamptz)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -87,12 +144,12 @@ BEGIN
      FOR SHARE OF p,d;
   IF NOT FOUND THEN RETURN; END IF;
   RETURN QUERY SELECT s.id,s.title,s.revision FROM public.learning_robotics_snapshots s
-    WHERE s.attempt_id=p_attempt AND s.project_id=p_project AND s.revision=p_revision AND s.source_hash=p_source_hash;
+    WHERE s.id IN (SELECT public.learning_robotics_snapshot_ids(p_attempt))
+      AND s.tenant_id=item.tenant_id AND s.project_id=p_project AND s.revision=p_revision AND s.source_hash=p_source_hash;
   IF FOUND THEN RETURN; END IF;
   -- Another browser tab can still be editing an unsaved marker. Never
   -- evict its snapshot. Replays above still work when the limit is reached.
-  IF EXISTS (SELECT FROM public.learning_robotics_snapshots s WHERE s.attempt_id=p_attempt
-             GROUP BY s.attempt_id HAVING count(*)>=4) THEN
+  IF (SELECT count(*) FROM public.learning_robotics_snapshot_ids(p_attempt))>=4 THEN
     RAISE EXCEPTION 'robotics_snapshot_limit' USING ERRCODE='P7R02';
   END IF;
   RETURN QUERY INSERT INTO public.learning_robotics_snapshots AS s
@@ -109,15 +166,16 @@ RETURNS TABLE(title varchar,revision integer,created_at timestamptz,review_artif
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
   SELECT s.title,s.revision,s.created_at,s.review_artifact
     FROM public.learning_robotics_snapshots s
-    JOIN public.learning_attempts a ON a.id=s.attempt_id AND a.tenant_id=s.tenant_id
+    JOIN public.learning_attempts a ON a.id=p_attempt AND a.tenant_id=s.tenant_id
     CROSS JOIN public.learning_teacher_exact_essay_submission(p_account,p_class,p_attempt) frozen
-   WHERE s.id=p_snapshot AND s.attempt_id=p_attempt AND a.invalidated_at IS NULL
+   WHERE s.id=p_snapshot AND s.id IN (SELECT public.learning_robotics_snapshot_ids(p_attempt))
+     AND a.invalidated_at IS NULL
      AND position(('[Робот ASA Lab · '||s.id::text||']') in frozen.response_text)>0;
 $$;
 REVOKE ALL ON FUNCTION public.learning_robotics_review(uuid,uuid,uuid,uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.learning_robotics_review(uuid,uuid,uuid,uuid) TO asalab_app;
 
--- A receipt is reserved for a single attempt. The marker is a user-editable
+-- Only this attempt’s own or inherited snapshot may be submitted. The marker is a user-editable
 -- reference, never proof. Check the exact text being frozen (not a previous
 -- draft). Throwing here rolls back the submission and leaves the draft editable.
 -- The games receipt trigger in 0371 runs later in the same transaction.
@@ -130,9 +188,10 @@ BEGIN
   IF references_count>0 THEN
     IF references_count=1 THEN
       SELECT s.id INTO snapshot FROM public.learning_robotics_snapshots s
-       JOIN public.learning_attempts a ON a.id=s.attempt_id AND a.tenant_id=s.tenant_id
+       JOIN public.learning_attempts a ON a.id=NEW.attempt_id AND a.tenant_id=s.tenant_id
        JOIN public.learning_activity_versions v ON v.id=a.learning_activity_version_id AND v.tenant_id=a.tenant_id
-       WHERE s.tenant_id=NEW.tenant_id AND s.attempt_id=NEW.attempt_id AND a.state='in_progress'
+       WHERE s.tenant_id=NEW.tenant_id AND s.id IN (SELECT public.learning_robotics_snapshot_ids(NEW.attempt_id))
+         AND a.state='in_progress'
          AND a.invalidated_at IS NULL AND v.canonical_kind='essay'
          AND position('Инструмент ASA Lab · Робототехника' in v.instructions)>0
          AND position(('[Робот ASA Lab · '||s.id::text||']') in body)>0
@@ -146,6 +205,8 @@ BEGIN
   END IF;
   -- The essay command holds the same attempt lock as attachment creation.
   -- Release unused private snapshots only when the submission commits.
+  DELETE FROM public.learning_robotics_revisions r
+    WHERE r.tenant_id=NEW.tenant_id AND r.attempt_id=NEW.attempt_id AND r.snapshot_id IS DISTINCT FROM snapshot;
   DELETE FROM public.learning_robotics_snapshots s
     WHERE s.tenant_id=NEW.tenant_id AND s.attempt_id=NEW.attempt_id AND s.id IS DISTINCT FROM snapshot;
   RETURN NEW;
@@ -165,8 +226,9 @@ BEGIN
   IF (scope->>'writable')::boolean IS NOT TRUE THEN RETURN; END IF;
   RETURN QUERY
     SELECT s.id,s.title,s.revision FROM public.learning_robotics_snapshots s
-      JOIN public.learning_attempts a ON a.id=s.attempt_id AND a.tenant_id=s.tenant_id
-     WHERE a.id=p_attempt AND a.tenant_id=(scope->>'tenantId')::uuid
+      JOIN public.learning_attempts a ON a.id=p_attempt AND a.tenant_id=s.tenant_id
+     WHERE s.id IN (SELECT public.learning_robotics_snapshot_ids(p_attempt))
+       AND a.tenant_id=(scope->>'tenantId')::uuid
        AND a.activity_participation_id=(scope->>'participationId')::uuid
        AND a.learner_identity_id=(scope->>'learnerId')::uuid AND a.state='in_progress'
        AND a.invalidated_at IS NULL

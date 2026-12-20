@@ -1,3 +1,4 @@
+import './study-report.css';
 import { newClientId } from '../client-id';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { call } from '../api-call';
@@ -6,6 +7,105 @@ import { LessonVideoResumeContext } from './LessonVideo';
 
 type Positions = Record<string, { positionSeconds: number }>;
 type StudyResult = { positions: Positions; writable: boolean };
+
+type HelpState = { status: 'none' | 'requested' | 'withdrawn' | 'resolved'; revision: number };
+
+function LessonHelp({ path }: { readonly path: string }) {
+  const [help, setHelp] = useState<HelpState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const reading = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    reading.current = controller;
+    void call<HelpState>(path, { signal: controller.signal, cache: 'no-store' }).then((result) => {
+      if (controller.signal.aborted) return;
+      if (result.ok) {
+        setHelp(result.data);
+        setError('');
+      } else setError('Не удалось проверить запрос помощи.');
+    });
+    return () => controller.abort();
+  }, [path, refresh]);
+  const requested = help?.status === 'requested';
+  async function change() {
+    if (!help || busy) return;
+    // A slow status read must never replace the confirmed response to a click.
+    reading.current?.abort();
+    setBusy(true);
+    const result = await call<HelpState>(path, {
+      method: 'PUT',
+      body: JSON.stringify({ requested: !requested, revision: help.revision }),
+    });
+    setBusy(false);
+    if (result.ok) {
+      setHelp(result.data);
+      setError('');
+    } else {
+      setHelp(null);
+      setError(
+        result.status === 409
+          ? 'Запрос уже изменён. Обновите статус.'
+          : 'Не удалось подтвердить изменение запроса.',
+      );
+    }
+  }
+  return (
+    <details
+      className="lesson-help"
+      onToggle={(event) => {
+        if (event.currentTarget.open && !busy && requested) setRefresh((r) => r + 1);
+      }}
+    >
+      <summary>
+        {requested
+          ? 'Помощь запрошена'
+          : help?.status === 'resolved'
+            ? 'Вопрос разобран'
+            : 'Нужна помощь'}
+      </summary>
+      <p>
+        Найдите первый непонятный шаг. Если смотрите видео, поставьте его на паузу и запомните
+        минуту, чтобы показать преподавателю.
+      </p>
+      <p>
+        Преподаватели класса увидят ваше имя, урок и время запроса. Личная переписка не передаётся.
+        За обращение нет штрафа, оценка и выполнение не изменятся.
+      </p>
+      {error ? (
+        <p role="alert">
+          {error}{' '}
+          <button type="button" className="btn-secondary" onClick={() => setRefresh((r) => r + 1)}>
+            Обновить статус
+          </button>
+        </p>
+      ) : help ? (
+        <div>
+          <p role="status">
+            {requested
+              ? 'Преподаватель увидит запрос в отчёте по уроку.'
+              : help.status === 'withdrawn'
+                ? 'Запрос снят.'
+                : help.status === 'resolved'
+                  ? 'Преподаватель отметил вопрос как разобранный.'
+                  : ''}
+          </p>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy}
+            onClick={() => void change()}
+          >
+            {busy ? 'Сохраняем…' : requested ? 'Снять запрос' : 'Попросить помощи'}
+          </button>
+        </div>
+      ) : (
+        <p role="status">Проверяем статус…</p>
+      )}
+    </details>
+  );
+}
 
 export function LessonStudyTracker({
   courseRunId,
@@ -133,6 +233,20 @@ export function LessonStudyTracker({
       <LessonVideoResumeContext.Provider value={positions}>
         {children}
       </LessonVideoResumeContext.Provider>
+      {!disabled && (
+        <LessonHelp
+          key={JSON.stringify([account, courseRunId, lessonId])}
+          path={
+            '/api/class-join/' +
+            (account ? 'account' : 'me') +
+            '/course-runs/' +
+            encodeURIComponent(courseRunId) +
+            '/lessons/' +
+            encodeURIComponent(lessonId) +
+            '/help'
+          }
+        />
+      )}
       {!disabled && (
         <small role={offline ? 'status' : undefined}>
           {offline

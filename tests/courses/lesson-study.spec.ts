@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { hashSessionToken } from '../../contexts/identity/dist/index.js';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildTestApp, inject, type NestApp } from '../portal/app';
@@ -166,7 +167,93 @@ describe('Материал без ответа и отчёт урока', () => 
       payload: { session, seq: 0, seconds: 0, videos: [] },
     });
     expect(denied.statusCode, denied.body).toBe(404);
+    const helpUrl = '/api/class-join/me/course-runs/' + runId + '/lessons/' + lesson + '/help';
+    const deniedHelp = await inject(api, {
+      method: 'PUT',
+      url: helpUrl.replace('/me/', '/account/'),
+      headers: { cookie: foreign.cookie },
+      payload: { requested: true, revision: 0 },
+    });
+    expect(deniedHelp.statusCode, deniedHelp.body).toBe(404);
     await admin.query('UPDATE classroom_student_seats SET account_id=NULL WHERE id=$1', [seatId]);
+    const token = randomUUID().replaceAll('-', '').repeat(2);
+    const hash = hashSessionToken(token);
+    await admin.query(
+      'INSERT INTO classroom_seat_credentials(seat_id,credential_hash,version,last_request_id,issued_by_account_id) VALUES($1,$2,1,$3,$4)',
+      [seatId, hash, randomUUID(), owner.accountId],
+    );
+    await admin.query(
+      "INSERT INTO classroom_student_sessions(seat_id,token_hash,expires_at,credential_version) VALUES($1,$2,now()+interval '1 hour',1)",
+      [seatId, hash],
+    );
+    const headers = { cookie: 'asa_student_session=' + token };
+    const hand = (requested: boolean, revision: number) =>
+      inject(api, { method: 'PUT', url: helpUrl, headers, payload: { requested, revision } });
+    const resolve = (teacher: Actor, revision: number) =>
+      inject(api, {
+        method: 'PUT',
+        url:
+          '/api/classrooms/' +
+          classroomId +
+          '/course-runs/' +
+          runId +
+          '/lessons/' +
+          lesson +
+          '/help/' +
+          seatId,
+        headers: { cookie: teacher.cookie },
+        payload: { revision },
+      });
+    const status = () => inject(api, { method: 'GET', url: helpUrl, headers });
+    const empty = await status();
+    expect(empty.statusCode, empty.body).toBe(200);
+    expect(empty.json()).toEqual({ status: 'none', revision: 0 });
+    expect(
+      (
+        await inject(api, {
+          method: 'PUT',
+          url: helpUrl,
+          headers,
+          payload: { requested: true, revision: 0, message: 'private' },
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await inject(api, {
+          method: 'PUT',
+          url: helpUrl.replace(lesson, randomUUID()),
+          headers,
+          payload: { requested: true, revision: 0 },
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await runtime.query(
+          "SELECT lesson_help_command($1,NULL,NULL,NULL,$2,$3,'request',0) AS denial",
+          [other, runId, lesson],
+        )
+      ).rows[0].denial,
+    ).toBeNull();
+    const asked = await hand(true, 0);
+    expect(asked.statusCode, asked.body).toBe(200);
+    expect(asked.json()).toEqual({ status: 'requested', revision: 1 });
+    expect((await report(owner)).json().items[0]).toMatchObject({
+      firstOpened: null,
+      completedAt: null,
+      help: { status: 'requested', revision: 1, canResolve: true },
+    });
+    expect((await resolve(foreign, 1)).statusCode).toBe(404);
+    expect((await hand(false, 1)).json()).toEqual({ status: 'withdrawn', revision: 2 });
+    expect((await report(owner)).json().items[0].help).toBeNull();
+    expect((await hand(true, 2)).json()).toEqual({ status: 'requested', revision: 3 });
+    expect((await resolve(owner, 1)).statusCode).toBe(409);
+    expect((await resolve(owner, 3)).json()).toEqual({ status: 'resolved', revision: 4 });
+    expect((await status()).json()).toEqual({ status: 'resolved', revision: 4 });
+    await expect(runtime.query('SELECT * FROM lesson_help')).rejects.toMatchObject({
+      code: '42501',
+    });
     expect(await record(seatId, 0)).toEqual({ writable: true, positions: {} });
     await admin.query(
       "UPDATE lesson_study SET last_seen=now()-interval '20 seconds' WHERE lesson_id=$1",
@@ -309,5 +396,88 @@ describe('Материал без ответа и отчёт урока', () => 
     await expect(runtime.query('SELECT * FROM lesson_study_video')).rejects.toMatchObject({
       code: '42501',
     });
+  }, 60000);
+  it('в отчёте различает две выдачи одной практики внутри урока', async () => {
+    const { classroomId, seatId } = await setupClass(owner);
+    const teacher = owner.principalId;
+    const tenant = owner.seed.tenantId;
+    const student = (
+      await admin.query('SELECT principal_id FROM student_seat_principal($1)', [seatId])
+    ).rows[0].principal_id;
+    const draft = await runtime.query(
+      "SELECT * FROM learning_activity_create($1,$2,'school','private','essay','Краткий ответ','Поясните решение','graded',10,$3::jsonb,NULL,NULL,NULL,NULL,$4,NULL::jsonb,NULL::jsonb)",
+      [
+        teacher,
+        tenant,
+        JSON.stringify({
+          attemptPolicy: { maxAttempts: 1 },
+          resultSelectionPolicy: { mode: 'latest_accepted' },
+          completionPolicy: { mode: 'accepted' },
+          latePolicy: { mode: 'allow_mark_late' },
+          assessmentPolicy: { mode: 'manual' },
+          feedbackReleasePolicy: { mode: 'after_review' },
+        }),
+        randomUUID(),
+      ],
+    );
+    const version = (
+      await runtime.query('SELECT * FROM learning_activity_publish($1,$2,$3,1,$4)', [
+        teacher,
+        tenant,
+        draft.rows[0].activity_id,
+        randomUUID(),
+      ])
+    ).rows[0].activity_version_id;
+    const course = (
+      await runtime.query(
+        "SELECT * FROM course_save_v2($1,$2,NULL,'Практики',NULL,NULL,'private',NULL,$3)",
+        [teacher, tenant, randomUUID()],
+      )
+    ).rows[0].id;
+    const section = (
+      await admin.query('SELECT id FROM course_sections WHERE course_id=$1', [course])
+    ).rows[0].id;
+    const blocks = ['a', 'b'].map((id) => ({
+      id,
+      type: 'activity',
+      learningActivityVersionId: version,
+    }));
+    await runtime.query(
+      "SELECT course_lesson_save_v3($1,$2,$3,NULL,'Задачи',NULL,$4::jsonb,'material',NULL,5,NULL)",
+      [teacher, course, section, JSON.stringify(blocks)],
+    );
+    await runtime.query('SELECT * FROM course_publish_v4($1,$2,course_draft_revision($1,$2),$3)', [
+      teacher,
+      course,
+      randomUUID(),
+    ]);
+    const run = (
+      await runtime.query(
+        "SELECT * FROM classroom_course_run_assign_v4($1,$2,$3,NULL,1,'whole_class','{}',$4,'Europe/Moscow')",
+        [teacher, classroomId, course, randomUUID()],
+      )
+    ).rows[0].run_id;
+    const runs = (
+      await admin.query(
+        'SELECT id FROM activity_runs WHERE source_course_run_id=$1 ORDER BY source_course_block_id',
+        [run],
+      )
+    ).rows;
+    expect(runs).toHaveLength(2);
+    await runtime.query('SELECT learning_essay_attempt_start($1,$2,$3)', [
+      student,
+      runs[0].id,
+      randomUUID(),
+    ]);
+    const result = await inject(api, {
+      method: 'GET',
+      url: '/api/classrooms/' + classroomId + '/course-runs/' + run + '/study',
+      headers: { cookie: owner.cookie },
+    });
+    expect(result.statusCode, result.body).toBe(200);
+    expect(result.json().items[0].practices).toEqual([
+      { id: runs[0].id, title: 'Краткий ответ', status: 'in_progress' },
+      { id: runs[1].id, title: 'Краткий ответ', status: 'not_started' },
+    ]);
   }, 60000);
 });

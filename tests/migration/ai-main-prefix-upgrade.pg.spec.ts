@@ -146,6 +146,11 @@ const expectedPending = [
   '0365', // 0365_ai_chat_media_options.sql
   '0366', // 0366_ai_media_profile_upgrade.sql
   '0367', // 0367_ai_generation_defaults.sql
+  '0368', // 0368_author_lifecycle.sql
+  '0369', // 0369_self_study_reading.sql
+  '0370', // 0370_lesson_study.sql
+  '0371', // 0371_learning_game_evidence.sql
+  '0372', // 0372_robotics_evidence.sql
 ];
 
 interface Identity {
@@ -182,14 +187,14 @@ async function legacySnapshot(db: pg.Pool) {
     ai_assistant_messages: ['owner_principal_id', 'ordinal', 'source_user_message_id'],
     ai_assistant_request_quota: ['owner_principal_id'],
     ai_paid_operation_quota: [],
-    courses: [],
+    courses: ['trashed_at'],
     course_sections: [],
     course_lessons: [],
     course_versions: [],
     classroom_course_runs: [],
     classroom_course_run_lessons: [],
     classroom_assignments: [],
-    learning_activities: [],
+    learning_activities: ['trashed_at'],
     learning_activity_versions: [],
     activity_runs: [],
     course_enrollments: [],
@@ -864,6 +869,15 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
         })),
       );
       expect(await legacySnapshot(db)).toEqual(before);
+      // The new trash marker must leave every historical item in its old state.
+      expect(
+        (
+          await db.query(
+            `SELECT id FROM courses WHERE trashed_at IS NOT NULL
+         UNION ALL SELECT id FROM learning_activities WHERE trashed_at IS NOT NULL`,
+          )
+        ).rows,
+      ).toEqual([]);
       // Check the new discussion defaults independently; do not hide data
       // mutations by excluding added columns from the old-byte comparison.
       expect(

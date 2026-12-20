@@ -99,6 +99,11 @@ const schoolPendingFiles = [
   '0365_ai_chat_media_options.sql',
   '0366_ai_media_profile_upgrade.sql',
   '0367_ai_generation_defaults.sql',
+  '0368_author_lifecycle.sql',
+  '0369_self_study_reading.sql',
+  '0370_lesson_study.sql',
+  '0371_learning_game_evidence.sql',
+  '0372_robotics_evidence.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.

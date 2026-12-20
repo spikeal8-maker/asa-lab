@@ -4,6 +4,7 @@ import { beforeAll, afterAll, it, expect } from 'vitest';
 import { seedTeacher, testAdminPool, testAppPool } from '../portal/helpers';
 
 let admin: pg.Pool, app: pg.Pool;
+let teacherPrincipal: string, pilot: string, pilotProject: string, pilotAttempt: string;
 let account: string,
   classroom: string,
   actor: string,
@@ -32,6 +33,7 @@ beforeAll(async () => {
     )
   ).rows[0];
   account = owner.account_id;
+  teacherPrincipal = owner.principal_id;
   classroom = (
     await admin.query(
       "INSERT INTO classrooms(tenant_id,school_id,academic_period_id,title,created_by) VALUES($1,$2,$3,'Роботы',$4) RETURNING id",
@@ -52,6 +54,7 @@ beforeAll(async () => {
     return (await admin.query('SELECT principal_id FROM student_seat_principal($1)', [id])).rows[0]
       .principal_id as string;
   };
+  pilot = await seat('Доработка');
   actor = await seat('Первый');
   other = await seat('Другой');
   const add = async (author: string, module: string) => {
@@ -67,6 +70,7 @@ beforeAll(async () => {
     );
     return id as string;
   };
+  pilotProject = await add(pilot, 'robotics');
   project = await add(actor, 'robotics');
   await add(other, 'robotics');
   await add(actor, 'electronics');
@@ -121,6 +125,7 @@ beforeAll(async () => {
     expect(attempt.resultCode).toBe('ok');
     return attempt.attempt.id as string;
   };
+  pilotAttempt = await start(pilot);
   attempt = await start(actor);
   otherAttempt = await start(other);
 });
@@ -296,4 +301,132 @@ it('binds a server snapshot to the exact submitted answer and never grades or pu
       ])
     ).rows,
   ).toEqual([]);
+});
+
+it('carries the exact submitted robot through revisions and stops at a replaced or removed snapshot', async () => {
+  const attachFor = async (target: string, revision: number) => {
+    const source = (
+      await app.query('SELECT * FROM learning_robotics_source($1,$2,$3,$4,$5)', [
+        pilot,
+        run,
+        target,
+        pilotProject,
+        revision,
+      ])
+    ).rows[0];
+    const presentation = artifact(revision);
+    presentation.provenance.publicationId = pilotProject;
+    return (
+      await app.query('SELECT * FROM learning_robotics_attach($1,$2,$3,$4,$5,$6,$7::jsonb)', [
+        pilot,
+        run,
+        target,
+        pilotProject,
+        revision,
+        source.source_hash,
+        JSON.stringify(presentation),
+      ])
+    ).rows[0].snapshot_id as string;
+  };
+  const saveAndSubmit = async (target: string, body: string, revision = 0) => {
+    const saved = (
+      await app.query('SELECT learning_essay_draft_save($1,$2,$3,$4,$5,$6) AS result', [
+        pilot,
+        run,
+        target,
+        revision,
+        body,
+        randomUUID(),
+      ])
+    ).rows[0].result;
+    expect(saved.resultCode).toBe('ok');
+    return (
+      await app.query('SELECT learning_essay_submission_create($1,$2,$3,$4,$5) AS result', [
+        pilot,
+        run,
+        target,
+        revision + 1,
+        randomUUID(),
+      ])
+    ).rows[0].result.resultCode;
+  };
+  const revise = async (previous: string, body: string) => {
+    const result = (
+      await app.query(
+        "SELECT * FROM learning_attempt_review_v2($1,$2,$3,$4,'changes_requested',NULL,'Дополните объяснение','Нужно пояснение',NULL,$5)",
+        [account, teacherPrincipal, classroom, previous, randomUUID()],
+      )
+    ).rows[0];
+    expect(result.result_code).toBe('ok');
+    const next = (
+      await app.query('SELECT learning_essay_attempt_start($1,$2,$3) AS result', [
+        pilot,
+        run,
+        randomUUID(),
+      ])
+    ).rows[0].result;
+    expect(next.resultCode).toBe('ok');
+    expect(next.attempt).toMatchObject({ revisionOfAttemptId: previous, text: body, revision: 0 });
+    return next.attempt.id as string;
+  };
+  const visible = async (target: string, snapshot: string) =>
+    review(snapshot, account, classroom, target);
+  const pending = async (target: string, viewer = pilot) =>
+    (
+      await app.query('SELECT * FROM learning_robotics_pending($1,$2,$3)', [viewer, run, target])
+    ).rows.map((item) => item.snapshot_id);
+  const initial = await attachFor(pilotAttempt, 1);
+  const marker = '[Робот ASA Lab · ' + initial + ']';
+  let body = 'Замер 1\n' + marker;
+  expect(await saveAndSubmit(pilotAttempt, body)).toBe('ok');
+  const original = await visible(pilotAttempt, initial);
+  expect(original).toHaveLength(1);
+  // The current project changes before the teacher returns the answer. Two
+  // revisions must still work without re-attaching it or reading its new draft.
+  await admin.query(
+    "UPDATE project_drafts SET revision=2,document_json=jsonb_build_object('revision',2) WHERE project_id=$1",
+    [pilotProject],
+  );
+  const chain = [pilotAttempt];
+  let current = pilotAttempt;
+  for (const number of [2, 3]) {
+    current = await revise(current, body);
+    chain.push(current);
+    expect(await pending(current)).toEqual([initial]);
+    expect(await pending(current, other)).toEqual([]);
+    expect(await visible(current, initial)).toEqual([]);
+    body = 'Замер ' + number + ' с уточнённым пояснением\n' + marker;
+    expect(await saveAndSubmit(current, body)).toBe('ok');
+    for (const submitted of chain) expect(await visible(submitted, initial)).toEqual(original);
+  }
+  expect(
+    (
+      await admin.query('SELECT id FROM learning_robotics_snapshots WHERE project_id=$1', [
+        pilotProject,
+      ])
+    ).rows,
+  ).toEqual([{ id: initial }]);
+  const replacementAttempt = await revise(current, body);
+  const replacement = await attachFor(replacementAttempt, 2);
+  body = 'Обновлённая конструкция\n[Робот ASA Lab · ' + replacement + ']';
+  expect(await saveAndSubmit(replacementAttempt, body)).toBe('ok');
+  expect(await visible(replacementAttempt, initial)).toEqual([]);
+  expect(await visible(pilotAttempt, replacement)).toEqual([]);
+  expect((await visible(replacementAttempt, replacement))[0].revision).toBe(2);
+  const edit = await revise(replacementAttempt, body);
+  expect(await pending(edit)).toEqual([replacement]);
+  expect(await attachFor(edit, 2)).toBe(replacement);
+  await expect(saveAndSubmit(edit, marker)).rejects.toMatchObject({ code: 'P7R01' });
+  expect(await saveAndSubmit(edit, 'Пояснение без проекта', 1)).toBe('ok');
+  expect(await visible(edit, replacement)).toEqual([]);
+  const withoutEvidence = await revise(edit, 'Пояснение без проекта');
+  expect(await pending(withoutEvidence)).toEqual([]);
+  await expect(saveAndSubmit(withoutEvidence, body)).rejects.toMatchObject({ code: 'P7R01' });
+  expect(await visible(pilotAttempt, initial)).toEqual(original);
+  await expect(app.query('SELECT * FROM learning_robotics_revisions')).rejects.toMatchObject({
+    code: '42501',
+  });
+  await expect(
+    app.query('SELECT * FROM learning_robotics_snapshot_ids($1)', [current]),
+  ).rejects.toMatchObject({ code: '42501' });
 });

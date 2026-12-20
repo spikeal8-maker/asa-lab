@@ -1,3 +1,4 @@
+import { AiPracticeReview } from './AiPracticeReview';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { call } from '../api-call';
 import { createAiScopeCall } from '../ai/ai-scope-api';
@@ -260,6 +261,7 @@ export function AiExcerpt(props: Props) {
         Преподаватель увидит только то, что вы сдадите в ответе. Уберите личные данные перед
         отправкой.
       </p>
+      <AiPracticeReview author text={props.answer} />
       {open && <SelectExcerpt {...props} onClose={() => setOpen(false)} />}
     </section>
   );
