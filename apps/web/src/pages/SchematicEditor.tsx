@@ -295,7 +295,7 @@ export function SchematicEditor({
   // The card picture is the stage as the learner sees it, rasterised from the
   // live SVG. Project Core owns the size, the format and the schedule.
   useEffect(() => {
-    const release = registerProjectSnapshotSource(
+    return registerProjectSnapshotSource(
       projectId,
       () => {
         const stage = controller.stageRef.current;
@@ -309,20 +309,18 @@ export function SchematicEditor({
       // has been confirmed before publishing its card image.
       () => (controller.saveStatus === 'saved' ? controller.serverRevision : null),
     );
-    // Copying every SVG style for the card can block several display scans.
-    // Stopping rearms the first timer. Hiding the page still captures immediately.
-    const stop = startProjectSnapshots(projectId, {
+  }, [controller.saveStatus, controller.serverRevision, controller.stageRef, projectId]);
+
+  // Re-arm only the timer on start/stop. Replacing the source would discard
+  // an image still being rasterised for the same saved revision.
+  useEffect(() => {
+    return startProjectSnapshots(projectId, {
       deferPeriodic: () =>
         controller.simulationRunning && controller.simulationPacing.read().phase !== 'paused',
     });
-    return () => {
-      stop();
-      release();
-    };
   }, [
     controller.saveStatus,
     controller.serverRevision,
-    controller.stageRef,
     controller.simulationRunning,
     controller.simulationPacing,
     projectId,
