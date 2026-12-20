@@ -538,7 +538,14 @@ describe.skipIf(process.env.ASA_IMAGE_QUEUE_TEST !== '1')(
     });
 
     it('upgrades exact 0340 to 0341 preserving admitted and unknown jobs, native intent, quotas, endpoint and every published checksum', async () => {
-      expect(profileUpgradeAfter).toEqual(profileUpgradeBefore);
+      // 0373 adds one receipt field. Old jobs must keep every prior value and
+      // cannot acquire a price retroactively, including a fabricated zero.
+      const before = profileUpgradeBefore as { usage: Record<string, unknown>[] };
+      expect(before.usage.length).toBeGreaterThan(0);
+      expect(profileUpgradeAfter).toEqual({
+        ...before,
+        usage: before.usage.map((row) => ({ ...row, cost_rub: null })),
+      });
       expect(profileLedgerAfter).toEqual(profileLedgerBefore);
       expect(
         (profileUpgradeBefore as { jobs: { state: string }[] }).jobs.map((job) => job.state),
