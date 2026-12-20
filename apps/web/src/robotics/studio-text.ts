@@ -205,9 +205,16 @@ function expression(tokens: string[], line: number): Block {
           );
           break;
         }
-        case 'sensors.color':
-          left = block('lesson_color', {}, { CHANNEL: field().charAt(0).toUpperCase() });
+        case 'sensors.color': {
+          if (tokens[pos] === ')') {
+            left = block('lesson_ev3_color');
+            break;
+          }
+          const channel = field().toLowerCase();
+          if (!['red', 'green', 'blue', 'r', 'g', 'b'].includes(channel)) fail(line);
+          left = block('lesson_color', {}, { CHANNEL: channel.charAt(0).toUpperCase() });
           break;
+        }
         case 'motors.lift_angle':
         case 'motors.lift_load':
         case 'motors.lift_blocked':
@@ -263,7 +270,17 @@ function expression(tokens: string[], line: number): Block {
         info = operators.get(sign);
       if (!info || info[0] < min) break;
       pos++;
-      left = binary(sign, left, inner(info[0] + 1));
+      const color = tokens[pos] ?? '';
+      if (
+        left.type === 'lesson_ev3_color' &&
+        (sign === '==' || sign === '!=') &&
+        quoted.test(color)
+      ) {
+        if (!/^#[0-9a-f]{6}$/i.test(color.slice(1, -1)))
+          fail(line, 'Задайте цвет в формате #RRGGBB.');
+        pos++;
+        left = binary(sign, left, literal(parseInt(color.slice(2, -1), 16)));
+      } else left = binary(sign, left, inner(info[0] + 1));
     }
     return left;
   }
@@ -539,8 +556,16 @@ export function parseStudioText(source: string, cpp: boolean) {
             fail(line, 'Проверьте имя команды «' + name + '».');
           const parameter = fn.tokens.at(-2)!;
           n(parameter === '(' ? 0 : 1);
-          if (args.length) add(block('lesson_var_set', { VALUE: arg(0) }, { NAME: parameter }));
-          add(block('lesson_call', { DO: sequence(fn.children!, 0, [...calls, name]) }));
+          add(
+            block(
+              'lesson_call',
+              {
+                VALUE: args.length ? arg(0) : undefined,
+                DO: sequence(fn.children!, 0, [...calls, name]),
+              },
+              args.length ? { NAME: parameter } : undefined,
+            ),
+          );
         }
       }
     }

@@ -90,6 +90,8 @@ export function lessonSource(
         return 'random_int(' + v('MIN') + ', ' + v('MAX') + ')';
       case 'lesson_micros':
         return 'micros()';
+      case 'lesson_ev3_color':
+        return 'sensors.color()';
       case 'lesson_mark':
         return 'sensors.on_mark()';
       case 'lesson_int':
@@ -323,6 +325,7 @@ export function lessonSource(
 }
 
 interface Observations {
+  ev3Color?: () => string;
   color?: (channel: string) => number;
   distance: (port?: number) => number;
   reflection: (index: number) => number;
@@ -435,6 +438,10 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
         return Math.round(now * 1e6);
       case 'lesson_int':
         return Math.trunc(v('VALUE'));
+      case 'lesson_ev3_color': {
+        if (!obs.ev3Color) throw Error('Для чтения цвета S3 выберите EV3.');
+        return parseInt(obs.ev3Color().slice(1), 16);
+      }
       case 'lesson_mark':
         return Number(obs.mark());
       case 'lesson_millis':
@@ -512,9 +519,24 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           return type === 'lesson_break' ? 'break' : 'continue';
         case 'lesson_return':
           return 'return';
-        case 'lesson_call':
-          yield* run(pick(b, 'DO'));
+        case 'lesson_call': {
+          const parameter = b.fields?.NAME;
+          if (!parameter) {
+            yield* run(pick(b, 'DO'));
+            break;
+          }
+          const key = String(parameter);
+          const previous = values.get(key);
+          // Evaluate the argument before shadowing the caller, including nested calls.
+          values.set(key, v('VALUE'));
+          try {
+            yield* run(pick(b, 'DO'));
+          } finally {
+            if (previous === undefined) values.delete(key);
+            else values.set(key, previous);
+          }
           break;
+        }
         case 'lesson_serial_print':
         case 'lesson_write':
         case 'asa_serial_print': {

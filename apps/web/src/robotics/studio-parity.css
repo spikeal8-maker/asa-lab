@@ -1223,6 +1223,26 @@
   padding: 10px;
   box-sizing: border-box;
 }
+.studio-pen-drawing:has(svg) {
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 5px;
+  padding-bottom: 5px;
+}
+.studio-window-layer .studio-pen-drawing button {
+  background: #fff;
+  border: 1px solid #cbd5e2;
+  border-radius: 8px;
+  font-size: 12px;
+  min-height: 30px;
+  padding: 0 12px;
+  color: #334867;
+  cursor: pointer;
+}
+.studio-window-layer .studio-pen-drawing button[aria-pressed='true'] {
+  color: #174898;
+  background: #dae9ff;
+  border-color: #93b9f1;
+}
 .studio-pen-drawing svg {
   width: 100%;
   height: 100%;

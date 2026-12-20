@@ -32,7 +32,8 @@ const slots: Record<string, readonly string[]> = {
   lesson_break: [],
   lesson_continue: [],
   lesson_return: [],
-  lesson_call: ['DO'],
+  lesson_call: ['VALUE', 'DO'],
+  lesson_ev3_color: [],
   lesson_distance: [],
   lesson_range: [],
   lesson_compare_le: ['A', 'B'],
@@ -139,6 +140,7 @@ export const lessonVariables = [
 ];
 const comparisons = { LT: '<', LE: '<=', GT: '>', GE: '>=', EQ: '==' };
 const choices: Record<string, Record<string, readonly string[]>> = {
+  lesson_call: { NAME: lessonVariables },
   lesson_boolean: { VALUE: ['TRUE', 'FALSE'] },
   lesson_for: { NAME: ['i', 'j', 'k'], DIRECTION: ['UP', 'DOWN'] },
   lesson_serial_print: { ENDING: ['LINE', 'NONE'] },

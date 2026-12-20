@@ -77,3 +77,36 @@ describe('Studio v29 command cards', () => {
     );
   });
 });
+
+describe('Studio command composition', () => {
+  const sensors = {
+    distance: () => 50,
+    reflection: () => 100,
+    mark: () => true,
+    rpm: 100,
+    input: { keys: new Set<string>() },
+  };
+  for (const cpp of [false, true]) {
+    it('restores caller variables after nested pauses, including return ' + cpp, () => {
+      const code = cpp
+        ? 'void inner(float seconds) { wait(seconds); return; } void outer(float seconds) { inner(0.1); wait(seconds); } void setup() { float seconds=1; outer(0.2); wait(seconds); }'
+        : 'def inner(seconds):\n    wait(seconds)\n    return\ndef outer(seconds):\n    inner(0.1)\n    wait(seconds)\nseconds = 1\nouter(0.2)\nwait(seconds)';
+      const run = createLessonMachine(parseStudioText(code, cpp), sensors);
+      for (const delta of [0, 0.1, 0.19, 0.01, 0.99]) expect(run.step(delta).finished).toBe(false);
+      expect(run.step(0.01).finished).toBe(true);
+    });
+    it('combines EV3 S3 hex comparisons with variables and the simulation clock ' + cpp, () => {
+      const code = cpp
+        ? 'int speed = 40; if (sensors.color() == "#ff0000" && millis() < 1000) { motors.wheels(speed, 0); } if (sensors.color() != "#ff0000") { motors.stop(); } wait(1);'
+        : 'speed = 40\nif sensors.color() == "#ff0000" and millis() < 1000:\n    motors.wheels(speed, 0)\nif sensors.color() != "#ff0000":\n    motors.stop()\nwait(1)';
+      for (const color of ['#FF0000', '#00ff00']) {
+        const run = createLessonMachine(parseStudioText(code, cpp), {
+          ...sensors,
+          ev3Color: () => color,
+        });
+        expect(run.step(0).leftRpm).toBe(color === '#FF0000' ? 40 : 0);
+      }
+      expect(() => createLessonMachine(parseStudioText(code, cpp), sensors).step(0)).toThrow(/EV3/);
+    });
+  }
+});

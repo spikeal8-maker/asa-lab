@@ -364,6 +364,16 @@ export function createMechanicalSession(
         if (range.status !== 'ok') throw Error(range.message);
         return range.distanceMeters * 100;
       },
+      ...(model === 'ev3'
+        ? {
+            ev3Color: () => {
+              const reading = sample(0);
+              if (reading.kind === 'outside')
+                throw Error('Датчик S3 не видит поле. Проверьте положение EV3.');
+              return reading.color;
+            },
+          }
+        : {}),
       mark: () => sample(0).kind === 'mark',
       reflection: (index) => reflectance(sample(index)),
     });
