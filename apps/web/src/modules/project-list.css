@@ -16,14 +16,15 @@
   font-size: clamp(26px, 3vw, 32px);
 }
 
-.project-work-kind-tabs {
+/* The shared system tabs take precedence even when this route loads last. */
+:where(.project-work-kind-tabs) {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin: 0 0 16px;
 }
 
-.project-work-kind-tabs button {
+:where(.project-work-kind-tabs) button {
   min-height: 38px;
   padding: 0 15px;
   border: 1px solid #cbd6df;
@@ -35,20 +36,20 @@
   cursor: pointer;
 }
 
-.project-work-kind-tabs button.active {
+:where(.project-work-kind-tabs) button.active {
   border-color: #1296cb;
   background: #e7f3fb;
   color: #0d5c83;
 }
 
-.project-learning-collection-tabs {
+:where(.project-learning-collection-tabs) {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin: -4px 0 16px;
 }
 
-.project-learning-collection-tabs button {
+:where(.project-learning-collection-tabs) button {
   min-height: 36px;
   padding: 0 13px;
   border: 1px solid #cbd6df;
@@ -59,7 +60,7 @@
   cursor: pointer;
 }
 
-.project-learning-collection-tabs button.active {
+:where(.project-learning-collection-tabs) button.active {
   border-color: #1296cb;
   background: #e7f3fb;
   color: #0d5c83;
@@ -95,7 +96,7 @@
   border-bottom: 1px solid #dde4ea;
 }
 
-.project-kind-tabs {
+:where(.project-kind-tabs) {
   display: flex;
   align-items: flex-end;
   gap: 22px;
@@ -114,7 +115,7 @@
   scrollbar-width: thin;
 }
 
-.project-kind-tabs button {
+:where(.project-kind-tabs) button {
   flex: none;
   min-height: 40px;
   padding: 0 2px;
@@ -128,8 +129,8 @@
   cursor: pointer;
 }
 
-.project-kind-tabs button:hover,
-.project-kind-tabs button.active {
+:where(.project-kind-tabs) button:hover,
+:where(.project-kind-tabs) button.active {
   color: #0878a9;
   border-bottom-color: #1296cb;
 }

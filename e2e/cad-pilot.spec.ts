@@ -2,8 +2,40 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 
 const enabled = process.env['ASA_CAD_PILOT_E2E'] === '1';
-test.skip(!enabled, 'Requires the isolated ASA Lab + ASA-CAD test overlay');
+test.skip(!enabled, 'Requires the isolated ASA Lab test site with the CAD editor');
 test.use({ trace: 'off', actionTimeout: 20000 });
+
+test('the portal serves a compatible read-only editor and preserves old entry points', async ({
+  request,
+}) => {
+  const release = await request.get('/cad/asa-cad-release.json');
+  expect(release.ok()).toBe(true);
+  expect(release.headers()['cache-control']).toContain('no-cache');
+  expect(await release.json()).toMatchObject({
+    product: 'ASA-CAD',
+    cadDocumentSchemaVersion: 4,
+    editorRoute: '/cad/projects/:projectId',
+    host: { asaLabProjectCore: true },
+  });
+  for (const asset of ['preview.js', 'choose-editor.js']) {
+    const script = await request.get('/cad/' + asset);
+    expect(script.ok()).toBe(true);
+    expect(script.headers()['content-type']).toContain('javascript');
+    expect(script.headers()['cache-control']).toContain('no-cache');
+  }
+  const document = await request.get('/cad/projects/' + randomUUID());
+  expect(document.headers()['cross-origin-opener-policy']).toBe('same-origin');
+  expect(document.headers()['cross-origin-embedder-policy']).toBe('require-corp');
+  expect(await document.text()).toContain('<base href="/cad/">');
+  const portal = await request.get('/3d/' + randomUUID());
+  expect(portal.status()).toBe(200);
+  expect(portal.headers()['cross-origin-embedder-policy']).toBeUndefined();
+  expect(portal.headers()['content-security-policy']).toContain("object-src 'none'");
+  const standalone = await request.get('/cad/index.html', { maxRedirects: 0 });
+  expect(standalone.status()).toBe(302);
+  expect(standalone.headers()['location']).toBe('/#/projects');
+  expect((await request.post('/cad/preview.js')).status()).toBe(405);
+});
 
 async function newAccount(page: Page) {
   await page.goto('/#/');

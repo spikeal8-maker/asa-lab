@@ -65,7 +65,9 @@
 	# Keep the embedded editor and the API's own policies separate. Measure
 	# tighter restrictions before enforcing them on MAX, Wasm and workers.
 	@shell not path /internal/blocks/* /api/* /health/* /guest-lab/*
-	header @shell Content-Security-Policy "base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
+	header @shell {
+		Content-Security-Policy "base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
+	}
 	# OpenCascade registers many JS bindings at startup. Applying the portal's
 	# experimental script reporting to each one stalls the geometry thread.
 	# The enforced policy above still covers the entire CAD mount.
@@ -159,10 +161,9 @@
 		file_server
 	}
 
-	# Electronics uses a real browser path so that a saved project survives a
-	# refresh. It is the only non-file SPA path; hash routes reach the root
-	# document and never arrive at the server.
-	@spa path /projects/* /max-login /max-login/
+	# Real editor paths, including historical 3D bookmarks, must survive a
+	# refresh. Hash routes already reach the root document.
+	@spa path /projects/* /max-login /max-login/ /3d/*
 	handle @spa {
 		root * /srv
 		rewrite * /index.html
