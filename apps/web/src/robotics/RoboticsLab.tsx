@@ -1129,6 +1129,7 @@ export function RoboticsWorkspace({
       next.bodies,
       dynamics?.rangeHeight,
       next.chassis,
+      simple,
     );
     if (measured.status !== 'ok' && measured.status !== 'no-echo') {
       halt(measured.message);
@@ -1160,6 +1161,7 @@ export function RoboticsWorkspace({
     controller.simulationStatus,
     sourceWorld,
     dynamics,
+    simple,
     pace.phase,
     halt,
     resetWorld,

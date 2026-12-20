@@ -38,7 +38,7 @@ import {
   upgradeRoboticsProjectToV3,
   type RoboticsProject,
 } from './robotics-project';
-import { worldForDrivePack } from './studio-dynamics';
+import { projectDrive, worldForDrivePack } from './studio-dynamics';
 import type { RoboticsWorldDocument } from './world';
 import { isRoboticsWorldV3, parseRoboticsWorldDocument } from './world';
 
@@ -138,7 +138,7 @@ export function useRoboticsSource(
     if (!project.studioDrive?.active) return { circuit: project.circuit, error: null };
     let cached = preparedProjects.current.get(project);
     if (!cached) {
-      const result = prepareStudioDriveProject(project);
+      const result = prepareStudioDriveProject(project, projectDrive(project)?.rangeHeight);
       cached = {
         circuit: toRoboticsWebProject(result.project).circuit,
         error: result.ok ? null : result.message,

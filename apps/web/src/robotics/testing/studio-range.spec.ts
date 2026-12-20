@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createInitialRoboticsProject,
   parseRoboticsProject,
+  prepareStudioDriveProject,
   studioRoverAssemblyError,
   rangeSockets,
   socketReading,
@@ -9,6 +10,7 @@ import {
   studioRangeReading,
   usesStudioPing,
 } from '@asa-lab/robotics/document';
+import { projectDrive } from '../studio-dynamics';
 import { toRoboticsWebProject } from '../robotics-project';
 import { createMechanicalSession, mechanicalError } from '../use-mechanical-playback';
 import { measureRoboticsDistance } from '../world';
@@ -184,6 +186,66 @@ describe('Independent rover transducers', () => {
     expect(b.distanceMeters).toBeCloseTo(1.73, 3);
     expect(socketReading(loaded, { ...right, enabled: false }).status).toBe('invalid');
   });
+  it.each(['sensor-hcsr04', 'sensor-ping3'] as const)(
+    'uses the same off-axis echo for the %s TT sketch and its displayed reading',
+    (sensor) => {
+      const project = {
+        ...base,
+        studioAssembly: {
+          version: 1,
+          selected: 'user',
+          arms: {},
+          rovers: { user: { parts: { sensor } } },
+        },
+        studioDrive: { active: true, mode: 'python', source: forward },
+        world: {
+          ...world,
+          physicsProfile: 'rigid-body-3d-v1',
+          field: {
+            ...world.field,
+            obstacles: [
+              {
+                id: 'side',
+                xMeters: 1.7,
+                yMeters: 1.83,
+                widthMeters: 0.03,
+                heightMeters: 0.04,
+                verticalHeightMeters: 0.2,
+              },
+            ],
+          },
+        },
+      } as const;
+      const height = projectDrive(project)?.rangeHeight;
+      const { initialPose, bindings } = project.world;
+      const plain = measureRoboticsDistance(
+        project.world,
+        initialPose,
+        undefined,
+        undefined,
+        height,
+      );
+      const shown = measureRoboticsDistance(
+        project.world,
+        initialPose,
+        undefined,
+        undefined,
+        height,
+        undefined,
+        true,
+      );
+      if (shown.status !== 'ok') throw Error(shown.message);
+      expect(shown.distanceMeters).toBeLessThan(0.6);
+      expect(plain.distanceMeters).toBeGreaterThan(3);
+      const prepared = prepareStudioDriveProject(project, height);
+      if (!prepared.ok) throw Error(prepared.message);
+      const device = prepared.project.circuit.components.find(
+        (c) => c.id === bindings.distanceSensorId,
+      );
+      expect(device?.stateProperties?.distanceMeters).toBeCloseTo(shown.distanceMeters, 8);
+    },
+  );
+
   it('reports a side echo at the real impact point, ignoring targets outside the aperture', () => {
     const read = (offset: number, elevation = 0.06) =>
       socketReading(
