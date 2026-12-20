@@ -1533,25 +1533,26 @@ function* iterateArduinoCircuitClock(
       if (!advanced.solved || !advanced.quality.passed) return advanced;
       // The follow-up still runs whenever integration or a zero-duration settle changed
       // any physical input. Otherwise it would repeat exactly the solve just verified.
-      cachedFrame = withQuality(
+      cachedFrame =
         ownedPreparation &&
-          physicalState?.simulationTimeMs === time / 1000 &&
-          identicalPhysicalState(physicalState, advanced.transientState)
+        physicalState?.simulationTimeMs === time / 1000 &&
+        identicalPhysicalState(physicalState, advanced.transientState)
           ? advanced
-          : solveRcCircuitWithHeldArduino(
-              activeDocument,
-              time / 1000,
-              snapshots(),
-              advanced.transientState,
-              hcSr04States,
-              pingUltrasonicStates,
-              servoStates,
-              preparation(),
-              operatingPointReuse,
-              eventPhysics ? thermalEpochs : undefined,
-            ),
-        time,
-      );
+          : withQuality(
+              solveRcCircuitWithHeldArduino(
+                activeDocument,
+                time / 1000,
+                snapshots(),
+                advanced.transientState,
+                hcSr04States,
+                pingUltrasonicStates,
+                servoStates,
+                preparation(),
+                operatingPointReuse,
+                eventPhysics ? thermalEpochs : undefined,
+              ),
+              time,
+            );
     } else {
       cachedFrame = withQuality(
         solveCircuitWithHeldArduino(
@@ -1776,6 +1777,9 @@ function* iterateArduinoCircuitClock(
   let checkpointQuality:
     { owner: object; verify: ReturnType<typeof createArduinoCheckpointQuality> } | undefined;
   const checkedCheckpoint = (time: number) => {
+    // At the endpoint, use the full solve instead of building a one-use
+    // layout. Dense loops can still reuse any layout built on earlier edges.
+    if (time === targetMicroseconds && !checkpointQuality) return undefined;
     const quality = ownership?.quality;
     if (
       !quality ||

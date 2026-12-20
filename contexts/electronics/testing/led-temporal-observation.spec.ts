@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  advanceElectronicsToHorizon,
   createElectronicsAdvanceSession,
   parseElectronicsEngineDocument,
   type ElectronicsEngineDocument,
@@ -322,6 +323,34 @@ describe('LED observation in the actual Arduino/physics engine', () => {
       }
     },
   );
+
+  it('settles the first D13 blink without a private checkpoint layout for a single tick', () => {
+    const document = circuit(
+      'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(20);digitalWrite(13,LOW);delay(20);}',
+    );
+    const zero = finish(document, { requestedHorizonMicroseconds: 0 });
+    const state = JSON.parse(JSON.stringify(zero.state));
+    const layout = vi.spyOn(simulation, 'createArduinoCheckpointQuality');
+    try {
+      for (const horizon of [999, 1000, 1001]) {
+        const request = { requestedHorizonMicroseconds: horizon, state };
+        const actual = finish(document, request);
+        expect(actual.executionStatus).toBe('ready');
+        expect(physical(actual)).toStrictEqual(advanceElectronicsToHorizon(document, request));
+        expect(actual.observation!.quality.passed).toBe(true);
+        for (const led of actual.observation!.ledTemporal!.components)
+          expect(led.litDurationMicroseconds).toBe(led.componentId === 'led13' ? horizon - 2 : 0);
+        if (horizon <= 1000) expect(layout).not.toHaveBeenCalled();
+        const next = { requestedHorizonMicroseconds: 40_010, state: actual.state };
+        expect(physical(finish(document, next))).toStrictEqual(
+          advanceElectronicsToHorizon(document, next),
+        );
+        layout.mockClear();
+      }
+    } finally {
+      layout.mockRestore();
+    }
+  });
 
   it('keeps physical returns, quality work and solve count unchanged across private budgets', () => {
     const document = circuit();
