@@ -982,12 +982,14 @@ describe('V-UX2A authored assignment list', () => {
       draftId,
       1,
       expect.stringMatching(/^data:image\/png;base64,/),
+      -1,
     );
     expect(pdf).toHaveBeenCalledWith(
       draftId,
       2,
       'task.pdf',
       expect.stringMatching(/^data:application\/pdf;base64,/),
+      -1,
     );
     expect(publish).not.toHaveBeenCalled();
     await act(async () => findButton('Отмена')?.click());

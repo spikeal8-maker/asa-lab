@@ -63,15 +63,16 @@ function checkDraftImage(file: File): string | null {
   return null;
 }
 
-async function saveTaskImage(id: string, revision: number, file: File) {
+async function saveTaskImage(id: string, revision: number, file: File, slot = -1) {
   if (file.size <= 400_000)
-    return api.saveAuthoredActivityTaskImage(id, revision, await readDraftImage(file));
+    return api.saveAuthoredActivityTaskImage(id, revision, await readDraftImage(file), slot);
   const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[file.type];
   if (!extension) throw new Error('Подойдёт PNG, JPEG или WebP.');
   return api.uploadAuthoredActivityTaskAttachment(
     id,
     revision,
     new File([file], `image.${extension}`, { type: file.type }),
+    slot,
   );
 }
 
@@ -200,13 +201,20 @@ type PendingTaskMedia = {
   role: 'image' | 'file';
   name: string;
   file: File;
+  replaceAt?: number;
 };
 
-async function saveTaskPdf(id: string, revision: number, file: File) {
+async function saveTaskPdf(id: string, revision: number, file: File, slot = -1) {
   if (!file.name.toLowerCase().endsWith('.pdf'))
-    return api.uploadAuthoredActivityTaskAttachment(id, revision, file);
-  if (file.size > 400_000) return api.uploadLargeAuthoredActivityTaskPdf(id, revision, file);
-  return api.saveAuthoredActivityTaskFile(id, revision, file.name, await readDraftImage(file));
+    return api.uploadAuthoredActivityTaskAttachment(id, revision, file, slot);
+  if (file.size > 400_000) return api.uploadLargeAuthoredActivityTaskPdf(id, revision, file, slot);
+  return api.saveAuthoredActivityTaskFile(
+    id,
+    revision,
+    file.name,
+    await readDraftImage(file),
+    slot,
+  );
 }
 
 function newAssignmentAttempt(): AssignmentAttempt {
@@ -1111,7 +1119,11 @@ export function AuthoredMaterialsPage({
     setScreen('editor');
   }
 
-  async function save(event?: FormEvent, insideInlineOperation = false) {
+  async function save(
+    event?: FormEvent,
+    insideInlineOperation = false,
+    uploadQueue = pendingTaskMedia,
+  ) {
     event?.preventDefault();
     if (inlineOperationRef.current && !insideInlineOperation) return null;
     if (inlineCreation && !canAssignDraftModule) return null;
@@ -1135,7 +1147,7 @@ export function AuthoredMaterialsPage({
     }
     const payload = JSON.stringify(contentDraft);
     const textDirty = !opened || savedPayload.current !== payload;
-    if (!textDirty && pendingDraftSample === null && pendingTaskMedia.length === 0) return opened;
+    if (!textDirty && pendingDraftSample === null && uploadQueue.length === 0) return opened;
 
     setBusy(true);
     setError(null);
@@ -1194,11 +1206,13 @@ export function AuthoredMaterialsPage({
     }
 
     let savedDraft = contentDraft;
-    for (const media of pendingTaskMedia) {
+    // The server returns the revision for the next upload. Keep every unacknowledged
+    // attachment on failure, including others of the same type.
+    for (const media of uploadQueue) {
       const mediaResult: Awaited<ReturnType<typeof api.saveAuthoredActivityTaskImage>> = await (
         media.role === 'image'
-          ? saveTaskImage(saved.id, saved.revision, media.file)
-          : saveTaskPdf(saved.id, saved.revision, media.file)
+          ? saveTaskImage(saved.id, saved.revision, media.file, media.replaceAt)
+          : saveTaskPdf(saved.id, saved.revision, media.file, media.replaceAt)
       ).catch(() => ({
         ok: false as const,
         status: 400,
@@ -1213,11 +1227,13 @@ export function AuthoredMaterialsPage({
         setBusy(false);
         return null;
       }
+      const blocks = savedDraft.blocks ?? [];
+      const previous = media.replaceAt === undefined ? undefined : blocks[media.replaceAt];
       const block =
         media.role === 'image'
           ? ({
               type: 'image',
-              alt: 'Изображение задания',
+              alt: previous?.type === 'image' ? previous.alt : 'Изображение задания',
               contentHash: mediaResult.data.contentHash,
             } as const)
           : ({
@@ -1225,18 +1241,18 @@ export function AuthoredMaterialsPage({
               name: media.name,
               contentHash: mediaResult.data.contentHash,
             } as const);
-      const blocks = savedDraft.blocks ?? [];
       savedDraft = {
         ...savedDraft,
-        blocks: blocks.some((item) => item.type === media.role)
-          ? blocks.map((item) => (item.type === media.role ? block : item))
-          : [...blocks, block],
+        blocks:
+          media.replaceAt === undefined
+            ? [...blocks, block]
+            : blocks.map((item, index) => (index === media.replaceAt ? block : item)),
       };
       saved = { id: saved.id, revision: mediaResult.data.draftRevision };
       setOpened(saved);
       setDraft(savedDraft);
       savedPayload.current = JSON.stringify(savedDraft);
-      setPendingTaskMedia((current) => current.filter((item) => item.role !== media.role));
+      setPendingTaskMedia((current) => current.filter((item) => item !== media));
     }
 
     setPreview(null);
@@ -1266,124 +1282,40 @@ export function AuthoredMaterialsPage({
     }
   }
 
-  async function uploadTaskImage(file: File) {
-    const problem = checkTaskImage(file);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    if (!opened) {
-      setPendingTaskMedia((current) => [
-        ...current.filter((item) => item.role !== 'image'),
-        { role: 'image', name: file.name, file },
-      ]);
-      setError(null);
-      setNotice(null);
-      return;
-    }
-    const saved = await save();
-    if (!saved) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const result = await saveTaskImage(saved.id, saved.revision, file);
-      if (!result.ok) {
-        setError(
-          result.error.code === 'revision_conflict'
-            ? 'Материал изменён в другом окне. Откройте актуальную редакцию из списка.'
-            : result.error.message,
-        );
+  async function uploadMedia(files: readonly File[], role?: 'image' | 'file', replaceAt?: number) {
+    if (busy || !files.length) return;
+    const queue: PendingTaskMedia[] = [];
+    for (const file of files) {
+      const type = role ?? (file.type.startsWith('image/') ? 'image' : 'file');
+      const problem = type === 'image' ? checkTaskImage(file) : checkTaskFile(file);
+      if (problem) {
+        setError(problem);
         return;
       }
-      const blocks = draft.blocks ?? [];
-      const nextBlocks = blocks.some((block) => block.type === 'image')
-        ? blocks.map((block) =>
-            block.type === 'image' ? { ...block, contentHash: result.data.contentHash } : block,
-          )
-        : [
-            ...blocks,
-            {
-              type: 'image' as const,
-              alt: 'Изображение задания',
-              contentHash: result.data.contentHash,
-            },
-          ];
-      const nextDraft = { ...draft, blocks: nextBlocks };
-      setDraft(nextDraft);
-      savedPayload.current = JSON.stringify(nextDraft);
-      setOpened({ id: saved.id, revision: result.data.draftRevision });
-      setPreview(null);
-      setNotice('Изображение добавлено в содержание задания.');
-      await refresh();
-      onChanged?.();
-    } catch (readError) {
-      setError(
-        readError instanceof Error ? readError.message : 'Не удалось прочитать изображение.',
-      );
-    } finally {
-      setBusy(false);
+      queue.push({
+        role: type,
+        name: file.name,
+        file,
+        ...(replaceAt === undefined ? {} : { replaceAt }),
+      });
     }
-  }
-
-  async function uploadTaskFile(file: File) {
-    const problem = checkTaskFile(file);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    if (!opened) {
-      setPendingTaskMedia((current) => [
-        ...current.filter((item) => item.role !== 'file'),
-        { role: 'file', name: file.name, file },
-      ]);
-      setError(null);
-      setNotice(null);
-      return;
-    }
-    const saved = await save();
-    if (!saved) return;
-    setBusy(true);
     setError(null);
     setNotice(null);
-    try {
-      const result = await saveTaskPdf(saved.id, saved.revision, file);
-      if (!result.ok) {
-        setError(
-          result.error.code === 'revision_conflict'
-            ? 'Материал изменён в другом окне. Откройте актуальную редакцию из списка.'
-            : result.error.message,
-        );
-        return;
-      }
-      const blocks = draft.blocks ?? [];
-      const nextBlocks = blocks.some((block) => block.type === 'file')
-        ? blocks.map((block) =>
-            block.type === 'file'
-              ? { ...block, name: file.name, contentHash: result.data.contentHash }
-              : block,
-          )
-        : [
-            ...blocks,
-            { type: 'file' as const, name: file.name, contentHash: result.data.contentHash },
-          ];
-      const nextDraft = { ...draft, blocks: nextBlocks };
-      setDraft(nextDraft);
-      savedPayload.current = JSON.stringify(nextDraft);
-      setOpened({ id: saved.id, revision: result.data.draftRevision });
-      setPreview(null);
+    setPreview(null);
+    const next = [...pendingTaskMedia, ...queue];
+    // New pages can have media before a title. Do not publish until all writes finish.
+    if (replaceAt === undefined) setPendingTaskMedia(next);
+    if (!opened) return;
+    const saved = await save(undefined, false, next);
+    if (!saved) return;
+    if (queue.length > 1) setNotice('Вложения добавлены в содержание задания.');
+    else if (queue[0]?.role === 'image') setNotice('Изображение добавлено в содержание задания.');
+    else
       setNotice(
-        file.name.toLowerCase().endsWith('.pdf')
+        queue[0]?.name.toLowerCase().endsWith('.pdf')
           ? 'PDF добавлен в содержание задания.'
           : 'Файл добавлен в содержание задания.',
       );
-      await refresh();
-      onChanged?.();
-    } catch (readError) {
-      setError(readError instanceof Error ? readError.message : 'Не удалось прочитать PDF.');
-    } finally {
-      setBusy(false);
-    }
   }
 
   async function deleteDraftSample() {
@@ -2449,8 +2381,8 @@ export function AuthoredMaterialsPage({
                 ) : !pendingTaskMedia.length ? (
                   <p>Здесь появятся текст и блоки страницы.</p>
                 ) : null}
-                {pendingTaskMedia.map(({ role, file }) => (
-                  <LessonAttachmentPreview key={role} file={file} uploading={busy} />
+                {pendingTaskMedia.map(({ file }, index) => (
+                  <LessonAttachmentPreview key={index} file={file} uploading={busy} />
                 ))}
                 <div className="compose-read-end">
                   <strong>
@@ -2549,11 +2481,12 @@ export function AuthoredMaterialsPage({
                   instructions={draft.instructions}
                   disabled={busy}
                   onChange={(blocks) => setDraft((current) => ({ ...current, blocks }))}
-                  onImageUpload={(file) => void uploadTaskImage(file)}
-                  onFileUpload={(file) => void uploadTaskFile(file)}
+                  onImageUpload={(file, index) => void uploadMedia([file], 'image', index)}
+                  onBatchUpload={(files, role) => void uploadMedia(files, role)}
+                  onFileUpload={(file, index) => void uploadMedia([file], 'file', index)}
                   pendingMedia={pendingTaskMedia}
-                  onRemovePendingMedia={(role) =>
-                    setPendingTaskMedia((current) => current.filter((item) => item.role !== role))
+                  onRemovePendingMedia={(_role, index) =>
+                    setPendingTaskMedia((current) => current.filter((_, i) => i !== index))
                   }
                   {...(draft.moduleKey === null
                     ? {}
@@ -3245,11 +3178,12 @@ export function AuthoredMaterialsPage({
             instructions={draft.instructions}
             disabled={busy}
             onChange={(blocks) => setDraft((current) => ({ ...current, blocks }))}
-            onImageUpload={(file) => void uploadTaskImage(file)}
-            onFileUpload={(file) => void uploadTaskFile(file)}
+            onImageUpload={(file, index) => void uploadMedia([file], 'image', index)}
+            onBatchUpload={(files, role) => void uploadMedia(files, role)}
+            onFileUpload={(file, index) => void uploadMedia([file], 'file', index)}
             pendingMedia={pendingTaskMedia}
-            onRemovePendingMedia={(role) =>
-              setPendingTaskMedia((current) => current.filter((item) => item.role !== role))
+            onRemovePendingMedia={(_role, index) =>
+              setPendingTaskMedia((current) => current.filter((_, i) => i !== index))
             }
             fileUrl={(hash) =>
               opened

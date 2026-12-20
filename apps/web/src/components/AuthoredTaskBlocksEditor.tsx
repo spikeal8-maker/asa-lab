@@ -173,7 +173,7 @@ function HtmlEditor({
 }
 
 type MediaRole = 'image' | 'file';
-type Upload = (file: File) => void;
+type Upload = (file: File, replaceAt?: number) => void;
 
 interface EditorProps {
   readonly blocks: SafeTaskBlock[] | undefined;
@@ -182,6 +182,7 @@ interface EditorProps {
   readonly onChange: (blocks: SafeTaskBlock[]) => void;
   readonly onImageUpload: Upload;
   readonly onFileUpload: Upload;
+  readonly onBatchUpload?: (files: readonly File[], role?: MediaRole) => void;
   readonly onSampleUpload?: (file: File) => void;
   readonly pendingMedia?: readonly { role: MediaRole; name: string; file?: File }[];
   readonly onRemovePendingMedia?: (role: MediaRole, index: number) => void;
@@ -206,6 +207,7 @@ export function AuthoredTaskBlocksEditor({
   onChange,
   onImageUpload,
   onFileUpload,
+  onBatchUpload,
   onSampleUpload,
   pendingMedia = [],
   onRemovePendingMedia,
@@ -215,11 +217,6 @@ export function AuthoredTaskBlocksEditor({
   const items = blocks ?? [];
   const limit = instructions?.trim() ? 31 : 32;
   const full = items.length + pendingMedia.length >= limit;
-  const imageTaken =
-    items.some((item) => item.type === 'image') ||
-    pendingMedia.some((item) => item.role === 'image');
-  const fileTaken =
-    items.some((item) => item.type === 'file') || pendingMedia.some((item) => item.role === 'file');
   const [problem, setProblem] = useState('');
   const reader = useRef<FileReader | null>(null);
   useEffect(() => () => reader.current?.abort(), [blocks, disabled]);
@@ -260,74 +257,77 @@ export function AuthoredTaskBlocksEditor({
     onChange(reordered);
   }
 
-  function addFromDevice(files: FileList) {
-    if (disabled || full) return;
-    const file = files[0];
-    if (!file || files.length !== 1) return setProblem('Добавляйте по одному файлу.');
+  function addFromDevice(files: FileList, role?: MediaRole) {
+    if (disabled || full || !files.length) return;
     setProblem('');
     setMenu(false);
     setVideo(false);
-    if (/\.html?$/iu.test(file.name)) {
-      readHtml(reader, file, setProblem, (code) => {
+    const chosen = Array.from(files);
+    if (chosen.length + items.length + pendingMedia.length > limit)
+      return setProblem(
+        'Свободных блоков на странице — ' +
+          (limit - items.length - pendingMedia.length) +
+          '. Выберите меньше файлов.',
+      );
+    if (!role && chosen.some((file) => /\.html?$/iu.test(file.name))) {
+      if (chosen.length !== 1) return setProblem('Добавьте страницу HTML отдельно от вложений.');
+      readHtml(reader, chosen[0]!, setProblem, (code) => {
         focusNext.current = items.length;
         onChange([...items, { type: 'paragraph', text: taskHtmlText(code) }]);
       });
-    } else if (file.type.startsWith('image/')) {
-      if (imageTaken)
-        return setProblem(
-          'Изображение уже добавлено. Чтобы заменить его, откройте блок изображения.',
-        );
-      onImageUpload(file);
-    } else {
-      if (fileTaken)
-        return setProblem('На странице уже есть файл. Чтобы заменить его, откройте блок файла.');
-      onFileUpload(file);
+      return;
     }
+    if (chosen.length > 1) {
+      if (!onBatchUpload) return setProblem('Выберите один файл.');
+      onBatchUpload(chosen, role);
+      return;
+    }
+    const file = chosen[0]!;
+    if (role === 'image' || (!role && file.type.startsWith('image/'))) onImageUpload(file);
+    else onFileUpload(file);
+  }
+
+  function selectFiles(role: MediaRole) {
+    return (event: React.ChangeEvent<HTMLInputElement>) => {
+      if (event.currentTarget.files) addFromDevice(event.currentTarget.files, role);
+      event.currentTarget.value = '';
+    };
   }
 
   function add(type: Tool | 'sample') {
     setProblem('');
     setMenu(false);
     if (disabled || (full && type !== 'sample')) return;
-    if (type === 'image' && !imageTaken) return imageInput.current?.click();
+    if (type === 'image') return imageInput.current?.click();
     if (type === 'file') return fileInput.current?.click();
     if (type === 'sample') return sampleInput.current?.click();
     focusNext.current = items.length;
     setVideo(type === 'video');
     if (type === 'video') return;
     const block: SafeTaskBlock =
-      type === 'image'
-        ? { type: 'link', href: '', text: 'Изображение' }
-        : type === 'list'
-          ? { type, items: [''] }
-          : type === 'link'
-            ? { type, text: '', href: '' }
-            : type === 'html'
-              ? { type: 'paragraph', text: taskHtmlText('') }
-              : { type, text: '' };
+      type === 'list'
+        ? { type, items: [''] }
+        : type === 'link'
+          ? { type, text: '', href: '' }
+          : type === 'html'
+            ? { type: 'paragraph', text: taskHtmlText('') }
+            : { type, text: '' };
     onChange([...items, block]);
   }
 
   function toolsRow(type: Tool | 'sample', inMenu = false) {
-    const label =
-      type === 'image' && imageTaken
-        ? 'Фото по ссылке'
-        : inMenu && type === 'link'
-          ? 'Ссылка на сайт или видео'
-          : labels[type];
+    const label = inMenu && type === 'link' ? 'Ссылка на сайт или видео' : labels[type];
     return (
       <button
         key={type}
         type="button"
         className="atp-tool"
         role={inMenu ? 'menuitem' : undefined}
-        disabled={(full && type !== 'sample') || (type === 'file' && fileTaken)}
+        disabled={full && type !== 'sample'}
         title={
           type === 'file'
-            ? fileTaken
-              ? 'На страницу можно загрузить один файл'
-              : 'Документы, архив, аудио или видео до 50 МБ. PDF до 25 МБ'
-            : type === 'image' && !imageTaken
+            ? 'Документы, архив, аудио или видео до 50 МБ. PDF до 25 МБ'
+            : type === 'image'
               ? 'PNG, JPEG или WebP до 20 МБ'
               : undefined
         }
@@ -482,7 +482,7 @@ export function AuthoredTaskBlocksEditor({
                         type="file"
                         accept={imageFormats}
                         aria-label={`Заменить файл блока ${number}`}
-                        onChange={pick((file) => onImageUpload(file))}
+                        onChange={pick((file) => onImageUpload(file, index))}
                       />
                     </label>
                   </div>
@@ -516,7 +516,7 @@ export function AuthoredTaskBlocksEditor({
                         type="file"
                         accept={attachmentFormats}
                         aria-label={`Заменить ${/\.pdf$/iu.test(block.name) ? 'PDF' : 'файл'} блока ${number}`}
-                        onChange={pick((file) => onFileUpload(file))}
+                        onChange={pick((file) => onFileUpload(file, index))}
                       />
                     </label>
                   </div>
@@ -564,29 +564,20 @@ export function AuthoredTaskBlocksEditor({
                     />
                   </label>
                   {picking ? (
-                    fileTaken ? (
-                      <small>
-                        Для MP4 нужен свободный блок файла. Замените текущее вложение или
-                        используйте ссылку на видео.
-                      </small>
-                    ) : (
-                      <div className="atp-line">
-                        <label className="atp-upload">
-                          <Icon name="upload" />
-                          Загрузить MP4
-                          <input
-                            type="file"
-                            accept=".mp4,video/mp4"
-                            aria-label="Загрузить видео MP4"
-                            onChange={pick((file) => {
-                              setVideo(false);
-                              onFileUpload(file);
-                            })}
-                          />
-                        </label>
-                        <small>С устройства · H.264 · до 50 МБ</small>
-                      </div>
-                    )
+                    <div className="atp-line">
+                      <label className="atp-upload">
+                        <Icon name="upload" />
+                        Загрузить MP4
+                        <input
+                          type="file"
+                          accept=".mp4,video/mp4"
+                          aria-label="Загрузить видео MP4"
+                          multiple
+                          onChange={selectFiles('file')}
+                        />
+                      </label>
+                      <small>С устройства · H.264 · до 50 МБ</small>
+                    </div>
                   ) : (
                     <>
                       <label className="atp-label">
@@ -725,12 +716,9 @@ export function AuthoredTaskBlocksEditor({
           ref={imageInput}
           accept={imageFormats}
           aria-label="Файл блока изображения"
-          disabled={full || imageTaken}
-          onChange={pick((file) => {
-            setMenu(false);
-            setVideo(false);
-            onImageUpload(file);
-          })}
+          disabled={full}
+          multiple
+          onChange={selectFiles('image')}
         />
         <input
           hidden
@@ -738,12 +726,9 @@ export function AuthoredTaskBlocksEditor({
           ref={fileInput}
           accept={attachmentFormats}
           aria-label="PDF файл задания"
-          disabled={full || fileTaken}
-          onChange={pick((file) => {
-            setMenu(false);
-            setVideo(false);
-            onFileUpload(file);
-          })}
+          disabled={full}
+          multiple
+          onChange={selectFiles('file')}
         />
         {onSampleUpload && (
           <input
@@ -761,17 +746,12 @@ export function AuthoredTaskBlocksEditor({
         {problem ? (
           <small role="alert">{problem}</small>
         ) : (
-          !full &&
-          !imageTaken &&
-          !fileTaken && (
-            <small>Перетащите файл сюда или вставьте изображение из буфера обмена.</small>
+          !full && (
+            <small>
+              Можно выбрать несколько изображений и видео, перетащить файлы сюда или вставить
+              изображение из буфера обмена.
+            </small>
           )
-        )}
-        {(imageTaken || fileTaken) && (
-          <small>
-            На страницу можно загрузить одно изображение и один файл, включая MP4. Чтобы выбрать
-            другой, уберите вложение или нажмите «Заменить» в его блоке.
-          </small>
         )}
         {full && (
           <small role="status">

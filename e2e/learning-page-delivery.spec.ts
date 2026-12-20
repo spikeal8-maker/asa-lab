@@ -1,5 +1,15 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+
+// Two one-second H.264 colour bars generated for these tests. No external player
+// or network fixture is involved in checking the actual lesson video bytes.
+const clips = ['blue', 'yellow'].map((colour) => ({
+  name: colour + '.mp4',
+  mimeType: 'video/mp4',
+  buffer: readFileSync(join(process.cwd(), 'e2e', 'fixtures', 'lesson-' + colour + '.mp4')),
+}));
+
 import { issuanceFixture } from './learning-issuance-fixture';
 import { openPortalSection } from './portal-navigation';
 import { e2eAdminPool, seedTeacher, type SeededTeacher } from './seed';
@@ -59,13 +69,13 @@ async function checkLayout(page: Page, name: string, ...targets: Locator[]) {
 }
 
 // A real PNG with identifiable content makes a missing or substituted upload visible.
-async function chart(page: Page) {
-  const data = await page.evaluate(() => {
+async function chart(page: Page, second = false) {
+  const data = await page.evaluate((alternate) => {
     const canvas = document.createElement('canvas');
     canvas.width = 640;
     canvas.height = 220;
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#eff6fb';
+    ctx.fillStyle = alternate ? '#fdf6db' : '#eff6fb';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#143d5a';
     ctx.font = 'bold 24px sans-serif';
@@ -81,8 +91,12 @@ async function chart(page: Page) {
       ctx.fillRect(128, y, 0.6 * value, 34);
     });
     return canvas.toDataURL().split(',')[1]!;
-  });
-  return { name: 'light.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') };
+  }, second);
+  return {
+    name: second ? 'comparison.png' : 'light.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(data, 'base64'),
+  };
 }
 
 type Delivery = {
@@ -140,7 +154,12 @@ async function compose(page: Page, { mode, title, body, classroom }: Delivery) {
     tools.getByRole('button', { name: 'Изображение', exact: true }).click(),
   ]);
   const photo = await chart(page);
-  await file.setFiles(photo);
+  const other = await chart(page, true);
+  await file.setFiles([photo, other]);
+  await expect(page.getByText(/comparison\.png/).first()).toBeVisible();
+  await tools.getByRole('button', { name: 'Видео', exact: true }).click();
+  await page.getByLabel('Загрузить видео MP4', { exact: true }).setInputFiles(clips);
+  await expect(page.getByText(/yellow\.mp4/).first()).toBeVisible();
   await expect(page.getByText(/light\.png/).first()).toBeVisible();
   await checkLayout(page, mode + '-02-author', heading, tools, page.getByLabel('Адрес блока 2'));
   await page.getByRole('button', { name: 'Как видит ученик', exact: true }).click();
@@ -194,21 +213,48 @@ async function compose(page: Page, { mode, title, body, classroom }: Delivery) {
     name: (reading ? 'Открыть класс · ' : 'Открыть журнал · ') + classroom,
   });
   await checkLayout(page, mode + '-04-receipt', open);
-  return photo.buffer;
+  return [photo.buffer, other.buffer];
 }
 
-async function checkDelivery(page: Page, { mode, body }: Delivery, original: Buffer) {
+async function checkDelivery(page: Page, { mode, body }: Delivery, original: Buffer[]) {
   await expect(page.getByText(body, { exact: true })).toBeVisible();
   const frame = page.locator('iframe[title="Страница HTML"]');
   await expect(frame).toHaveAttribute('sandbox', '');
   await expect(frame.contentFrame().getByRole('heading', { name: 'Датчик света' })).toBeVisible();
-  const image = page.locator('.task-block-image img');
-  await image.scrollIntoViewIfNeeded();
-  await expect(image).toHaveJSProperty('naturalWidth', 640);
-  const source = await image.evaluate((element: HTMLImageElement) => element.src);
-  const download = await page.request.get(source);
-  expect(download.status()).toBe(200);
-  expect((await download.body()).equals(original)).toBe(true);
+  const photos = page.locator('.task-block-image img');
+  const videos = page.locator('.task-block-file video');
+  await expect(photos).toHaveCount(2);
+  await expect(videos).toHaveCount(2);
+  const urls: string[] = [];
+  for (const [group, buffers] of [
+    [photos, original],
+    [videos, clips.map((c) => c.buffer)],
+  ] as const) {
+    for (const [index, buffer] of buffers.entries()) {
+      const element = group.nth(index);
+      await element.scrollIntoViewIfNeeded();
+      if (group === photos) await expect(element).toHaveJSProperty('naturalWidth', 640);
+      const url = await element.evaluate((el: HTMLImageElement | HTMLVideoElement) => el.src);
+      const download = await page.request.get(url);
+      expect(download.status()).toBe(200);
+      expect((await download.body()).equals(buffer)).toBe(true);
+      urls.push(url);
+      if (group === videos) {
+        expect(download.headers()['content-type']).toContain('video/mp4');
+        // Chromium without proprietary codecs still verifies the exact two downloads.
+        const played = await element.evaluate(async (el: HTMLVideoElement) => {
+          if (!el.canPlayType('video/mp4; codecs="avc1.42E01E"')) return null;
+          el.muted = true;
+          await el.play();
+          el.pause();
+          return el.videoWidth;
+        });
+        if (played !== null) expect(played).toBe(160);
+      }
+    }
+  }
+  expect(new Set(urls).size).toBe(4);
+  const image = photos.first();
   const start = page.getByRole('button', { name: 'Открыть плеер RUTUBE' });
   await expect(page.getByRole('link', { name: 'Открыть в RUTUBE' })).toHaveAttribute('href', video);
   await checkLayout(page, mode + '-05-learner', frame, image, start);
@@ -220,7 +266,7 @@ async function checkDelivery(page: Page, { mode, body }: Delivery, original: Buf
   expect((await request).resourceType()).toBe('document');
   await expect(page.locator('.lesson-external-video iframe')).toHaveAttribute('src', embed);
   await page.getByRole('button', { name: 'Закрыть плеер' }).click();
-  return source;
+  return urls;
 }
 
 test('Курсы и задания · письменная работа доступна только выбранному ученику · desktop и 390', async ({
@@ -239,13 +285,13 @@ test('Курсы и задания · письменная работа дост
   ]);
   const classroomUrl = page.url().split('?')[0]!;
   const original = await compose(page, work);
-  let assignedImage: string;
+  let assignedMedia: string[];
 
   const learner = await learnerAssignments(browser, joinCode, 'assigned');
   try {
     const student = learner.page;
     await student.getByRole('button', { name: work.title, exact: true }).click();
-    assignedImage = await checkDelivery(student, work, original);
+    assignedMedia = await checkDelivery(student, work, original);
     const editor = student.getByTestId('essay-response-editor');
     await editor.getByRole('button', { name: 'Написать ответ', exact: true }).click();
     await editor.getByLabel('Ваш письменный ответ', { exact: true }).fill(answer);
@@ -261,8 +307,10 @@ test('Курсы и задания · письменная работа дост
   try {
     await expect(excluded.page.getByText(/Заданий и тестов пока нет/)).toBeVisible();
     await expect(excluded.page.getByText(work.title, { exact: true })).toHaveCount(0);
-    const inaccessible = await excluded.page.request.get(assignedImage);
-    expect([403, 404]).toContain(inaccessible.status());
+    for (const url of assignedMedia) {
+      const inaccessible = await excluded.page.request.get(url);
+      expect([403, 404]).toContain(inaccessible.status());
+    }
   } finally {
     await excluded.context.close();
   }

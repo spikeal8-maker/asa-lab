@@ -106,6 +106,7 @@ const schoolPendingFiles = [
   '0372_robotics_evidence.sql',
   '0373_ai_generation_accounting.sql',
   '0374_study_material_version.sql',
+  '0375_learning_task_media.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.

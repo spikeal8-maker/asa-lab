@@ -164,11 +164,14 @@ describe('Вёрстка страницы задания', () => {
     blocks = [{ type: 'file', contentHash: 'a'.repeat(64), name: file.name }];
     act(render);
     expect(host.querySelector('video')?.getAttribute('src')).toBe('/file/' + 'a'.repeat(64));
-    expect(button('Файл').disabled).toBe(true);
+    expect(button('Файл').disabled).toBe(false);
     click('Видео');
-    expect(host.querySelector('[aria-label="Загрузить видео MP4"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Загрузить видео MP4"]')?.hasAttribute('multiple')).toBe(
+      true,
+    );
     await attach('Заменить файл блока 1', new File(['data'], 'data.pdf'));
     expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload).toHaveBeenLastCalledWith(expect.any(File), 0);
   });
 
   it('учитывает ожидающее изображение и вводный текст в лимите страницы', async () => {

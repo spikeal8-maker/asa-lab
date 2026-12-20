@@ -13,6 +13,8 @@ const firstSelectors = [
 ];
 const secondSelectors = [
   'e2e/learning-learner-submits-project-assignment.spec.ts',
+  'e2e/learning-page-delivery.spec.ts',
+  'e2e/learning-quick-issue.spec.ts',
   'e2e/learning-quiz-course.spec.ts',
   'e2e/learning-surface-convergence.spec.ts',
   'e2e/learning-teacher-assigns-activity.spec.ts',
@@ -70,6 +72,17 @@ const manifest = {
     'A0 3D shell keeps anchor and panel above the editor while tools remain interactive',
     'A0 Blocks keeps anchor and panel topmost over fullscreen Scratch',
     'A0 mobile shell uses a permanent bottom anchor and bounded sheet at 390 and 320',
+  ],
+  'learning-page-delivery.spec.ts': [
+    'Курсы и задания · письменная работа доступна только выбранному ученику · desktop и 390',
+    'Курсы и задания · материал без ответа и отметка о прочтении в отчёте · desktop и 390',
+  ],
+  'learning-quick-issue.spec.ts': [
+    'Reading without an answer goes from class to student and back to the lesson report',
+    'Из класса · материал с HTML получает только выбранный ученик, преподаватель видит прочтение',
+    'Quick written work supports revision, a frozen previous attempt and a published grade',
+    'Robot remains attached after revision and the teacher can inspect its circuit and grade',
+    'AI practice preserves both HTML drafts for the learner and teacher without accessing chat',
   ],
   'learning-quiz-course.spec.ts': [
     'Complete Quiz Course: inline eight-type author, exact versions, Seat and Account saved answers, automatic and manual journal at four widths',
@@ -371,7 +384,7 @@ function execution(report, destination, expected) {
 }
 
 function main() {
-  // CI executes the complete 32 + 17 + 1 identity matrix in three isolated jobs.
+  // CI executes the complete 32 + 24 + 1 identity matrix in three isolated jobs.
   // Local invocation without a phase retains the exact original all-cases behavior.
   const phase = process.env.LEARNING_E1_BATCH ?? 'all';
   check(

@@ -54,18 +54,18 @@ type SafeTaskBlock =
   | { type: 'image'; alt: string; contentHash: string; src?: string }
   | { type: 'file'; name: string; contentHash: string; src?: string };
 
+// Old clients replace the first matching block. The composer explicitly
+// appends (-1) or replaces one block of the supplied draft revision.
+function taskMediaSlot(request: FastifyRequest): number | null {
+  const raw = request.headers?.['x-asa-task-block'];
+  if (raw === undefined) return null;
+  if (typeof raw !== 'string' || !/^(?:-1|[0-9]|[12][0-9]|3[01])$/u.test(raw))
+    throw new HttpException(error('validation_error', 'Проверьте номер блока вложения.'), 400);
+  return Number(raw);
+}
+
 function safeTaskBlocks(value: unknown): value is SafeTaskBlock[] {
   if (!Array.isArray(value) || value.length > 32) return false;
-  if (
-    value.filter((item: unknown) => (item as Record<string, unknown> | null)?.['type'] === 'image')
-      .length > 1
-  )
-    return false;
-  if (
-    value.filter((item: unknown) => (item as Record<string, unknown> | null)?.['type'] === 'file')
-      .length > 1
-  )
-    return false;
   return value.every((item: unknown) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
     const block = item as Record<string, unknown>;
@@ -651,8 +651,8 @@ export class LearningActivitiesController {
       throw new HttpException(error('validation_error', 'image hash is invalid'), 400);
     const result = await this.requirePool().query(
       `SELECT result_code, content_type, bytes, content_hash
-         FROM learning_activity_draft_task_image_get($1,$2,$3)`,
-      [context.principalId, context.tenantId, activityId],
+         FROM learning_activity_draft_task_image_get($1,$2,$3,$4)`,
+      [context.principalId, context.tenantId, activityId, contentHash],
     );
     const row = result.rows[0];
     if (!row || row['result_code'] !== 'ok' || !row['bytes'])
@@ -689,7 +689,7 @@ export class LearningActivitiesController {
     const image = decodeDraftImage(shape.body['imageDataUrl']);
     const result = await this.requirePool().query(
       `SELECT result_code, draft_revision, content_hash
-         FROM learning_activity_draft_task_image_set($1,$2,$3,$4,$5,$6)`,
+         FROM learning_activity_draft_task_image_set($1,$2,$3,$4,$5,$6,$7)`,
       [
         context.principalId,
         context.tenantId,
@@ -697,6 +697,7 @@ export class LearningActivitiesController {
         Number(revision),
         image.bytes,
         image.contentType,
+        taskMediaSlot(request),
       ],
     );
     const row = result.rows[0];
@@ -735,6 +736,7 @@ export class LearningActivitiesController {
       Number(revision),
       name,
       decodeTaskPdf(shape.body['fileDataUrl']),
+      taskMediaSlot(request),
     );
   }
 
@@ -829,8 +831,16 @@ export class LearningActivitiesController {
       if (file.contentType.startsWith('image/')) {
         const result = await this.requirePool().query(
           `SELECT result_code,draft_revision,content_hash
-             FROM learning_activity_draft_task_image_set($1,$2,$3,$4,$5,$6)`,
-          [context.principalId, context.tenantId, activityId, revision, bytes, file.contentType],
+             FROM learning_activity_draft_task_image_set($1,$2,$3,$4,$5,$6,$7)`,
+          [
+            context.principalId,
+            context.tenantId,
+            activityId,
+            revision,
+            bytes,
+            file.contentType,
+            taskMediaSlot(request),
+          ],
         );
         const row = result.rows[0];
         if (row?.['result_code'] !== 'ok' || !row['content_hash'])
@@ -847,6 +857,7 @@ export class LearningActivitiesController {
         revision,
         file.name,
         bytes,
+        taskMediaSlot(request),
         file.contentType,
       );
     } finally {
@@ -860,18 +871,19 @@ export class LearningActivitiesController {
     revision: number,
     name: string,
     bytes: Buffer,
+    slot: number | null,
     contentType = 'application/pdf',
   ) {
     const result = await this.requirePool().query(
       `SELECT result_code,draft_revision,content_hash
-         FROM learning_activity_draft_task_file_set($1,$2,$3,$4,$5,$6,$7)`,
-      [context.principalId, context.tenantId, activityId, revision, bytes, name, contentType],
+         FROM learning_activity_draft_task_file_set($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [context.principalId, context.tenantId, activityId, revision, bytes, name, contentType, slot],
     );
     const row = result.rows[0];
     if (!row || row['result_code'] !== 'ok' || !row['content_hash']) {
       const code = row?.['result_code'] as string | undefined;
       if (code === 'invalid_media' || code === 'invalid_draft') {
-        throw new HttpException(error(code, 'Проверьте PDF и блоки задания.'), 400);
+        throw new HttpException(error(code, 'Проверьте вложение и блоки задания.'), 400);
       }
       throw this.draftSampleError(code);
     }
@@ -1028,8 +1040,8 @@ export class LearningActivitiesController {
       throw new HttpException(error('validation_error', 'image hash is invalid'), 400);
     const result = await this.requirePool().query(
       `SELECT result_code, content_type, bytes, content_hash
-         FROM learning_activity_version_task_image_get($1,$2,$3,$4)`,
-      [context.principalId, context.tenantId, activityId, versionId],
+         FROM learning_activity_version_task_image_get($1,$2,$3,$4,$5)`,
+      [context.principalId, context.tenantId, activityId, versionId, contentHash],
     );
     const row = result.rows[0];
     if (!row || row['result_code'] !== 'ok' || !row['bytes'])

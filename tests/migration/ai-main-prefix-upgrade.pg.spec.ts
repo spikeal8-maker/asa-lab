@@ -153,6 +153,7 @@ const expectedPending = [
   '0372', // 0372_robotics_evidence.sql
   '0373', // 0373_ai_generation_accounting.sql
   '0374', // 0374_study_material_version.sql
+  '0375', // 0375_learning_task_media.sql
 ];
 
 interface Identity {
