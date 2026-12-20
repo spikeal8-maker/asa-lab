@@ -1,6 +1,7 @@
 /* @vitest-environment jsdom */
 import { readFileSync } from 'node:fs';
 import {
+  advanceElectronicsToHorizon,
   createElectronicsAdvanceSession,
   type ElectronicsTimedState,
 } from '@asa-lab/electronics/engine';
@@ -33,6 +34,127 @@ const blank: SchematicDocument = {
   simulation: { running: false, maxIterations: 24 },
   viewport: { x: 0, y: 0, zoom: 1 },
 };
+it.each(['reverse-pair', 'reverse-four-dc-motor'])(
+  'changes load on an already running shaft without restarting %s',
+  (id) => {
+    const doc = buildAssembly(
+      blank,
+      assemblies.find((a) => a.id === id)!,
+    );
+    const parsed = parseElectronicsDocument({
+      ...doc,
+      components: doc.components.map((c) => (c.id === 'left' ? { ...c, state: true } : c)),
+    });
+    if (!parsed.ok) throw Error(parsed.message);
+    const document = parsed.document;
+    const gear = id === 'reverse-pair';
+    const load = gear ? 0.008 : 0.0004;
+    let state: ElectronicsTimedState | undefined;
+    let at = 0;
+    function drive(operation?: string, payload?: number | boolean) {
+      const session = createElectronicsAdvanceSession(document, {
+        requestedHorizonMicroseconds: at + 150000,
+        ...(state ? { state } : {}),
+        ...(operation && payload !== undefined
+          ? { inputEvents: [{ targetId: 'motor', operation, payload, atMicroseconds: at + 1 }] }
+          : {}),
+      });
+      try {
+        let frame;
+        do {
+          frame = session.step();
+        } while (!frame);
+        if (frame.executionStatus !== 'ready') throw Error(JSON.stringify(frame.diagnostics));
+        expect(frame.observation.quality.passed).toBe(true);
+        at += 150000;
+        state = structuredClone(frame.state);
+        const get = (key: string) =>
+          frame.observation.components.find((p) => p.componentId === key)!;
+        if (gear) expect(Math.abs(get('second').outputRpm!)).toBeGreaterThan(1);
+        return get('motor');
+      } finally {
+        session.dispose();
+      }
+    }
+    drive();
+    // Fork the same spinning state. A DC motor may still be accelerating at 150 ms.
+    const initial = structuredClone(state);
+    const free = drive();
+    state = initial;
+    at = 150000;
+    const loaded = drive('outputLoadTorqueNewtonMeter', load);
+    expect(loaded.outputLoadTorqueNewtonMeter).toBe(load);
+    expect(Math.abs(loaded.outputRpm!)).toBeLessThan(Math.abs(free.outputRpm!));
+    expect(Math.abs(loaded.current)).toBeGreaterThan(Math.abs(free.current));
+    expect(drive('shaftLocked', true).outputRpm).toBe(0);
+    const released = drive('shaftLocked', false);
+    expect(released.direction).toBe(free.direction);
+    expect(released.outputLoadTorqueNewtonMeter).toBe(load);
+    expect(Math.abs(drive('outputLoadTorqueNewtonMeter', 0).outputRpm!)).toBeGreaterThan(
+      Math.abs(released.outputRpm!),
+    );
+  },
+  20000,
+);
+
+it.each(['reverse-four-gearmotor', 'reverse-four-dc-motor'])(
+  'holds an overloaded shaft still on 4 AA for either direction, then restarts %s',
+  (id) => {
+    const doc = buildAssembly(
+      blank,
+      assemblies.find((a) => a.id === id)!,
+    );
+    for (const key of ['left', 'right']) {
+      const parsed = parseElectronicsDocument({
+        ...doc,
+        components: doc.components.map((c) =>
+          c.id === key
+            ? { ...c, state: true }
+            : c.id === 'motor'
+              ? {
+                  ...c,
+                  stateProperties: {
+                    ...c.stateProperties,
+                    outputLoadTorqueNewtonMeter: id.endsWith('gearmotor') ? 0.095 : 0.005,
+                  },
+                }
+              : c,
+        ),
+      });
+      if (!parsed.ok) throw Error(parsed.message);
+      const start = advanceElectronicsToHorizon(parsed.document, {
+        requestedHorizonMicroseconds: 25000,
+      });
+      if (start.executionStatus !== 'ready') throw Error(JSON.stringify(start.diagnostics));
+      expect(start.observation.quality.passed).toBe(true);
+      const motor = start.observation.components.find((c) => c.componentId === 'motor')!;
+      expect(motor.outputRpm).toBe(0);
+      expect(Math.abs(motor.current)).toBeGreaterThan(0.1);
+      expect(start.observation.diagnostics).toContainEqual(
+        expect.objectContaining({ code: 'motor_stalled', severity: 'warning' }),
+      );
+      const free = advanceElectronicsToHorizon(parsed.document, {
+        state: start.state,
+        requestedHorizonMicroseconds: 75000,
+        inputEvents: [
+          {
+            atMicroseconds: 25001,
+            operation: 'outputLoadTorqueNewtonMeter',
+            targetId: 'motor',
+            payload: 0,
+          },
+        ],
+      });
+      if (free.executionStatus !== 'ready') throw Error(JSON.stringify(free.diagnostics));
+      expect(free.observation.quality.passed).toBe(true);
+      expect(free.observation.components.find((c) => c.componentId === 'motor')?.direction).toBe(
+        key === 'left' ? 'clockwise' : 'counterclockwise',
+      );
+    }
+  },
+  20000,
+);
+
 it.each(assemblies)('$id', (recipe) => {
   const d = buildAssembly(blank, recipe);
   for (const w of d.connections) {

@@ -2055,6 +2055,19 @@ export function useElectronicsWorkbenchHost(
         persistentEnvironmentInput = keys.every((key) => key === 'distanceMeters');
       } else if (component?.kind === 'photoresistor') {
         runtimeOnlyControl = keys.every((key) => key === 'illumination');
+      } else if (
+        component?.componentTypeId === 'dc-motor' ||
+        component?.componentTypeId === 'gearmotor'
+      ) {
+        const torque = properties['outputLoadTorqueNewtonMeter'];
+        if (
+          keys.length !== 1 ||
+          typeof torque !== 'number' ||
+          !Number.isFinite(torque) ||
+          torque < 0
+        )
+          return;
+        runtimeOnlyControl = true;
       } else if (component?.componentTypeId === 'multimeter') {
         runtimeOnlyControl = keys.every((key) => key === 'meterRange' || key === 'measurementMode');
         if (

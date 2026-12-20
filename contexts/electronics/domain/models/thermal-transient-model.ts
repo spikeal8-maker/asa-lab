@@ -242,7 +242,48 @@ export function advanceThermalState(
 ): ThermalObservation {
   if (profile.caseKelvinPerWatt !== undefined)
     return batteryHeating(profile, result, previousTemperatureCelsius, stepSeconds);
-  const loadRatio = electricalLoadRatio(result, profile);
+  return advanceAtLoad(
+    profile,
+    electricalLoadRatio(result, profile),
+    previousTemperatureCelsius,
+    previousAccumulatedDamage,
+    stepSeconds,
+  );
+}
+
+/** Bound damage and heating even if the solver were to report an arbitrarily
+ * large overload. Both rates saturate in this model. Batteries use a different law. */
+export function thermalFailureExcluded(
+  profile: ThermalProfile,
+  epoch: Pick<ThermalObservation, 'temperatureCelsius' | 'accumulatedDamage'>,
+  seconds: number,
+): boolean {
+  if (
+    profile.caseKelvinPerWatt !== undefined ||
+    !(seconds >= 0) ||
+    epoch.temperatureCelsius >= profile.failureTemperatureCelsius ||
+    epoch.accumulatedDamage >= 1
+  )
+    return false;
+  const bound = advanceAtLoad(
+    profile,
+    Number.MAX_VALUE,
+    epoch.temperatureCelsius,
+    epoch.accumulatedDamage,
+    seconds,
+  );
+  return (
+    bound.temperatureCelsius < profile.failureTemperatureCelsius && bound.accumulatedDamage < 1
+  );
+}
+
+function advanceAtLoad(
+  profile: ThermalProfile,
+  loadRatio: number,
+  previousTemperatureCelsius: number,
+  previousAccumulatedDamage: number,
+  stepSeconds: number,
+): ThermalObservation {
   // Once the declared destructive load has been reached, a still larger
   // electrical ratio must not compress several seconds of physical damage
   // into a single render frame. The profile owns the failure time; the raw

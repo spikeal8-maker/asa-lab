@@ -73,8 +73,7 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  /* Give captions and editors the full panel width, including short landscape.
-     The existing panel scrolls vertically instead of squeezing either column. */
+  /* Complex controls keep a full row. Simple fields share a line with their caption. */
   .workbench-shell .workbench-inspector.component-selected .workbench-inspector-body > label,
   .workbench-shell
     .workbench-inspector.component-selected

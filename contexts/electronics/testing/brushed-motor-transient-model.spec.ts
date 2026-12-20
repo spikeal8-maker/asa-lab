@@ -214,6 +214,51 @@ describe('MATH-5B brushed motor transient model', () => {
     expect(reversed.observation.direction).toBe('counterclockwise');
   });
 
+  it.each([
+    [direct, 0.005],
+    [gear48, 0.095],
+  ] as const)(
+    'cannot be driven by its own passive shaft load (%s)',
+    (profile, outputLoadTorqueNewtonMeter) => {
+      for (const voltageVolt of [6, -6]) {
+        const initial = createBrushedMotorTransientState('motor', profile);
+        const stalled = advanceBrushedMotorTransientState(profile, initial, {
+          voltageVolt,
+          outputLoadTorqueNewtonMeter,
+          stepSeconds: 0.001,
+        });
+        expect(stalled.state.motorAngularVelocityRadPerSecond).toBe(0);
+        expect(stalled.observation.operatingMode).toBe('stalled');
+        expect(stalled.state.currentAmp).toBeCloseTo(
+          advanceBrushedMotorTransientState(profile, initial, {
+            voltageVolt,
+            shaftLocked: true,
+            stepSeconds: 0.001,
+          }).state.currentAmp,
+          12,
+        );
+        const running = evolve(profile, stalled.state, 0.15, { voltageVolt });
+        expect(Math.sign(running.observation.outputRpm)).toBe(Math.sign(voltageVolt));
+        for (const open of [false, true]) {
+          let previous = open
+            ? { ...running.state, failureMode: 'winding_open' as const, currentAmp: 0 }
+            : running.state;
+          for (let i = 0; i < 400; i++) {
+            previous = advanceBrushedMotorTransientState(profile, previous, {
+              voltageVolt: 0,
+              outputLoadTorqueNewtonMeter,
+              stepSeconds: 0.001,
+            }).state;
+            expect(
+              previous.motorAngularVelocityRadPerSecond * Math.sign(voltageVolt),
+            ).toBeGreaterThanOrEqual(0);
+          }
+          expect(previous.motorAngularVelocityRadPerSecond).toBe(0);
+        }
+      }
+    },
+  );
+
   it('slows under load and recovers after the load is removed', () => {
     const unloaded = evolve(direct, createBrushedMotorTransientState('motor', direct), 1, {
       voltageVolt: 6,

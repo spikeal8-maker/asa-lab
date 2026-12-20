@@ -2631,6 +2631,50 @@ describe('Electronics canonical Worker controller', () => {
     controller.dispose();
   });
 
+  it.each(['dc-motor', 'gearmotor'])(
+    'timestamps load and shaft lock without restarting %s',
+    async (componentTypeId) => {
+      const executor = new FakeExecutor();
+      const motor = (stateProperties: Record<string, number | boolean>): SchematicDocument => ({
+        ...circuit,
+        components: [
+          ...circuit.components,
+          {
+            id: 'shaft',
+            kind: 'visual',
+            value: 6,
+            position: { x: 100, y: 0 },
+            componentTypeId,
+            stateProperties,
+          },
+        ],
+      });
+      const controller = new ElectronicsLiveSimulationWorkerController(executor);
+      controller.start('project-a', motor({}), { onResult: vi.fn(), onFailure: vi.fn() });
+      await completeCanonicalStart(executor, 1);
+      controller.update(motor({ shaftLocked: false, outputLoadTorqueNewtonMeter: 0 }), 20_000);
+      expect(executor.advances.at(-1)!.inputEvents ?? []).toHaveLength(0);
+      executor.advances.at(-1)!.deferred.resolve(timedAdvance('ready', 20_000, 20_000));
+      await flush();
+      controller.update(motor({ shaftLocked: true, outputLoadTorqueNewtonMeter: 0.001 }), 20_000);
+      expect(executor.generation).toBe(1);
+      expect(executor.preflights).toHaveLength(1);
+      expect(executor.advances.at(-1)).toMatchObject({
+        state: timedState(20_000),
+        inputEvents: [
+          {
+            atMicroseconds: 20_001,
+            targetId: 'shaft',
+            operation: 'outputLoadTorqueNewtonMeter',
+            payload: 0.001,
+          },
+          { atMicroseconds: 20_001, targetId: 'shaft', operation: 'shaftLocked', payload: true },
+        ],
+      });
+      controller.stop();
+    },
+  );
+
   it('keeps a progressed generation when the running supply changes canonical controls', async () => {
     const executor = new FakeExecutor();
     const supplyCircuit: SchematicDocument = {

@@ -1,4 +1,4 @@
-import { validLiveControl, applyInput, sameInput } from './arduino-live-input.js';
+import { validInputValue, applyInput, sameInput } from './arduino-live-input.js';
 import {
   ordinaryOwnedGraph,
   strictOwnedDocument,
@@ -6,6 +6,7 @@ import {
 } from './arduino-clock-admission.js';
 import {
   PHYSICS_QUANTUM_US,
+  cannotFailBeforeBarrier,
   integerTime,
   identicalPhysicalState,
   invalidClockThermalEpoch,
@@ -30,10 +31,7 @@ import {
   serialDefinitionsAreOriginal,
 } from './arduino-capabilities.js';
 import { observeArduinoInputs } from './arduino-adc-observation.js';
-import {
-  ARDUINO_SERIAL_RX_INGRESS_TEXT_LIMIT,
-  enqueueArduinoSerialRx,
-} from './arduino-serial-runtime.js';
+import { enqueueArduinoSerialRx } from './arduino-serial-runtime.js';
 import {
   advanceArduinoServoWaveforms,
   advanceHeldServoLoop,
@@ -92,6 +90,7 @@ import {
   circuitTerminalNodes,
   rawDisplayElectricalDefinitionIsOriginal,
   prepareCircuitSolve,
+  createPassiveScanReader,
   createArduinoOperatingPointReuse,
   createArduinoQualityLayoutOwner,
   createArduinoElectricalCheckpointSolver,
@@ -232,7 +231,9 @@ export interface ArduinoCircuitInputEvent {
     | 'timePerDivisionMs'
     | 'triggerLevelVolt'
     | 'displayEnabled'
-    | 'measurementMode';
+    | 'measurementMode'
+    | 'outputLoadTorqueNewtonMeter'
+    | 'shaftLocked';
   readonly value: boolean | number | string;
 }
 
@@ -409,54 +410,7 @@ function validInputs(
       )
         return false;
       const component = document.components.find((entry) => entry.id === event.componentId);
-      return (
-        component !== undefined &&
-        ((event.property === 'state' &&
-          ['button', 'switch'].includes(component.kind) &&
-          typeof event.value === 'boolean') ||
-          (event.property === 'wiperPosition' &&
-            component.kind === 'potentiometer' &&
-            typeof event.value === 'number' &&
-            Number.isFinite(event.value) &&
-            event.value >= 0 &&
-            event.value <= 1) ||
-          (event.property === 'illumination' &&
-            component.kind === 'photoresistor' &&
-            typeof event.value === 'number' &&
-            Number.isFinite(event.value) &&
-            event.value >= 0 &&
-            event.value <= 1) ||
-          (event.property === 'moisturePercent' &&
-            component.componentTypeId === 'soil-moisture-sensor' &&
-            typeof event.value === 'number' &&
-            Number.isFinite(event.value) &&
-            event.value >= 0 &&
-            event.value <= 100) ||
-          (event.property === 'temperatureCelsius' &&
-            component.componentTypeId === 'temperature-sensor' &&
-            typeof event.value === 'number' &&
-            Number.isFinite(event.value) &&
-            event.value >= -40 &&
-            event.value <= 125) ||
-          (event.property === 'motionDetected' &&
-            component.componentTypeId === 'pir-sensor' &&
-            typeof event.value === 'boolean') ||
-          (event.property === 'distanceMeters' &&
-            (component.componentTypeId === 'ultrasonic-sensor' ||
-              component.componentTypeId === 'ultrasonic-hc-sr04') &&
-            typeof event.value === 'number' &&
-            Number.isFinite(event.value) &&
-            event.value >= 0.02 &&
-            event.value <= (component.componentTypeId === 'ultrasonic-hc-sr04' ? 4 : 3)) ||
-          (event.property === 'echoAvailable' &&
-            component.componentTypeId === 'ultrasonic-hc-sr04' &&
-            typeof event.value === 'boolean') ||
-          (event.property === 'serialRx' &&
-            isArduinoUno(component) &&
-            typeof event.value === 'string' &&
-            event.value.length <= ARDUINO_SERIAL_RX_INGRESS_TEXT_LIMIT) ||
-          validLiveControl(component, event))
-      );
+      return component !== undefined && validInputValue(component, event);
     })
   );
 }
@@ -476,6 +430,8 @@ interface ClockObservers {
 interface ClockPreparation {
   readonly sourceSupport: Map<string, ReturnType<typeof analyseArduinoSourceSupport>>;
   activeDocument?: ElectronicsDocument;
+  appliedInputs?: number;
+  scanQuality?: WeakMap<SolveResult['nodes'], ReturnType<typeof verifyCircuitQuality>>;
   digest?: string;
   solveDocument?: ElectronicsDocument;
   solve?: ReturnType<typeof prepareCircuitSolve>;
@@ -1300,13 +1256,19 @@ function* iterateArduinoCircuitClock(
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
     connections: [...document.connections].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
   };
-  if (ownedPreparation && compileDiagnostics.size === 0 && inputs.length === 0) {
-    activeDocument = ownedPreparation.activeDocument ?? activeDocument;
-    ownedPreparation.activeDocument = activeDocument;
-  }
   let nextInputIndex = previous?.nextInputIndex ?? 0;
-  for (const event of inputs.slice(0, nextInputIndex))
-    activeDocument = applyInput(activeDocument, event);
+  // Only an internally resumed batch of this immutable request may reuse
+  // its applied prefix. New requests (including JSON restores) replay it.
+  if (
+    ownedPreparation?.activeDocument &&
+    compileDiagnostics.size === 0 &&
+    ownedPreparation.appliedInputs === nextInputIndex
+  ) {
+    activeDocument = ownedPreparation.activeDocument;
+  } else {
+    for (const event of inputs.slice(0, nextInputIndex))
+      activeDocument = applyInput(activeDocument, event);
+  }
   const states = new Map(
     previous?.boards.map((entry) => [entry.componentId, entry.runtime] as const),
   );
@@ -1387,7 +1349,10 @@ function* iterateArduinoCircuitClock(
   // its KCL and power check, never the clock or heat values.
   const scanQuality =
     ownedPreparation && usesPassiveScan(document)
-      ? new WeakMap<SolveResult['nodes'], ReturnType<typeof verifyCircuitQuality>>()
+      ? (ownedPreparation.scanQuality ??= new WeakMap<
+          SolveResult['nodes'],
+          ReturnType<typeof verifyCircuitQuality>
+        >())
       : undefined;
   const withQuality = (
     frame: SolveResult,
@@ -1465,6 +1430,19 @@ function* iterateArduinoCircuitClock(
     return solvePreparation;
   };
   const operatingPointReuse = ownedPreparation?.operatingPoint;
+  const passiveReader =
+    scanQuality && profile === 'electrothermal-v1' ? createPassiveScanReader() : undefined;
+  const passiveSample = (time: number) => {
+    if (!passiveReader || !scanQuality || !physicalState || solveDocument !== activeDocument)
+      return undefined;
+    return passiveReader(
+      solvePreparation?.(activeDocument),
+      snapshots(),
+      scanQuality,
+      physicalState,
+      time / 1000,
+    );
+  };
   if (
     !ownership ||
     !eventPhysics ||
@@ -1867,7 +1845,12 @@ function* iterateArduinoCircuitClock(
       return fault('physical_advance_failed', 'Initial physical frame failed.');
     if (ownedPreparation && ownedPreparation.physicalState === physicalState)
       failureTime = ownedPreparation.failureTime ?? Number.POSITIVE_INFINITY;
-    else {
+    else if (
+      !previous?.physicalState ||
+      observers?.observeLedState ||
+      !originalOwnedProducers() ||
+      !cannotFailBeforeBarrier(activeDocument, thermalEpochs, nextPhysicsTime())
+    ) {
       const checkpointTime = Math.round(physicalState!.simulationTimeMs * 1000);
       const frame = sample(checkpointTime);
       locateFailure(frame);
@@ -2184,20 +2167,26 @@ function* iterateArduinoCircuitClock(
     if (sensorOutputChanged) cachedFrame = undefined;
     const failureDue = eventPhysics && failureTime === time;
     const physicsDue = nextPhysicsTime() === time || failureDue;
+    let heldPoint: ReturnType<typeof passiveSample>;
     if (hasPhysics && eventPhysics) {
       if (!commitPhysics(time)) return fault('physical_advance_failed', 'Physical barrier failed.');
     } else if (hasPhysics && !winding) {
-      const advanced = advancePhysics(time);
-      if (!advanced.solved || !advanced.quality.passed || !advanced.transientState)
-        return fault(
-          'physical_advance_failed',
-          advanced.diagnostics
-            .filter((entry) => entry.severity !== 'info')
-            .map((entry) => entry.message)
-            .join(' ') ||
-            'Не удалось согласовать токи, напряжения и мощность на этом шаге расчёта.',
-        );
-      physicalState = advanced.transientState;
+      heldPoint = passiveSample(time);
+      if (heldPoint) {
+        physicalState = heldPoint.state;
+      } else {
+        const advanced = advancePhysics(time);
+        if (!advanced.solved || !advanced.quality.passed || !advanced.transientState)
+          return fault(
+            'physical_advance_failed',
+            advanced.diagnostics
+              .filter((entry) => entry.severity !== 'info')
+              .map((entry) => entry.message)
+              .join(' ') ||
+              'Не удалось согласовать токи, напряжения и мощность на этом шаге расчёта.',
+          );
+        physicalState = advanced.transientState;
+      }
       cachedFrame = undefined;
     }
     // The physical step and its quality check above already ran. Strict-v2 can
@@ -2269,7 +2258,13 @@ function* iterateArduinoCircuitClock(
         );
       return frame;
     };
-    if (!lazyPhysicsObservation) {
+    // Only a checked passive circuit without peripherals can use this
+    // projection. Public observations still materialize a fresh full frame.
+    const passive =
+      !lazyPhysicsObservation && (inputChanged ? undefined : (heldPoint ?? passiveSample(time)));
+    if (passive) {
+      observers?.observeRawDisplayState?.(time, passive.components);
+    } else if (!lazyPhysicsObservation) {
       const observed = observe();
       if (observationFault) return observationFault;
       if (!eventPhysics) observers?.observeRawDisplayState?.(time, observed.components);
@@ -2313,19 +2308,19 @@ function* iterateArduinoCircuitClock(
       )
         continue;
       const executionSource = executionSources.get(board.id)!;
+      const sampledInputs = passive ? passive.components : frame?.components;
       const advanced = ownership?.runtime
         ? ownership.runtime.advance(time / 1000, 1)
         : advanceClockedArduinoRuntime(
             executionSource,
-            frame?.components.find((entry) => entry.componentId === board.id)?.terminalVoltages ??
-              {},
+            sampledInputs?.find((entry) => entry.componentId === board.id)?.terminalVoltages ?? {},
             time / 1000,
             state,
             ({ pinModes }) =>
               adcInputs(
                 board.id,
                 time,
-                (lazyPhysicsObservation ? observe() : frame)?.components.find(
+                (lazyPhysicsObservation ? observe().components : sampledInputs)?.find(
                   (entry) => entry.componentId === board.id,
                 )?.terminalVoltages ?? {},
                 pinModes,
@@ -2452,10 +2447,14 @@ function* iterateArduinoCircuitClock(
     if (!eventPhysics && electricalStateChanged && observers?.observeRawDisplayState) {
       // An optical read is a zero-duration observation, never a physical checkpoint.
       // Record the settled held state after all same-time GPIO updates are committed.
-      const settled = sample(time);
-      if (settled.solved && settled.quality.passed)
-        observers.observeRawDisplayState(time, settled.components);
-      else observers.invalidateRawDisplayState?.();
+      const point = passiveSample(time);
+      if (point) observers.observeRawDisplayState(time, point.components);
+      else {
+        const settled = sample(time);
+        if (settled.solved && settled.quality.passed)
+          observers.observeRawDisplayState(time, settled.components);
+        else observers.invalidateRawDisplayState?.();
+      }
     }
     reachedMicroseconds = time;
     clockEvents++;
@@ -2491,6 +2490,10 @@ function* iterateArduinoCircuitClock(
     }
   }
   function checkpoint(): ArduinoCircuitClockState {
+    if (ownedPreparation && compileDiagnostics.size === 0) {
+      ownedPreparation.activeDocument = activeDocument;
+      ownedPreparation.appliedInputs = nextInputIndex;
+    }
     return {
       version: 1,
       profile,

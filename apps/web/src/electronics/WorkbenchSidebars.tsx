@@ -1,5 +1,6 @@
 import { arduinoPinRuntimeLabel } from './arduino-pin-label';
 import { ToolButton } from './WorkbenchToolButton';
+import { MotorControls, MotorMotion, motorDirectionLabel } from './MotorControls';
 import {
   lazy,
   Suspense,
@@ -114,12 +115,6 @@ const LED_COLOUR_OPTIONS = [
   { value: 'red', label: 'Красный' },
   { value: 'white', label: 'Белый' },
 ] as const;
-
-function motorDirectionLabel(direction: ComponentResult['direction']): string {
-  if (direction === 'clockwise') return 'По часовой стрелке';
-  if (direction === 'counterclockwise') return 'Против часовой стрелки';
-  return 'Остановлен';
-}
 
 function motorVoltageStateLabel(state: ComponentResult['motorVoltageState']): string {
   if (state === 'overvoltage') return 'Напряжение слишком высокое';
@@ -756,6 +751,8 @@ export function WorkbenchInspector({
     c.selectedComponent && (selectedIsDcMotor || selectedIsGearmotor || selectedIsVibrationMotor)
       ? resolveBrushedMotorProfileSelection(c.selectedComponent)
       : null;
+  const motor = selectedMotorProfile?.ok ? selectedMotorProfile.profile : null;
+  const shaftRpm = selectedIsGearmotor ? measurement?.outputRpm : measurement?.motorRpm;
   const selectedLedColour =
     c.selectedComponent?.kind === 'led'
       ? String(c.selectedComponent.stateProperties?.['ledColour'] ?? 'red')
@@ -1089,7 +1086,7 @@ export function WorkbenchInspector({
                 />
               </label>
               {packs && holder ? (
-                <label>
+                <label className="workbench-battery-preset">
                   <span>Батарейки</span>
                   <select
                     aria-label={
@@ -1794,6 +1791,23 @@ export function WorkbenchInspector({
                   />
                 </label>
               ) : null}
+              {motor && c.simulationRunning && measurement && shaftRpm !== undefined ? (
+                <MotorMotion direction={measurement.direction} shaftRpm={shaftRpm} />
+              ) : null}
+              {motor && (selectedIsDcMotor || selectedIsGearmotor) ? (
+                <MotorControls
+                  key={c.selectedComponent.id + String(c.simulationRunning)}
+                  gearmotor={selectedIsGearmotor}
+                  running={c.simulationRunning}
+                  torque={Number(
+                    c.selectedComponent.stateProperties?.['outputLoadTorqueNewtonMeter'] ?? 0,
+                  )}
+                  profile={motor}
+                  onTorque={(outputLoadTorqueNewtonMeter) =>
+                    c.setSelectedProperties({ outputLoadTorqueNewtonMeter })
+                  }
+                />
+              ) : null}
               {(selectedIsDcMotor || selectedIsGearmotor) && stateOpen ? (
                 <label className="workbench-toggle-property">
                   <span>
@@ -1820,32 +1834,6 @@ export function WorkbenchInspector({
                     <span>Редуктор</span>
                     <strong>1:48 · TT · 3–6 В</strong>
                   </div>
-                  <label>
-                    <span>Нагрузка на вал, мН·м</span>
-                    <input
-                      aria-label="Нагрузка на выходном валу мотор-редуктора"
-                      type="number"
-                      min="0"
-                      step="1"
-                      disabled={c.simulationRunning}
-                      value={
-                        Number(
-                          c.selectedComponent.stateProperties?.['outputLoadTorqueNewtonMeter'] ?? 0,
-                        ) * 1_000
-                      }
-                      onChange={(event) =>
-                        c.setSelectedProperties(
-                          {
-                            outputLoadTorqueNewtonMeter: Math.max(
-                              0,
-                              Number(event.target.value) / 1_000,
-                            ),
-                          },
-                          'Нагрузка на выходном валу изменена.',
-                        )
-                      }
-                    />
-                  </label>
                   <div
                     className="workbench-motor-profile-summary"
                     data-testid="gearmotor-profile-summary"

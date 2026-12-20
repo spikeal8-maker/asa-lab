@@ -358,7 +358,10 @@ async function capture(page, s, width) {
   return frame;
 }
 try {
-  if (process.argv.includes('--assemblies')) {
+  if (process.argv.includes('--inspectors')) {
+    const { checkInspectors } = await import('./inspector.browser.mjs');
+    await checkInspectors({ open, out, catalog });
+  } else if (process.argv.includes('--assemblies')) {
     const { checkAssemblies } = await import('./assemblies.browser.mjs');
     await checkAssemblies({ open, out });
   } else if (process.argv.includes('--visual')) {

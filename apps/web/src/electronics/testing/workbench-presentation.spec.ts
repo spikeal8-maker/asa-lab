@@ -860,7 +860,10 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(sidebarSource).toContain('Настройки мотор-редуктора');
     expect(sidebarSource).toContain('1:48 · TT · 3–6 В');
     expect(sidebarSource).toContain('Сейчас доступна одна подтверждённая версия.');
-    expect(sidebarSource).toContain('Нагрузка на вал, мН·м');
+    expect(sidebarSource).toContain('<MotorControls');
+    const motorControls = readFileSync(resolve(electronicsRoot, 'MotorControls.tsx'), 'utf8');
+    expect(motorControls).toContain('Нагрузка на вал, мН·м');
+    expect(motorControls).toContain('type="range"');
     expect(sidebarSource).toContain('Заблокировать выходной вал мотор-редуктора');
     expect(sidebarSource).toContain('data-testid="gearmotor-motor-rpm-measurement"');
     expect(sidebarSource).toContain('data-testid="gearmotor-output-rpm-measurement"');
