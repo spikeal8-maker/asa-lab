@@ -5204,7 +5204,13 @@ for (const authenticated of [false, true]) {
           exact: true,
         })
         .click();
-      await expect(page).toHaveURL(authenticated ? /#\/classrooms$/ : /#\/$/);
+      if (authenticated) {
+        await expect(page).toHaveURL(/#\/classrooms$/);
+      } else {
+        // The anonymous home route briefly visits #/ before replacing the document.
+        await expect(page).toHaveURL('/guest-lab/index.html');
+        await expect(page.getByRole('main').locator('#start')).toBeVisible();
+      }
       await expect(
         page.getByRole('heading', { name: 'Страница не загрузилась', exact: true }),
       ).toHaveCount(0);
