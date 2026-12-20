@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createEmptyThreeDDocument, createThreeDNode, type ThreeDNode } from '@asa-lab/three-d';
 import { convertLegacyModel, UnsupportedLegacyModel } from './cad-legacy-converter.js';
 import { copyOptions } from './cad-legacy-cli.js';
+import { splitLegacyGlyph } from './cad-legacy-outlines.js';
 
 const box = createThreeDNode('box', 'box');
 const scene = (...nodes: ThreeDNode[]) => ({ ...createEmptyThreeDDocument(), nodes });
@@ -107,7 +108,7 @@ describe('three-d v1 to ASA-CAD v4', () => {
         mode: 'union',
         color: body.color,
         children: [
-          { id: 'tool', shape: { cut: true, kind: 'cylinder' } },
+          { id: 'tool', shape: { cut: true, kind: 'imported', source: { format: 'obj' } } },
           { id: 'box', shape: { cut: false } },
         ],
       },
@@ -116,7 +117,7 @@ describe('three-d v1 to ASA-CAD v4', () => {
         mode: 'group',
         children: [
           { id: 'kid', color: '#113355', hidden: true, locked: true },
-          { id: 'kid2', transparent: true },
+          { id: 'kid2', transparent: true, opacity: 0.45 },
         ],
       },
     ]);
@@ -124,7 +125,7 @@ describe('three-d v1 to ASA-CAD v4', () => {
     expect(objects(common, { ...common, id: 'b' })).toMatchObject([{ mode: 'common' }]);
   });
 
-  it('keeps the wedge ridge on the original high edge and maps wall thickness', () => {
+  it('replays pre-facet checkpoints without changing their original version or wall thickness', () => {
     const wedge = {
       ...createThreeDNode('wedge', 'ramp'),
       dimensions: { width: 30, height: 9, depth: 14 },
@@ -132,7 +133,12 @@ describe('three-d v1 to ASA-CAD v4', () => {
     expect(
       JSON.parse(
         JSON.stringify(
-          objects(wedge, createThreeDNode('tube', 'tube'), createThreeDNode('torus', 'ring')),
+          convertLegacyModel(
+            scene(wedge, createThreeDNode('tube', 'tube'), createThreeDNode('torus', 'ring')),
+            'Деталь',
+            'test',
+            1,
+          ).document.features[0].parameters.objects,
         ),
       ),
     ).toMatchObject([
@@ -153,18 +159,79 @@ describe('three-d v1 to ASA-CAD v4', () => {
     ]);
   });
 
+  it('preserves indexed facets, a custom roof, a loose tool and the bevel budget', () => {
+    const cylinder = {
+      ...createThreeDNode('cylinder', 'cyl'),
+      sides: 93,
+      operation: 'hole' as const,
+    };
+    const items = objects(cylinder, createThreeDNode('round-roof', 'roof'), { ...box, bevel: 1.5 });
+    expect(items).toMatchObject([
+      {
+        shape: {
+          kind: 'imported',
+          cut: true,
+          source: { format: 'obj', indices: expect.any(Array) },
+        },
+      },
+      { shape: { kind: 'roundRoof', segments: 24 } },
+      { shape: { kind: 'imported', source: { format: 'obj' } } },
+    ]);
+    const shapes = JSON.parse(JSON.stringify(items));
+    expect(shapes[0].shape.source.indices.length / 3).toBe(93 * 4);
+    expect(shapes[2].shape.source.indices.length / 3).toBe(7500);
+    expect(
+      convertLegacyModel(
+        scene(createThreeDNode('paraboloid', 'open')),
+        'Деталь',
+        'test',
+      ).notes.join(' '),
+    ).toContain('плоской гранью');
+  });
+
+  it('keeps editable Noto outlines with counters and splits crossed edges without decimation', () => {
+    const text = createThreeDNode('text', 'demo');
+    const node = { ...text, parameters: { ...text.parameters, text: 'О8' } };
+    expect(objects(node)).toMatchObject([
+      {
+        shape: {
+          kind: 'text',
+          text: 'О8',
+          lettering: { family: 'noto', font: 'sans' },
+          outlines: expect.arrayContaining([
+            expect.objectContaining({ holes: expect.arrayContaining([expect.any(Array)]) }),
+          ]),
+        },
+      },
+    ]);
+    const parts = splitLegacyGlyph({
+      outline: [
+        [0, 0],
+        [2, 2],
+        [0, 2],
+        [2, 0],
+      ],
+      holes: [],
+    });
+    expect(parts).toHaveLength(2);
+    for (const part of parts) {
+      expect(part.outline).toHaveLength(3);
+      expect(part.outline).toContainEqual([1, 1]);
+    }
+  });
+
   it.each([
     { schemaVersion: 2 },
     scene(box, box),
-    scene(box, createThreeDNode('text', 't')),
-    scene({ ...box, bevel: 1 }),
-    scene({ ...box, opacity: 0.25 }),
+    scene(box, { ...createThreeDNode('text', 't'), bevel: 1 }),
+    scene({ ...box, bevel: 1 }, { ...box, id: 'other', bevel: 1 }),
+    scene({ ...box, opacity: 0.05 }),
     scene({ ...box, bundleId: 'box' }),
     scene({ ...box, groupId: 'g', visible: false }),
     scene({ ...box, operation: 'hole', groupId: 'g', groupOperation: 'difference' }),
     scene({ ...box, transform: { ...box.transform, scale: { x: 0, y: 1, z: 1 } } }),
     scene({ ...box, transform: { ...box.transform, position: { x: 0, y: 1, z: Infinity } } }),
-    scene({ ...createThreeDNode('polygon', 'five'), sides: 7 }),
+    scene({ ...createThreeDNode('polygon', 'five'), sides: 2 }),
     scene(...Array.from({ length: 601 }, (_, n) => ({ ...box, id: String(n) }))),
   ])('refuses an unsupported or inconsistent model as a whole (#%#)', (input) => {
     expect(() => convertLegacyModel(input, 'Ввод', 'dest')).toThrow(UnsupportedLegacyModel);

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import type pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import * as conversion from '../../apps/api/src/cad-legacy-converter';
 import { createEmptyThreeDDocument, createThreeDNode } from '@asa-lab/three-d';
 import { applyPlan, planMigrations } from '../../tools/migrate.mjs';
 import { PgProjectRepository } from '../../contexts/projects/infrastructure/pg-project.repository';
@@ -44,11 +45,11 @@ async function asApp<T>(fn: () => Promise<T>) {
   }
 }
 
-async function fixture(primitive: 'box' | 'text' = 'box', snapshot = 2) {
+async function fixture(primitive: 'box' | 'text' | 'cylinder' = 'box', snapshot = 2) {
   const id = randomUUID();
   const document = {
     ...createEmptyThreeDDocument(),
-    nodes: [createThreeDNode(primitive, 'box-1')],
+    nodes: [{ ...createThreeDNode(primitive, 'box-1'), bevel: primitive === 'text' ? 1 : 0 }],
   };
   await db.query(
     `INSERT INTO projects(id,tenant_id,module_key,project_scope,title,owner_principal_id)
@@ -299,6 +300,49 @@ describe('CAD copies in migrated PostgreSQL under the application role', () => {
       currentRevision: 3,
     });
     expect(await rowsOf(cad)).toEqual(after);
+  });
+
+  it('verifies the original checkpoint with its own geometry version across upgrades', async () => {
+    const id = await fixture('cylinder');
+    const original = conversion.convertLegacyModel;
+    const stub = vi
+      .spyOn(conversion, 'convertLegacyModel')
+      .mockImplementationOnce((input, title, destination) =>
+        original(input, title, destination, 1),
+      );
+    const created = await asApp(() => createCadLegacyCopy(pool, tenant, actor, id, 2)).finally(() =>
+      stub.mockRestore(),
+    );
+    if (!('cadProjectId' in created)) throw Error('missing destination');
+    const expected = await rowsOf(created.cadProjectId);
+    expect(expected[0]).toMatchObject({
+      version: {
+        document_json: {
+          features: [{ parameters: { objects: [{ shape: { kind: 'cylinder' } }] } }],
+        },
+      },
+    });
+    for (const mode of ['verify', 'apply'] as const) {
+      expect(await asApp(() => runCadLegacyCopy(pool, tenant, actor, id, mode))).toMatchObject({
+        status: 'verified',
+        cadProjectId: created.cadProjectId,
+      });
+    }
+    expect(await rowsOf(created.cadProjectId)).toEqual(expected);
+    const second = await fixture('cylinder');
+    const fresh = await asApp(() => createCadLegacyCopy(pool, tenant, actor, second, 2));
+    if (!('cadProjectId' in fresh)) throw Error('missing destination');
+    expect((await rowsOf(fresh.cadProjectId))[0]).toMatchObject({
+      version: {
+        document_json: {
+          metadata: { legacyGeometry: 2 },
+          features: [{ parameters: { objects: [{ shape: { kind: 'imported' } }] } }],
+        },
+      },
+    });
+    expect(
+      await asApp(() => runCadLegacyCopy(pool, tenant, actor, second, 'verify')),
+    ).toMatchObject({ status: 'verified' });
   });
 
   it('rolls back even the mapping if a later write fails', async () => {
