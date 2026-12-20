@@ -440,6 +440,7 @@ export function SchematicEditor({
             >
               <ArduinoCodePanel
                 controller={controller}
+                collapsiblePalette
                 open={codeOpen}
                 drawerWidth={codePanelWidth}
                 onDrawerWidthChange={updateCodePanelWidth}

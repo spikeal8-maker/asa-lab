@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as solver from '../domain/solver.js';
+import { strictOwnedDocument } from '../domain/arduino-clock-admission.js';
 import { createHash } from 'node:crypto';
 import {
   advanceArduinoCircuitClock,
@@ -108,7 +109,7 @@ function through(
   const events: ArduinoCircuitClockAdvance['events'][number][] = [];
   for (let iteration = 0; iteration < 10000; iteration++) {
     const result = advanceArduinoCircuitClock(document, time, previous, {
-      inputs,
+      ...(inputs === undefined ? {} : { inputs }),
       maxClockEvents: budget,
     });
     events.push(...result.events);
@@ -120,6 +121,20 @@ function through(
   throw new Error('Scheduler did not reach target');
 }
 describe('Arduino operating-point reuse mathematical timing', () => {
+  it('allows explicit high-impedance pins only for private passive scan preparation', () => {
+    const uno = board('uno', 'void setup(){} void loop(){}');
+    const scan = (pins: string[]) => ({
+      ...circuit([uno]),
+      components: [{ ...uno, stateProperties: { ...uno.stateProperties, arduinoInputPins: pins } }],
+    });
+    const value = scan(['0', '1', 'A1', 'A2', 'A3', 'A4', 'A5']);
+    expect(strictOwnedDocument(value, true, true)).toBe(true);
+    expect(strictOwnedDocument(value)).toBe(false);
+    expect(strictOwnedDocument(value, true)).toBe(false);
+    expect(strictOwnedDocument(scan(['A6']), true, true)).toBe(false);
+    expect(strictOwnedDocument(scan(['20']), true, true)).toBe(false);
+    expect(strictOwnedDocument(scan(Array(21).fill('0')), true, true)).toBe(false);
+  });
   it('keeps the public factory borrowed and invokes its external observer', () => {
     const doc = circuit([
       board('uno', 'void setup(){pinMode(13,OUTPUT);digitalWrite(13,HIGH);}void loop(){delay(1);}'),
@@ -1123,7 +1138,7 @@ describe('Arduino shared dc-inputs-v1 circuit clock', () => {
     },
   );
 
-  it('carries source thermal damage to a persistent failed state', () => {
+  it('keeps a shorted AA pack conducting and carries its temperature across steps', () => {
     const doc = circuit(
       [
         {
@@ -1139,6 +1154,23 @@ describe('Arduino shared dc-inputs-v1 circuit clock', () => {
     expect(
       early.result!.components.find((entry) => entry.componentId === 'source')?.presentationState,
     ).not.toBe('failed');
+    const later = through(doc, 2_500_000, early.state!);
+    expect(later.executionStatus).toBe('ready');
+    const pack = later.result!.components.find((entry) => entry.componentId === 'source')!;
+    expect(pack.current).toBeGreaterThan(1);
+    expect(pack.voltageDrop).toBeCloseTo(0);
+    expect(pack.temperatureCelsius).toBeGreaterThan(25);
+    expect(later.result!.diagnostics.map((entry) => entry.code)).toContain('source_overload');
+    expect(later.result!.diagnostics.map((entry) => entry.code)).not.toContain('component_failed');
+  });
+
+  it('carries protected source thermal damage to a persistent failed state', () => {
+    const doc = circuit(
+      [{ ...part('source', 'source', 3), stateProperties: { internalResistanceOhm: 0.45 } }],
+      [['source', 'a', 'source', 'b']],
+    );
+    const early = through(doc, 100_000);
+    expect(early.executionStatus).toBe('ready');
     const failed = through(doc, 2_500_000, early.state!);
     expect(failed.executionStatus).toBe('ready');
     expect(failed.result!.components.find((entry) => entry.componentId === 'source')).toMatchObject(

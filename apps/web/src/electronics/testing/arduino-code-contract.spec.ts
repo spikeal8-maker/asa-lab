@@ -36,6 +36,7 @@ const visualSource = readFileSync(
   'utf8',
 );
 const sidebarSource = readFileSync(resolve(electronicsRoot, 'WorkbenchSidebars.tsx'), 'utf8');
+const pinLabelSource = readFileSync(resolve(electronicsRoot, 'arduino-pin-label.ts'), 'utf8');
 const stageSource = readFileSync(resolve(electronicsRoot, 'WorkbenchStage.tsx'), 'utf8');
 const editorSource = readFileSync(
   resolve(process.cwd(), 'apps/web/src/pages/SchematicEditor.tsx'),
@@ -389,8 +390,9 @@ describe('Arduino programming room contract', () => {
     expect(sidebarSource).toContain('selectedIsArduino && stateOpen');
     expect(sidebarSource).toContain("data-testid={selectedIsArduino ? 'arduino-pin-details'");
     expect(sidebarSource).toContain("selectedIsArduino ? ' arduino-pin-status' : ''");
-    expect(sidebarSource).toContain('` · АЦП ${reading}/1023`');
-    expect(sidebarSource).toContain("relative >= reference * 0.5 ? 'HIGH' : 'LOW'");
+    expect(sidebarSource).toContain('arduinoPinRuntimeLabel(terminal, measurement)');
+    expect(pinLabelSource).toContain('` · АЦП ${reading}/1023`');
+    expect(pinLabelSource).toContain("relative >= reference * 0.5 ? 'HIGH' : 'LOW'");
     expect(css).toContain('.workbench-terminal-status.arduino-pin-status');
   });
 });

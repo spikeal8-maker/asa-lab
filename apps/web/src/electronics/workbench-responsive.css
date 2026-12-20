@@ -525,6 +525,30 @@
     text-overflow: ellipsis;
   }
 }
+.arduino-code-panel .arduino-palette-toggle[aria-expanded='true'] {
+  background: #0879a8;
+  border-color: #0879a8;
+  color: white;
+}
+@container code-panel (max-width: 400px) {
+  .workbench-shell .arduino-mode-menu summary[data-compact-label] .arduino-mode-name {
+    display: none;
+  }
+  .workbench-shell .arduino-mode-menu summary[data-compact-label]::before {
+    content: attr(data-compact-label);
+  }
+  .workbench-shell .arduino-code-panel .arduino-code-toolbar.mode-blocks-text {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  .workbench-shell .arduino-code-toolbar.mode-blocks-text .arduino-mode-menu {
+    flex-basis: 70px;
+  }
+  .workbench-shell .arduino-code-toolbar.mode-blocks-text .arduino-mode-menu summary,
+  .workbench-shell .arduino-code-toolbar.mode-blocks-text .arduino-palette-toggle {
+    padding-inline: 4px;
+  }
+}
 @container code-panel (max-width:359px) {
   .workbench-shell .arduino-serial-title .arduino-serial-status {
     display: none;
@@ -1401,5 +1425,105 @@
   .workbench-shell:not(.library-collapsed):not(.code-open)
     .workbench-inspector.component-selected[data-mobile-properties-open='true'] {
     max-height: min(48dvh, calc(100% - var(--wb-library-open-height) - 12px));
+  }
+}
+
+.workbench-shell .assembly-list {
+  grid-column: 1 / -1;
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  padding: 4px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #284558;
+}
+.assembly-list p {
+  margin: 0;
+}
+.assembly-list article {
+  display: grid;
+  gap: 8px;
+  background: white;
+  border: 1px solid #d7e2ea;
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 0;
+}
+.assembly-list strong {
+  font-size: 15px;
+  color: #19384e;
+}
+.assembly-list summary {
+  cursor: pointer;
+  color: #066691;
+}
+.assembly-list ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.assembly-preview {
+  width: 100%;
+  height: clamp(110px, 20vh, 186px);
+  background: #f4f7fa;
+  border-radius: 7px;
+}
+.assembly-list article button {
+  min-height: 40px;
+  background: #007ba7;
+  color: white;
+  font-weight: 600;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.assembly-list article button:disabled {
+  background: #dae3ea;
+  color: #4d6070;
+  cursor: default;
+}
+.assembly-list > p:empty {
+  display: none;
+}
+.workbench-shell .workbench-library .workbench-catalog-grid[data-assemblies='open'] {
+  display: block;
+  overflow: hidden auto;
+  touch-action: pan-y pinch-zoom;
+  overscroll-behavior: contain;
+}
+@media (max-width: 980px) {
+  .workbench-shell:has([data-assemblies='open']) .workbench-empty-stage {
+    display: none;
+  }
+  .workbench-shell .workbench-library:not(.collapsed):has([data-assemblies='open']) {
+    --wb-library-open-height: min(64dvh, 384px);
+  }
+  .workbench-shell .assembly-list article {
+    grid-template-columns: clamp(85px, 30%, 148px) minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    padding: 8px;
+    gap: 6px 10px;
+  }
+  .workbench-shell .assembly-list .assembly-preview {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    height: 100px;
+  }
+  .workbench-shell .assembly-list strong {
+    font-size: 14px;
+    align-self: center;
+  }
+  .workbench-shell .assembly-list article button {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .workbench-shell .assembly-list details {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+  .workbench-shell .assembly-list summary {
+    padding: 4px 0;
   }
 }

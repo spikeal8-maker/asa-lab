@@ -72,6 +72,7 @@ const VALUE_INPUT_DEFAULTS: Readonly<Record<string, Readonly<Record<string, Ardu
     asa_lcd_print: { TEXT: { type: 'asa_text', fields: { VALUE: 'hello world' } } },
     asa_rgb_write: { R: NUMBER_SHADOW('255'), G: NUMBER_SHADOW('0'), B: NUMBER_SHADOW('0') },
     asa_lcd_cursor: { COLUMN: NUMBER_SHADOW('0'), ROW: NUMBER_SHADOW('0') },
+    asa_scan_digits: { VALUE: NUMBER_SHADOW('1234') },
     asa_7seg_print: { VALUE: NUMBER_SHADOW('1234') },
     asa_neopixel_set: {
       INDEX: NUMBER_SHADOW('0'),

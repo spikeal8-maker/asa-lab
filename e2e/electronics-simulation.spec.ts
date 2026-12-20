@@ -5611,9 +5611,10 @@ for (const { mode, segment, widths } of compactControlSegments) {
         // Preserve existing mobile icon presentation; full accessible caption is checked above.
         expect(observation.primary.fontSize).toBe('0px');
       }
-      expect(observation.codeControls).toHaveLength(
-        mode === 'text' ? 7 : mode === 'blocks-text' ? 6 : 3,
-      );
+      // The blocks palette toggle is a real toolbar control. Include it in
+      // the same intersection, text clipping and hit tests as every button.
+      expect(observation.codeControls).toHaveLength(mode === 'blocks' ? 4 : 7);
+      await expect(drawer.locator('.arduino-palette-toggle')).toHaveCount(mode === 'text' ? 0 : 1);
       if (phase === '981-native-open') {
         expect(observation.nativeWireMenu?.open).toBe(true);
         const purple = observation.nativeWireMenu!.purple;
@@ -5770,6 +5771,19 @@ for (const { mode, segment, widths } of compactControlSegments) {
       for (const width of [1440, 1374, 1373, 1181, 1180, 1024, 981, 980, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
         await record(`${width}-${mode}`, width > 980, false, mode, blockSource);
+        if (width === 320) {
+          const toggle = drawer.locator('.arduino-palette-toggle');
+          const categories = drawer.locator('.arduino-block-categories');
+          await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+          await expect(categories).toBeHidden();
+          await toggle.click();
+          await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+          await expect(categories).toBeVisible();
+          await record(`${width}-${mode}-palette`, false, false, mode, blockSource);
+          await toggle.click();
+          await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+          await expect(categories).toBeHidden();
+        }
         if ([1180, 1181, 1373, 1374].includes(width)) {
           await run.click();
           await expect(run).toHaveAttribute('aria-pressed', 'true');
@@ -10806,8 +10820,12 @@ test('real editor recalculates SPDT, resistor and LED without waiting for persis
   expect(diagnosticCenter.x).toBeLessThanOrEqual(sourceBounds.x + sourceBounds.width);
   expect(diagnosticCenter.y).toBeGreaterThanOrEqual(sourceBounds.y);
   expect(diagnosticCenter.y).toBeLessThan(sourceBounds.y + sourceBounds.height / 2);
-  await expect(source).toHaveAttribute('data-presentation-state', 'failed');
-  await expect(source).toHaveAttribute('data-diagnostics', /component_failed/);
+  // An AA holder has no protective cut-out. The short remains hazardous
+  // and the cells continue delivering current under internal resistance.
+  await expect(source).toHaveAttribute('data-presentation-state', 'warning');
+  await expect(source).toHaveAttribute('data-source-operating-mode', 'delivering');
+  await expect(source).toHaveAttribute('data-diagnostics', /source_overload/);
+  await expect(source).not.toHaveAttribute('data-diagnostics', /component_failed/);
   await expect(page.locator('.workbench-results')).toHaveCount(0);
   await expect(page.locator('.workbench-toast')).toHaveCount(0);
 
@@ -10818,9 +10836,15 @@ test('real editor recalculates SPDT, resistor and LED without waiting for persis
   await page.getByRole('button', { name: 'Начать моделирование' }).click();
   const overloadedSource = component(page, 'battery-holder-aa-2');
   const overloadedResistor = component(page, 'resistor-axial');
-  await expect(overloadedSource).toHaveAttribute('data-presentation-state', 'destructive');
   await expect(overloadedResistor).toHaveAttribute('data-presentation-state', 'failed');
   await expect(overloadedResistor).toHaveAttribute('data-diagnostics', /component_failed/);
+  // The burned resistor opens the circuit. The holder is now unloaded.
+  await expect(overloadedSource).toHaveAttribute('data-source-operating-mode', 'idle');
+  await expect(overloadedSource).toHaveAttribute('data-presentation-state', 'normal');
+  await expect(overloadedSource).not.toHaveAttribute(
+    'data-diagnostics',
+    /component_failed|source_overload/,
+  );
   expect(failures.counts).toMatchObject({
     consoleErrors: 0,
     pageErrors: 0,

@@ -5,13 +5,14 @@ import {
   terminalPositionInDocument,
 } from './workbench-document';
 import { assemblyRouter } from './assembly-routing';
+import { fourDigitAssembly, fourDigitBends } from './four-digit-assembly';
 
 type Part = [
   string,
   string,
   number,
   number,
-  Partial<Pick<SchematicComponent, 'value' | 'state' | 'stateProperties'>>?,
+  Partial<Pick<SchematicComponent, 'value' | 'state' | 'stateProperties' | 'rotation'>>?,
 ];
 type Wire = [string, string, string, string, string?];
 export interface Assembly {
@@ -185,7 +186,27 @@ export function motorAssembly(
     wires,
   };
 }
+function pairedGearmotors(): Assembly {
+  const one = motorAssembly('gearmotor', true);
+  return {
+    id: 'reverse-pair',
+    title: 'Два мотор-редуктора · L298N · 4 × AA',
+    guide:
+      'Один отсек питает оба мотора. Запустите симуляцию. Левая кнопка вращает оба мотора вперёд, правая — назад. Отпустите кнопки для остановки. Входы IN1 и IN3 соединены, как и IN2 и IN4.',
+    parts: [...one.parts, ['second', 'gearmotor', 625, 887, { rotation: 180 }]],
+    wires: [
+      ...one.wires,
+      ['driver', 'OUT3', 'second', 'positive', blue],
+      ['driver', 'OUT4', 'second', 'negative', orange],
+      ['driver', 'IN1', 'driver', 'IN3', green],
+      ['driver', 'IN2', 'driver', 'IN4', blue],
+    ],
+  };
+}
+
 export const assemblies: Assembly[] = [
+  fourDigitAssembly(),
+  pairedGearmotors(),
   motorAssembly('dc-motor', true),
   motorAssembly('gearmotor', true),
   motorAssembly('vibration-motor', true),
@@ -338,12 +359,14 @@ export function buildAssembly(base: SchematicDocument, recipe: Assembly): Schema
   function bends(a: string, p: string, b: string, q: string) {
     const start = point(a, p),
       end = point(b, q);
+    if (recipe.id === 'four-digits') return fourDigitBends(a, p, b, q, start, end);
     if (
       ![
         'reverse',
         'reverse-four-dc-motor',
         'reverse-four-gearmotor',
         'reverse-four-vibration-motor',
+        'reverse-pair',
       ].includes(recipe.id)
     )
       return route(start, end, a, b);
@@ -375,8 +398,34 @@ export function buildAssembly(base: SchematicDocument, recipe: Assembly): Schema
           { x: 361, y: end.y },
         ];
         break;
+      case 'driver:IN1':
+      case 'driver:IN2':
+        turns = viaX(p === 'IN1' ? 522 : 508);
+        break;
+      case 'driver:OUT3':
+      case 'driver:OUT4':
+        {
+          const x = p === 'OUT3' ? 718 : 736,
+            y = p === 'OUT3' ? 723 : 706;
+          turns = [
+            { x: start.x, y },
+            { x, y },
+            { x, y: end.y },
+          ];
+        }
+        break;
       case 'driver:OUT1':
       case 'driver:OUT2':
+        if (recipe.id === 'reverse-pair') {
+          const x = p === 'OUT1' ? 517 : 501,
+            y = p === 'OUT1' ? 440 : 423;
+          turns = [
+            { x: start.x, y },
+            { x, y },
+            { x, y: end.y },
+          ];
+          break;
+        }
         turns =
           recipe.parts.find((part) => part[0] === 'motor')?.[1] === 'gearmotor'
             ? viaX(p === 'OUT1' ? 504 : 482)

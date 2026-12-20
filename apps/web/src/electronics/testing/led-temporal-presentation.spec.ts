@@ -400,6 +400,48 @@ describe('one early elapsed optical phase', () => {
     },
   );
 
+  it('protects a late first paint when two quick refreshes follow a missed Blockly frame', () => {
+    const presenter = withDarkFrame();
+    const push = (samples: ElectronicsLedTemporalSample[], wall: number) => {
+      const observation = accepted(
+        samples[0]!.atMicroseconds,
+        samples.at(-1)!.atMicroseconds,
+        samples,
+      );
+      presenter.accept(solved(observation), observation, wall);
+    };
+    const raf = (wall: number) => {
+      const frame = presenter.prepareFrame(wall);
+      if (frame) expect(presenter.acknowledgeFrame(frame, wall)).toBe(true);
+      return frame;
+    };
+    // Measured model edges relative to 300 ms, wall clock relative to its
+    // corresponding epoch. The light and D13 use the same acknowledged vector.
+    push([point(0, 0), point(36, 80), point(100, 80)], 3100);
+    expect(raf(12000)?.brightness.get('led')).toBe(80);
+    push([point(100, 80), point(25100, 80)], 48200);
+    raf(59800);
+    push([point(25100, 80), point(50038, 0), point(50100, 0)], 75200);
+    push([point(50100, 0), point(75100, 0)], 88600);
+    expect(raf(102000)?.brightness.get('led')).toBe(0);
+    push([point(75100, 0), point(100041, 80), point(100100, 80)], 110500);
+    raf(118300);
+    expect(raf(131900)?.brightness.get('led')).toBe(80);
+    raf(152700);
+    push([point(100100, 80), point(125100, 80)], 154700);
+    raf(169500);
+    push([point(125100, 80), point(150043, 0), point(150100, 0)], 171800);
+    // The first actual refresh arrived 20.8 ms after commit. At the next
+    // proposed change only 24.7 ms have elapsed since that refresh.
+    expect(presenter.prepareElapsedFrame(171800)).toBeNull();
+    expect(raf(177400)).toBeNull();
+    expect(presenter.arduinoLStates().get('uno')).toBe(true);
+    push([point(150100, 0), point(175100, 0)], 189400);
+    expect(raf(193400)?.brightness.get('led')).toBe(0);
+    expect(presenter.arduinoLStates().get('uno')).toBe(false);
+    expect(presenter.reanchorCount).toBe(0);
+  });
+
   it('defers an early LED/L offer after a late native commit until the next paint', () => {
     const presenter = withDarkFrame();
     const observation = accepted(0, 85_000, [
@@ -1883,6 +1925,103 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
       ],
     };
   }
+
+  it.each([
+    {
+      excess: 'light',
+      external: 'connected',
+      phase: 20000,
+      frames: [
+        16700, 31000, 48200, 64300, 82000, 97900, 114900, 131900, 148000, 166300, 181400, 198600,
+        214900, 231500, 248200, 264200, 281900, 298000, 315900, 331700, 348200, 366400, 381400,
+        399000, 414900, 431600, 448100,
+      ],
+      arrivals: [0, 1, 2, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21, 23, 24],
+    },
+    {
+      excess: 'dark',
+      external: 'connected',
+      phase: 20000,
+      frames: [
+        5200, 18900, 34800, 52200, 69000, 84500, 102300, 118400, 136200, 151800, 168900, 187400,
+        201300, 218200, 236300, 252200, 268400, 284500, 301700, 319200, 336000, 351800, 369100,
+        386600, 401200, 418100, 435100,
+      ],
+      arrivals: [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 25],
+    },
+    {
+      excess: 'dark at 30 ms',
+      external: 'connected',
+      phase: 30000,
+      frames: [
+        16600, 31800, 47600, 64300, 82700, 97700, 116800, 131700, 148400, 164400, 182000, 198100,
+        215600, 231100, 249500, 264800, 281400, 298500, 315000, 331500, 348600, 364300, 382200,
+        399000, 415100, 432000, 448500, 464500, 482800, 498100, 517300, 531400, 548700, 564400,
+        581400, 598500, 614300, 632400, 648600,
+      ],
+      arrivals: [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 18, 20, 22, 23, 25, 27, 29, 30, 32, 34, 36],
+    },
+    {
+      // The next LOW is already available when the deferred HIGH first
+      // gets an opportunity. The external LED never changes in this run.
+      excess: 'light on the board only',
+      external: 'dark',
+      phase: 20000,
+      frames: [
+        16700, 31000, 48200, 64300, 82000, 97900, 114900, 131900, 148000, 166300, 181400, 198600,
+        214900, 231500, 248200, 264200, 281900, 298000, 315900, 331700, 348200, 366400, 381400,
+        399000, 414900, 431600, 448100,
+      ],
+      arrivals: [0, 1, 2, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 23, 24],
+    },
+  ] as const)(
+    'balances repeated extra $excess frames without skipping or predicting an edge',
+    ({ frames, arrivals, phase, external }) => {
+      // Replay 60 Hz runs of D13. Each solved edge becomes available
+      // at the specified refresh, independently of the external lamp.
+      const presenter = new LedTemporalPresentation();
+      const zero = indicatorWindow(0, 0, [[0, 0]], external);
+      presenter.accept(solved(zero), zero, 0);
+      drawFrame(presenter, 0);
+      let from = 0;
+      let voltage = 0;
+      const shown: number[] = [];
+      const edges = arrivals.map(
+        (_, i) => 2 + Math.floor(i / 2) * (phase * 2 + 5) + (i % 2) * (phase + 2),
+      );
+      for (const [i, wall] of frames.entries()) {
+        const k = arrivals.findIndex((slot) => slot === i);
+        if (k >= 0) {
+          const to = edges[k]!;
+          const observation = indicatorWindow(
+            from,
+            to,
+            [
+              [from, voltage],
+              [to, 5 - voltage],
+            ],
+            external,
+          );
+          presenter.accept(solved(observation), observation, wall);
+          voltage = 5 - voltage;
+          from = to;
+        }
+        const lamp = drawFrame(presenter, wall).get('led');
+        const lit = presenter.arduinoLStates().get('uno');
+        expect(lamp).toBe(lit && external === 'connected' ? 80 : 0);
+        if (lit === (shown.length % 2 === 0)) {
+          const edge = edges[shown.length]!;
+          expect(presenter.presentedMicroseconds).toBe(edge);
+          expect(wall - edge).toBeGreaterThanOrEqual(0);
+          expect(wall - edge).toBeLessThan(35000);
+          shown.push(wall);
+        }
+      }
+      expect(shown).toHaveLength(edges.length);
+      const light = shown.reduce((sum, at, i) => (i % 2 ? sum + at - shown[i - 1]! : sum), 0);
+      expect(Math.abs(light / (shown.at(-1)! - shown[0]!) - 0.5)).toBeLessThan(0.05);
+    },
+  );
 
   it.each(['connected', 'dark', 'absent'] as const)(
     'presents solved D13 at the LED cursor with an external LED that is %s',

@@ -613,6 +613,8 @@ describe('Arduino wake reservation', () => {
     runtimeDocument = document,
     settleAtTwentyMilliseconds = true,
     executor = new FakeExecutor(),
+    first = { requested: 1000, received: 1000 },
+    onInitialReady?: () => void,
   ) {
     const controller = new ElectronicsLiveSimulationWorkerController(executor);
     let horizon = 0;
@@ -625,6 +627,7 @@ describe('Arduino wake reservation', () => {
     >(() => (canSchedule ? vi.fn() : null));
     const callbacks = {
       readHostHorizonMicroseconds: () => horizon,
+      ...(onInitialReady ? { onInitialReady } : {}),
       scheduleArduinoWake,
       allowIdlePollCoalescing,
       onResult: (result, temporal) => {
@@ -673,12 +676,15 @@ describe('Arduino wake reservation', () => {
     await complete();
     const initialFrame = presentation.prepareFrame(0)!;
     expect(presentation.acknowledgeFrame(initialFrame, 0)).toBe(true);
-    tick(1000);
+    tick(first.requested);
+    horizon = first.received;
     const initial = await complete();
     if (settleAtTwentyMilliseconds) tick(20_000);
     const sleeping = settleAtTwentyMilliseconds ? await complete() : initial;
     expect(sleeping.state.continuation?.clockProfileId).toBe('electrothermal-events-v2');
-    expect(sleeping.ledTemporal?.toMicroseconds).toBe(settleAtTwentyMilliseconds ? 20_000 : 1000);
+    expect(sleeping.ledTemporal?.toMicroseconds).toBe(
+      settleAtTwentyMilliseconds ? 20_000 : first.requested,
+    );
     return {
       controller,
       executor,
@@ -692,6 +698,172 @@ describe('Arduino wake reservation', () => {
       },
     };
   }
+
+  it('overlaps the initial optical mount with private preparation, without advancing past time zero', async () => {
+    const executor = Object.assign(new FakeExecutor(), {
+      prepareAdvance: vi.fn(() => 'initial-led'),
+      discardPreparedAdvance: vi.fn(),
+    });
+    const mount = vi.fn(() => {
+      expect(executor.advances).toHaveLength(1);
+      expect(executor.prepareAdvance).toHaveBeenCalledExactlyOnceWith(
+        expect.any(Number),
+        expect.anything(),
+        expect.anything(),
+        1,
+      );
+    });
+    const source = withSketch(quietSource.replaceAll('delay(60)', 'delay(10000)'));
+    const { controller } = await start(
+      true,
+      source,
+      false,
+      executor,
+      { requested: 1000, received: 26100 },
+      mount,
+    );
+    expect(mount).toHaveBeenCalledOnce();
+    expect(executor.advances[1]).toMatchObject({
+      requestedHorizonMicroseconds: 1000,
+      preparedRequestId: 'initial-led',
+    });
+    expect(controller.committedHorizonMicroseconds).toBe(1000);
+    controller.dispose();
+  });
+
+  it('prepares the final intermediate refresh of a 30 ms sleep before a late host callback', async () => {
+    const executor = Object.assign(new FakeExecutor(), {
+      prepareAdvance: vi.fn().mockReturnValueOnce('mid').mockReturnValue('edge'),
+      discardPreparedAdvance: vi.fn(),
+    });
+    const source = withSketch(quietSource.replaceAll('delay(60)', 'delay(30)'));
+    const { controller, scheduleArduinoWake, complete, setHorizon } = await start(
+      true,
+      source,
+      false,
+      executor,
+    );
+    expect(executor.prepareAdvance).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Number),
+      expect.anything(),
+      expect.anything(),
+      15502,
+    );
+    expect(controller.committedHorizonMicroseconds).toBe(1000);
+    setHorizon(20200);
+    scheduleArduinoWake.mock.calls[0]![1]();
+    expect(executor.advances[2]).toMatchObject({
+      requestedHorizonMicroseconds: 20200,
+      preparedRequestId: 'mid',
+    });
+    await complete();
+    expect(scheduleArduinoWake.mock.calls[1]![0]).toBe(30004);
+    setHorizon(30006);
+    scheduleArduinoWake.mock.calls[1]![1]();
+    expect(executor.advances[3]).toMatchObject({
+      requestedHorizonMicroseconds: 30006,
+      preparedRequestId: 'edge',
+    });
+    const atWake = await complete();
+    expect(atWake.ledTemporal?.arduinoIndicators?.[0]?.samples).toContainEqual({
+      atMicroseconds: 30004,
+      voltage: 0,
+    });
+    controller.dispose();
+  });
+
+  it('prepares a late refresh when a 100 ms sleep has consumed the slack of both remaining windows', async () => {
+    const executor = Object.assign(new FakeExecutor(), {
+      prepareAdvance: vi.fn().mockReturnValueOnce('refresh').mockReturnValue('edge'),
+      discardPreparedAdvance: vi.fn(),
+    });
+    const source = withSketch(quietSource.replaceAll('delay(60)', 'delay(100)'));
+    const { controller, scheduleArduinoWake, complete, setHorizon } = await start(
+      true,
+      source,
+      false,
+      executor,
+    );
+    // Captured demand and Worker receipts. The host then missed a refresh
+    // from 82 to 113 ms, crossing the real wake at 100004 us.
+    for (const [i, [request, receipt]] of (
+      [
+        [25900, 35100],
+        [50900, 58100],
+      ] as const
+    ).entries()) {
+      setHorizon(request);
+      scheduleArduinoWake.mock.calls[i]![1]();
+      setHorizon(receipt);
+      await complete();
+    }
+    expect(controller.committedHorizonMicroseconds).toBe(50900);
+    expect(executor.prepareAdvance).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Number),
+      expect.anything(),
+      expect.anything(),
+      75452,
+    );
+    setHorizon(75900);
+    scheduleArduinoWake.mock.calls[2]![1]();
+    expect(executor.advances.at(-1)).toMatchObject({
+      requestedHorizonMicroseconds: 75900,
+      preparedRequestId: 'refresh',
+    });
+    setHorizon(91100);
+    await complete();
+    expect(scheduleArduinoWake.mock.calls[3]![0]).toBe(100004);
+    setHorizon(115700);
+    scheduleArduinoWake.mock.calls[3]![1]();
+    expect(executor.advances.at(-1)).toMatchObject({
+      requestedHorizonMicroseconds: 100900,
+      preparedRequestId: 'edge',
+    });
+    expect(controller.committedHorizonMicroseconds).toBe(75900);
+    const edge = await complete();
+    expect(edge.ledTemporal?.arduinoIndicators?.[0]?.samples).toContainEqual({
+      atMicroseconds: 100004,
+      voltage: 0,
+    });
+    controller.dispose();
+  });
+
+  it('prepares a confirmed short LED wake on a delayed first receipt without publishing ahead of wall time', async () => {
+    // Captured 20 ms blink. The first response reached the page at 9.7 ms,
+    // just outside the final poll. The next frame occupied the main thread.
+    const executor = Object.assign(new FakeExecutor(), {
+      prepareAdvance: vi.fn(() => 'first-edge'),
+      discardPreparedAdvance: vi.fn(),
+    });
+    const source = withSketch(shortSource);
+    const first = { requested: 800, received: 9700 };
+    const { controller, scheduleArduinoWake, setHorizon, complete, tick } = await start(
+      true,
+      source,
+      false,
+      executor,
+      first,
+    );
+    expect(executor.prepareAdvance).toHaveBeenCalledOnce();
+    expect(scheduleArduinoWake).toHaveBeenCalledExactlyOnceWith(20_004, expect.any(Function));
+    expect(executor.advances).toHaveLength(2);
+    expect(controller.committedHorizonMicroseconds).toBe(first.requested);
+    tick(16_800);
+    expect(executor.prepareAdvance).toHaveBeenCalledOnce();
+    expect(executor.advances).toHaveLength(2);
+    setHorizon(25_800);
+    scheduleArduinoWake.mock.calls[0]![1]();
+    expect(executor.advances[2]).toMatchObject({
+      preparedRequestId: 'first-edge',
+      requestedHorizonMicroseconds: 25_800,
+    });
+    const actual = await complete();
+    const ordinary = await start(false, source, false, new FakeExecutor(), first);
+    ordinary.tick(25_800);
+    expect(actual).toEqual(await ordinary.complete());
+    ordinary.controller.dispose();
+    controller.dispose();
+  });
 
   it.each(['stop', 'Serial input'] as const)(
     'leaves the reentrant action in control if the host disallows coalescing after %s',
@@ -3438,6 +3610,28 @@ describe('Electronics canonical Worker controller', () => {
     executor.advances[2]!.deferred.resolve(timedAdvance('ready', 30_000, 30_000, 3));
     await flush();
     expect(executor.advances).toHaveLength(4);
+  });
+
+  it('gives a short workbench tap a readable pulse even across an in-flight frame', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor, 'pointer');
+    controller.start('project-a', circuit, { onResult: vi.fn(), onFailure: vi.fn() });
+    await completeCanonicalStart(executor, 1);
+    controller.update(circuit, 75000);
+    const pressed = {
+      ...circuit,
+      components: circuit.components.map((c) => (c.id === 'button' ? { ...c, state: true } : c)),
+    };
+    controller.update(pressed, 25000);
+    controller.update(circuit, 25000);
+    controller.update(pressed, 25000);
+    executor.advances[1]!.deferred.resolve(timedAdvance('yielded', 25000, 15000));
+    await flush();
+    expect(executor.advances[2]!.inputEvents.map((e) => [e.atMicroseconds, e.payload])).toEqual([
+      [15001, true],
+      [45001, false],
+      [75001, true],
+    ]);
   });
 
   it('retimes pending input groups with one shared offset', async () => {

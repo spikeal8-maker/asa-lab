@@ -1,3 +1,4 @@
+import { MobileCodeHandle } from './MobileCodeHandle';
 import { activeArduinoGraph } from './arduino-pin-inputs';
 import { ARDUINO_DIGITAL_PIN_OPTIONS } from './arduino-block-schema';
 import { arduinoPinSetup } from './arduino-output-pins';
@@ -292,104 +293,6 @@ function HorizontalResizeHandle({
   );
 }
 
-function MobileCodeHandle({
-  height,
-  onHeightChange,
-  onClose,
-}: {
-  height: number;
-  onHeightChange: (value: number) => void;
-  onClose: () => void;
-}): JSX.Element {
-  const [side, setSide] = useState(false);
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return;
-    const media = window.matchMedia(
-      '(max-width:980px) and (orientation:landscape) and (max-height:550px)',
-    );
-    const update = () => setSide(media.matches);
-    update();
-    media.addEventListener?.('change', update);
-    return () => media.removeEventListener?.('change', update);
-  }, []);
-  const drag = useRef<{ id: number; y: number; height: number; available: number } | null>(null);
-  const stop = (event: PointerEvent<HTMLDivElement>) => {
-    drag.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId))
-      event.currentTarget.releasePointerCapture(event.pointerId);
-  };
-  return (
-    <div className="arduino-mobile-panel-header">
-      <div
-        role="separator"
-        tabIndex={0}
-        aria-label={side ? 'Изменить ширину редактора кода' : 'Изменить высоту редактора кода'}
-        aria-orientation={side ? 'vertical' : 'horizontal'}
-        aria-valuemin={30}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(height)}
-        className="arduino-mobile-panel-grip"
-        title="Потяните, чтобы изменить размер редактора"
-        onDoubleClick={() => onHeightChange(50)}
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          const available =
-            event.currentTarget.closest('.workbench-main')?.getBoundingClientRect()[
-              side ? 'width' : 'height'
-            ] || 1;
-          drag.current = {
-            id: event.pointerId,
-            y: side ? event.clientX : event.clientY,
-            height,
-            available,
-          };
-          event.currentTarget.setPointerCapture(event.pointerId);
-          event.preventDefault();
-        }}
-        onPointerMove={(event) => {
-          const start = drag.current;
-          if (start?.id !== event.pointerId) return;
-          onHeightChange(
-            Math.max(
-              30,
-              Math.min(
-                100,
-                start.height +
-                  ((start.y - (side ? event.clientX : event.clientY)) / start.available) * 100,
-              ),
-            ),
-          );
-        }}
-        onPointerUp={stop}
-        onPointerCancel={stop}
-        onLostPointerCapture={() => {
-          drag.current = null;
-        }}
-        onKeyDown={(event) => {
-          const increase = side ? 'ArrowLeft' : 'ArrowUp';
-          if (event.key !== increase && event.key !== (side ? 'ArrowRight' : 'ArrowDown')) return;
-          event.preventDefault();
-          event.stopPropagation();
-          onHeightChange(Math.max(30, Math.min(100, height + (event.key === increase ? 10 : -10))));
-        }}
-      >
-        <span aria-hidden="true" />
-      </div>
-      <button
-        type="button"
-        aria-label={height >= 95 ? 'Код на половину экрана' : 'Развернуть код'}
-        aria-pressed={height >= 95}
-        onClick={() => onHeightChange(height >= 95 ? 50 : 100)}
-      >
-        {height >= 95 ? '½' : '↕'}
-      </button>
-      <button type="button" aria-label="Закрыть панель кода" onClick={onClose}>
-        ×
-      </button>
-    </div>
-  );
-}
-
 const MODE_LABELS: Record<ArduinoCodeMode, string> = {
   blocks: 'Блоки',
   'blocks-text': 'Блоки с текстом',
@@ -545,9 +448,9 @@ export function ScratchWorkspace({
       zoom: {
         controls: true,
         wheel: true,
-        startScale: host.clientWidth <= 600 ? 0.72 : 0.86,
+        startScale: host.clientWidth <= 600 ? 0.62 : 0.86,
         maxScale: 1.5,
-        minScale: 0.45,
+        minScale: 0.16,
         scaleSpeed: 1.1,
       },
       move: { scrollbars: true, drag: true, wheel: true },
@@ -701,9 +604,38 @@ export function ScratchWorkspace({
     window.addEventListener('pointerdown', closeFloatingUi, true);
     window.addEventListener('keydown', closeWithEscape, true);
 
+    let fittedScale: number | undefined;
+    const fitSavedProgram = () => {
+      if (
+        !initialWorkspace ||
+        !workspace.rendered ||
+        (fittedScale !== undefined && workspace.scale !== fittedScale)
+      )
+        return;
+      if (host.clientWidth > 0 && host.clientHeight > 0) {
+        // Saved block positions are user data. Fit the view, never move the blocks.
+        const bounds = workspace.getBlocksBoundingBox();
+        const width = host.clientWidth - flyoutWidthRef.current - 86;
+        const height = host.clientHeight - 24;
+        if (width > 80 && height > 80 && bounds.right > bounds.left && bounds.bottom > bounds.top) {
+          const fit = Math.max(
+            0.16,
+            Math.min(
+              workspace.options.zoomOptions.startScale,
+              width / (bounds.right - bounds.left),
+              height / (bounds.bottom - bounds.top),
+            ),
+          );
+          workspace.setScale(fit);
+          fittedScale = workspace.scale;
+          workspace.scroll(flyoutWidthRef.current + 8 - bounds.left * fit, 8 - bounds.top * fit);
+        }
+      }
+    };
     const assetFrame = window.requestAnimationFrame(() => {
       applyScratchMediaAssets(host);
       resizeVisibleArduinoWorkspace(workspace, host);
+      fitSavedProgram();
     });
 
     const originalBlockOpacity = new Map<SVGElement, string>();
@@ -764,7 +696,10 @@ export function ScratchWorkspace({
       publish();
     };
     workspace.addChangeListener(listener);
-    const resizeObserver = new ResizeObserver(() => resizeVisibleArduinoWorkspace(workspace, host));
+    const resizeObserver = new ResizeObserver(() => {
+      resizeVisibleArduinoWorkspace(workspace, host);
+      if (fittedScale !== undefined) fitSavedProgram();
+    });
     resizeObserver.observe(host);
     return () => {
       window.cancelAnimationFrame(assetFrame);
@@ -1280,6 +1215,7 @@ export function ArduinoCodePanel({
   programHandleRef,
   toolbarActions,
   toolbarAccessory,
+  collapsiblePalette = false,
   allowDownload = true,
 }: {
   controller: ElectronicsWorkbenchController;
@@ -1292,6 +1228,8 @@ export function ArduinoCodePanel({
   programHandleRef?: Ref<ArduinoCodePanelHandle>;
   toolbarActions?: ReactNode;
   toolbarAccessory?: ReactNode;
+  /** Enable the built-in toggle only when the host has no palette control of its own. */
+  collapsiblePalette?: boolean;
   allowDownload?: boolean;
 }): JSX.Element {
   const boards = useMemo(
@@ -1308,6 +1246,11 @@ export function ArduinoCodePanel({
   const selectedBoard = boards.find((board) => board.id === boardId) ?? boards[0];
   const [preferredFlyoutWidth, setPreferredFlyoutWidth] = useState(initialArduinoFlyoutWidth);
   const flyoutWidth = clampArduinoFlyoutWidth(preferredFlyoutWidth, drawerWidth);
+  const [paletteVisible, setPaletteVisible] = useState<boolean | null>(null);
+  const showPalette =
+    !collapsiblePalette ||
+    (paletteVisible ??
+      (drawerWidth >= 680 || !selectedBoard?.stateProperties?.['arduinoWorkspace']));
   const [paletteScale, setPaletteScale] = useState(initialArduinoPaletteScale);
   const effectivePaletteScale = responsiveFlyoutScale(flyoutWidth, paletteScale);
   const [program, setProgram] = useState<ArduinoProgramState>(() =>
@@ -1606,8 +1549,11 @@ export function ArduinoCodePanel({
       <header className={`arduino-code-toolbar mode-${program.mode}`}>
         {/* Keep this popover outside the scrolling tools so its menu is not clipped. */}
         <details className="arduino-mode-menu" ref={modeMenuRef}>
-          <summary>
-            <span>{MODE_LABELS[program.mode]}</span>
+          <summary
+            aria-label={MODE_LABELS[program.mode]}
+            data-compact-label={program.mode === 'blocks-text' ? 'Блоки+' : undefined}
+          >
+            <span className="arduino-mode-name">{MODE_LABELS[program.mode]}</span>
             <ChevronDown />
           </summary>
           <div className="arduino-mode-popover">
@@ -1630,6 +1576,18 @@ export function ArduinoCodePanel({
           </div>
         </details>
         <ArduinoToolbarOverflow active={Boolean(toolbarActions)}>
+          {collapsiblePalette && program.mode !== 'text' ? (
+            <button
+              type="button"
+              className="arduino-palette-toggle"
+              aria-expanded={showPalette}
+              aria-label={showPalette ? 'Скрыть палитру' : 'Палитра'}
+              title={showPalette ? 'Скрыть палитру' : 'Показать палитру'}
+              onClick={() => setPaletteVisible(!showPalette)}
+            >
+              Палитра
+            </button>
+          ) : null}
           {program.mode !== 'blocks' ? (
             <button
               type="button"
@@ -1732,7 +1690,10 @@ export function ArduinoCodePanel({
           onInsert={appendCommandSnippet}
         />
         {program.mode !== 'text' ? (
-          <div className="arduino-block-editor">
+          <div
+            className="arduino-block-editor"
+            data-palette={collapsiblePalette ? (showPalette ? 'open' : 'closed') : undefined}
+          >
             <HorizontalResizeHandle
               kind="palette"
               direction={1}
@@ -1757,7 +1718,7 @@ export function ArduinoCodePanel({
               inputPins={program.inputPins}
               programWorkspaceRef={programWorkspaceRef}
               category={category}
-              flyoutWidth={flyoutWidth}
+              flyoutWidth={showPalette ? flyoutWidth : 0}
               paletteScale={effectivePaletteScale}
               onChange={(workspaceJson, source) => {
                 initializeOnConvertRef.current = undefined;

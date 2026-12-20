@@ -1,3 +1,4 @@
+import { compactWorkbench, emptyInitialViewport, sceneViewport } from './scene-viewport';
 import { ordinaryLedVisualState } from './component-result-presentation';
 import {
   useCallback,
@@ -47,7 +48,6 @@ import {
   clientToWorld,
   clamp,
   completeOrthogonalRoute,
-  fitViewportToScreen,
   gestureViewport,
   freeWirePoint,
   lockOrthogonalBend,
@@ -153,26 +153,8 @@ function terminalRefKey(componentId: string, terminal: Terminal): string {
   return `${componentId}:${terminal}`;
 }
 
-function compactWorkbench(): boolean {
-  if (typeof window === 'undefined') return false;
-  return window.matchMedia?.('(max-width: 980px)').matches ?? window.innerWidth <= 980;
-}
-
 const ELECTRONICS_VIEWPORT_PREFIX = 'asa-electronics-viewport:';
 const WIRE_DRAG_THRESHOLD_PX = 5;
-const DESKTOP_INITIAL_ZOOM = 1.25;
-
-function emptyInitialViewport(): Viewport {
-  if (compactWorkbench()) return DEFAULT_VIEWPORT;
-  const width = STAGE_WIDTH / DESKTOP_INITIAL_ZOOM;
-  const height = STAGE_HEIGHT / DESKTOP_INITIAL_ZOOM;
-  return {
-    x: (STAGE_WIDTH - width) / 2,
-    y: (STAGE_HEIGHT - height) / 2,
-    zoom: DESKTOP_INITIAL_ZOOM,
-  };
-}
-
 function isArduinoUno(component: SchematicComponent): boolean {
   return component.componentTypeId === 'arduino-uno' || component.variantId === 'arduino-uno';
 }
@@ -252,6 +234,8 @@ export type ElectronicsWorkbenchProjectHost = Pick<
 >;
 
 export interface ElectronicsWorkbenchHostOptions {
+  /** Only the full electronics editor can replace an empty scene with a build. */
+  readonly allowAssemblies?: boolean;
   readonly runtimeInputEventLimit?: number;
   /** A local host has no diagnostics backend; ordinary editors keep reporting. */
   readonly reportSimulationDiagnostics?: boolean;
@@ -261,7 +245,7 @@ export interface ElectronicsWorkbenchHostOptions {
 
 export function useElectronicsWorkbench(projectId: string, userId: string, seatLearner = false) {
   const state = useWorkbenchProjectState(projectId, userId, seatLearner);
-  return Object.assign(useElectronicsWorkbenchHost(projectId, state), {
+  return Object.assign(useElectronicsWorkbenchHost(projectId, state, { allowAssemblies: true }), {
     departure: state.departure,
   });
 }
@@ -1337,7 +1321,7 @@ export function useElectronicsWorkbenchHost(
     else {
       void loadSimulationWorkerController()
         .then((Controller) => {
-          if (currentSession()) start(new Controller());
+          if (currentSession()) start(new Controller(undefined, 'pointer'));
         })
         .catch(() =>
           fail(
@@ -3548,36 +3532,43 @@ export function useElectronicsWorkbenchHost(
     });
   }
 
-  function fitSceneScaled(scale: number): void {
-    const fitted =
-      !document || (document.components.length === 0 && !document.annotations?.length)
-        ? emptyInitialViewport()
-        : (() => {
-            const bounds = sceneBounds(document, true);
-            const rect = stageRef.current?.getBoundingClientRect();
-            return bounds && rect
-              ? fitViewportToScreen(
-                  bounds,
-                  rect,
-                  STAGE_WIDTH,
-                  STAGE_HEIGHT,
-                  MIN_ZOOM,
-                  MAX_ZOOM,
-                  compactWorkbench() ? { left: 64, right: 28, top: 28, bottom: 28 } : 28,
-                )
-              : DEFAULT_VIEWPORT;
-          })();
-    const factor = Number.isFinite(scale) ? clamp(scale, 0.1, 1) : 1;
-    const zoom = clamp(fitted.zoom * factor, MIN_ZOOM, MAX_ZOOM);
-    // Preserve the fitted scene center while reducing apparent component size.
-    applyViewport({
-      zoom,
-      x: fitted.x + STAGE_WIDTH / (2 * fitted.zoom) - STAGE_WIDTH / (2 * zoom),
-      y: fitted.y + STAGE_HEIGHT / (2 * fitted.zoom) - STAGE_HEIGHT / (2 * zoom),
-    });
+  function fitSceneScaled(scale: number) {
+    applyViewport(sceneViewport(document, stageRef.current, scale));
   }
   function fitScene(): void {
     fitSceneScaled(1);
+  }
+
+  const pendingAssembly = useRef<SchematicDocument | null>(null);
+  useLayoutEffect(() => {
+    const next = pendingAssembly.current;
+    if (!next || libraryOpen) return;
+    pendingAssembly.current = null;
+    // Wait for the shelf to collapse before fitting the new document.
+    if (document === next) fitScene();
+  });
+
+  function installAssembly(
+    build: (base: SchematicDocument) => SchematicDocument,
+    title: string,
+  ): void {
+    const current = getCurrentDocument();
+    if (!options.allowAssemblies || !current || busy || !structuralEditAllowed()) return;
+    if (current.components.length || current.connections.length || current.annotations?.length) {
+      setNotice('Для сборки нужен пустой проект. Ваша цепь осталась без изменений.');
+      return;
+    }
+    const next = build(current);
+    cancelInteraction();
+    setSelection(null);
+    setCatalogPlacementState(null);
+    setPendingTerminal(null);
+    setWirePreviewEnd(null);
+    pendingAssembly.current = next;
+    commitDocument(next, 'Сборка «' + title + '» добавлена.');
+    setLibraryOpen(false);
+    setLibraryQuery('');
+    setCategory('all');
   }
 
   function nudgeSelection(dx: number, dy: number): void {
@@ -4012,6 +4003,7 @@ export function useElectronicsWorkbenchHost(
     catalogPreviewRef,
     syncCatalogPreview,
     selectFamilyByTouch,
+    installAssembly: options.allowAssemblies ? installAssembly : undefined,
     addComponent,
     addFamily,
     beginFamilyPlacement,

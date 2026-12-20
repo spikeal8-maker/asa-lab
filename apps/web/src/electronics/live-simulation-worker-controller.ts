@@ -15,6 +15,11 @@ import {
 } from './simulation-failure';
 import { ElectronicsSimulationWorkerClient } from './simulation-worker-client';
 import type { SimulationTimedAdvancePayload } from './simulation-worker-protocol';
+import {
+  acknowledgedArduinoWake,
+  type ArduinoWake,
+  type ArduinoWakeSnapshot,
+} from './live-simulation-arduino-wake';
 import { LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS } from './led-temporal-presentation';
 
 export interface ElectronicsSimulationWorkerExecutor {
@@ -100,6 +105,10 @@ const DISPLAY_ONLY_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
 };
 const ARDUINO_SOURCE_PROPERTY = 'arduinoSource' as const;
 const RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS = 100_000;
+// A human tap may start and end while one frame is in flight. Give the
+// sketch time to sample both levels, including a short release debounce.
+// Recorded engine inputs and host-driven, exact timelines stay untouched.
+const BUTTON_LEVEL_MIN_US = 30_000;
 // Presentation requests are finite even when host demand accumulates faster than
 // physics can advance. This does not change the engine's barriers/work budget.
 // At most 25 ms separates complete observations, including during catch-up.
@@ -108,83 +117,6 @@ const RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS = 100_000;
 const COMPLETE_OBSERVATION_WINDOW_MICROSECONDS = LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS;
 // Only defer the last ordinary poll before a known wake, within one host tick.
 const ARDUINO_WAKE_RESERVATION_MICROSECONDS = 10_000;
-
-interface ArduinoWakeSnapshot {
-  readonly reachedMicroseconds?: number;
-  readonly inputs?: readonly unknown[];
-  readonly nextInputIndex?: number;
-  readonly thermalEpochs?: readonly { readonly loadRatio: number }[];
-  readonly boards?: readonly {
-    readonly componentId: string;
-    readonly runtime?: {
-      readonly programFingerprint?: string;
-      readonly resumeAtMs?: number;
-      readonly tones?: Readonly<Record<string, unknown>>;
-      readonly outputVoltages?: Readonly<Record<string, number>>;
-      readonly faults?: readonly unknown[];
-      readonly serial?: unknown;
-      readonly servo?: unknown;
-      readonly pulseWait?: unknown;
-      readonly ultrasonicAdapter?: unknown;
-    };
-  }[];
-}
-
-interface ArduinoWake {
-  readonly dueMicroseconds: number;
-  readonly coalesceIdlePolls: boolean;
-}
-
-function acknowledgedArduinoWake(
-  advance: SimulationTimedAdvancePayload,
-  snapshot: ArduinoWakeSnapshot,
-  balancedWakeDeadline: number | null,
-): ArduinoWake | null {
-  const committed = advance.committedHorizonMicroseconds;
-  // This engine profile admits one Uno and only axial resistors/red LEDs. Other
-  // topologies can have independent deadlines not represented by the MCU wake.
-  if (
-    advance.executionStatus !== 'ready' ||
-    !advance.result?.solved ||
-    !advance.result.quality?.passed ||
-    advance.state.continuation?.clockProfileId !== 'electrothermal-events-v2' ||
-    advance.ledTemporal?.toMicroseconds !== committed ||
-    snapshot.reachedMicroseconds !== committed ||
-    snapshot.inputs?.length !== snapshot.nextInputIndex ||
-    !snapshot.inputs ||
-    snapshot.boards?.length !== 1 ||
-    !snapshot.thermalEpochs?.every((epoch) => epoch.loadRatio >= 0 && epoch.loadRatio <= 1)
-  )
-    return null;
-  // A current load at or below rating cannot increase damage or reach failure
-  // temperature under either passive profile before a new output/input event.
-  const runtime = snapshot.boards[0]?.runtime;
-  if (
-    typeof runtime?.resumeAtMs !== 'number' ||
-    !runtime.tones ||
-    Object.keys(runtime.tones).length !== 0 ||
-    runtime.servo ||
-    runtime.pulseWait ||
-    runtime.ultrasonicAdapter
-  )
-    return null;
-  const due = Math.round(runtime.resumeAtMs * 1000);
-  // Only an already balanced sleep can reserve its remaining short tail.
-  const shortTail = due - committed <= 5_000;
-  if (!Number.isSafeInteger(due) || due <= committed || (shortTail && due !== balancedWakeDeadline))
-    return null;
-  const coalesceIdlePolls =
-    snapshot.inputs.length === 0 &&
-    advance.diagnostics.length === 0 &&
-    advance.ledTemporal.components.every((channel) => !channel.truncated) &&
-    (advance.ledTemporal.arduinoIndicators ?? []).every((channel) => !channel.truncated) &&
-    runtime.faults?.length === 0 &&
-    !runtime.serial &&
-    runtime.outputVoltages !== undefined &&
-    Object.values(runtime.outputVoltages).every((voltage) => voltage === 0 || voltage === 5);
-  if (shortTail && !coalesceIdlePolls) return null;
-  return { dueMicroseconds: due, coalesceIdlePolls };
-}
 
 function boundedInputObservationHorizon(
   eventAtMicroseconds: number,
@@ -386,6 +318,7 @@ export class ElectronicsLiveSimulationWorkerController {
   private inputBudgetExhausted = false;
   private publishedInputBudget: LiveSimulationInputBudget | null = null;
   private lastInputEventAtMicroseconds = -1;
+  private readonly lastButtonEdge = new Map<string, number>();
   private horizonOffsetMicroseconds = 0;
   private acknowledgedWake: ArduinoWake | null = null;
   private balancedWakeDeadline: number | null = null;
@@ -416,6 +349,7 @@ export class ElectronicsLiveSimulationWorkerController {
 
   constructor(
     private readonly executor: ElectronicsSimulationWorkerExecutor = new ElectronicsSimulationWorkerClient(),
+    private readonly buttonTiming: 'exact' | 'pointer' = 'exact',
   ) {}
 
   start(
@@ -467,7 +401,22 @@ export class ElectronicsLiveSimulationWorkerController {
     );
     const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     const eventAtMicroseconds = Math.max(committed + 1, this.lastInputEventAtMicroseconds + 1);
-    const events = timedRuntimeEvents(previousDocument, document, eventAtMicroseconds);
+    let events = timedRuntimeEvents(previousDocument, document, eventAtMicroseconds);
+    if (this.buttonTiming === 'pointer' && events.length) {
+      const edges = events.filter(
+        (e) =>
+          e.operation === 'state' &&
+          document.components.some((c) => c.id === e.targetId && c.kind === 'button'),
+      );
+      let at = eventAtMicroseconds;
+      for (const edge of edges) {
+        const last = this.lastButtonEdge.get(edge.targetId);
+        if (last !== undefined) at = Math.max(at, last + BUTTON_LEVEL_MIN_US);
+      }
+      // One document edit is one simultaneous group, including other inputs.
+      if (at !== eventAtMicroseconds) events = events.map((e) => ({ ...e, atMicroseconds: at }));
+      for (const edge of edges) this.lastButtonEdge.set(edge.targetId, at);
+    }
     this.lastRuntimeDocument = document;
     const requestedHorizonMicroseconds = this.enqueueInputEvents(events, canonicalHorizon);
     if (requestedHorizonMicroseconds === null) return;
@@ -664,6 +613,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.inputBudgetExhausted = false;
     this.publishedInputBudget = null;
     this.lastInputEventAtMicroseconds = -1;
+    this.lastButtonEdge.clear();
     this.observationWindowMicroseconds = COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
     this.firstPositiveObservation = false;
     this.callbacks?.onSerialProjection?.([]);
@@ -702,6 +652,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.inputBudgetExhausted = false;
     this.publishedInputBudget = null;
     this.lastInputEventAtMicroseconds = -1;
+    this.lastButtonEdge.clear();
     this.horizonOffsetMicroseconds = 0;
     this.firstPositiveObservation = false;
     this.inFlight = false;
@@ -724,6 +675,10 @@ export class ElectronicsLiveSimulationWorkerController {
       atMicroseconds: event.atMicroseconds + deltaMicroseconds,
     }));
     this.pendingInputEvents = retimed;
+    for (const e of retimed) {
+      if (e.operation === 'state' && this.lastButtonEdge.has(e.targetId))
+        this.lastButtonEdge.set(e.targetId, e.atMicroseconds);
+    }
     const lastEventMicrosecond = retimed[retimed.length - 1]!.atMicroseconds;
     this.lastInputEventAtMicroseconds = Math.max(
       this.lastInputEventAtMicroseconds,
@@ -798,12 +753,17 @@ export class ElectronicsLiveSimulationWorkerController {
       : coalesceIdlePolls
         ? Math.min(wake.dueMicroseconds, committed + window)
         : wake.dueMicroseconds;
-    // A ready response can arrive just before the next MCU transition. Arm
-    // that known wake now when there is less than one ordinary poll to wait.
+    // A delayed receipt can leave too little of the next poll for the Worker
+    // to prepare the edge. Allow up to one poll of measured lag for private
+    // preparation. The timer and admission still use the actual MCU deadline.
+    const preparationLead = this.executor.prepareAdvance
+      ? Math.min(ARDUINO_WAKE_RESERVATION_MICROSECONDS, Math.max(0, horizon - committed))
+      : 0;
     if (
       (proactive &&
         !balanced &&
-        (!coalesceIdlePolls || due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS)) ||
+        (!coalesceIdlePolls ||
+          due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS + preparationLead)) ||
       horizon >= due ||
       due > committed + window ||
       (!coalesceIdlePolls && due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS)
@@ -831,20 +791,27 @@ export class ElectronicsLiveSimulationWorkerController {
       return this.wakeReservation !== null;
     }
     this.wakeReservation = { token, cancel };
+    // Prepare the last refresh of a two-span sleep. For a longer hold
+    // do so only if the measured lag consumes the remaining slack in
+    // those two windows. Admission still uses the real host clock.
+    const prepareRefresh =
+      balanced &&
+      gap > window &&
+      gap <= 2 * window &&
+      (this.balancedWakeDeadline !== wake.dueMicroseconds || gap + preparationLead > 2 * window);
     this.balancedWakeDeadline = balanced ? wake.dueMicroseconds : null;
-    // Prepare only the confirmed MCU wake, including the next instruction boundary
-    // after returning from loop(). Both endpoints stay inside the normal window.
     const document = this.canonicalDocument;
     const runtimeDocument = this.lastRuntimeDocument;
     if (
       coalesceIdlePolls &&
-      due === wake.dueMicroseconds &&
+      (due === wake.dueMicroseconds || prepareRefresh) &&
       document &&
       runtimeDocument &&
       this.executor.prepareAdvance
     ) {
       const state = this.timedState;
-      const target = Math.min(due + 1, committed + window);
+      // Only the real wake needs the next instruction boundary after loop().
+      const target = due === wake.dueMicroseconds ? Math.min(due + 1, committed + window) : due;
       const id = this.executor.prepareAdvance(generationId, document, state, target);
       if (
         id &&
@@ -1169,6 +1136,38 @@ export class ElectronicsLiveSimulationWorkerController {
     if (isStartup) {
       this.firstPositiveObservation = this.callbacks?.readHostHorizonMicroseconds !== undefined;
       this.startupTarget = null;
+      // Only the editor schedules optical wakes. Read-only players drive
+      // frames from RAF and expect a reply for every computation request.
+      // Let the Worker validate the accepted zero checkpoint in parallel. A
+      // one-microsecond lower bound stops before the first MCU instruction.
+      // Only a later positive host reading can claim this preparation.
+      const runtime = this.lastRuntimeDocument;
+      if (
+        this.firstPositiveObservation &&
+        this.callbacks?.onInitialReady &&
+        this.callbacks.scheduleArduinoWake &&
+        this.callbacks.allowIdlePollCoalescing &&
+        advance.state.continuation?.clockProfileId === 'electrothermal-events-v2' &&
+        advance.ledTemporal?.components.length &&
+        !this.paused &&
+        !this.pendingInputEvents.length &&
+        runtime &&
+        completedDocument &&
+        completedDocument === this.canonicalDocument &&
+        this.executor.prepareAdvance
+      ) {
+        const state = this.timedState;
+        const id = this.executor.prepareAdvance(generationId, completedDocument, state, 1);
+        if (generationId !== this.generationId) return;
+        if (
+          id &&
+          !this.paused &&
+          !this.inFlight &&
+          this.lastRuntimeDocument === runtime &&
+          this.timedState === state
+        )
+          this.preparedWake = { id, document: runtime, state, horizon: 1 };
+      }
       this.callbacks?.onInitialReady?.(this.horizonOffsetMicroseconds);
       if (generationId !== this.generationId) return;
     }

@@ -1,3 +1,4 @@
+import { validLiveControl, applyInput, sameInput } from './arduino-live-input.js';
 import {
   ordinaryOwnedGraph,
   strictOwnedDocument,
@@ -24,7 +25,10 @@ import {
   type ArduinoTerminalVoltages,
   type ArduinoPinMode,
 } from './arduino-program-runtime.js';
-import { analyseArduinoSourceSupport } from './arduino-capabilities.js';
+import {
+  analyseArduinoSourceSupport,
+  serialDefinitionsAreOriginal,
+} from './arduino-capabilities.js';
 import { observeArduinoInputs } from './arduino-adc-observation.js';
 import {
   ARDUINO_SERIAL_RX_INGRESS_TEXT_LIMIT,
@@ -50,7 +54,8 @@ import { arduinoNumericTypesHaveOriginalDefinition } from './arduino-values.js';
 import { strictElectricalIdentitiesHaveOriginalDefinition } from './model-identity.js';
 import { ordinaryLedProfilesHaveOriginalDefinition } from './led-model.js';
 import { resistorDeviceModelHasOriginalDefinition } from './models/linear-dc-models.js';
-import { NPN_DEVICE_MODEL } from './models/npn-dc-model.js';
+import { NPN_DEVICE_MODEL, npnDefinitionsAreOriginal } from './models/npn-dc-model.js';
+import { passiveScanIdentitiesAreOriginal } from './model-identity.js';
 import { PNP_DEVICE_MODEL } from './models/pnp-dc-model.js';
 import type { ElectronicsDocument, SchematicComponent, Terminal } from './document.js';
 import { simulationInputDigest } from './simulation-input-digest.js';
@@ -61,14 +66,6 @@ import {
   prepareL298nExternalSquareWaves,
   nextL298nPwmEdgeMicroseconds,
 } from './models/l298n-pwm-model.js';
-import { REGULATED_POWER_SUPPLY_PROFILE } from './models/regulated-power-supply-model.js';
-import {
-  SIGNAL_GENERATOR_MAX_AMPLITUDE_VPP,
-  SIGNAL_GENERATOR_MAX_FREQUENCY_HZ,
-  SIGNAL_GENERATOR_MAX_OFFSET_VOLT,
-  SIGNAL_GENERATOR_MIN_FREQUENCY_HZ,
-  SIGNAL_GENERATOR_MIN_OFFSET_VOLT,
-} from './models/signal-generator-model.js';
 import {
   advanceThermalState,
   strictThermalProfilesHaveOriginalDefinition,
@@ -85,6 +82,7 @@ import {
 import {
   compileCircuit,
   compileQualityTopology,
+  transientNumbers,
   verifyCircuitQuality,
   createArduinoQualityTraversal,
   createArduinoCheckpointQuality,
@@ -150,7 +148,11 @@ import {
   type ServoMotorRuntimeState,
 } from './models/servo-runtime.js';
 
-const MAX_INPUT_EVENTS = 1024;
+const MAX_PENDING_INPUTS = 1024;
+// Space for the committed levels of up to 300 components (at most five
+// independent controls each) and the engine's recent history. Bound the
+// entire array even when a caller supplies a corrupt continuation cursor.
+const MAX_INPUTS_WITH_CHECKPOINT = 2048 + MAX_PENDING_INPUTS;
 const MAX_BOARDS = 8;
 const ELECTROTHERMAL_MODELS = new Set([
   'ordinary-led',
@@ -390,55 +392,15 @@ function clockedComponent(component: SchematicComponent): boolean {
   );
 }
 
-function validLiveControl(component: SchematicComponent, event: ArduinoCircuitInputEvent): boolean {
-  const { property, value } = event;
-  if (component.componentTypeId === 'regulated-power-supply') {
-    if (property === 'outputEnabled') return typeof value === 'boolean';
-    if (typeof value !== 'number' || !Number.isFinite(value)) return false;
-    return property === 'voltageSetpointVolt'
-      ? value >= REGULATED_POWER_SUPPLY_PROFILE.voltageMinVolt &&
-          value <= REGULATED_POWER_SUPPLY_PROFILE.voltageMaxVolt
-      : property === 'currentLimitAmp' &&
-          value >= REGULATED_POWER_SUPPLY_PROFILE.currentMinAmp &&
-          value <= REGULATED_POWER_SUPPLY_PROFILE.currentMaxAmp;
-  }
-  if (component.componentTypeId === 'signal-generator') {
-    if (property === 'outputEnabled') return typeof value === 'boolean';
-    if (property === 'waveform')
-      return value === 'sine' || value === 'square' || value === 'triangle';
-    if (typeof value !== 'number' || !Number.isFinite(value)) return false;
-    if (property === 'frequencyHz')
-      return (
-        value >= SIGNAL_GENERATOR_MIN_FREQUENCY_HZ && value <= SIGNAL_GENERATOR_MAX_FREQUENCY_HZ
-      );
-    if (property === 'amplitudeVpp')
-      return value >= 0 && value <= SIGNAL_GENERATOR_MAX_AMPLITUDE_VPP;
-    return (
-      property === 'dcOffsetVolt' &&
-      value >= SIGNAL_GENERATOR_MIN_OFFSET_VOLT &&
-      value <= SIGNAL_GENERATOR_MAX_OFFSET_VOLT
-    );
-  }
-  if (component.componentTypeId === 'oscilloscope') {
-    if (property === 'displayEnabled') return typeof value === 'boolean';
-    if (typeof value !== 'number' || !Number.isFinite(value)) return false;
-    if (property === 'voltsPerDivision') return value > 0 && value <= 100;
-    if (property === 'timePerDivisionMs') return value > 0 && value <= 10_000;
-    return property === 'triggerLevelVolt' && value >= -100 && value <= 100;
-  }
-  if (component.componentTypeId === 'multimeter' && property === 'measurementMode') {
-    return value === 'dc-voltage' || value === 'dc-current' || value === 'resistance';
-  }
-  return false;
-}
-
 function validInputs(
   document: ElectronicsDocument,
   inputs: readonly ArduinoCircuitInputEvent[],
+  committed: number,
 ): boolean {
   return (
     Array.isArray(inputs) &&
-    inputs.length <= MAX_INPUT_EVENTS &&
+    inputs.length <= MAX_INPUTS_WITH_CHECKPOINT &&
+    inputs.length - committed <= MAX_PENDING_INPUTS &&
     inputs.every((event, index) => {
       if (
         !event ||
@@ -497,35 +459,6 @@ function validInputs(
       );
     })
   );
-}
-
-function sameInput(left: ArduinoCircuitInputEvent, right: ArduinoCircuitInputEvent): boolean {
-  return (
-    left.atMicroseconds === right.atMicroseconds &&
-    left.componentId === right.componentId &&
-    left.property === right.property &&
-    left.value === right.value
-  );
-}
-
-function applyInput(
-  document: ElectronicsDocument,
-  event: ArduinoCircuitInputEvent,
-): ElectronicsDocument {
-  if (event.property === 'serialRx') return document;
-  return {
-    ...document,
-    components: document.components.map((component) =>
-      component.id === event.componentId
-        ? event.property !== 'state' && event.property !== 'wiperPosition'
-          ? {
-              ...component,
-              stateProperties: { ...component.stateProperties, [event.property]: event.value },
-            }
-          : ({ ...component, [event.property]: event.value } as SchematicComponent)
-        : component,
-    ),
-  };
 }
 
 /**
@@ -587,6 +520,23 @@ function matchesOwnedRuntime(
     : arduinoRuntimeStateMatchesProgram(source, state);
 }
 
+const scanModelsAreOriginal = () =>
+  npnDefinitionsAreOriginal() &&
+  passiveScanIdentitiesAreOriginal() &&
+  serialDefinitionsAreOriginal();
+
+function usesPassiveScan(document: ElectronicsDocument): boolean {
+  return (
+    document.components.some((c) => c.kind === 'breadboard') ||
+    (document.components.some((c) => c.kind === 'seven-segment') &&
+      document.components.some(
+        (c) =>
+          c.componentTypeId === 'transistor-npn' ||
+          c.kind === 'button' ||
+          c.kind === 'potentiometer',
+      ))
+  );
+}
 function originalOwnedProducers(): boolean {
   // The two stable module literals must reject strict components before touching
   // their unused methods. Descriptor reads never execute a replacement getter.
@@ -624,10 +574,11 @@ export function createOwnedArduinoCircuitClockRequest(
   // could have seen it, restoration of the public producers cannot promote it.
   let admitted = false;
   let rawDisplay = false;
+  let scannedDisplay = false;
   try {
+    const privateGraph = ordinaryOwnedGraph([document, request]) && originalOwnedProducers();
     const eligible =
-      ordinaryOwnedGraph([document, request]) &&
-      originalOwnedProducers() &&
+      privateGraph &&
       (request.inputEvents === undefined ||
         (Array.isArray(request.inputEvents) && request.inputEvents.length === 0)) &&
       (!request.state?.continuation ||
@@ -639,6 +590,16 @@ export function createOwnedArduinoCircuitClockRequest(
       document.components.some((component) => component.kind === 'seven-segment') &&
       strictOwnedDocument(document, true) &&
       rawDisplayElectricalDefinitionIsOriginal();
+    scannedDisplay =
+      privateGraph &&
+      !admitted &&
+      !rawDisplay &&
+      usesPassiveScan(document) &&
+      strictOwnedDocument(document, true, true) &&
+      (!request.state?.continuation ||
+        ordinaryOwnedContinuation(request.state.continuation.serializedState, true)) &&
+      scanModelsAreOriginal() &&
+      rawDisplayElectricalDefinitionIsOriginal();
   } catch {
     // Malformed public arguments retain their original validation/exception path.
   }
@@ -647,6 +608,11 @@ export function createOwnedArduinoCircuitClockRequest(
     admitted = admitted && originalOwnedProducers();
     rawDisplay =
       rawDisplay && originalOwnedProducers() && rawDisplayElectricalDefinitionIsOriginal();
+    scannedDisplay =
+      scannedDisplay &&
+      originalOwnedProducers() &&
+      scanModelsAreOriginal() &&
+      rawDisplayElectricalDefinitionIsOriginal();
     return admitted;
   };
   return {
@@ -673,7 +639,7 @@ export function createOwnedArduinoCircuitClockRequest(
         options,
         observeLedTemporal,
         check,
-        () => rawDisplay,
+        () => rawDisplay || scannedDisplay,
         validatedDigest,
         observeSevenSegmentTemporal,
         electricalTemplateOwner,
@@ -1109,10 +1075,14 @@ function* iterateArduinoCircuitClock(
     return fault('invalid_document', 'Электрический документ содержит некорректные значения.');
   }
   const inputs = options.inputs ?? previous?.inputs ?? [];
-  if (!validInputs(document, inputs))
+  // The complete prefix and its time boundary are verified below before
+  // applying inputs. Only unapplied events occupy the pending queue.
+  const committedInputs =
+    previous && Number.isSafeInteger(previous.nextInputIndex) ? previous.nextInputIndex : 0;
+  if (!validInputs(document, inputs, committedInputs))
     return fault(
       'invalid_input_history',
-      'История входов должна быть упорядоченной, конечной и содержать не более 1024 событий кнопки/переключателя/потенциометра.',
+      'Проверьте порядок и значения входных событий. В очереди может быть не более 1024 необработанных событий.',
     );
   const compileDiagnostics = new Map<string, ArduinoCircuitClockDiagnostic>();
   const localUnsupportedCodes = new Set([
@@ -1247,7 +1217,7 @@ function* iterateArduinoCircuitClock(
         previous.reachedMicroseconds,
         previous.physicalState,
       ) ||
-      !validInputs(document, previous.inputs) ||
+      !validInputs(document, previous.inputs, committedInputs) ||
       !Number.isInteger(previous.nextInputIndex) ||
       previous.nextInputIndex < 0 ||
       previous.nextInputIndex > previous.inputs.length ||
@@ -1412,6 +1382,13 @@ function* iterateArduinoCircuitClock(
     );
   let qualityDocument = ownedPreparation?.qualityDocument;
   let qualityCircuit = ownedPreparation?.qualityCircuit;
+  // Only the private scan can return the same node array on a second
+  // solve. It belongs to exactly one solved GPIO and transistor state. Reuse
+  // its KCL and power check, never the clock or heat values.
+  const scanQuality =
+    ownedPreparation && usesPassiveScan(document)
+      ? new WeakMap<SolveResult['nodes'], ReturnType<typeof verifyCircuitQuality>>()
+      : undefined;
   const withQuality = (
     frame: SolveResult,
     time: number,
@@ -1456,6 +1433,18 @@ function* iterateArduinoCircuitClock(
         traversal: createArduinoQualityTraversal(activeDocument, qualityCircuit, layout.owner),
       };
     }
+    if (
+      scanQuality &&
+      frame.solved &&
+      frame.transientState?.thermal.every((t) => t.failureMode !== 'open')
+    ) {
+      const known = scanQuality.get(frame.nodes);
+      if (known && transientNumbers(frame).every(Number.isFinite))
+        return { ...frame, quality: known };
+      const quality = verifyCircuitQuality(activeDocument, qualityCircuit, frame, qualityOptions);
+      if (quality.passed) scanQuality.set(frame.nodes, quality);
+      return { ...frame, quality };
+    }
     return {
       ...frame,
       quality: ownership?.quality
@@ -1468,7 +1457,7 @@ function* iterateArduinoCircuitClock(
   const preparation = () => {
     if (!ownedPreparation) return undefined;
     if (solveDocument !== activeDocument || !solvePreparation) {
-      solvePreparation = prepareCircuitSolve(activeDocument);
+      solvePreparation = prepareCircuitSolve(activeDocument, usesPassiveScan(activeDocument));
       solveDocument = activeDocument;
       ownedPreparation.solveDocument = activeDocument;
       ownedPreparation.solve = solvePreparation;

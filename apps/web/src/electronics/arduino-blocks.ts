@@ -1,4 +1,5 @@
 import { registerArduinoConnectionChecker } from './arduino-block-ui';
+import { scanDigitsFunctions } from './four-digit-program';
 import {
   literalArduinoPin,
   literalArduinoServoPin,
@@ -62,6 +63,7 @@ const TOOLBOX_BY_CATEGORY: Record<ArduinoBlockCategory, readonly string[]> = {
     'asa_lcd_cursor',
     'asa_lcd_clear',
     'asa_lcd_i2c_setup',
+    'asa_scan_digits',
     'asa_7seg_setup',
     'asa_7seg_print',
     'asa_7seg_clear',
@@ -697,6 +699,11 @@ function statements(first: ScratchBlocks.Block | null): string {
       case 'asa_lcd_clear':
         lines.push(`${lcdMember(block)}clear();`);
         break;
+      case 'asa_scan_digits':
+        lines.push(
+          `${temporaryIdentifier(block, 'asaScanDigits')}(constrain(${valueOf('VALUE', '1234')}, 0, 9999));`,
+        );
+        break;
       case 'asa_7seg_print':
         lines.push(
           `${temporaryIdentifier(block, `display_${field(block, 'DISPLAY', '1')}`)}.print(${valueOf('VALUE', '1234')});`,
@@ -759,6 +766,14 @@ export function generateArduinoCode(
       .map((block) => identifier(variableName(block))),
   );
   for (const name of variableNames) declarations.push(`float ${name} = 0;`);
+  if (blockTypes.has('asa_scan_digits')) {
+    declarations.push(
+      scanDigitsFunctions(
+        workspaceIdentifier(workspace, 'asaScanDigits'),
+        workspaceIdentifier(workspace, 'asaShowDigit'),
+      ),
+    );
+  }
 
   const servoBlocks = allBlocks.filter(
     (block) => block.type === 'asa_servo_write' || block.type === 'asa_servo_read',
