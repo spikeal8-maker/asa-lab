@@ -394,6 +394,10 @@ try {
     await topCube.waitFor({ state: 'attached' });
     await button('Сверху').first().click();
     await topCube.click();
+    const info = p.locator('#robotics-panel-field .studio-object-card');
+    await info.waitFor();
+    assert.equal(await p.getByRole('combobox', { name: 'Поставить на' }).isVisible(), false);
+    await info.getByRole('button', { name: 'Свойства', exact: true }).click();
     const support = p.getByRole('combobox', { name: 'Поставить на' });
     await support.selectOption('base');
     const height = p.getByLabel('Низ над полем', { exact: true });

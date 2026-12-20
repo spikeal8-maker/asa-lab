@@ -75,7 +75,9 @@ export interface RoboticsBodyBase extends RoboticsPose {
   readonly id: string;
   readonly label?: string;
   readonly massKg: number;
-  /** Initial distance from Z=0 to the lower face in spatial mode. */
+  readonly tiltXRadians?: number;
+  readonly tiltYRadians?: number;
+  /** Initial distance from Z=0 to the lowest point after rotation. */
   readonly baseHeightMeters?: number;
   readonly heightMeters: number;
   readonly slidingFrictionCoefficient: number;
@@ -155,7 +157,31 @@ export type RoboticsObjectKey =
   | `mark-group:${string}`
   | `decoration:${string}`;
 
+// Independent sockets in simplified Studio. Installation is relative to
+// the wheel axle, with positive X forwards, Y left and Z above the floor.
+/** Slot numbers are stable in saved Studio programs even if a transducer is moved. */
+export const STUDIO_RANGE_PORTS = [
+  { port: 1, name: 'front', label: 'Спереди' },
+  { port: 2, name: 'left', label: 'Слева' },
+  { port: 3, name: 'right', label: 'Справа' },
+  { port: 4, name: 'rear', label: 'Сзади' },
+  { port: 5, name: 'front2', label: 'Спереди 2' },
+  { port: 6, name: 'left2', label: 'Слева 2' },
+  { port: 7, name: 'right2', label: 'Справа 2' },
+  { port: 8, name: 'rear2', label: 'Сзади 2' },
+] as const;
+export interface StudioRangeMount {
+  readonly owner: string;
+  readonly port: Exclude<(typeof STUDIO_RANGE_PORTS)[number]['port'], 1>;
+  readonly sensor: 'hc-sr04' | 'ping';
+  readonly enabled: boolean;
+  readonly forward: number;
+  readonly left: number;
+  readonly height: number;
+  readonly angle: number;
+}
 export interface RoboticsWorldDocument {
+  readonly rangeMounts?: readonly StudioRangeMount[];
   readonly physicsProfile:
     | 'kinematic-rover-discs-v1'
     | 'kinematic-rover-bodies-v2'
@@ -282,6 +308,14 @@ export const ROBOTICS_FIELD_PRESETS = [
 
 export type RoboticsFieldPresetId = (typeof ROBOTICS_FIELD_PRESETS)[number]['id'];
 
+export {
+  graspSurface,
+  bodyExtents,
+  bodyRotation,
+  bodyTransform,
+  supportBottom,
+  tilted,
+} from './world-tilt.js';
 export { obstacleFootprints, terrainHeight, archSideWidth } from './world-terrain.js';
 
 export function createRoboticsWall(id: string, position: RoboticsPoint): RoboticsRectObstacle {
@@ -486,6 +520,11 @@ export function setRoboticsPhysicsMode(
     throw new Error('Неизвестный режим физики.');
   if (
     mode !== 'spatial' &&
+    world.field.bodies.some((item) => item.tiltXRadians || item.tiltYRadians)
+  )
+    throw new Error('Сначала уберите наклон предметов по X и Y. Для наклона нужна динамика 3D.');
+  if (
+    mode !== 'spatial' &&
     [...world.field.bodies, ...world.field.balls].some((o) => o.baseHeightMeters)
   )
     throw new Error(
@@ -629,6 +668,42 @@ export function decodeRobotCalibration(value: unknown): RoboticsWorldDocument['r
 }
 
 /** Structural decoding is separate from the geometric acceptance in the public world facade. */
+function parseRangeMounts(value: unknown): readonly StudioRangeMount[] {
+  const sockets = new Set<string>();
+  return collection(value, 34 * (STUDIO_RANGE_PORTS.length - 1), 'дополнительные дальномеры').map(
+    (raw) => {
+      const item = record(raw, 'дальномер');
+      const { owner, port, sensor, enabled } = item;
+      if (
+        typeof owner !== 'string' ||
+        !/^(?:user|round|custom-[a-z0-9-]{1,48})$/.test(owner) ||
+        (port !== 2 &&
+          port !== 3 &&
+          port !== 4 &&
+          port !== 5 &&
+          port !== 6 &&
+          port !== 7 &&
+          port !== 8) ||
+        (sensor !== 'hc-sr04' && sensor !== 'ping') ||
+        typeof enabled !== 'boolean'
+      )
+        throw Error('Проверьте сборку, разъём и тип дальномера.');
+      const key = owner + ':' + port;
+      if (sockets.has(key)) throw Error('На один разъём можно подключить только один дальномер.');
+      sockets.add(key);
+      return {
+        owner,
+        port,
+        sensor,
+        enabled,
+        forward: bounded(item.forward, 'смещение вперёд', -0.15, 0.15),
+        left: bounded(item.left, 'смещение влево', -0.12, 0.12),
+        height: bounded(item.height, 'высота дальномера', 0.02, 0.2),
+        angle: bounded(item.angle, 'направление дальномера', -Math.PI, Math.PI),
+      };
+    },
+  );
+}
 export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocument {
   const source = record(value, 'поле и робот');
   if (
@@ -900,10 +975,20 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
     visuals?.reduce((sum, visual) => sum + (visual.imageData?.length ?? 0), 0) ?? 0;
   if (embeddedImageLength > 480_000)
     throw new Error('Общий размер картинок поля превышает 360 КБ. Уменьшите изображения.');
+  function tilt(value: unknown, axis: string) {
+    if (value === undefined || value === 0) return 0;
+    if (source.physicsProfile !== 'rigid-body-3d-v1')
+      throw new Error('Для наклона предмета нужна динамика 3D.');
+    return bounded(value, 'наклон по ' + axis, -Math.PI, Math.PI);
+  }
   const bodies: RoboticsBody[] = extended
     ? collection(field.bodies, ROBOTICS_SCENE_LIMITS.bodies, 'предметы').map((value) => {
         const body = record(value, 'предмет');
+        const tiltXRadians = tilt(body.tiltXRadians, 'X'),
+          tiltYRadians = tilt(body.tiltYRadians, 'Y');
         const common: RoboticsBodyBase = {
+          ...(tiltXRadians ? { tiltXRadians } : {}),
+          ...(tiltYRadians ? { tiltYRadians } : {}),
           id: objectId(body.id),
           ...label(body.label),
           ...appearance(body.appearance),
@@ -1041,6 +1126,9 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       ...(visuals ? { visuals } : {}),
       ...extraField,
     },
+    ...(source.rangeMounts === undefined
+      ? {}
+      : { rangeMounts: parseRangeMounts(source.rangeMounts) }),
     robot: decodeRobotCalibration(source.robot),
     initialPose: {
       ...point(pose, 'стартовая позиция'),

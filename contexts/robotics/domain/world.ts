@@ -1,3 +1,5 @@
+import { tilted, bodyTransform } from './world-tilt.js';
+import { spatialBottom } from './world-physics.js';
 import { obstacleFootprints, extendRoboticsWorld } from './world-document.js';
 /** Public robotics facade. Electrical motors, Arduino and committed time belong to Electronics. */
 import {
@@ -57,7 +59,9 @@ export interface RoboticsWorldState {
   readonly pendingRightMeters: number;
   readonly leftRpm: number;
   readonly rightRpm: number;
-  readonly trail: readonly RoboticsPose[];
+  readonly trail: readonly (RoboticsPose & { readonly penStart?: true })[];
+  /** Pen samples share trail coordinates, never the chassis odometry. */
+  readonly penTrace?: boolean;
   readonly haltReason: string | null;
   readonly bodies?: readonly RoboticsRigidBodyState[];
   readonly robotVelocity?: {
@@ -109,7 +113,8 @@ export function worldForSavedField(
   field: RoboticsWorldDocument['field'],
 ) {
   const raised = (list: unknown) =>
-    Array.isArray(list) && list.some((item) => item?.baseHeightMeters);
+    Array.isArray(list) &&
+    list.some((item) => item?.baseHeightMeters || item?.tiltXRadians || item?.tiltYRadians);
   return world.physicsProfile !== 'rigid-body-3d-v1' &&
     (raised(field?.bodies) || raised(field?.balls))
     ? extendRoboticsWorld(world, 'spatial')
@@ -175,6 +180,7 @@ export function createRoboticsWorldState(world: RoboticsWorldDocument): Robotics
       ? {
           bodies: world.field.bodies.map((body) => ({
             id: body.id,
+            ...(tilted(body) ? { spatial: bodyTransform(body, spatialBottom(world, body)) } : {}),
             ...(body.baseHeightMeters ? { elevationMeters: body.baseHeightMeters } : {}),
             xMeters: body.xMeters,
             yMeters: body.yMeters,

@@ -1,3 +1,4 @@
+import type { SideMetricScale } from './studio-metric';
 import creditsUrl from './assets/studio-assemblies-attribution.txt?url';
 import ttCredits from './assets/studio-tt-attribution.txt?url';
 import ev3Credits from './assets/studio-ev3-attribution.txt?url';
@@ -9,13 +10,22 @@ import { StudioIcon } from './StudioIcon';
 import { InspectorGrip, useStudioInspector } from './StudioPanels';
 import { studioArmConfig } from './studio-arm-config';
 import {
+  rangeSockets,
+  socketReading,
   STUDIO_ARM_SENSORS,
   STUDIO_ARM_TOOLS,
   STUDIO_ASSEMBLY_PARTS,
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
 import type { RoboticsWorldState } from './world';
-import type { RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
+import { RoboticsNumberField } from './RoboticsNumberField';
+import {
+  isRoboticsWorldV3,
+  setRoboticsPhysicsMode,
+  STUDIO_RANGE_PORTS,
+  type StudioRangeMount,
+  type RoboticsWorldDocument,
+} from '@asa-lab/robotics/world-document';
 import {
   MANIPULATOR_LIMITS,
   MANIPULATOR_PRESETS,
@@ -49,6 +59,14 @@ import {
   type StudioRoverSettings,
 } from './studio-rover';
 
+// Orthogonal slices of the first transparent frame of each real orbit.
+const viewOrder: readonly StudioAssemblyId[] = [
+  'user',
+  'round',
+  'arm-articulated',
+  'arm-parallel',
+  'ev3',
+];
 const posters = import.meta.glob<string>('./assets/studio-posters/*.webp', {
   eager: true,
   import: 'default',
@@ -139,6 +157,7 @@ export function StudioAssemblyInspector({
   active,
   toolbarHost,
   value = empty,
+  onWorld,
   world,
   liveState,
   running = false,
@@ -148,6 +167,7 @@ export function StudioAssemblyInspector({
   active: boolean;
   toolbarHost?: HTMLElement | null;
   value: StudioAssemblyDocument | undefined;
+  onWorld?: (world: RoboticsWorldDocument) => boolean;
   world?: RoboticsWorldDocument;
   liveState?: RoboticsWorldState | undefined;
   running?: boolean;
@@ -156,6 +176,33 @@ export function StudioAssemblyInspector({
 }) {
   const id = value.selected;
   const copy = currentCopy(value);
+  const mounts = useMemo(() => (world ? rangeSockets(world, value) : []), [world, value]);
+  function updateMount(port: StudioRangeMount['port'], patch: Partial<StudioRangeMount> | null) {
+    if (!world || !onWorld || running || !isRoboticsWorldV3(world)) return false;
+    const owner = copy?.id ?? id;
+    const side = port === 2 || port === 6 ? 1 : port === 3 || port === 7 ? -1 : 0;
+    const previous = mounts.find((m) => m.port === port);
+    const active = new Set(['user', 'round', ...(value.garage?.entries.map((e) => e.id) ?? [])]);
+    const rest = (world.rangeMounts ?? []).filter(
+      (m) => active.has(m.owner) && !(m.owner === owner && m.port === port),
+    );
+    const next: StudioRangeMount = {
+      sensor: 'hc-sr04',
+      enabled: true,
+      forward: side ? (port >= 6 ? -0.052 : 0) : port === 5 ? 0.092 : -0.092,
+      left: side ? side * 0.08 : port === 5 ? 0 : port === 4 ? 0.027 : -0.027,
+      height: port === 5 ? 0.112 : 0.075,
+      angle: side ? (side * Math.PI) / 2 : port === 5 ? 0 : Math.PI,
+      ...previous,
+      ...patch,
+      owner,
+      port,
+    };
+    return onWorld({
+      ...setRoboticsPhysicsMode(world, 'spatial'),
+      rangeMounts: patch ? [...rest, next] : rest,
+    });
+  }
   const [dialog, setDialog] = useState<{ action: GarageAction; model: 'user' | 'round' } | null>(
     null,
   );
@@ -216,6 +263,7 @@ export function StudioAssemblyInspector({
     null,
   );
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [scale, setScale] = useState<SideMetricScale | null>(null);
   const lost = useRef(false);
   const previews = useRef(new Map<StudioAssemblyId, HTMLCanvasElement>());
   const visiblePreviews = useRef(new Set<HTMLCanvasElement>());
@@ -357,7 +405,11 @@ export function StudioAssemblyInspector({
     };
     let viewer: StudioAssemblyViewport;
     try {
-      viewer = new StudioAssemblyViewport(element, software.current, fallback);
+      viewer = new StudioAssemblyViewport(element, software.current, fallback, (next) => {
+        setScale((old) =>
+          old?.meters === next?.meters && old?.cssPixels === next?.cssPixels ? old : next,
+        );
+      });
       viewer.fit(requestedView.current);
       viewport.current = viewer;
       setStatus(null);
@@ -394,18 +446,21 @@ export function StudioAssemblyInspector({
     if (!active || !viewer || lost.current) return;
     let current = true;
     setStatus(null);
-    void viewer
-      .display(
-        id,
-        arm,
-        roverSettings,
-        roverSlot ?? undefined,
-        centerMass,
-        ...(id === 'ev3' ? [value.ev3S2] : []),
-      )
-      .catch(() => {
-        if (current && !lost.current) setStatus('model');
-      });
+    const showing =
+      rover || id === 'ev3'
+        ? viewer.display(
+            id,
+            arm,
+            roverSettings,
+            roverSlot ?? undefined,
+            centerMass,
+            value.ev3S2,
+            mounts,
+          )
+        : viewer.display(id, arm, roverSettings, roverSlot ?? undefined, centerMass);
+    void showing.catch(() => {
+      if (current && !lost.current) setStatus('model');
+    });
     return () => {
       current = false;
     };
@@ -419,6 +474,7 @@ export function StudioAssemblyInspector({
     roverSlot,
     centerMass,
     value.ev3S2,
+    mounts,
   ]);
 
   useEffect(() => {
@@ -435,6 +491,10 @@ export function StudioAssemblyInspector({
         const overrides =
           preset === 'user' || preset === 'round' ? standardRovers?.[preset] : undefined;
         if (!overrides || !Object.keys(overrides).some((key) => key !== 'explode')) {
+          if (card.dataset.modified) {
+            delete card.dataset.frame;
+            delete card.dataset.angle;
+          }
           delete card.dataset.modified;
           continue;
         }
@@ -490,7 +550,7 @@ export function StudioAssemblyInspector({
       stop();
       if (document.hidden || media.matches) return;
       const run = generation;
-      let angle = 0;
+      let angle = Number(element.dataset.angle ?? 0);
       let previousFrame = 0;
       const draw = async () => {
         if (generation !== run) return;
@@ -505,6 +565,8 @@ export function StudioAssemblyInspector({
           }
           if (generation !== run) return;
           element.dataset.turning = 'true';
+          element.dataset.frame = 'true';
+          element.dataset.angle = String(angle);
         }
         timer = window.setTimeout(() => void draw(), 40);
       };
@@ -898,6 +960,23 @@ export function StudioAssemblyInspector({
       {active && toolbarHost && createPortal(toolbar, toolbarHost)}
       <div className="studio-assembly-content" data-dock={dock}>
         <div className="studio-assembly-stage">
+          {active && !status && scale && (
+            <div
+              className="robotics-side-scale"
+              role="img"
+              aria-label={'Масштаб в центре конструкции: ' + scale.label}
+              data-testid="studio-assembly-scale"
+              data-meters={scale.meters}
+            >
+              <span className="robotics-side-scale-bar" style={{ inlineSize: scale.cssPixels }} />
+              <span>{scale.label}</span>
+            </div>
+          )}
+          {active && !status && (
+            <span className="studio-assembly-progress" role="status">
+              Собираем модель…
+            </span>
+          )}
           <canvas
             key={rendererAttempt}
             ref={canvas}
@@ -1136,7 +1215,11 @@ export function StudioAssemblyInspector({
                     onBlur={() => setFocusCard(null)}
                   >
                     <span className="studio-assembly-card-preview">
-                      <img src={poster(preset.id)} alt="" />
+                      <span
+                        className="studio-preview-still"
+                        aria-hidden="true"
+                        style={{ backgroundPositionX: viewOrder.indexOf(preset.id) * 25 + '%' }}
+                      />
                       <canvas
                         aria-hidden="true"
                         data-preset={preset.id}
@@ -1289,6 +1372,102 @@ export function StudioAssemblyInspector({
                 <p>Совпадений нет</p>
               ) : null}
             </section>
+          )}
+          {rover && world && onWorld && isRoboticsWorldV3(world) && libraryView === 'assembly' && (
+            <details className="studio-range-settings" key={'sensors-' + (copy?.id ?? rover)}>
+              <summary>
+                Дальномеры · {Number(roverSettings?.parts?.sensor !== null) + mounts.length}
+              </summary>
+              <p>
+                Д1 ·{' '}
+                {roverSettings?.parts?.sensor === null
+                  ? 'снят'
+                  : roverSettings?.parts?.sensor === 'sensor-ping3'
+                    ? 'PING)))'
+                    : 'HC-SR04'}{' '}
+                · основной
+              </p>
+              <div className="studio-add-ranges">
+                {STUDIO_RANGE_PORTS.map(({ port, label }) =>
+                  port === 1 || mounts.some((item) => item.port === port) ? null : (
+                    <button
+                      type="button"
+                      key={port}
+                      disabled={running}
+                      aria-label={'+ Дальномер Д' + port}
+                      onClick={() => updateMount(port, {})}
+                    >
+                      + Д{port} · {label}
+                    </button>
+                  ),
+                )}
+              </div>
+              {STUDIO_RANGE_PORTS.map(({ port, name }) => {
+                const m = mounts.find((item) => item.port === port);
+                if (!m || port === 1) return null;
+                const sample = socketReading(world, m, liveState);
+                return (
+                  <fieldset key={port} disabled={running}>
+                    <legend>
+                      Д{port} · {name} ·{' '}
+                      {!m.enabled
+                        ? 'отключён'
+                        : sample.status === 'ok'
+                          ? Math.round(sample.distanceMeters * 1000) + ' мм'
+                          : 'нет эха'}
+                    </legend>
+                    <select
+                      aria-label={'Модель Д' + port}
+                      value={m.sensor}
+                      onChange={(e) =>
+                        updateMount(port, {
+                          sensor: e.currentTarget.value === 'ping' ? 'ping' : 'hc-sr04',
+                        })
+                      }
+                    >
+                      <option value="hc-sr04">HC-SR04 · 2–400 см</option>
+                      <option value="ping">PING))) · 2–300 см</option>
+                    </select>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={m.enabled}
+                        onChange={(e) => updateMount(port, { enabled: e.currentTarget.checked })}
+                      />{' '}
+                      Подключён к Д{port}
+                    </label>
+                    <div>
+                      {(
+                        [
+                          ['forward', 'Вперёд', -150, 150],
+                          ['left', 'Влево', -120, 120],
+                          ['height', 'Высота', 20, 200],
+                          ['angle', 'Поворот', -180, 180],
+                        ] as const
+                      ).map(([key, label, min, max]) => {
+                        const factor = key === 'angle' ? 180 / Math.PI : 1000;
+                        return (
+                          <RoboticsNumberField
+                            key={key}
+                            label={label + ' Д' + port}
+                            unit={key === 'angle' ? '°' : 'мм'}
+                            min={min}
+                            max={max}
+                            step={1}
+                            value={m[key] * factor}
+                            onCommit={(n) => updateMount(port, { [key]: n / factor })}
+                          />
+                        );
+                      })}
+                    </div>
+                    <button type="button" onClick={() => updateMount(port, null)}>
+                      Снять Д{port}
+                    </button>
+                  </fieldset>
+                );
+              })}
+              <p>Смещения от ведущей оси, высота от пола. При добавлении включается физика 3D.</p>
+            </details>
           )}
           {rover && copy && (
             <StudioFittings
