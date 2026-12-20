@@ -238,6 +238,68 @@ describe('Polza encrypted connection and no-paid-check', () => {
 });
 
 describe('STT admission and request isolation', () => {
+  it.each([
+    [{ usage: { cost_rub: '0.02065061' } }, 0.02065061, false],
+    [{ costRub: 0.02065061 }, 0.02065061, false],
+    [{ usage: { cost: 0 } }, 0, false],
+    [{ usage: { cost: 2, currency: 'USD' } }, null, false],
+    [{ id: 'gen_1' }, 0.02065061, true],
+    [{ id: 'gen_2' }, null, true],
+    [{ id: 'gen_3' }, null, true],
+    [{}, null, false],
+  ] as const)('records only attributable STT prices for %j', async (fields, expected, lookup) => {
+    const { pool, query } = fakePool((sql) => {
+      if (sql.includes('ai_polza_runtime')) return [runtime()];
+      if (sql.includes('ai_polza_stt_admit')) return 20;
+      if (sql.includes('ai_polza_stt_finish')) return null;
+      throw Error('unexpected SQL');
+    });
+    const provider = vi.fn(async (url: string, init: RequestInit) => {
+      if (init.method === 'GET') {
+        expect(url).toContain('/history/generations?');
+        const row = {
+          model: POLZA_STT_MODEL,
+          status: 'completed',
+          requestType: 'audio',
+          cost: '0.02065061',
+        };
+        return Response.json({
+          items: [
+            { ...row, id: 'gen_9', cost: '123' },
+            { ...row, id: 'gen_1' },
+            { ...row, id: 'gen_3', model: 'other' },
+          ],
+        });
+      }
+      expect((init.body as FormData).get('response_format')).toBe('json');
+      return Response.json({ text: 'Робот', ...fields });
+    });
+    const service = new AiPolzaService(pool, {
+      encryptionKey,
+      fetchImpl: provider as unknown as typeof fetch,
+      inspectDuration: async () => 5,
+    });
+    const requestId = randomUUID();
+    expect(
+      await service.transcribe(actor, {
+        requestId,
+        audioBase64: sampleAudio,
+        mimeType: 'audio/webm',
+        durationSeconds: 5,
+      }),
+    ).toMatchObject({ text: 'Робот' });
+    expect(provider.mock.calls.map(([, init]) => init.method)).toEqual(
+      lookup ? ['POST', 'GET'] : ['POST'],
+    );
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('ai_polza_stt_finish'), [
+      actor,
+      requestId,
+      POLZA_STT_MODEL,
+      true,
+      expected,
+    ]);
+  });
+
   it.each([false, true])(
     'uses the saved STT selection (configured: %s) after reserving quota',
     async (selected) => {
