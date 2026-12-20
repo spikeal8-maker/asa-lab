@@ -253,7 +253,28 @@ export function duplicateRoboticsObject(
     newKey = groupId ? `mark-group:${groupId}` : key;
     for (const mark of sourceMarks) {
       const id = nextRoboticsObjectId(next, 'mark');
-      const copy = { ...mark, id, ...(groupId ? { groupId } : {}) };
+      const copy = {
+        ...mark,
+        id,
+        ...(groupId ? { groupId } : {}),
+        ...(mark.kind === 'area' && mark.zone?.role === 'checkpoint'
+          ? {
+              zone: {
+                ...mark.zone,
+                sequence: Math.min(
+                  99,
+                  1 +
+                    Math.max(
+                      0,
+                      ...world.field.floorMarks.map((m) =>
+                        m.kind === 'area' && m.zone?.role === 'checkpoint' ? m.zone.sequence : 0,
+                      ),
+                    ),
+                ),
+              },
+            }
+          : {}),
+      };
       next = { ...next, field: { ...next.field, floorMarks: [...next.field.floorMarks, copy] } };
       if (!groupId) newKey = `mark:${id}`;
     }
@@ -280,25 +301,48 @@ export function createRoboticsTileStamp(
     rotated(moved(origin, size * x, size * y), pivot, (quarterTurns * Math.PI) / 2);
   const inverse = kind.endsWith('-inverse');
   const tile = kind.replace(/-inverse$/, '');
-  const zone =
-    tile === 'zone-start'
-      ? ['Старт', '#299b79']
-      : tile === 'zone-checkpoint'
-        ? ['Контрольная зона', '#6b8deb']
-        : tile === 'zone-finish'
-          ? ['Финиш', '#ce635f']
-          : undefined;
+  if (tile === 'zone-start' || tile === 'zone-finish' || tile === 'zone-checkpoint') {
+    const role = tile === 'zone-start' ? 'start' : tile === 'zone-finish' ? 'finish' : 'checkpoint';
+    const sequence = Math.min(
+      99,
+      1 +
+        Math.max(
+          0,
+          ...world.field.floorMarks.map((m) =>
+            m.kind === 'area' && m.zone?.role === 'checkpoint' ? m.zone.sequence : 0,
+          ),
+        ),
+    );
+    const id = nextRoboticsObjectId(world, 'zone');
+    const mark: RoboticsFloorMark = {
+      kind: 'area',
+      id,
+      ...origin,
+      widthMeters: size,
+      heightMeters: size,
+      label: role === 'checkpoint' ? 'Чекпоинт' : role === 'finish' ? 'Финиш' : 'Старт',
+      color: role === 'checkpoint' ? '#95b4e9' : role === 'finish' ? '#ec7364' : '#33ae84',
+      zone: { role, sequence, ink: false, tolerance: 45, level: 0 },
+    };
+    return {
+      world: checked({
+        ...world,
+        field: { ...world.field, floorMarks: [...world.field.floorMarks, mark] },
+      }),
+      keys: [`mark:${id}`],
+    };
+  }
   const add = (start: RoboticsPoint, end: RoboticsPoint, control?: RoboticsPoint): void => {
     const common = {
       id: nextRoboticsObjectId(result, 'mark'),
-      label: zone?.[0] ?? 'Плитка трассы',
+      label: 'Плитка трассы',
       ...(inverse && result === world ? { backingMeters: size } : {}),
       groupId,
       groupPivot: pivot,
       start,
       end,
-      widthMeters: zone ? 0.008 : 0.02,
-      color: zone?.[1] ?? (inverse ? '#ffffff' : '#1e293b'),
+      widthMeters: 0.02,
+      color: inverse ? '#ffffff' : '#1e293b',
     };
     const mark: RoboticsFloorMark = control
       ? { ...common, kind: 'curve', control }
@@ -308,10 +352,7 @@ export function createRoboticsTileStamp(
       field: { ...result.field, floorMarks: [...result.field.floorMarks, mark] },
     };
   };
-  if (zone) {
-    const corners = [point(0, 0), point(1, 0), point(1, 1), point(0, 1)];
-    corners.forEach((start, i) => add(start, corners[(i + 1) % 4]!));
-  } else if (tile === 'diagonal') add(point(0, 0), point(1, 1));
+  if (tile === 'diagonal') add(point(0, 0), point(1, 1));
   else if (tile === 'edge-corner') add(point(0.5, 0), point(1, 1), point(0.5, 0.5));
   else if (tile === 'turn') add(point(0, 0.5), point(0.5, 1), point(0.5, 0.5));
   else if (tile === 'straight' || tile === 'cross' || tile === 't-junction') {

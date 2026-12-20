@@ -1151,6 +1151,14 @@ export function createFieldSpatialScene(
   for (const guide of startGuides) guide.name = 'start-guide';
 
   const zones: THREE.Object3D[] = [];
+  const courseSigns: {
+    item: THREE.Object3D;
+    id: string;
+    ink: THREE.MeshBasicMaterial;
+    color: THREE.Color;
+    badge: THREE.Object3D;
+    role: string;
+  }[] = [];
   const markingObjects: THREE.Object3D[] = [];
   for (const [index, mark] of field.floorMarks.entries()) {
     const material = new THREE.MeshBasicMaterial({
@@ -1167,7 +1175,9 @@ export function createFieldSpatialScene(
       mark.kind === 'area'
         ? addMesh(
             scene,
-            new THREE.PlaneGeometry(mark.widthMeters, mark.heightMeters),
+            mark.zone?.role === 'checkpoint'
+              ? new THREE.CircleGeometry(0.5, 64).scale(mark.widthMeters, mark.heightMeters, 1)
+              : new THREE.PlaneGeometry(mark.widthMeters, mark.heightMeters),
             material,
             mark.xMeters + mark.widthMeters / 2,
             mark.yMeters + mark.heightMeters / 2,
@@ -1181,7 +1191,73 @@ export function createFieldSpatialScene(
         if (z > 0) vertices.setZ(n, z + GROUND);
       }
     }
-    if (mark.kind === 'area') zones.push(item);
+    if (mark.kind === 'area') {
+      zones.push(item);
+      if (mark.zone) {
+        const zone = mark.zone;
+        const circle = zone.role === 'checkpoint';
+        item.position.z += zone.level + 0.0006;
+        material.opacity = zone.ink ? 1 : 0.3;
+        const ring = new THREE.MeshBasicMaterial({
+          color: mark.color,
+          transparent: true,
+          opacity: 0.97,
+          depthWrite: false,
+        });
+        const rim = addMesh(
+          item,
+          circle
+            ? new THREE.RingGeometry(0.455, 0.5, 64).scale(mark.widthMeters, mark.heightMeters, 1)
+            : new THREE.RingGeometry(0.65, Math.SQRT1_2, 4, 1, Math.PI / 4).scale(
+                mark.widthMeters,
+                mark.heightMeters,
+                1,
+              ),
+          ring,
+          0,
+          0,
+          0.0004,
+        );
+        const name = circle ? String(zone.sequence) : zone.role === 'start' ? 'СТАРТ' : 'ФИНИШ';
+        const w = Math.min(mark.widthMeters, mark.heightMeters);
+        const badge = addMesh(
+          item,
+          new THREE.PlaneGeometry(w * (circle ? 1.32 : 0.93), w * (circle ? 0.33 : 0.235)),
+          new THREE.MeshBasicMaterial({
+            map: textTexture(name, '#142137'),
+            transparent: true,
+            depthWrite: false,
+          }),
+          0,
+          0,
+          0.0009,
+        );
+        badge.name = 'course-label';
+        badge.renderOrder = rim.renderOrder = MARK_ORDER + field.floorMarks.length + 2;
+        if (zone.direction !== undefined) {
+          const arrow = addMesh(
+            item,
+            new THREE.CircleGeometry(w * 0.085, 3),
+            new THREE.MeshBasicMaterial({ color: 0x12264a, transparent: true, depthWrite: false }),
+            0,
+            0,
+            0.001,
+          );
+          arrow.rotation.z = (zone.direction * Math.PI) / 180;
+          arrow.position.x = w * 0.34 * Math.cos(arrow.rotation.z);
+          arrow.position.y = w * 0.34 * Math.sin(arrow.rotation.z);
+          arrow.renderOrder = rim.renderOrder;
+        }
+        courseSigns.push({
+          item,
+          id: mark.id,
+          ink: material,
+          color: material.color.clone(),
+          badge,
+          role: zone.role,
+        });
+      }
+    }
     item.renderOrder = MARK_ORDER + index;
     // A stamp can consist of several marks. All select its same authored group.
     const key: RoboticsObjectKey = mark.groupId ? `mark-group:${mark.groupId}` : `mark:${mark.id}`;
@@ -1531,6 +1607,17 @@ export function createFieldSpatialScene(
     }
     path.visible = guides.trail;
     for (const zone of zones) zone.visible = guides.zones;
+    for (const mark of courseSigns) {
+      const visited =
+        mark.role === 'finish'
+          ? state?.course?.finishedAt != null
+          : mark.role === 'start'
+            ? state?.course?.startedAt != null
+            : state?.course?.passed.includes(mark.id);
+      mark.badge.visible = guides.labels;
+      if (visited) mark.ink.color.setHex(0x25c285);
+      else mark.ink.color.copy(mark.color);
+    }
     for (const label of labels) if (label) label.visible = guides.labels;
     const trail = guides.trail ? (state?.trail ?? []) : [];
     const offset = Math.max(0, trail.length - TRAIL_CAPACITY);
