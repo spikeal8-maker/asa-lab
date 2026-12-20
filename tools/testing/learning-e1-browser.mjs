@@ -11,14 +11,18 @@ const firstSelectors = [
   'e2e/learning-course-01.spec.ts',
   'e2e/courses-sharing.spec.ts',
 ];
-const secondSelectors = [
-  'e2e/learning-learner-submits-project-assignment.spec.ts',
-  'e2e/learning-page-delivery.spec.ts',
-  'e2e/learning-quick-issue.spec.ts',
-  'e2e/learning-quiz-course.spec.ts',
-  'e2e/learning-surface-convergence.spec.ts',
-  'e2e/learning-teacher-assigns-activity.spec.ts',
+// Each Playwright command owns an isolated API process. Keep synthetic logins
+// below the same per-address limit used by real users, including on fast CI.
+const secondGroups = [
+  ['e2e/learning-learner-submits-project-assignment.spec.ts'],
+  ['e2e/learning-page-delivery.spec.ts', 'e2e/learning-quick-issue.spec.ts'],
+  [
+    'e2e/learning-quiz-course.spec.ts',
+    'e2e/learning-surface-convergence.spec.ts',
+    'e2e/learning-teacher-assigns-activity.spec.ts',
+  ],
 ];
+const secondSelectors = secondGroups.flat();
 const fileSelectors = ['e2e/learning-file-course.spec.ts'];
 
 // Fixed identities and order; locations must come from this checkout's CLI.
@@ -391,10 +395,9 @@ function main() {
     phase === 'all' || phase === 'first' || phase === 'second' || phase === 'file',
     'Learning E1 phase must be all, first, second or file.',
   );
-  const expectedScript =
-    `playwright test ${firstSelectors.join(' ')} --workers=1 && ` +
-    `playwright test ${secondSelectors.join(' ')} --workers=1 && ` +
-    `playwright test ${fileSelectors.join(' ')} --workers=1`;
+  const expectedScript = [firstSelectors, ...secondGroups, fileSelectors]
+    .map((selectors) => 'playwright test ' + selectors.join(' ') + ' --workers=1')
+    .join(' && ');
   check(
     read('package.json').scripts?.['e2e:learning-e1'] === expectedScript,
     'Learning E1 package script changed: review the complete batch matrix before running.',
@@ -443,11 +446,20 @@ function main() {
       cases: group,
     }),
   );
-  const secondBatch = { name: '20-second-batch', selectors: secondSelectors, cases: second };
-  const fileBatch = { name: '21-file-course', selectors: fileSelectors, cases: file };
+  const secondBatches = secondGroups.map((selectors, index) => ({
+    name: String(20 + index) + '-second-batch',
+    selectors,
+    cases: second.filter((entry) => selectors.includes('e2e/' + entry.file)),
+  }));
+  const fileBatch = { name: '23-file-course', selectors: fileSelectors, cases: file };
+  equal(
+    secondBatches.flatMap((batch) => batch.cases),
+    second,
+    'Ordered second-batch union must include every approved case exactly once.',
+  );
   const verified = [];
   // Pre-discover every actual invocation before any browser/server starts.
-  for (const batch of [...firstBatches, secondBatch, fileBatch]) {
+  for (const batch of [...firstBatches, ...secondBatches, fileBatch]) {
     const selected = discover(batch.selectors, path.join(evidence, 'discovery', batch.name));
     equal(
       selected,
@@ -470,7 +482,7 @@ function main() {
       workflowBlob: '48e323051eacef4284c256cdf6c3016c499ef361',
     },
     first: firstBatches,
-    second: secondBatch,
+    second: secondBatches,
     file: fileBatch,
   });
 
@@ -560,18 +572,18 @@ function main() {
   const runFirst = phase === 'all' || phase === 'first';
   const runSecond = phase === 'all' || phase === 'second';
   const runFile = phase === 'all' || phase === 'file';
-  let firstExitCode = null;
-  if (runFirst) {
-    firstExitCode = 0;
-    for (const batch of firstBatches) {
+  function runBatches(batches) {
+    let exitCode = 0;
+    for (const batch of batches) {
       const status = run(batch);
-      if (firstExitCode === 0 && status !== 0) firstExitCode = status;
+      if (exitCode === 0 && status !== 0) exitCode = status;
     }
+    return exitCode;
   }
+  const firstExitCode = runFirst ? runBatches(firstBatches) : null;
   let secondExitCode = null;
-  if (runSecond && (!runFirst || firstExitCode === 0)) secondExitCode = run(secondBatch);
-  else if (runSecond)
-    console.log('First Learning E1 batch failed; the original second batch is NOT_RUN.');
+  if (runSecond && (!runFirst || firstExitCode === 0)) secondExitCode = runBatches(secondBatches);
+  else if (runSecond) console.log('First Learning E1 batch failed; the second batch is NOT_RUN.');
   // CI's File partition owns its own API, database and private storage. It must
   // not add synthetic classroom/project history to either existing partition.
   let fileExitCode = null;
