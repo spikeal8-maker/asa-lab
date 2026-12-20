@@ -278,6 +278,8 @@ function schedulerInputEvent(event: ElectronicsTimedInputEvent): ArduinoCircuitI
       'triggerLevelVolt',
       'displayEnabled',
       'measurementMode',
+      'outputLoadTorqueNewtonMeter',
+      'shaftLocked',
     ].includes(event.operation) &&
     (typeof event.payload === 'boolean' ||
       typeof event.payload === 'string' ||

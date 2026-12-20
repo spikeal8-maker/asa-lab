@@ -201,26 +201,19 @@ function heldBelowStartingVoltage(
   );
 }
 
-/** A stationary motor can leave its starting-voltage dead band, or the
- * applied voltage can change which way an external load resists motion.
- * Those are the only voltage-dependent choices in the linear companion. */
+/** Re-stamp when the solved supply changes the mechanical regime. A loaded
+ * moving shaft can also reach rest or reverse within the implicit step. */
 export function motorStampNeedsUpdate(
   profile: BrushedMotorAssemblyProfile,
   previous: BrushedMotorTransientStateEntry,
   input: BrushedMotorStepInput,
   solvedVoltage: number,
 ): boolean {
-  if (
-    input.shaftLocked ||
-    Math.abs(previous.motorAngularVelocityRadPerSecond) >= STOPPED_ANGULAR_VELOCITY_RAD_PER_SECOND
-  )
-    return false;
-  const held = heldBelowStartingVoltage(profile, previous, input.voltageVolt);
-  if (held !== heldBelowStartingVoltage(profile, previous, solvedVoltage)) return true;
+  if (input.shaftLocked) return false;
+  const load = reflectedLoadTorque(profile, input.outputLoadTorqueNewtonMeter ?? 0);
   return (
-    !held &&
-    (input.outputLoadTorqueNewtonMeter ?? 0) > 0 &&
-    Math.sign(input.voltageVolt) !== Math.sign(solvedVoltage)
+    loadRegime(profile, previous, input, load, input.voltageVolt) !==
+    loadRegime(profile, previous, input, load, solvedVoltage)
   );
 }
 
@@ -232,16 +225,29 @@ function reflectedLoadTorque(
   return outputLoadTorqueNewtonMeter / (ratio(profile) * nominalTransmissionEfficiency(profile));
 }
 
-function signedOpposingLoadTorque(
-  reflectedLoadTorqueNewtonMeter: number,
-  previousAngularVelocityRadPerSecond: number,
-  appliedVoltageVolt: number,
-): number {
-  const direction =
-    Math.abs(previousAngularVelocityRadPerSecond) >= STOPPED_ANGULAR_VELOCITY_RAD_PER_SECOND
-      ? Math.sign(previousAngularVelocityRadPerSecond)
-      : Math.sign(appliedVoltageVolt);
-  return reflectedLoadTorqueNewtonMeter * direction;
+/** Backward Euler with a passive resisting torque. At zero final speed the
+ * back EMF vanishes. If static friction can balance the remaining impulse,
+ * solve the winding at rest. Otherwise friction opposes the new movement. */
+function loadRegime(
+  profile: BrushedMotorAssemblyProfile,
+  previous: BrushedMotorTransientStateEntry,
+  input: BrushedMotorStepInput,
+  load: number,
+  voltage: number,
+): -1 | 0 | 1 {
+  if (input.shaftLocked || heldBelowStartingVoltage(profile, previous, voltage)) return 0;
+  if (load === 0) return 1; // free shaft, zero opposing torque in either direction
+  const inductiveResistance = profile.armatureInductanceHenry.value / input.stepSeconds;
+  const currentAtRest =
+    previous.failureMode === 'winding_open'
+      ? 0
+      : (voltage + inductiveResistance * previous.currentAmp) /
+        (profile.armatureResistanceOhm.value + inductiveResistance);
+  const required =
+    (profile.rotorInertiaKgMeterSquared.value * previous.motorAngularVelocityRadPerSecond) /
+      input.stepSeconds +
+    profile.torqueNewtonMeterPerAmpere.value * currentAtRest;
+  return required > load ? 1 : required < -load ? -1 : 0;
 }
 
 function validateState(
@@ -380,13 +386,10 @@ export function brushedMotorCompanion(
   const backEmf = profile.backEmfVoltSecondPerRadian.value;
   const torqueConstant = profile.torqueNewtonMeterPerAmpere.value;
   const loadMagnitude = reflectedLoadTorque(profile, outputLoadTorqueNewtonMeter);
-  const loadTorque = signedOpposingLoadTorque(
-    loadMagnitude,
-    previousState.motorAngularVelocityRadPerSecond,
-    voltageVolt,
-  );
+  const regime = loadRegime(profile, previousState, input, loadMagnitude, voltageVolt);
+  const loadTorque = regime * loadMagnitude;
 
-  if (input.shaftLocked === true || heldBelowStartingVoltage(profile, previousState, voltageVolt)) {
+  if (regime === 0) {
     const effectiveResistanceOhm = resistanceOhm + inductanceHenry / stepSeconds;
     return {
       conductanceSiemens: 1 / effectiveResistanceOhm,
@@ -532,7 +535,11 @@ function operatingModeFor(
   ) {
     return 'reversing';
   }
-  if (nextDirection === 'stopped') return 'stopped';
+  if (nextDirection === 'stopped') {
+    return (input.outputLoadTorqueNewtonMeter ?? 0) > 0 && Math.abs(nextState.currentAmp) >= 1e-6
+      ? 'stalled'
+      : 'stopped';
+  }
   // An electrically open, spinning motor develops back EMF at its terminals,
   // so terminal voltage alone cannot distinguish coast from powered running.
   // With no armature current there is no electromagnetic drive torque.
@@ -636,15 +643,11 @@ export function advanceBrushedMotorTransientState(
     'motor output load torque',
     input.outputLoadTorqueNewtonMeter ?? 0,
   );
-  const loadTorque =
-    companion?.reflectedLoadTorqueNewtonMeter ??
-    signedOpposingLoadTorque(
-      reflectedLoadTorque(profile, outputLoadTorqueNewtonMeter),
-      previousState.motorAngularVelocityRadPerSecond,
-      voltageVolt,
-    );
+  const magnitude = reflectedLoadTorque(profile, outputLoadTorqueNewtonMeter);
+  const regime = loadRegime(profile, previousState, normalizedInput, magnitude, voltageVolt);
+  const loadTorque = regime * magnitude;
   const motorAngularVelocityRadPerSecond =
-    input.shaftLocked === true || heldBelowStartingVoltage(profile, previousState, voltageVolt)
+    regime === 0
       ? 0
       : (inertia * previousState.motorAngularVelocityRadPerSecond) /
           stepSeconds /

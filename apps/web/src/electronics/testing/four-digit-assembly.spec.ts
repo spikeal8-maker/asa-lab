@@ -152,36 +152,99 @@ it.each(['', 'breadboard-small', 'breadboard-medium', 'breadboard-large'])(
   },
   20000,
 );
-it('matches the independent unprepared clock across a wiper movement, including ADC inputs, KCL and heating', () => {
-  const parsed = parseElectronicsDocument(
-    JSON.parse(JSON.stringify(connected('breadboard-large'))),
-  );
+it.each(['', 'breadboard-small', 'breadboard-medium', 'breadboard-large'])(
+  'matches the independent unprepared clock for %s including wiper, button, ADC, KCL and heating',
+  (board) => {
+    const parsed = parseElectronicsDocument(JSON.parse(JSON.stringify(connected(board))));
+    if (!parsed.ok) throw Error(parsed.message);
+    const request = {
+      requestedHorizonMicroseconds: 12500,
+      inputEvents: [
+        { ...events[0], atMicroseconds: 2500, payload: 0.1 },
+        { ...events[2], atMicroseconds: 6000 },
+        { ...events[0], atMicroseconds: 9000, payload: 0.75 },
+        { ...events[4], atMicroseconds: 11000 },
+      ],
+    };
+    const session = createElectronicsAdvanceSession(parsed.document, request);
+    try {
+      let frame;
+      do {
+        frame = session.step();
+      } while (!frame);
+      expect(frame.executionStatus).toBe('ready');
+      expect(frame).toStrictEqual(advanceElectronicsToHorizon(parsed.document, request));
+      if (frame.executionStatus !== 'ready') throw Error('Initial solve failed');
+      const follow = { requestedHorizonMicroseconds: 24000, state: structuredClone(frame.state) };
+      const resumed = createElectronicsAdvanceSession(parsed.document, follow);
+      try {
+        let next;
+        do {
+          next = resumed.step();
+        } while (!next);
+        expect(next.executionStatus).toBe('ready');
+        expect(next).toStrictEqual(advanceElectronicsToHorizon(parsed.document, follow));
+      } finally {
+        resumed.dispose();
+      }
+    } finally {
+      session.dispose();
+    }
+  },
+  20000,
+);
+
+it('opens a damaged resistor and keeps a disconnected cathode dark during a prepared scan', () => {
+  const d = connected('breadboard-small');
+  const parsed = parseElectronicsDocument({
+    ...d,
+    components: d.components.map((c) => (c.id === 'seg0' ? { ...c, value: 20 } : c)),
+    connections: d.connections
+      .filter((w) => w.id !== 'return-leg')
+      .map((w) => {
+        if (w.to.componentId === 'seg0')
+          return { ...w, from: { componentId: 'uno', terminal: 'power-5v' } };
+        if (w.from.componentId === 'seg0')
+          return { ...w, to: { componentId: 'uno', terminal: 'power-gnd-1' } };
+        return w;
+      }),
+  });
   if (!parsed.ok) throw Error(parsed.message);
+  const initial = advanceElectronicsToHorizon(parsed.document, {
+    requestedHorizonMicroseconds: 1000,
+  });
+  if (initial.executionStatus !== 'ready') throw Error(JSON.stringify(initial.diagnostics));
+  const continuation = initial.state.continuation!;
+  const restored = JSON.parse(continuation.serializedState);
+  // Restore shortly before the destructive threshold. A hot path that skipped
+  // damage or retained a failed conducting point would disagree with the reference.
+  const resistor = restored.physicalState.thermal.find(
+    (r: { componentId: string }) => r.componentId === 'seg0',
+  );
+  expect(resistor.accumulatedDamage).toBeGreaterThan(0);
+  resistor.accumulatedDamage = 0.99;
   const request = {
-    requestedHorizonMicroseconds: 12500,
-    inputEvents: [{ ...events[0], atMicroseconds: 6000, payload: 0.1 }],
+    requestedHorizonMicroseconds: 16000,
+    state: {
+      ...initial.state,
+      continuation: { ...continuation, serializedState: JSON.stringify(restored) },
+    },
   };
   const session = createElectronicsAdvanceSession(parsed.document, request);
   try {
-    let frame;
+    let result;
     do {
-      frame = session.step();
-    } while (!frame);
-    expect(frame.executionStatus).toBe('ready');
-    expect(frame).toStrictEqual(advanceElectronicsToHorizon(parsed.document, request));
-    if (frame.executionStatus !== 'ready') throw Error('Initial solve failed');
-    const follow = { requestedHorizonMicroseconds: 24000, state: frame.state };
-    const resumed = createElectronicsAdvanceSession(parsed.document, follow);
-    try {
-      let next;
-      do {
-        next = resumed.step();
-      } while (!next);
-      expect(next.executionStatus).toBe('ready');
-      expect(next).toStrictEqual(advanceElectronicsToHorizon(parsed.document, follow));
-    } finally {
-      resumed.dispose();
-    }
+      result = session.step();
+    } while (!result);
+    expect(result).toStrictEqual(advanceElectronicsToHorizon(parsed.document, request));
+    if (result.executionStatus !== 'ready') throw Error(JSON.stringify(result.diagnostics));
+    const parts = result.observation.components;
+    expect(parts.find((c) => c.componentId === 'seg0')).toMatchObject({
+      deviceHealth: 'failed_open',
+      current: 0,
+    });
+    expect(parts.find((c) => c.componentId === 'digit0')?.current).toBeLessThan(1e-6);
+    expect(result.observation.quality.passed).toBe(true);
   } finally {
     session.dispose();
   }

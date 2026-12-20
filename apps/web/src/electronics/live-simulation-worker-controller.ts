@@ -94,6 +94,8 @@ const TIMED_STATE_PROPERTIES = [
   'distanceMeters',
 ] as const;
 const TIMED_CONTROL_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
+  'dc-motor': ['outputLoadTorqueNewtonMeter', 'shaftLocked'],
+  gearmotor: ['outputLoadTorqueNewtonMeter', 'shaftLocked'],
   'ultrasonic-hc-sr04': ['echoAvailable'],
   'regulated-power-supply': ['voltageSetpointVolt', 'currentLimitAmp', 'outputEnabled'],
   'signal-generator': ['waveform', 'frequencyHz', 'amplitudeVpp', 'dcOffsetVolt', 'outputEnabled'],
@@ -272,15 +274,17 @@ function timedRuntimeEvents(
       }
     }
     for (const property of TIMED_CONTROL_PROPERTIES[component.componentTypeId ?? ''] ?? []) {
-      const currentValue = component.stateProperties?.[property];
-      // Legacy HC-SR04 documents already mean echoAvailable=true. Materializing
-      // that default must not consume a second input or change their trace.
-      const value =
-        property === 'echoAvailable' && currentValue === undefined ? true : currentValue;
-      const previousValue =
-        property === 'echoAvailable' && before.stateProperties?.[property] === undefined
+      // Materializing or removing an implicit default must preserve the trace.
+      const fallback =
+        property === 'echoAvailable'
           ? true
-          : before.stateProperties?.[property];
+          : property === 'shaftLocked'
+            ? false
+            : property === 'outputLoadTorqueNewtonMeter'
+              ? 0
+              : undefined;
+      const value = component.stateProperties?.[property] ?? fallback;
+      const previousValue = before.stateProperties?.[property] ?? fallback;
       if (
         value !== previousValue &&
         (typeof value === 'boolean' ||

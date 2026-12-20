@@ -1028,6 +1028,85 @@
   background: #fff;
   color: #123048;
 }
+.workbench-shell
+  .workbench-inspector.component-selected
+  .workbench-inspector-body
+  > label:not(.workbench-battery-preset):has(
+    > span:first-child + :is(select, input[type='text'], input[type='number']):last-child
+  ) {
+  grid-template-columns: minmax(0, 30%) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+.workbench-shell
+  .workbench-inspector.component-selected
+  .workbench-inspector-body
+  > label:has(> .workbench-value-field) {
+  grid-template-columns: minmax(min(100px, 42%), 34%) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+.workbench-inspector.component-selected .workbench-value-field > span {
+  height: 100%;
+  box-sizing: border-box;
+  border-radius: 0 6px 6px 0;
+  justify-content: center;
+  font-size: 12px;
+}
+.workbench-shell .workbench-inspector.component-selected .workbench-inspector-body > label > span,
+.workbench-inspector.component-selected .workbench-measurements :is(dt, dd) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.workbench-inspector.component-selected .workbench-measurements dd {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.workbench-motor-motion,
+.workbench-motor-motion > span {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.workbench-motor-motion {
+  padding: 6px 8px;
+  background: #e9f6f3;
+  color: #125d50;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.25;
+  justify-content: space-between;
+}
+.workbench-motor-motion[data-direction='stopped'] {
+  background: #eef3f6;
+  color: #41596a;
+}
+.workbench-motor-motion b {
+  font-size: 20px;
+}
+.workbench-motor-motion strong {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.workbench-inspector .workbench-motor-load label {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 86px;
+  gap: 4px;
+  font-size: 12px;
+  color: #314f64;
+  font-weight: 600;
+}
+.workbench-shell .workbench-inspector .workbench-motor-load input[type='range'] {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  margin: 0;
+  padding: 0;
+  touch-action: pan-y;
+  accent-color: #087fa8;
+}
 .workbench-shell .workbench-inspector.component-selected .workbench-pir-controls label {
   display: flex;
   align-items: center;
@@ -1066,6 +1145,18 @@
   }
   .workbench-shell
     .workbench-inspector.component-selected[data-mobile-properties-open='true']
+    > .workbench-properties-disclosure
+    span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 16px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  .workbench-shell
+    .workbench-inspector.component-selected[data-mobile-properties-open='true']
     .workbench-inspector-heading {
     position: sticky;
     top: 0;
@@ -1085,10 +1176,6 @@
     width: 44px;
     height: 44px;
   }
-  .workbench-shell .workbench-inspector.component-selected .workbench-inspector-body > label {
-    grid-template-columns: minmax(62px, 25%) minmax(0, 1fr);
-    align-items: center;
-  }
 }
 
 @media (max-width: 980px) {
@@ -1096,23 +1183,13 @@
     .workbench-inspector.component-selected[data-mobile-properties-open='true'] {
     bottom: calc(var(--wb-library-closed-height) + 32px);
   }
-  .workbench-shell .workbench-inspector.component-selected .workbench-inspector-body > label {
-    grid-template-columns: minmax(100px, 32%) minmax(0, 1fr);
-  }
-  /* A preset includes the voltage. Keep it readable in the narrow side sheet. */
-  .workbench-shell
-    .workbench-inspector.component-selected
-    .workbench-inspector-body
-    > label:has(> select) {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .workbench-shell
     .workbench-inspector.component-selected
     .workbench-inspector-body
     > label
     > span {
     word-break: normal;
-    overflow-wrap: normal;
+    overflow-wrap: anywhere;
     hyphens: auto;
   }
 }
@@ -1420,7 +1497,8 @@
     .workbench-inspector.component-selected[data-mobile-properties-open='true'] {
     bottom: auto;
     height: fit-content;
-    max-height: min(48dvh, calc(100% - var(--wb-library-closed-height) - 12px));
+    /* The stage already reserves this column in landscape. */
+    max-height: calc(100% - var(--wb-library-closed-height) - 12px);
   }
   .workbench-shell:not(.library-collapsed):not(.code-open)
     .workbench-inspector.component-selected[data-mobile-properties-open='true'] {

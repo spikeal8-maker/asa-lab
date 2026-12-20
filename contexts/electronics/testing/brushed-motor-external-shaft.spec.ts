@@ -226,7 +226,7 @@ describe('TEST_ONLY TT winding with an external output shaft', () => {
     }
   });
 
-  it('preserves exact legacy TT outputs across driven, loaded, unpowered and locked steps', () => {
+  it('preserves the driven, loaded and coasting TT trace and reaches rest before a loaded reversal', () => {
     const inputs = [
       { voltageVolt: 6, stepSeconds: 0.0005 },
       { voltageVolt: 3, stepSeconds: 0.001, outputLoadTorqueNewtonMeter: 0.005 },
@@ -240,9 +240,29 @@ describe('TEST_ONLY TT winding with an external output shaft', () => {
       previous = result.state;
       return result;
     });
-    // Recorded through the unchanged implementation at the registration base.
+    // These three steps are byte-identical to the original trace at 743ebcade.
+    expect(
+      createHash('sha256')
+        .update(JSON.stringify(trace.slice(0, 3)))
+        .digest('hex'),
+    ).toBe('d2b87254eb86ed6c61e1dc520a00d9c2d5c5e3b386af73834ed40ca3138f6e6a');
+    // Step 4 previously crossed zero at -2.86 rad/s because the load kept
+    // assisting the reversal. Independently check the rest-current equation.
+    const prior = trace[2]!.state;
+    const dt = 0.001;
+    const current = (-6 + (inductance / dt) * prior.currentAmp) / (resistance + inductance / dt);
+    const demand =
+      (tt.rotorInertiaKgMeterSquared.value * prior.motorAngularVelocityRadPerSecond) / dt +
+      torqueConstant * current;
+    expect(Math.abs(demand)).toBeLessThan(0.005 / (ratio * efficiency));
+    expect(trace[3]!.state.currentAmp).toBeCloseTo(current, 12);
+    expect(trace[3]!.state.motorAngularVelocityRadPerSecond).toBe(0);
+    expect(
+      advanceBrushedMotorTransientState(tt, trace[3]!.state, inputs[3]!).observation.direction,
+    ).toBe('counterclockwise');
+    expect(trace[4]!.observation.operatingMode).toBe('stalled');
     expect(createHash('sha256').update(JSON.stringify(trace)).digest('hex')).toBe(
-      'b5259e905471530f2cfdc34bedfae6298a2a055d6429ab477a5c9d4acbbf56cb',
+      '1dfa908327dc52ab9f81305a806883e5daf6fc16ed7a5f3185357109e087b748',
     );
   });
 });
