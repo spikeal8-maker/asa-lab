@@ -114,6 +114,215 @@ function pirCircuit(): ElectronicsEngineDocument {
   return parsed.document;
 }
 
+function batteryBoard(size: 'small' | 'medium' | 'large', lamp: boolean) {
+  const holes = { small: 170, medium: 420, large: 882 }[size];
+  const columns = { small: 17, medium: 30, large: 63 }[size];
+  const strip = (rows: string, column: number) => Array.from(rows, (row) => row + column);
+  const groups = Array.from({ length: columns }, (_, i) => [
+    strip('ABCDE', i + 1),
+    strip('FGHIJ', i + 1),
+  ]).flat();
+  if (size !== 'small') {
+    for (const rail of ['top-positive', 'top-negative', 'bottom-positive', 'bottom-negative']) {
+      const pins = Array.from({ length: columns }, (_, i) => rail + '-' + (i + 1));
+      if (size === 'large') groups.push(pins.slice(0, 32), pins.slice(32));
+      else groups.push(pins);
+    }
+  }
+  const pinIds = groups.flat();
+  const position = { x: 0, y: 0 };
+  const wire = (id: string, a: string, x: string, b: string, y: string) => ({
+    id,
+    from: { componentId: a, terminal: x },
+    to: { componentId: b, terminal: y },
+  });
+  const parsed = parseElectronicsEngineDocument({
+    schemaVersion: 4,
+    components: [
+      {
+        id: 'bat',
+        kind: 'source',
+        value: 4.5,
+        position,
+        componentTypeId: 'battery-holder-aa-3',
+        pinIds: ['BAT-', 'BAT+'],
+      },
+      {
+        id: 'board',
+        kind: 'breadboard',
+        value: 0,
+        position,
+        componentTypeId: 'breadboard-' + size,
+        pinIds,
+        internalConnections: groups.flatMap((group) =>
+          group.slice(1).map((pin) => [group[0], pin]),
+        ),
+      },
+      ...(lamp
+        ? [
+            {
+              id: 'lamp',
+              kind: 'lamp',
+              value: 6,
+              position,
+              componentTypeId: 'incandescent-lamp',
+              pinIds: ['L1', 'L2'],
+            },
+          ]
+        : [
+            {
+              id: 'r',
+              kind: 'resistor',
+              value: 470,
+              position,
+              componentTypeId: 'resistor-axial',
+              pinIds: ['lead-1', 'lead-2'],
+            },
+            {
+              id: 'led',
+              kind: 'led',
+              value: 2,
+              position,
+              componentTypeId: 'led-5mm',
+              pinIds: ['anode', 'cathode'],
+            },
+          ]),
+    ],
+    connections: [
+      wire('supply', 'bat', 'BAT+', 'board', 'E2'),
+      wire('return', 'board', 'E1', 'bat', 'BAT-'),
+      ...(lamp
+        ? [wire('in', 'board', 'A2', 'lamp', 'L2'), wire('out', 'lamp', 'L1', 'board', 'A1')]
+        : [
+            wire('in', 'board', 'A2', 'r', 'lead-1'),
+            wire('limit', 'r', 'lead-2', 'led', 'anode'),
+            wire('out', 'led', 'cathode', 'board', 'A1'),
+          ]),
+    ],
+  });
+  if (!parsed.ok) throw new Error(parsed.message);
+  return { doc: parsed.document, holes };
+}
+
+function boardAdvance(
+  doc: ElectronicsEngineDocument,
+  request: Parameters<typeof advanceElectronicsToHorizon>[1],
+) {
+  const session = createElectronicsAdvanceSession(doc, request);
+  try {
+    for (let step = 0; step < 128; step++) {
+      const result = session.step();
+      if (result) return result;
+    }
+    throw new Error('Breadboard did not reach the requested time');
+  } finally {
+    session.dispose();
+  }
+}
+
+describe('battery breadboard physical steps', () => {
+  it.each(['small', 'medium', 'large'] as const)(
+    'reuses %s wiring and returns every hole, including a floating strip',
+    (size) => {
+      for (const lamp of [false, true]) {
+        const { doc, holes } = batteryBoard(size, lamp);
+        const request = { requestedHorizonMicroseconds: 8200 };
+        const expected = advanceElectronicsToHorizon(doc, request);
+        const prep = vi.spyOn(solver, 'prepareCircuitSolve');
+        const quality = vi.spyOn(simulation, 'verifyCircuitQuality');
+        try {
+          const first = boardAdvance(doc, request);
+          expect(first).toStrictEqual(expected);
+          expect(prep).toHaveBeenCalledTimes(1);
+          expect(quality.mock.calls.length).toBeGreaterThanOrEqual(8);
+          expect(first.executionStatus).toBe('ready');
+          if (first.executionStatus !== 'ready') return;
+          const voltages = first.observation.components.find(
+            (c) => c.componentId === 'board',
+          )!.terminalVoltages;
+          expect(Object.keys(voltages)).toHaveLength(holes);
+          expect(voltages.A2).toBe(voltages.E2);
+          expect(voltages.A2).toBeGreaterThan(3);
+          expect(voltages['J1']).toBe(0);
+          const next = { state: first.state, requestedHorizonMicroseconds: 16000 };
+          expect(boardAdvance(doc, next)).toStrictEqual(advanceElectronicsToHorizon(doc, next));
+        } finally {
+          quality.mockRestore();
+          prep.mockRestore();
+        }
+      }
+    },
+  );
+
+  it('does not keep the previous wiring when the same battery board is disconnected', () => {
+    const { doc } = batteryBoard('medium', false);
+    const request = { requestedHorizonMicroseconds: 4200 };
+    const on = boardAdvance(doc, request);
+    const disconnected = { ...doc, connections: doc.connections.filter((w) => w.id !== 'return') };
+    const off = boardAdvance(disconnected, request);
+    expect(off).toStrictEqual(advanceElectronicsToHorizon(disconnected, request));
+    expect(
+      on.observation?.components.find((c) => c.componentId === 'led')?.brightness,
+    ).toBeGreaterThan(0);
+    expect(off.observation?.components.find((c) => c.componentId === 'led')?.brightness).toBe(0);
+  });
+
+  it('keeps the general route after a battery callback is replaced between slices', () => {
+    const { doc } = batteryBoard('small', true);
+    const req = { requestedHorizonMicroseconds: 6250, maxEvents: 1 };
+    const expected = advanceElectronicsToHorizon(doc, { requestedHorizonMicroseconds: 6250 });
+    const session = createElectronicsAdvanceSession(doc, req);
+    const prep = vi.spyOn(solver, 'prepareCircuitSolve');
+    try {
+      expect(session.step()).toBeNull();
+      expect(prep).toHaveBeenCalledOnce();
+      const source = vi.spyOn(SOURCE_DEVICE_MODEL, 'normalize');
+      try {
+        expect(session.step()).toBeNull();
+        expect(source).toHaveBeenCalled();
+      } finally {
+        source.mockRestore();
+      }
+      let result = session.step();
+      for (let i = 0; !result && i < 16; i++) result = session.step();
+      expect(result).toStrictEqual(expected);
+      expect(prep).toHaveBeenCalledOnce();
+    } finally {
+      prep.mockRestore();
+      session.dispose();
+    }
+  });
+
+  it.each([0, 1])(
+    'rejects a failed power check for a heating filament after %i accepted steps',
+    (accepted) => {
+      const { doc } = batteryBoard('large', true);
+      const verify = simulation.verifyCircuitQuality;
+      let rejected = false;
+      const spy = vi.spyOn(simulation, 'verifyCircuitQuality').mockImplementation((...args) => {
+        const quality = verify(...args);
+        if (
+          args[3]?.simulationTimeMs !== 3 ||
+          args[2].transientAnalysis?.acceptedSteps !== accepted
+        )
+          return quality;
+        rejected = true;
+        return { ...quality, passed: false, powerBalanceResidualWatt: 1 };
+      });
+      try {
+        expect(boardAdvance(doc, { requestedHorizonMicroseconds: 8000 })).toMatchObject({
+          executionStatus: 'fault',
+          observation: null,
+          committedHorizonMicroseconds: 0,
+        });
+        expect(rejected).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+});
+
 describe('Electronics canonical timed engine facade', () => {
   it('rejects non-finite node, display and pin readings even at the tail of a scan', () => {
     const doc = rawDisplayCircuit();

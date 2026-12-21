@@ -1,18 +1,36 @@
 import { arduinoNumericTypesHaveOriginalDefinition } from './arduino-values.js';
-import { strictElectricalIdentitiesHaveOriginalDefinition } from './model-identity.js';
 import { ordinaryLedProfilesHaveOriginalDefinition } from './led-model.js';
-import { resistorDeviceModelHasOriginalDefinition } from './models/linear-dc-models.js';
+import {
+  batteryModelIsOriginal,
+  resistorDeviceModelHasOriginalDefinition,
+} from './models/linear-dc-models.js';
 import { NPN_DEVICE_MODEL, npnDefinitionsAreOriginal } from './models/npn-dc-model.js';
-import { passiveScanIdentitiesAreOriginal } from './model-identity.js';
+import {
+  strictElectricalIdentitiesHaveOriginalDefinition,
+  breadboardLoadIdentitiesAreOriginal,
+  passiveScanIdentitiesAreOriginal,
+} from './model-identity.js';
 import { PNP_DEVICE_MODEL } from './models/pnp-dc-model.js';
 import { arduinoRuntimeStateMatchesProgram } from './arduino-program-runtime.js';
 import { serialDefinitionsAreOriginal } from './arduino-capabilities.js';
-import { strictThermalProfilesHaveOriginalDefinition } from './models/thermal-transient-model.js';
-import { strictElectricalTerminalsHaveOriginalDefinition } from './model-registry.js';
-import { rawDisplayElectricalDefinitionIsOriginal } from './solver.js';
+import {
+  batteryCase,
+  breadboardThermalProfilesAreOriginal,
+  strictThermalProfilesHaveOriginalDefinition,
+} from './models/thermal-transient-model.js';
+import {
+  electricalModelFor,
+  breadboardLoadTerminalsAreOriginal,
+  strictElectricalTerminalsHaveOriginalDefinition,
+} from './model-registry.js';
+import { type prepareCircuitSolve, rawDisplayElectricalDefinitionIsOriginal } from './solver.js';
 import type { ArduinoCircuitClockState } from './arduino-circuit-scheduler.js';
 import type { ElectronicsDocument } from './document.js';
-import { arduinoGroundTerminalsHaveOriginalDefinition, arduinoSourceFor } from './arduino-model.js';
+import {
+  isArduinoUno,
+  arduinoGroundTerminalsHaveOriginalDefinition,
+  arduinoSourceFor,
+} from './arduino-model.js';
 
 // Eligibility is structural. Each step separately checks the original device definitions.
 export function ordinaryOwnedGraph(value: unknown, visited = new Set<object>()): boolean {
@@ -201,6 +219,122 @@ export function originalOwnedProducers(): boolean {
   );
 }
 
+// The public clock and the worker must select exactly the same physics.
+export function arduinoPhysicsProfiles(document: ElectronicsDocument) {
+  const eventPhysics =
+    document.components.filter(isArduinoUno).length === 1 &&
+    document.components.every((component) => {
+      const model = electricalModelFor(component);
+      return (
+        model.support === 'supported' &&
+        model.version === 1 &&
+        model.profileVersion === 1 &&
+        ((model.id === 'arduino-uno' &&
+          model.profileId === 'arduino-uno-r3' &&
+          isArduinoUno(component)) ||
+          (model.id === 'resistor' &&
+            model.profileId === 'axial-resistor' &&
+            component.kind === 'resistor') ||
+          (model.id === 'ordinary-led' &&
+            model.profileId === 'generic-red-led' &&
+            component.kind === 'led'))
+      );
+    });
+  // Keep the legacy 1 ms physical history for an interactive LED circuit. A
+  // sleeping MCU does not consume an electrical observation between input edges.
+  const sleepingButtonPhysics =
+    !eventPhysics &&
+    document.components.filter(isArduinoUno).length === 1 &&
+    document.components.every((component) => {
+      const model = electricalModelFor(component);
+      return (
+        model.support === 'supported' &&
+        model.version === 1 &&
+        model.profileVersion === 1 &&
+        ((model.id === 'arduino-uno' &&
+          model.profileId === 'arduino-uno-r3' &&
+          isArduinoUno(component)) ||
+          (model.id === 'resistor' &&
+            model.profileId === 'axial-resistor' &&
+            component.kind === 'resistor') ||
+          (model.id === 'ordinary-led' &&
+            model.profileId === 'generic-red-led' &&
+            component.kind === 'led') ||
+          (model.id === 'momentary-button' &&
+            model.profileId === 'tactile-button-6mm' &&
+            component.kind === 'button'))
+      );
+    });
+  return { eventPhysics, sleepingButtonPhysics };
+}
+
+// Reuse the solver's immutable, document-bound routing only inside a private
+// physical interval. A conductor has no branch current. All node voltages,
+// terminal currents of the loads, and power checks remain in the result.
+export function internalBreadboardSolve(
+  solve: ReturnType<typeof prepareCircuitSolve>,
+): ReturnType<typeof prepareCircuitSolve> {
+  let internal: ReturnType<typeof solve>;
+  return (source) => {
+    const prepared = solve(source);
+    if (!prepared) return undefined;
+    return (internal ??= {
+      ...prepared,
+      observationRouting: {
+        ...prepared.observationRouting,
+        components: prepared.observationRouting.components.map((entry) =>
+          entry.component.kind === 'breadboard' ? { ...entry, terminals: [], nodes: [] } : entry,
+        ),
+      },
+    });
+  };
+}
+
+// Only private battery circuits with no controller, moving contacts or external
+// inputs. Sharing wiring within one request grants no MCU or cross-request reuse.
+function standaloneBreadboard(document: ElectronicsDocument): boolean {
+  let hasBoard = false;
+  let hasSource = false;
+  for (const c of document.components) {
+    const type = c.componentTypeId;
+    if (!type || (c.variantId !== undefined && c.variantId !== type)) return false;
+    if (
+      Object.values(c.stateProperties ?? {}).some(
+        (v) => !['number', 'string', 'boolean'].includes(typeof v),
+      )
+    )
+      return false;
+    if (
+      c.kind === 'breadboard' &&
+      ['breadboard-small', 'breadboard-medium', 'breadboard-large'].includes(type)
+    ) {
+      hasBoard = true;
+    } else if (c.kind === 'source' && batteryCase(type)) {
+      hasSource = true;
+    } else if (c.kind === 'led' && type === 'led-5mm') {
+      const colour = c.stateProperties?.['ledColour'];
+      if (
+        colour !== undefined &&
+        !['red', 'orange', 'yellow', 'green', 'blue', 'white'].includes(String(colour))
+      )
+        return false;
+    } else if (
+      !(c.kind === 'resistor' && type === 'resistor-axial') &&
+      !(c.kind === 'lamp' && type === 'incandescent-lamp')
+    )
+      return false;
+  }
+  return hasBoard && hasSource;
+}
+
+const standaloneDefinitionsAreOriginal = () =>
+  originalOwnedProducers() &&
+  passiveScanIdentitiesAreOriginal() &&
+  breadboardLoadIdentitiesAreOriginal() &&
+  breadboardLoadTerminalsAreOriginal() &&
+  batteryModelIsOriginal() &&
+  breadboardThermalProfilesAreOriginal();
+
 export function admitClockRequest(
   document: ElectronicsDocument,
   request: {
@@ -211,6 +345,7 @@ export function admitClockRequest(
   // Nothing can retain the graph before this decision. Once a generic callback
   // could have seen it, restoration of the public producers cannot promote it.
   let admitted = false;
+  let standalone = false;
   let rawDisplay = false;
   let scannedDisplay = false;
   let plainProgram = false;
@@ -224,11 +359,11 @@ export function admitClockRequest(
       privateGraph && typeof serialized === 'string'
         ? (JSON.parse(serialized) as ArduinoCircuitClockState)
         : null;
-    const eligible =
+    const noInputs =
       privateGraph &&
       (request.inputEvents === undefined ||
-        (Array.isArray(request.inputEvents) && request.inputEvents.length === 0)) &&
-      (!continuation || ordinaryOwnedContinuation(previous));
+        (Array.isArray(request.inputEvents) && request.inputEvents.length === 0));
+    const eligible = noInputs && (!continuation || ordinaryOwnedContinuation(previous));
     admitted = eligible && strictOwnedDocument(document);
     rawDisplay =
       eligible &&
@@ -245,6 +380,19 @@ export function admitClockRequest(
       (!continuation || ordinaryOwnedContinuation(previous, true)) &&
       scanModelsAreOriginal() &&
       rawDisplayElectricalDefinitionIsOriginal();
+    standalone =
+      !admitted &&
+      !scannedDisplay &&
+      !rawDisplay &&
+      noInputs &&
+      (!continuation ||
+        (previous !== null &&
+          Array.isArray(previous.inputs) &&
+          previous.inputs.length === 0 &&
+          Array.isArray(previous.boards) &&
+          previous.boards.length === 0)) &&
+      standaloneBreadboard(document) &&
+      standaloneDefinitionsAreOriginal();
     // Serial may reuse its request-local electrical layout. Its mutable
     // peripheral definitions and RX state still require the normal interpreter.
     // A failed edit leaves the previously loaded sketch running. Check
@@ -262,6 +410,7 @@ export function admitClockRequest(
     // Malformed public arguments retain their original validation/exception path.
   }
   const check = () => {
+    standalone = standalone && standaloneDefinitionsAreOriginal();
     admitted = admitted && originalOwnedProducers();
     rawDisplay =
       rawDisplay && originalOwnedProducers() && rawDisplayElectricalDefinitionIsOriginal();
@@ -274,7 +423,12 @@ export function admitClockRequest(
   };
   return {
     check,
-    hasPrivateDisplay: () => rawDisplay || scannedDisplay,
+    privateLayout: () =>
+      standalone
+        ? ('breadboard' as const)
+        : rawDisplay || scannedDisplay
+          ? ('display' as const)
+          : undefined,
     canRetainScan: () => scannedDisplay && plainProgram,
   };
 }
