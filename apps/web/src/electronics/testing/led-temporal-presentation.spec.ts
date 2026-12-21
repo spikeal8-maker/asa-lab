@@ -696,6 +696,66 @@ describe('one early elapsed optical phase', () => {
     }
   });
 
+  it.each([0, 80])('balances short pulses with unequal SVG costs from level %i', (initial) => {
+    // Refresh start and visibility in 0.1 ms from a Chromium short20 trace.
+    // A repeated refresh has no new acknowledged electrical transition yet.
+    const slots = [
+      [206, 292],
+      [322, 326],
+      [511, 515],
+      [646, 654],
+      [810, 818],
+      [918, 1014],
+      [1156, 1190],
+      [1251, 1261],
+      [1417, 1490],
+      [1632, 1640],
+      [1750, 1812],
+      [1986, 1996],
+      [2084, 2095],
+      [2251, 2313],
+      [2417, 2479],
+      [2584, 2671],
+      [2852, 2855],
+      [2919, 3006],
+      [3150, 3154],
+      [3250, 3253],
+      [3417, 3473],
+      [3654, 3665],
+      [3751, 3838],
+      [3985, 3989],
+      [4084, 4088],
+      [4250, 4341],
+    ] as const;
+    const presenter = new LedTemporalPresentation();
+    const start = accepted(0, 0, [point(0, initial)]);
+    presenter.accept(solved(start), start, 0);
+    drawFrame(presenter, 0);
+    let from = 0,
+      level = initial,
+      index = 0;
+    const shown: number[] = [];
+    for (const [slot, [raf, ready]] of slots.entries()) {
+      if (![1, 7, 12, 19, 24].includes(slot)) {
+        const edge = 2 + index * 20_000 + Math.floor(index / 2) * 5 + (index % 2) * 2;
+        const next = accepted(from, edge, [point(from, level), point(edge, 80 - level)]);
+        presenter.accept(solved(next), next, edge);
+        from = edge;
+        level = 80 - level;
+        index++;
+      }
+      const before = presenter.sample().get('led');
+      const frame = presenter.prepareFrame(raf * 100);
+      if (frame) expect(presenter.acknowledgeFrame(frame, ready * 100)).toBe(true);
+      const value = presenter.sample().get('led')!;
+      expect(presenter.arduinoLStates().get('uno')).toBe(value > 0);
+      if (before !== value) shown.push(ready);
+    }
+    expect(shown).toHaveLength(21);
+    const active = shown.reduce((sum, at, i) => (i % 2 ? sum + at - shown[i - 1]! : sum), 0);
+    expect(Math.abs(active / (shown[20]! - shown[0]!) - 0.5)).toBeLessThan(0.05);
+  });
+
   it('keeps a late 20 ms edge after a slow synchronous SVG commit', () => {
     const presenter = withDarkFrame();
     let from = 0;
