@@ -172,7 +172,7 @@ export function boardVariantFits(
   );
 }
 
-// Reuse the verified holder artwork and BAT terminals. The selector id is
+// Keep the existing electrical identity and BAT terminals. The selector id is
 // never persisted as a new catalogue/model identity.
 export const liIonHolders = [1, 2].map((count) => ({
   id: 'li-ion-18650-' + count,
@@ -234,6 +234,8 @@ export function updateSelectionVariant(
     360) as NonNullable<SchematicComponent['rotation']>;
   const currentSize = currentEntry ? renderedSize(currentEntry, currentRotation) : null;
   const nextSize = renderedSize(entry, rotation);
+  const resizingHolder =
+    currentEntry.familyId === 'battery-holder-aa' && entry.familyId === 'battery-holder-aa';
   const component: SchematicComponent = {
     ...current,
     kind: entry.kind,
@@ -286,10 +288,13 @@ export function updateSelectionVariant(
     ),
     internalConnections,
   };
+  // AA and 18650 have different lengths. Align the wire exit instead of
+  // the centre, keeping both endpoints fixed for any rotation or mirror.
+  const replacement = resizingHolder ? alignHolder(current, component) : component;
   const remapTerminal = (terminal: Terminal): Terminal => replacementMap.get(terminal) ?? terminal;
   return {
     ...document,
-    components: document.components.map((item) => (item.id === selection.id ? component : item)),
+    components: document.components.map((item) => (item.id === selection.id ? replacement : item)),
     connections: document.connections.map((wire) => ({
       ...wire,
       from:
@@ -302,6 +307,21 @@ export function updateSelectionVariant(
           : wire.to,
     })),
   };
+}
+
+function alignHolder(current: SchematicComponent, next: SchematicComponent): SchematicComponent {
+  const oriented = {
+    ...next,
+    stateProperties: {
+      ...next.stateProperties,
+      ...(current.stateProperties?.['mirrorX'] === true ? { mirrorX: true } : {}),
+      ...(current.stateProperties?.['mirrorY'] === true ? { mirrorY: true } : {}),
+    },
+  };
+  const before = terminalPosition(current, current.position, 'BAT-', current.rotation);
+  const offset = terminalPosition(oriented, { x: 0, y: 0 }, 'BAT-', oriented.rotation);
+  if (!before || !offset) return oriented;
+  return { ...oriented, position: { x: before.x - offset.x, y: before.y - offset.y } };
 }
 
 export function duplicateComponentInDocument(

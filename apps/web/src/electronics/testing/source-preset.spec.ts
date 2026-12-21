@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, expect, it } from 'vitest';
 import { analyseCircuit, parseElectronicsDocument } from '@asa-lab/electronics';
+import { catalogEntry, terminalPosition } from '../component-catalog';
 import type { SchematicDocument } from '../../api';
 import {
   configureProductionLibrary,
@@ -51,6 +52,59 @@ function loaded() {
     })),
   };
 }
+
+it.each([1, 2])('draws %i individual 18650 sleeves at physical scale without changing AA', (n) => {
+  const doc = updateSelectionVariant(loaded(), selected, 'li-ion-18650-' + n)!;
+  const pack = doc.components[0]!;
+  const entry = catalogEntry(pack)!;
+  const aa = catalogEntry('battery-holder-aa-' + n)!;
+  expect(entry.physicalSizeMm).toEqual({ width: n === 1 ? 21.5 : 40.8, height: 74.5 });
+  expect(aa.physicalSizeMm.height).toBe(60.2);
+  expect(aa.asset).not.toEqual(entry.asset);
+  expect(catalogEntry({ ...pack })).toBe(entry);
+  const svg = decodeURIComponent(entry.asset.split(',')[1]!);
+  expect(svg.match(/>18650<\/text>/g)).toHaveLength(n);
+  expect(svg.match(/>3,7 В<\/text>/g)).toHaveLength(n);
+  expect(svg).not.toContain('7,4');
+  expect(svg).not.toContain('AA');
+  expect(catalogEntry(loaded().components[0]!)).toBe(catalogEntry('battery-holder-aa-4'));
+});
+
+it.each([0, 45, 90, 180, 270] as const)(
+  'keeps the two wired contacts in place across AA / 18650 swaps at %i degrees',
+  (rotation) => {
+    for (const mirrorX of [false, true]) {
+      for (const mirrorY of [false, true]) {
+        const old = loaded();
+        const start = {
+          ...old,
+          components: old.components.map((part) =>
+            part.id === 'pack'
+              ? {
+                  ...part,
+                  rotation,
+                  stateProperties: { ...part.stateProperties, mirrorX, mirrorY },
+                }
+              : part,
+          ),
+        };
+        let doc: SchematicDocument = start;
+        for (const variant of ['li-ion-18650-2', 'li-ion-18650-1', 'battery-holder-aa-4']) {
+          doc = updateSelectionVariant(doc, selected, variant)!;
+          expect(doc.connections).toEqual(old.connections);
+          for (const terminal of ['BAT+', 'BAT-']) {
+            const original = start.components[0]!;
+            const part = doc.components[0]!;
+            const before = terminalPosition(original, original.position, terminal, rotation)!;
+            const after = terminalPosition(part, part.position, terminal, part.rotation)!;
+            expect(after.x).toBeCloseTo(before.x, 7);
+            expect(after.y).toBeCloseTo(before.y, 7);
+          }
+        }
+      }
+    }
+  },
+);
 
 it.each([1, 2])('round-trips %i × 18650 with the same wires and real loaded voltage', (n) => {
   const old = loaded();

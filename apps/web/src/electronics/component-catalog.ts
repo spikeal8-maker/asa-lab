@@ -1,3 +1,4 @@
+import { lithiumGeometry } from './li-ion-holder';
 import { switchSelectedTerminal } from '@asa-lab/electronics/rendering';
 import type { ComponentKind, SchematicComponent, Terminal } from '../api';
 import {
@@ -364,10 +365,12 @@ export function catalogEntry(
     const variant = componentOrType.variantId
       ? productionCatalogEntry(componentOrType.variantId)
       : null;
-    if (variant) return variant;
     const componentTypeId =
       componentOrType.componentTypeId ?? defaultProductionType(componentOrType.kind);
-    return componentTypeId ? productionCatalogEntry(componentTypeId) : null;
+    const entry = variant ?? (componentTypeId ? productionCatalogEntry(componentTypeId) : null);
+    return entry && componentOrType.stateProperties?.['cellFormat'] === '18650'
+      ? lithiumGeometry(entry)
+      : entry;
   }
   const exact = productionCatalogEntry(componentOrType);
   if (exact) return exact;
