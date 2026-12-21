@@ -144,6 +144,13 @@ export const passiveScanIdentitiesAreOriginal = captureDeviceModelDefinition([
   EXACT_IDENTITIES['breadboard-large'],
 ]);
 
+export const breadboardLoadIdentitiesAreOriginal = captureDeviceModelDefinition([
+  EXACT_IDENTITIES['incandescent-lamp'],
+  ...Object.entries(EXACT_IDENTITIES)
+    .filter(([type]) => type.startsWith('battery-'))
+    .map(([, identity]) => identity),
+]);
+
 export const rawDisplayIdentityIsOriginal = captureDeviceModelDefinition([
   EXACT_IDENTITIES['seven-segment-display'],
 ]);

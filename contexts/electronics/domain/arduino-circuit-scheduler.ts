@@ -2,6 +2,8 @@ import { type ScanBank, sameScanDocument } from './passive-scan.js';
 import { validInputValue, applyInput, sameInput } from './arduino-live-input.js';
 import {
   admitClockRequest,
+  arduinoPhysicsProfiles,
+  internalBreadboardSolve,
   usesPassiveScan,
   originalOwnedProducers,
   originalRuntimeValidator,
@@ -409,6 +411,7 @@ interface ClockObservers {
   rawDisplayInitialObserved?: boolean;
 }
 interface ClockPreparation {
+  readonly standalone: boolean;
   bank?: ScanBank | undefined;
   readonly sourceSupport: Map<string, ReturnType<typeof analyseArduinoSourceSupport>>;
   activeDocument?: ElectronicsDocument;
@@ -479,7 +482,7 @@ export function createOwnedArduinoCircuitClockRequest(
   sleepingPrefix?: ArduinoSleepingPhysicsPrefix,
   scanOwner?: object,
 ) {
-  const { check, hasPrivateDisplay, canRetainScan } = admitClockRequest(document, request);
+  const { check, privateLayout, canRetainScan } = admitClockRequest(document, request);
   let validatedDigest: string | undefined;
   let scanLayout: ReturnType<typeof scanLayouts.get>;
   let topologySignature: string | undefined;
@@ -525,7 +528,7 @@ export function createOwnedArduinoCircuitClockRequest(
         options,
         observeLedTemporal,
         check,
-        hasPrivateDisplay,
+        privateLayout,
         validatedDigest,
         observeSevenSegmentTemporal,
         electricalTemplateOwner,
@@ -546,7 +549,7 @@ function createArduinoCircuitClockRequest(
   },
   observeLedTemporal: boolean,
   stillOwned: () => boolean,
-  hasPrivateDisplay: () => boolean,
+  privateLayout: ReturnType<typeof admitClockRequest>['privateLayout'],
   validatedDigest?: string,
   observeSevenSegmentTemporal = false,
   electricalTemplateOwner?: ArduinoElectricalTemplateOwner,
@@ -591,8 +594,9 @@ function createArduinoCircuitClockRequest(
     sleepingPrefix: sleepingPrefix && sleepingPhysicsStates.get(sleepingPrefix),
     ...(validatedDigest === undefined ? {} : { validatedDigest }),
   };
-  if (stillOwned() || hasPrivateDisplay()) {
+  if (stillOwned() || privateLayout()) {
     ownership.preparation = {
+      standalone: privateLayout() === 'breadboard',
       sourceSupport: new Map(),
       bank,
       ...(scanCircuit ? { qualityCircuit: scanCircuit, qualityDocument: document } : {}),
@@ -622,7 +626,7 @@ function createArduinoCircuitClockRequest(
         !data.options.inputs.length
           ? PHYSICS_QUANTUM_US
           : 0;
-      if (!admitted && !hasPrivateDisplay()) {
+      if (!admitted && !privateLayout()) {
         ownership.preparation?.operatingPoint.revokeTemplates();
         if (suspended) {
           previous = suspended.checkpoint();
@@ -823,50 +827,7 @@ function* iterateArduinoCircuitClock(
   const budget = options.maxClockEvents ?? 256;
   if (!Number.isInteger(budget) || budget < 1 || budget > 1024)
     return fault('invalid_clock_budget', 'Квант общего scheduler: от 1 до 1024 отметок времени.');
-  const eventPhysics =
-    document.components.filter(isArduinoUno).length === 1 &&
-    document.components.every((component) => {
-      const model = electricalModelFor(component);
-      return (
-        model.support === 'supported' &&
-        model.version === 1 &&
-        model.profileVersion === 1 &&
-        ((model.id === 'arduino-uno' &&
-          model.profileId === 'arduino-uno-r3' &&
-          isArduinoUno(component)) ||
-          (model.id === 'resistor' &&
-            model.profileId === 'axial-resistor' &&
-            component.kind === 'resistor') ||
-          (model.id === 'ordinary-led' &&
-            model.profileId === 'generic-red-led' &&
-            component.kind === 'led'))
-      );
-    });
-  // Keep the legacy 1 ms physical history for an interactive LED circuit. A
-  // sleeping MCU does not consume an electrical observation between input edges.
-  const sleepingButtonPhysics =
-    !eventPhysics &&
-    document.components.filter(isArduinoUno).length === 1 &&
-    document.components.every((component) => {
-      const model = electricalModelFor(component);
-      return (
-        model.support === 'supported' &&
-        model.version === 1 &&
-        model.profileVersion === 1 &&
-        ((model.id === 'arduino-uno' &&
-          model.profileId === 'arduino-uno-r3' &&
-          isArduinoUno(component)) ||
-          (model.id === 'resistor' &&
-            model.profileId === 'axial-resistor' &&
-            component.kind === 'resistor') ||
-          (model.id === 'ordinary-led' &&
-            model.profileId === 'generic-red-led' &&
-            component.kind === 'led') ||
-          (model.id === 'momentary-button' &&
-            model.profileId === 'tactile-button-6mm' &&
-            component.kind === 'button'))
-      );
-    });
+  const { eventPhysics, sleepingButtonPhysics } = arduinoPhysicsProfiles(document);
   const profile = eventPhysics
     ? 'electrothermal-events-v2'
     : usesElectrothermalProfile(document)
@@ -1294,11 +1255,15 @@ function* iterateArduinoCircuitClock(
     );
   let qualityDocument = ownedPreparation?.qualityDocument;
   let qualityCircuit = ownedPreparation?.qualityCircuit;
+  const standalone = ownedPreparation?.standalone === true;
+  // Lamp resistance changes after thermal integration. Keep the new operating
+  // point and its independent quality check even with no inputs or controller.
+  const fixedLoad = standalone && !document.components.some((c) => c.kind === 'lamp');
   // Only the private scan can return the same node array on a second
   // solve. It belongs to exactly one solved GPIO and transistor state. Reuse
   // its KCL and power check, never the clock or heat values.
   const scanQuality =
-    ownedPreparation && usesPassiveScan(document)
+    ownedPreparation && !standalone && usesPassiveScan(document)
       ? (ownedPreparation.scanQuality ??= new WeakMap<
           SolveResult['nodes'],
           ReturnType<typeof verifyCircuitQuality>
@@ -1380,7 +1345,7 @@ function* iterateArduinoCircuitClock(
       // Passive edits can move a wiper or close a button. Neither changes the netlist.
       solvePreparation = ownedPreparation.bank
         ? prepareCircuitSolve(activeDocument, true, ownedPreparation.bank, qualityCircuit?.netlist)
-        : prepareCircuitSolve(activeDocument, usesPassiveScan(activeDocument));
+        : prepareCircuitSolve(activeDocument, !standalone && usesPassiveScan(activeDocument));
       solveDocument = activeDocument;
       ownedPreparation.solveDocument = activeDocument;
       ownedPreparation.solve = solvePreparation;
@@ -1445,6 +1410,15 @@ function* iterateArduinoCircuitClock(
       time,
       (id, pin) => (id === boardId && ownModes ? ownModes.get(pin) : states.get(id)?.pinModes[pin]),
     );
+  // Every physical step still stamps the full netlist. Only the public horizon
+  // needs a voltage label for each electrically identical breadboard hole.
+  let internalSolve: typeof solvePreparation;
+  const physicsPreparation = (time: number) => {
+    const solve = preparation();
+    return standalone && solve && time < targetMicroseconds
+      ? (internalSolve ??= internalBreadboardSolve(solve))
+      : solve;
+  };
   const advancePhysics = (time: number) => {
     // Previous GPIO/PWM is held over this interval. The subsequent zero-time
     // sample observes the new timer level at the same causal boundary.
@@ -1458,7 +1432,7 @@ function* iterateArduinoCircuitClock(
         hcSr04States,
         pingUltrasonicStates,
         servoStates,
-        preparation(),
+        physicsPreparation(time),
         operatingPointReuse,
         eventPhysics ? thermalEpochs : undefined,
         undefined,
@@ -1526,7 +1500,7 @@ function* iterateArduinoCircuitClock(
                 hcSr04States,
                 pingUltrasonicStates,
                 servoStates,
-                preparation(),
+                physicsPreparation(time),
                 operatingPointReuse,
                 eventPhysics ? thermalEpochs : undefined,
               ),
@@ -2182,8 +2156,10 @@ function* iterateArduinoCircuitClock(
     // The physical step and its quality check above already ran. Strict-v2 can
     // observe lazily at MCU reads; the narrow legacy button route may only skip
     // an extra observation while the MCU sleeps past this input-free barrier.
+    // A fixed battery load can defer the identical read until the next change.
     const lazyPhysicsObservation =
-      (eventPhysics ||
+      ((fixedLoad && time < targetMicroseconds) ||
+        eventPhysics ||
         (sleepingButtonPhysics &&
           runnableBoards.every((board) => {
             const runtime = states.get(board.id);

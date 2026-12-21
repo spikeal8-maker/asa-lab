@@ -769,6 +769,8 @@ export const MULTIMETER_RESISTANCE_DEVICE_MODEL: DeviceModel<
   },
 };
 
+export const batteryModelIsOriginal = captureDeviceModelDefinition(SOURCE_DEVICE_MODEL);
+
 // These factories read id before rejecting a strict UNO/LED identity. Their
 // unused callbacks remain mutable and are deliberately outside this authority.
 const rejectedLinearSelectorsAreOriginal = [

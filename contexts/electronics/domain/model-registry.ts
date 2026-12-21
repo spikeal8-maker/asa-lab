@@ -225,6 +225,12 @@ const ARDUINO_UNO_MODEL: ElectricalModelDescriptor = {
 };
 
 // Capture before callers can acquire the shared definition through the public registry.
+export const breadboardLoadTerminalsAreOriginal = captureDeviceModelDefinition([
+  MODELS.source.requiredTerminals,
+  MODELS.lamp.requiredTerminals,
+  MODELS.breadboard.requiredTerminals,
+]);
+
 export const rawDisplayTerminalsAreOriginal = captureDeviceModelDefinition([
   MODELS['seven-segment'].requiredTerminals,
 ]);

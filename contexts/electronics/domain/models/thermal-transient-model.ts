@@ -2,7 +2,10 @@ import type { SchematicComponent } from '../document.js';
 import type { ComponentResult } from '../solver.js';
 import { PHOTORESISTOR_PROFILE } from '../photoresistor-model.js';
 import { isElectrolyticCapacitor } from './capacitor-transient-model.js';
-import { INCANDESCENT_LAMP_THERMAL_PROFILE } from './incandescent-lamp-model.js';
+import {
+  INCANDESCENT_LAMP_PROFILE,
+  INCANDESCENT_LAMP_THERMAL_PROFILE,
+} from './incandescent-lamp-model.js';
 import { captureDeviceModelDefinition } from './device-model.js';
 
 export interface ThermalProfile {
@@ -175,6 +178,13 @@ function batteryHeating(
           : 'normal',
   };
 }
+
+export const breadboardThermalProfilesAreOriginal = captureDeviceModelDefinition([
+  ...batteryCases.values(),
+  ...liIonCases.values(),
+  INCANDESCENT_LAMP_PROFILE,
+  INCANDESCENT_LAMP_THERMAL_PROFILE,
+]);
 
 const strictThermalDefinitionsAreOriginal = captureDeviceModelDefinition([
   PROFILES.resistor,

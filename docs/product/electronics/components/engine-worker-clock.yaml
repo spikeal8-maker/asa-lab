@@ -183,12 +183,14 @@ components:
     - docs/product/electronics/contracts/CANONICAL_CLOCK_CONTRACT.md#ordinary-led-temporal-observation-v1
     sources:
     - contexts/electronics/domain/arduino-circuit-scheduler.ts
+    - contexts/electronics/domain/arduino-clock-admission.ts
     - contexts/electronics/domain/led-temporal-observation.ts
     - contexts/electronics/domain/simulation.ts
     - apps/web/src/electronics/use-electronics-workbench.ts
     tests:
     - contexts/electronics/testing/arduino-circuit-scheduler.spec.ts
     - contexts/electronics/testing/arduino-execution-clock.spec.ts
+    - contexts/electronics/testing/engine-timed-api.spec.ts
     - contexts/electronics/testing/led-temporal-observation.spec.ts
     - contexts/electronics/testing/seven-segment-optical.spec.ts
     - apps/web/src/electronics/testing/live-simulation-worker-controller.spec.ts
@@ -200,6 +202,7 @@ components:
     - electronics.worker.protocol
     notes: Must unify physical time; UI cadence may not define simulation truth.
     symbols:
+    - admitClockRequest
     - advanceArduinoCircuitClock
     - useElectronicsWorkbench
     - createLedTemporalObservation
