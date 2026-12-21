@@ -85,25 +85,33 @@ export function bindCadCard(
   const limited = network?.saveData || network?.effectiveType?.includes('2g');
   // Keep an in-flight request local to this one mounted card and revision.
   // The dialog still requests authorisation independently, even after a hover.
-  function model() {
+  function model(retry = true): Promise<unknown> {
     if (data) return data;
     const controller = (request = new AbortController());
-    data = read(controller.signal).then(
-      (doc) => {
-        if (controller.signal.aborted) return;
-        if (!doc) {
-          data = undefined;
-          return;
-        }
-        expiry = window.setTimeout(() => {
-          data = undefined;
-        }, 12000);
-        return doc;
-      },
-      () => {
-        if (request === controller) data = undefined;
-      },
-    );
+    const { signal } = controller;
+    // A stuck response must not hold a warm-up slot forever. Release the
+    // slot even if a transport ignores abort or delivers a late response.
+    const deadline = window.setTimeout(() => controller.abort(), 4000);
+    const cancelled = new Promise<void>((resolve) => {
+      signal.addEventListener('abort', () => resolve(), { once: true });
+    });
+    const result = Promise.resolve()
+      .then(() => (signal.aborted ? undefined : read(signal)))
+      .catch(() => undefined);
+    data = Promise.race([cancelled, result]).then((doc) => {
+      clearTimeout(deadline);
+      if (request !== controller) return;
+      request = undefined;
+      if (!doc || signal.aborted) {
+        data = undefined;
+        if (signal.aborted && retry && playing) return model(false);
+        return;
+      }
+      expiry = window.setTimeout(() => {
+        data = undefined;
+      }, 12000);
+      return doc;
+    });
     return data;
   }
   function stop() {
@@ -200,6 +208,8 @@ export function bindCadCard(
       if (!mouse && view) view.point?.(x, y);
     },
     start(input) {
+      clearTimeout(timer);
+      pending.delete(warm);
       stop();
       mouse = input === 'pointer';
       playing = true;

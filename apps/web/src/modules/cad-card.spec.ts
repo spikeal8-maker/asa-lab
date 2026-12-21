@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { bindCadCard, type Mount } from './cad-card';
 
-let dispose: () => void, intersect: (state: boolean) => void;
+const disposers: (() => void)[] = [];
+let intersect: (state: boolean) => void;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
@@ -25,13 +26,15 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
-  dispose?.();
+  for (const dispose of disposers.splice(0)) dispose();
   document.body.replaceChildren();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-function card(read: (signal: AbortSignal) => Promise<unknown>) {
+type Read = (signal: AbortSignal) => Promise<unknown>;
+
+function card(read: Read) {
   const card = document.createElement('div'),
     parent = document.createElement('div'),
     host = document.createElement('div');
@@ -53,7 +56,7 @@ function card(read: (signal: AbortSignal) => Promise<unknown>) {
     },
     { warm },
   );
-  dispose = bindCadCard(parent, host, async () => mount, read);
+  disposers.push(bindCadCard(parent, host, async () => mount, read));
   const pointer = (event: string) =>
     card.dispatchEvent(
       Object.assign(new MouseEvent('pointer' + event, { clientX: 91, clientY: 70 }), {
@@ -108,4 +111,70 @@ it('drops an in-flight authorised read when the card leaves view', async () => {
   await vi.advanceTimersByTimeAsync(20);
   expect(c.warm).not.toHaveBeenCalled();
   expect(c.start).not.toHaveBeenCalled();
+});
+
+it('frees both warm slots after 4 s even when reads ignore abort, then accepts a fresh hover', async () => {
+  const part = { kind: 'part' };
+  const stalled = vi.fn<Read>(() => new Promise<unknown>(() => {}));
+  const first = card(stalled);
+  intersect(true);
+  card(stalled);
+  intersect(true);
+  const third = card(async () => part);
+  intersect(true);
+  await vi.advanceTimersByTimeAsync(120 + 3999);
+  expect(stalled).toHaveBeenCalledTimes(2);
+  expect(stalled.mock.calls.every(([signal]) => !signal.aborted)).toBe(true);
+  expect(third.warm).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(stalled.mock.calls.every(([signal]) => signal.aborted)).toBe(true);
+  expect(third.warm).toHaveBeenCalledWith(part);
+  stalled.mockResolvedValueOnce(part);
+  first.pointer('enter');
+  await vi.advanceTimersByTimeAsync(100);
+  expect(stalled).toHaveBeenCalledTimes(3);
+  expect(first.start).toHaveBeenCalledWith(part);
+});
+
+it('retries a stalled hover once and ignores its late result on this and the next hover', async () => {
+  const fresh = { kind: 'part', revision: 2 };
+  let late!: (result: unknown) => void;
+  const read = vi.fn<Read>(async () => fresh);
+  read.mockImplementationOnce(() => new Promise((resolve) => (late = resolve)));
+  const c = card(read);
+  intersect(true);
+  c.pointer('enter');
+  await vi.advanceTimersByTimeAsync(4100);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read.mock.calls[0][0].aborted).toBe(true);
+  expect(c.start.mock.calls).toEqual([[fresh]]);
+  late({ kind: 'part', revision: 1 });
+  await vi.advanceTimersByTimeAsync(50);
+  c.pointer('leave');
+  c.pointer('enter');
+  await vi.advanceTimersByTimeAsync(100);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(c.start.mock.calls).toEqual([[fresh], [fresh]]);
+});
+
+it('never retries a denial or abandoned hover and limits repeated timeouts to one retry', async () => {
+  const denied = vi.fn(async () => undefined);
+  const first = card(denied);
+  intersect(true);
+  first.pointer('enter');
+  await vi.advanceTimersByTimeAsync(4500);
+  expect(denied).toHaveBeenCalledOnce();
+  first.pointer('leave');
+  const pending = vi.fn(() => new Promise<unknown>(() => {}));
+  const second = card(pending);
+  intersect(true);
+  second.pointer('enter');
+  await vi.advanceTimersByTimeAsync(200);
+  second.pointer('leave');
+  await vi.advanceTimersByTimeAsync(4500);
+  expect(pending).toHaveBeenCalledOnce();
+  second.pointer('enter');
+  await vi.advanceTimersByTimeAsync(9000);
+  expect(pending).toHaveBeenCalledTimes(3);
+  expect(second.start).not.toHaveBeenCalled();
 });
