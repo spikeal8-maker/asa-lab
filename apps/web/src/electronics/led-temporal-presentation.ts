@@ -922,6 +922,13 @@ export class LedTemporalPresentation {
       next.visible > 0 &&
       next.visible < next.duration &&
       next.visible + last.visible <= next.duration + last.duration &&
+      // After a between-frame commit, a short catch-up refresh can be
+      // followed by a long gap. Once half a refresh late, use this paint
+      // instead of spending another whole slot on duty compensation.
+      (betweenFrames ||
+        this.i !== this.elapsedAckSlot ||
+        next.visible >= FAST_PHASE_MICROSECONDS ||
+        wall - this.e.w + this.e.m - next.edge < FAST_PHASE_MICROSECONDS / 2) &&
       wall - this.e.w + this.e.m - next.edge < FAST_PHASE_MICROSECONDS &&
       (last.high ? next.skew : -next.skew) < -next.duration
     );
@@ -987,6 +994,20 @@ export class LedTemporalPresentation {
     // refresh was missed, protect the visible part of a long phase once.
     // The next sample still uses the original wall epoch and solved history.
     const transitionWall = this.e.w + (to - this.e.m);
+    // A long, steady phase can alternate between a late commit and an
+    // early refresh just past the following edge. If that would cut off
+    // more than one refresh, use the next slot once. Never extend a cold
+    // start, a short successor or a phase already late by a full slot.
+    if (
+      path === 'raf' &&
+      established &&
+      this.h > this.i + 1 &&
+      to - from > 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
+      sinceCommit + FAST_PHASE_MICROSECONDS < to - from &&
+      sinceCommit + 2 * FAST_PHASE_MICROSECONDS >= to - from &&
+      wall - transitionWall < FAST_PHASE_MICROSECONDS / 3
+    )
+      return true;
     // Two full observation intervals leave room for a missed refresh.
     // Shorter pulses need every opportunity, even before the next edge is known.
     if (

@@ -672,6 +672,52 @@ describe('one early elapsed optical phase', () => {
     },
   );
 
+  it.each([
+    { phase: 20_000, paints: [14_000, 39_000, 50_000, 78_000, 90_000] },
+    { phase: 30_000, paints: [20_000, 59_000, 75_000, 116_000, 130_000] },
+  ])('uses a short catch-up refresh for a late $phase µs pulse', ({ phase, paints }) => {
+    const presenter = withDarkFrame();
+    let from = 0;
+    let level = 0;
+    for (const [index, wall] of paints.entries()) {
+      const edge = 2 + index * phase + Math.floor(index / 2) * 5 + (index % 2) * 2;
+      const change = accepted(from, edge, [point(from, level), point(edge, 80 - level)]);
+      presenter.accept(solved(change), change, edge);
+      from = edge;
+      level = 80 - level;
+      if (index === 3) {
+        // The LOW is already mounted before the next short refresh interval.
+        const low = presenter.prepareElapsedFrame(edge + 5_000)!;
+        expect(low.brightness.get('led')).toBe(0);
+        expect(presenter.acknowledgeFrame(low, edge + 6_000, true)).toBe(true);
+      }
+      expect(drawFrame(presenter, wall).get('led')).toBe(level);
+      expect(presenter.arduinoLStates().get('uno')).toBe(level > 0);
+    }
+  });
+
+  it('avoids shortening a steady five-second phase by two refreshes after a late commit', () => {
+    const presenter = withDarkFrame();
+    const change = (from: number, at: number, level: number) => {
+      const observation = accepted(from, at, [point(from, 80 - level), point(at, level)]);
+      presenter.accept(solved(observation), observation, at);
+    };
+    change(0, 2, 80);
+    drawFrame(presenter, 24_000);
+    change(2, 5_000_004, 0);
+    drawFrame(presenter, 5_031_000);
+    change(5_000_004, 10_000_007, 80);
+    const high = presenter.prepareFrame(10_020_500)!;
+    expect(presenter.acknowledgeFrame(high, 10_032_900, true)).toBe(true);
+    drawFrame(presenter, 10_037_500);
+    drawFrame(presenter, 14_986_800);
+    change(10_000_007, 15_000_009, 0);
+    expect(presenter.prepareFrame(15_004_200)).toBeNull();
+    expect(presenter.arduinoLStates().get('uno')).toBe(true);
+    expect(drawFrame(presenter, 15_020_200).get('led')).toBe(0);
+    expect(presenter.arduinoLStates().get('uno')).toBe(false);
+  });
+
   it('keeps the usual early offer once steady cycling has begun', () => {
     const presenter = withDarkFrame();
     const observation = accepted(0, 310_000, [
