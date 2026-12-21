@@ -828,6 +828,29 @@ describe('Arduino wake reservation', () => {
     controller.dispose();
   });
 
+  it('dispatches an elapsed MCU wake on a late receipt without waiting for another poll', async () => {
+    const source = withSketch(shortSource);
+    const late = await start(true, source, false, new FakeExecutor(), {
+      requested: 1000,
+      received: 23700,
+    });
+    expect(late.scheduleArduinoWake).not.toHaveBeenCalled();
+    expect(late.executor.advances).toHaveLength(3);
+    expect(late.executor.advances.at(-1)?.requestedHorizonMicroseconds).toBe(23700);
+    expect(late.controller.committedHorizonMicroseconds).toBe(1000);
+    const result = await late.complete();
+    expect(result.ledTemporal?.arduinoIndicators?.[0]?.samples).toContainEqual({
+      atMicroseconds: 20004,
+      voltage: 0,
+    });
+    const ordinary = await start(false, source, false);
+    ordinary.tick(23700);
+    expect(result).toEqual(await ordinary.complete());
+    expect(late.executor.advances).toHaveLength(3);
+    late.controller.dispose();
+    ordinary.controller.dispose();
+  });
+
   it.each([3100, 9700])(
     'prepares the short LED wake after a receipt at %i µs without publishing ahead of wall time',
     async (received) => {

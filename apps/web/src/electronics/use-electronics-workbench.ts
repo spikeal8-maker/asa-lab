@@ -1,6 +1,7 @@
 import { compactWorkbench, emptyInitialViewport, sceneViewport } from './scene-viewport';
 import { ordinaryLedVisualState } from './component-result-presentation';
 import {
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -1280,8 +1281,17 @@ export function useElectronicsWorkbenchHost(
           if (!generationConfirmed) {
             generationConfirmed = true;
             clearStartupDeadline();
-            setGenerationPending(false);
-            confirmSimulationStarted();
+            // A cold toolbar/inspector render can otherwise block receipt
+            // of the first positive slice while the OFF vector is mounting.
+            // Only the status UI is interruptible. The clock, the native
+            // image leases and their layout acknowledgements stay synchronous.
+            const showRunning = () => {
+              setGenerationPending(false);
+              confirmSimulationStarted();
+            };
+            if (ledTemporal?.components.length && !simulationPacing.explicit)
+              startTransition(showRunning);
+            else showRunning();
           }
           if (ledTemporal && opticsIdle) queueMicrotask(publishElapsedFrame);
           queueNativePreparation();

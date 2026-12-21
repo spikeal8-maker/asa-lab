@@ -890,13 +890,26 @@ export class ElectronicsLiveSimulationWorkerController {
         hostHorizon !== null &&
         Number.isSafeInteger(hostHorizon) &&
         hostHorizon >= this.horizonOffsetMicroseconds
-      )
-        this.reserveArduinoWake(
-          hostHorizon - this.horizonOffsetMicroseconds,
-          generationId,
-          ownsIdle,
-          true,
-        );
+      ) {
+        const horizon = hostHorizon - this.horizonOffsetMicroseconds;
+        // A busy main thread can receive a completed slice after the next
+        // confirmed MCU wake. There is then no future deadline to arm. Use
+        // the same elapsed demand as a poll, with all ordinary dispatch caps.
+        if (
+          callbacks.scheduleArduinoWake &&
+          horizon >= wake.dueMicroseconds &&
+          wake.dueMicroseconds > this.committedHorizonMicroseconds &&
+          !this.pendingInputEvents.length &&
+          callbacks.allowIdlePollCoalescing?.() === true
+        ) {
+          if (ownsIdle() && wake === this.acknowledgedWake && !this.pendingInputEvents.length) {
+            this.latestTarget = { requestedHorizonMicroseconds: horizon };
+            this.pump();
+          }
+          return;
+        }
+        if (ownsIdle()) this.reserveArduinoWake(horizon, generationId, ownsIdle, true);
+      }
       return;
     }
     const isCurrent = () =>

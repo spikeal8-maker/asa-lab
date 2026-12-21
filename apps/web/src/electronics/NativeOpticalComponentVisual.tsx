@@ -8,7 +8,11 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react';
-import { LedBodyRequests, ProductionComponentVisual as Visual } from './ProductionComponentVisual';
+import {
+  arduinoSerialIndicator,
+  LedBodyRequests,
+  ProductionComponentVisual as Visual,
+} from './ProductionComponentVisual';
 import {
   committedResultProjection,
   useCommittedObservation,
@@ -90,6 +94,19 @@ export function ProductionComponentVisual(props: ComponentProps<typeof OwnerVisu
       : snapshot.observation;
   const result = opticalPort.resultMap(observation).get(componentId);
   const optical = observation?.frame.brightness.get(componentId);
+  // A held Uno observation still participates in the parent layout
+  // receipt, but only a change to the lamps needs to redraw the board.
+  if (props.entry.key === 'arduino-uno')
+    return (
+      <OwnerVisual
+        {...props}
+        effectiveArduinoLActive={
+          observation?.frame.arduinoLStates.get(componentId) ??
+          Number(result?.terminalVoltages['d13'] ?? 0) >= 2.5
+        }
+        serialIndicator={arduinoSerialIndicator((observation?.frame.atMicroseconds ?? 0) / 1000)}
+      />
+    );
   let visualState = props.visualState;
   if (props.component.kind === 'led') {
     visualState =

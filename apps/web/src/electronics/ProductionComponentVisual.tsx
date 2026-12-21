@@ -92,6 +92,7 @@ interface Props {
   readonly visualState: ComponentVisualState;
   readonly effectiveBrightness?: number;
   readonly effectiveArduinoLActive?: boolean | undefined;
+  readonly serialIndicator?: 'tx' | 'rx' | null;
   readonly effectiveSevenSegmentBrightness?: Readonly<Record<string, number>> | undefined;
   readonly preparedLedAsset?: LedAssetPreparation | undefined;
   readonly committedLedAsset?: LedAssetReadiness | undefined;
@@ -1956,6 +1957,12 @@ const Segment = memo(function Segment({
   );
 });
 
+export function arduinoSerialIndicator(ms: number): 'tx' | 'rx' | null {
+  if ((ms >= 100 && ms < 220) || (ms >= 540 && ms < 660)) return 'tx';
+  if ((ms >= 300 && ms < 420) || (ms >= 740 && ms < 860)) return 'rx';
+  return null;
+}
+
 export function ProductionComponentVisual({
   entry,
   component,
@@ -1974,6 +1981,7 @@ export function ProductionComponentVisual({
   selectionOffset = 2,
   simulationRunning = false,
   simulationTimeMs = 0,
+  serialIndicator,
   onSwitchActuate,
   onArduinoReset,
   onMultimeterModeChange,
@@ -2094,16 +2102,12 @@ export function ProductionComponentVisual({
     entry.key === 'arduino-uno' &&
     simulationRunning &&
     (effectiveArduinoLActive ?? Number(result?.terminalVoltages['d13'] ?? 0) >= 2.5);
-  const arduinoTxActive =
-    entry.key === 'arduino-uno' &&
-    simulationRunning &&
-    ((simulationTimeMs >= 100 && simulationTimeMs < 220) ||
-      (simulationTimeMs >= 540 && simulationTimeMs < 660));
-  const arduinoRxActive =
-    entry.key === 'arduino-uno' &&
-    simulationRunning &&
-    ((simulationTimeMs >= 300 && simulationTimeMs < 420) ||
-      (simulationTimeMs >= 740 && simulationTimeMs < 860));
+  const serial =
+    entry.key === 'arduino-uno' && simulationRunning
+      ? serialIndicator === undefined
+        ? arduinoSerialIndicator(simulationTimeMs)
+        : serialIndicator
+      : null;
   const pirPowered =
     entry.key === 'pir-sensor' && simulationRunning && result?.sensorPowerState === 'powered';
   const pirActive =
@@ -2655,8 +2659,8 @@ export function ProductionComponentVisual({
           </defs>
           {[
             { id: 'l', x: 443, y: 178, width: 16, height: 15, active: arduinoLActive },
-            { id: 'tx', x: 443, y: 239, width: 15, height: 15, active: arduinoTxActive },
-            { id: 'rx', x: 443, y: 270, width: 15, height: 15, active: arduinoRxActive },
+            { id: 'tx', x: 443, y: 239, width: 15, height: 15, active: serial === 'tx' },
+            { id: 'rx', x: 443, y: 270, width: 15, height: 15, active: serial === 'rx' },
             {
               id: 'on',
               x: 843,

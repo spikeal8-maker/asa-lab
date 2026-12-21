@@ -213,6 +213,70 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 describe('committed ancillary result consumers', () => {
+  it('keeps the Uno image mounted and updates only the indicated lamps on timed frames', async () => {
+    const entry = catalogEntry('arduino-uno')!;
+    const component = {
+      id: 'uno',
+      kind: entry.kind,
+      componentTypeId: entry.key,
+      value: entry.defaultValue,
+      position: { x: 0, y: 0 },
+    };
+    await act(async () =>
+      root.render(
+        createElement(
+          NativeOpticalProvider,
+          { port },
+          createElement(
+            'svg',
+            null,
+            createElement(ProductionComponentVisual, {
+              entry,
+              component,
+              width: 345,
+              height: 267,
+              visualState: 'default',
+              simulationRunning: true,
+            }),
+          ),
+        ),
+      ),
+    );
+    const body = host.querySelector('image');
+    expect(body).not.toBeNull();
+    const lamp = (id: string) =>
+      host.querySelector('[data-testid="arduino-led-' + id + '"]')?.getAttribute('data-active');
+    for (const [ms, high, signal] of [
+      [0, false, ''],
+      [99, true, ''],
+      [100, true, 'tx'],
+      [219, true, 'tx'],
+      [220, false, ''],
+      [300, false, 'rx'],
+      [420, true, ''],
+      [540, true, 'tx'],
+      [660, false, ''],
+      [740, false, 'rx'],
+      [860, true, ''],
+    ] as const) {
+      const sample = observation(false);
+      await act(async () =>
+        port.setObservation({
+          ...sample,
+          frame: {
+            ...sample.frame,
+            atMicroseconds: ms * 1000,
+            arduinoLStates: new Map([['uno', high]]),
+          },
+        }),
+      );
+      expect(host.querySelector('image')).toBe(body);
+      expect(lamp('l')).toBe(String(high));
+      expect(lamp('tx')).toBe(String(signal === 'tx'));
+      expect(lamp('rx')).toBe(String(signal === 'rx'));
+    }
+  });
+
   it.each(['preview', 'managed'])('retains the %s LED image across Run and Stop', async (mode) => {
     const component = schematic.components[0]!;
     const entry = catalogEntry(component);
