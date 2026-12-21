@@ -7,6 +7,7 @@ import type {
 } from '../api';
 import { photoresistorLightSourceId } from '@asa-lab/electronics';
 import { resolveElectricalModelIdentity } from '@asa-lab/electronics/simulation';
+import { liIonHolders } from './li-ion-holder';
 import { newClientId } from '../client-id';
 import { terminalPositionInDocument } from './circuit-presentation';
 export { terminalPositionInDocument };
@@ -172,17 +173,7 @@ export function boardVariantFits(
   );
 }
 
-// Keep the existing electrical identity and BAT terminals. The selector id is
-// never persisted as a new catalogue/model identity.
-export const liIonHolders = [1, 2].map((count) => ({
-  id: 'li-ion-18650-' + count,
-  holder: 'battery-holder-aa-' + count,
-  label: count + ' × 18650 · ' + (3.7 * count).toLocaleString('ru-RU') + ' В',
-  value: 3.7 * count,
-  // Educational series resistance, not a measured DC discharge curve.
-  // KBS INR18650E IS-2600, Rev 8.20.24, p. 1 (46 ± 5 mΩ at 1 kHz).
-  resistance: 0.05 * count,
-}));
+export { liIonHolders };
 
 export function selectedLiIonHolder(
   component: Pick<SchematicComponent, 'componentTypeId' | 'stateProperties'> | null | undefined,

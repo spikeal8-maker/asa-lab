@@ -166,6 +166,29 @@ it('two separate single-cell holders in series equal a two-cell holder under the
   expect(a.power).toBeCloseTo(b.power!, 7);
 });
 
+it.each([1, 2])('uses the %i-cell lithium name for the body, terminals and unnamed parts', (n) => {
+  const old = loaded();
+  const id = 'li-ion-18650-' + n;
+  const expected = n + ' × 18650 · ' + (n === 1 ? '3,7' : '7,4') + ' В';
+  const aa = 'battery-holder-aa-' + n;
+  for (const custom of [undefined, 'Бортовое питание']) {
+    const parts = old.components.map((part) => {
+      if (part.id !== 'pack') return part;
+      const unnamed = { ...part };
+      delete unnamed.name;
+      return custom ? { ...unnamed, name: custom } : unnamed;
+    });
+    const switched = updateSelectionVariant({ ...old, components: parts }, selected, id)!;
+    const pack = switched.components[0]!;
+    expect(pack.name).toBe(custom);
+    expect(catalogEntry(pack)?.label).toBe('Батарейный отсек ' + expected);
+    expect(catalogEntry(pack)?.variantLabel).toBe(expected);
+    const restored = updateSelectionVariant(switched, selected, aa)!.components[0]!;
+    expect(restored.name).toBe(custom);
+    expect(catalogEntry(restored)?.label).toBe(catalogEntry(aa)?.label);
+  }
+});
+
 it('keeps a user name and rejects changing a resistor into a pack', () => {
   const doc = loaded();
   const named = { ...doc, components: doc.components.map((c) => ({ ...c, name: 'Моя деталь' })) };

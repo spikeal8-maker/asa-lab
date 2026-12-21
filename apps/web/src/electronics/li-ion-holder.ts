@@ -1,5 +1,17 @@
 import type { ProductionCatalogItem } from './production-manifest-adapter';
 
+// Keep the existing electrical identity and BAT terminals. The selector id is
+// never persisted as a new catalogue/model identity.
+export const liIonHolders = [1, 2].map((count) => ({
+  id: 'li-ion-18650-' + count,
+  holder: 'battery-holder-aa-' + count,
+  label: count + ' × 18650 · ' + (3.7 * count).toLocaleString('ru-RU') + ' В',
+  value: 3.7 * count,
+  // Educational series resistance, not a measured DC discharge curve.
+  // KBS INR18650E IS-2600, Rev 8.20.24, p. 1 (46 ± 5 mΩ at 1 kHz).
+  resistance: 0.05 * count,
+}));
+
 // Wired holders, projected onto the workbench in mm. SparkFun dimensions:
 // https://www.sparkfun.com/battery-holder-1x18650-wire-leads.html
 // https://www.sparkfun.com/battery-holder-2x18650-wire-leads.html
@@ -52,10 +64,11 @@ function image(width: number, pair: boolean, negative: number, positive: number)
 }
 
 export function lithiumGeometry(base: ProductionCatalogItem): ProductionCatalogItem {
-  const pair = base.key === 'battery-holder-aa-2';
-  if (!pair && base.key !== 'battery-holder-aa-1') return base;
   const cached = cache.get(base);
   if (cached) return cached;
+  const pack = liIonHolders.find((variant) => variant.holder === base.key);
+  if (!pack) return base;
+  const pair = base.key === 'battery-holder-aa-2';
   const width = pair ? 40.8 : 21.5;
   const dx = (width - base.physicalSizeMm.width) / 2;
   const terminals = Object.fromEntries(
@@ -63,6 +76,8 @@ export function lithiumGeometry(base: ProductionCatalogItem): ProductionCatalogI
   );
   const holder = {
     ...base,
+    label: 'Батарейный отсек ' + pack.label,
+    variantLabel: pack.label,
     asset: image(width, pair, terminals['BAT-']!.xMm, terminals['BAT+']!.xMm),
     physicalSizeMm: { width, height },
     viewBox: { x: 0, y: 0, width, height },
