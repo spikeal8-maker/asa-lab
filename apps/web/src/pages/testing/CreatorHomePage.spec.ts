@@ -71,6 +71,27 @@ const module3d: ModuleSummary = {
   categories: [],
   creatable: true,
 };
+const moduleCad: ModuleSummary = {
+  ...module3d,
+  moduleKey: 'cad',
+  displayName: 'ASA-CAD',
+  projectType: 'cad-document',
+  schemaVersion: 4,
+};
+function availableCad() {
+  vi.mocked(api.listProjectModules).mockResolvedValue(success({ items: [module3d, moduleCad] }));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        product: 'ASA-CAD',
+        cadDocumentSchemaVersion: 4,
+        editorRoute: '/cad/projects/:projectId',
+        host: { asaLabProjectCore: true },
+      }),
+    ),
+  );
+}
 function project(title: string, moduleKey = 'electronics'): Project {
   return {
     id: title,
@@ -197,6 +218,12 @@ function section(key: string) {
 function createButton(key: string) {
   return section(key).querySelector<HTMLButtonElement>('.home-create-button')!;
 }
+async function startCadCreation(clicks = 1) {
+  await act(async () => {
+    for (let i = 0; i < clicks; i++) createButton('three-d').click();
+    await vi.dynamicImportSettled();
+  });
+}
 beforeEach(() => {
   reactTestGlobal.IS_REACT_ACT_ENVIRONMENT = true;
   host = document.createElement('div');
@@ -218,6 +245,8 @@ afterEach(async () => {
   host.remove();
   setTelemetryContext(null, false, 'unknown');
   vi.restoreAllMocks();
+  delete window.chooseAsaCadEditor;
+  vi.unstubAllGlobals();
   reactTestGlobal.IS_REACT_ACT_ENVIRONMENT = false;
 });
 
@@ -390,7 +419,7 @@ describe('Personal Home sections', () => {
   it('renders completed module reads independently and keeps existing work when creation is unavailable', async () => {
     const pending = deferred<Awaited<ReturnType<typeof api.listProjects>>>();
     vi.mocked(api.listProjects).mockImplementation((options) =>
-      options?.module === 'three-d'
+      options?.module === 'models'
         ? pending.promise
         : Promise.resolve(
             options?.module === 'electronics'
@@ -544,7 +573,7 @@ describe('Home session and creation boundaries', () => {
     const pendingProjects = deferred<Awaited<ReturnType<typeof api.listProjects>>>();
     const pendingWork = deferred<Awaited<ReturnType<typeof api.attendedAssignments>>>();
     vi.mocked(api.listProjects).mockImplementation((options) =>
-      options?.module === 'three-d'
+      options?.module === 'models'
         ? pendingProjects.promise
         : Promise.resolve(success({ items: [project('PREVIOUS CARD')] })),
     );
@@ -606,5 +635,137 @@ describe('Home session and creation boundaries', () => {
     expect(onCreated).toHaveBeenCalledTimes(1);
     expect(onCreated.mock.calls[0]![0].title).toBe('Новая модель');
     expect(sessionStorage.getItem('asa-pending-create:own-context')).toBeNull();
+  });
+
+  it('waits for the 3D chooser before creating and keeps the old screen on cancel or a failed deployment', async () => {
+    availableCad();
+    const create = vi.spyOn(api, 'createProject');
+    const choice = deferred<string | null>();
+    const picker = vi.fn().mockReturnValueOnce(choice.promise).mockResolvedValue('kompas');
+    window.chooseAsaCadEditor = picker;
+    await render();
+    expect(picker).not.toHaveBeenCalled();
+    await startCadCreation(2);
+    expect(picker).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+    await act(async () => choice.resolve(null));
+    expect(createButton('three-d').disabled).toBe(false);
+    expect(host.querySelector('.portal-create-notice')).toBeNull();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await startCadCreation();
+    expect(host.querySelector('.portal-create-notice')?.textContent).toContain(
+      'подключить ASA-CAD',
+    );
+    expect(create).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem('asa-pending-create:own-context')).toBeNull();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it('creates through Project Core and retries the same CAD request after a page reload', async () => {
+    availableCad();
+    const saved = project('Кронштейн', 'cad');
+    const create = vi
+      .spyOn(api, 'createProject')
+      .mockResolvedValueOnce({ ...failure, status: 0 })
+      .mockResolvedValueOnce(success({ project: saved, created: false }));
+    const picker = vi.fn().mockResolvedValue('fusion');
+    window.chooseAsaCadEditor = picker;
+    await render();
+    await startCadCreation();
+    expect(create).toHaveBeenCalledExactlyOnceWith({
+      scope: 'personal',
+      module: 'cad',
+      cadKind: 'part',
+      cadEditor: 'fusion',
+      automaticTitle: true,
+      idempotencyKey: expect.any(String),
+    });
+    expect(onCreated).not.toHaveBeenCalled();
+    await act(async () => root.render(null));
+    await render();
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.portal-create-notice button')!.click(),
+    );
+    expect(picker).toHaveBeenCalledOnce();
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(saved, 'fusion');
+    expect(sessionStorage.getItem('asa-pending-create:own-context')).toBeNull();
+  });
+
+  it('does not send a create when the signed-in session changes while choosing', async () => {
+    availableCad();
+    const create = vi.spyOn(api, 'createProject');
+    const choice = deferred<string>();
+    window.chooseAsaCadEditor = () => choice.promise;
+    await render();
+    await startCadCreation();
+    await act(async () => {
+      setPortalSessionKey('other-cad-session');
+      choice.resolve('kompas');
+    });
+    expect(create).not.toHaveBeenCalled();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it('keeps a single 3D creation entry and the CAD card destination without a classic catalogue entry', async () => {
+    availableCad();
+    vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+    vi.mocked(api.listProjectModules).mockResolvedValue(success({ items: [moduleCad] }));
+    const saved = project('frame', 'cad');
+    vi.mocked(api.listProjects).mockImplementation(async (options) =>
+      success({ items: options?.module === 'models' ? [saved] : [] }),
+    );
+    window.chooseAsaCadEditor = vi.fn().mockResolvedValue({ kind: 'assembly', editor: 'kompas' });
+    const create = vi
+      .spyOn(api, 'createProject')
+      .mockResolvedValue(success({ project: saved, created: true }));
+    await act(async () => root.render(createElement(Harness, { shell: true })));
+    expect(host.querySelectorAll('.portal-create-options button')).toHaveLength(1);
+    expect(createButton('three-d').disabled).toBe(false);
+    const links = Array.from(
+      section('three-d').querySelectorAll<HTMLAnchorElement>('.project-card a'),
+    );
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links)
+      expect(link.getAttribute('href')).toBe('/cad/projects/frame?returnTo=%2Fhome');
+    await startCadCreation();
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        module: 'cad',
+        cadKind: 'assembly',
+        cadEditor: 'kompas',
+      }),
+    );
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(saved, 'kompas');
+  });
+
+  it('keeps both model formats on one shelf and routes only new work back to classic when pilot is off', async () => {
+    vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+    vi.mocked(api.listProjectModules).mockResolvedValue(
+      success({
+        items: [module3d, { ...moduleCad, availability: 'disabled', creatable: false }],
+      }),
+    );
+    const old = project('classic-work', 'three-d');
+    const cad = project('saved-cad', 'cad');
+    vi.mocked(api.listProjects).mockImplementation(async (options) =>
+      success({ items: options?.module === 'models' ? [old, cad] : [] }),
+    );
+    const create = vi
+      .spyOn(api, 'createProject')
+      .mockResolvedValue(success({ project: old, created: true }));
+    const picker = vi.fn();
+    window.chooseAsaCadEditor = picker;
+    await render();
+    expect(api.listProjects).toHaveBeenCalledTimes(4);
+    const shelf = section('three-d');
+    expect(
+      shelf.querySelector('a[href="/cad/projects/saved-cad?returnTo=%2Fhome"]'),
+    ).not.toBeNull();
+    expect(shelf.querySelector('a[href="/#/home/classic-work?module=three-d"]')).not.toBeNull();
+    await act(async () => createButton('three-d').click());
+    expect(picker).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ module: 'three-d' }));
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(old);
   });
 });

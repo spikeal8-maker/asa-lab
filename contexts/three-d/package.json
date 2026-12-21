@@ -5,6 +5,10 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./geometry": {
+      "types": "./dist/geometry/legacy.d.ts",
+      "default": "./dist/geometry/legacy.js"
+    },
     "./document": {
       "types": "./dist/domain/document.d.ts",
       "default": "./dist/domain/document.js"
@@ -19,6 +23,10 @@
     }
   },
   "dependencies": {
-    "@asa-lab/module-sdk": "workspace:*"
+    "@asa-lab/module-sdk": "workspace:*",
+    "three": "0.185.1"
+  },
+  "devDependencies": {
+    "@types/three": "0.185.4"
   }
 }

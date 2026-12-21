@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, type ModuleSummary, type Project } from '../api';
 import { newClientId } from '../client-id';
+import { portalSessionEpoch } from '../portal-requests';
 import { ProjectModuleIcon } from '../modules/ProjectModuleIcon';
+import { validCadChoice, type CadEditor, type CadChoice } from './cad-choice';
 
 export const HOME_MODULES = ['three-d', 'electronics', 'blocks', 'robotics'] as const;
 export type HomeModule = (typeof HOME_MODULES)[number];
@@ -16,11 +18,14 @@ export const homeModuleTitle = (key: string): string =>
           ? 'Робототехника'
           : 'Проект';
 
-type Intent = { module: HomeModule; key: string };
+// An interrupted classic 3D request must remain classic, even when the pilot
+// turns on between the first POST and its idempotent retry.
+type Intent = { module: HomeModule; key: string; kind?: CadChoice['kind']; editor?: CadEditor };
 interface CreationContext {
   contextKey: string;
   modules: readonly ModuleSummary[] | null;
   modulesError: boolean;
+  cadEnabled: boolean;
   busy: boolean;
   create: (module: HomeModule) => void;
 }
@@ -65,8 +70,9 @@ export function QuickProjectCreation({
   children,
 }: {
   contextKey: string;
-  onCreated: (project: Project) => void;
+  onCreated: (project: Project, editor?: CadEditor) => void;
   children: ReactNode;
+  seatLearner?: boolean;
 }): JSX.Element {
   const storageKey = `asa-pending-create:${contextKey}`;
   const [intent, setIntent] = useState<Intent | null>(() => {
@@ -74,6 +80,9 @@ export function QuickProjectCreation({
       const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as Intent | null;
       return saved &&
         HOME_MODULES.includes(saved.module) &&
+        (saved.editor === undefined ||
+          (saved.module === 'three-d' &&
+            validCadChoice({ kind: saved.kind ?? 'part', editor: saved.editor }))) &&
         typeof saved.key === 'string' &&
         /^[\da-f-]{36}$/i.test(saved.key)
         ? saved
@@ -88,7 +97,10 @@ export function QuickProjectCreation({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [modules, setModules] = useState<readonly ModuleSummary[] | null>(null);
+  const cad = modules?.find((item) => item.moduleKey === 'cad');
+  const cadEnabled = cad?.availability === 'active' && cad.creatable;
   const [modulesError, setModulesError] = useState(false);
+  const unavailableRetry = intent?.editor && modules !== null && !cadEnabled;
   const [reload, setReload] = useState(0);
   useEffect(() => {
     alive.current = true;
@@ -101,21 +113,44 @@ export function QuickProjectCreation({
     setModulesError(false);
     void api.listProjectModules().then((result) => {
       if (!active) return;
-      if (result.ok)
-        setModules(
-          result.data.items.filter(
-            (module) =>
-              HOME_MODULES.includes(module.moduleKey as HomeModule) &&
-              module.creatable &&
-              module.availability === 'active',
-          ),
-        );
-      else setModulesError(true);
+      if (!result.ok) {
+        setModulesError(true);
+        return;
+      }
+      const available = result.data.items.filter(
+        (module) =>
+          module.moduleKey === 'cad' ||
+          (HOME_MODULES.includes(module.moduleKey as HomeModule) &&
+            module.creatable &&
+            module.availability === 'active'),
+      );
+      // The shelf and filter keep their public 3D key even when the classic
+      // creator leaves the catalogue. The actual create request uses CAD.
+      const pilot = available.find((module) => module.moduleKey === 'cad');
+      if (
+        pilot?.availability === 'active' &&
+        pilot.creatable &&
+        !available.some((module) => module.moduleKey === 'three-d')
+      ) {
+        available.push({ ...pilot, moduleKey: 'three-d', displayName: homeModuleTitle('three-d') });
+      }
+      setModules(available);
     });
     return () => {
       active = false;
     };
   }, [reload]);
+
+  function forgetIntent(): void {
+    pending.current = null;
+    setIntent(null);
+    setError(null);
+    try {
+      sessionStorage.removeItem(storageKey);
+    } catch {
+      /* No persistent storage. */
+    }
+  }
 
   async function create(module: HomeModule): Promise<void> {
     if (inFlight.current) return;
@@ -124,25 +159,49 @@ export function QuickProjectCreation({
       return;
     }
     if (!modules?.some((item) => item.moduleKey === module)) return;
-    const next = pending.current ?? { module, key: newClientId() };
-    pending.current = next;
-    setIntent(next);
-    try {
-      sessionStorage.setItem(storageKey, JSON.stringify(next));
-    } catch {
-      /* In-memory retry remains safe. */
-    }
     inFlight.current = true;
     setBusy(true);
     setError(null);
+    const epoch = portalSessionEpoch();
+    const current = () => alive.current && epoch === portalSessionEpoch();
     try {
+      let next = pending.current;
+      if (next?.editor && !cadEnabled) {
+        setError('Создание в ASA-CAD выключено. Проверьте «Мои проекты» перед повтором.');
+        return;
+      }
+      if (next?.editor || (!next && module === 'three-d' && cadEnabled)) {
+        try {
+          const { chooseCadProject, checkCadRelease } = await import('./cad-launch');
+          if (!current()) return;
+          const choice = next?.editor
+            ? { editor: next.editor, kind: next.kind ?? 'part' }
+            : await chooseCadProject();
+          if (!choice || !current()) return;
+          await checkCadRelease();
+          if (!current()) return;
+          next ??= { module, key: newClientId(), ...choice };
+        } catch {
+          if (current()) setError('Не удалось подключить ASA-CAD. Попробуйте ещё раз.');
+          return;
+        }
+      }
+      next ??= { module, key: newClientId() };
+      pending.current = next;
+      setIntent(next);
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        /* In-memory retry remains safe. */
+      }
       const result = await api.createProject({
         scope: 'personal',
-        module,
+        module: next.editor ? 'cad' : next.module,
+        ...(next.editor ? { cadKind: next.kind ?? 'part', cadEditor: next.editor } : {}),
         automaticTitle: true,
         idempotencyKey: next.key,
       });
-      if (!alive.current) return;
+      if (!current()) return;
       if (!result.ok) {
         setError(
           result.status === 0
@@ -151,16 +210,11 @@ export function QuickProjectCreation({
         );
         return;
       }
-      pending.current = null;
-      setIntent(null);
-      try {
-        sessionStorage.removeItem(storageKey);
-      } catch {
-        /* No persistent storage. */
-      }
-      onCreated(result.data.project);
+      forgetIntent();
+      if (next.editor) onCreated(result.data.project, next.editor);
+      else onCreated(result.data.project);
     } catch {
-      if (alive.current) setError('Ответ сервера не получен. Повторите ту же операцию.');
+      if (current()) setError('Ответ сервера не получен. Повторите ту же операцию.');
     } finally {
       inFlight.current = false;
       if (alive.current) setBusy(false);
@@ -169,10 +223,17 @@ export function QuickProjectCreation({
 
   return (
     <Context.Provider
-      value={{ contextKey, modules, modulesError, busy, create: (module) => void create(module) }}
+      value={{
+        contextKey,
+        modules,
+        modulesError,
+        cadEnabled,
+        busy,
+        create: (module) => void create(module),
+      }}
     >
       {children}
-      {modulesError || intent ? (
+      {modulesError || intent || error ? (
         <div className="portal-create-notice" role={error || modulesError ? 'alert' : 'status'}>
           {modulesError ? (
             <>
@@ -184,11 +245,20 @@ export function QuickProjectCreation({
           ) : (
             <>
               <span>
-                {busy ? 'Создаём проект…' : (error ?? 'Создание проекта ещё не подтверждено.')}
+                {busy
+                  ? 'Создаём проект…'
+                  : unavailableRetry
+                    ? 'Создание в ASA-CAD выключено. Проверьте «Мои проекты» перед повтором.'
+                    : (error ?? 'Создание проекта ещё не подтверждено.')}
               </span>
-              {!busy && intent ? (
+              {!busy && intent && modules && !unavailableRetry ? (
                 <button type="button" onClick={() => void create(intent.module)}>
                   Продолжить создание
+                </button>
+              ) : null}
+              {!busy && ((!intent && error) || unavailableRetry) ? (
+                <button type="button" onClick={forgetIntent}>
+                  Закрыть
                 </button>
               ) : null}
             </>
@@ -200,7 +270,7 @@ export function QuickProjectCreation({
 }
 
 export function QuickCreateMenu(): JSX.Element {
-  const { modules, busy, create } = useQuickProjectCreation();
+  const { modules, cadEnabled, busy, create } = useQuickProjectCreation();
   const details = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const close = (event: PointerEvent): void => {
@@ -226,7 +296,7 @@ export function QuickCreateMenu(): JSX.Element {
         <span className="portal-header-create-label">Создать</span>
       </summary>
       <div className="portal-create-options" aria-label="Тип нового проекта">
-        {modules?.length === 0 ? (
+        {modules && !modules.some((item) => item.moduleKey !== 'cad') ? (
           <span>Сейчас нет доступных сред.</span>
         ) : modules === null ? (
           <span>Загружаем среды…</span>
@@ -254,7 +324,9 @@ export function QuickCreateMenu(): JSX.Element {
                 </strong>
                 <small>
                   {key === 'three-d'
-                    ? 'Моделирование из объёмных фигур'
+                    ? cadEnabled
+                      ? 'ASA 3D, Fusion или КОМПАС'
+                      : 'Моделирование из объёмных фигур'
                     : key === 'electronics'
                       ? 'Сборка и проверка электронных схем'
                       : key === 'robotics'

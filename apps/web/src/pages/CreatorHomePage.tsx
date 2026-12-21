@@ -38,7 +38,11 @@ interface HomeProps {
   readonly onOpenCourse: (id: string) => void;
 }
 
-function useModuleProjects(module: HomeModule, lifetime: ProgressLifetime, revision: number) {
+function useModuleProjects(
+  module: HomeModule | 'models',
+  lifetime: ProgressLifetime,
+  revision: number,
+) {
   const read = useCallback(
     () => api.listProjects({ scope: 'personal', module, limit: PROJECTS_PER_MODULE }),
     [module],
@@ -61,11 +65,13 @@ function HomeContent({
   onOpenWork,
   onOpenCourse,
 }: HomeProps & { readonly lifetime: ProgressLifetime }): JSX.Element {
-  const { modules, modulesError, create, busy } = useQuickProjectCreation();
+  const { modules, modulesError, cadEnabled, create, busy } = useQuickProjectCreation();
   const [revision, setRevision] = useState(0);
-  const projectActions = useHomeProjectActions(() => setRevision((value) => value + 1));
+  const projectActions = useHomeProjectActions(() => setRevision((value) => value + 1), cadEnabled);
   const lists = {
-    'three-d': useModuleProjects('three-d', lifetime, revision),
+    // Both document families share one server-sorted shelf. Creation
+    // availability is independent and may settle after this read.
+    'three-d': useModuleProjects('models', lifetime, revision),
     electronics: useModuleProjects('electronics', lifetime, revision),
     blocks: useModuleProjects('blocks', lifetime, revision),
     robotics: useModuleProjects('robotics', lifetime, revision),
@@ -202,7 +208,13 @@ function HomeContent({
                     <ProjectCard
                       key={project.id}
                       project={project}
-                      module={module ? { ...module, displayName: title } : undefined}
+                      module={
+                        project.moduleKey === 'cad'
+                          ? modules?.find((item) => item.moduleKey === 'cad')
+                          : module
+                            ? { ...module, displayName: title }
+                            : undefined
+                      }
                       timeLabel={new Date(project.updatedAt).toLocaleDateString('ru-RU', {
                         day: 'numeric',
                         month: 'short',

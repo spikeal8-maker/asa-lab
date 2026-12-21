@@ -5,8 +5,9 @@
     "incremental": false,
     "rootDir": ".",
     "outDir": "dist",
+    "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["index.ts", "module.ts", "domain/**/*.ts"],
+  "include": ["index.ts", "module.ts", "domain/**/*.ts", "geometry/**/*.ts"],
   "exclude": ["dist", "testing"]
 }

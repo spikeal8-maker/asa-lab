@@ -22,6 +22,7 @@ const modules: Record<string, string> = {
   blocks: 'Scratch',
   robotics: 'Робототехника',
   'three-d': '3D',
+  cad: 'ASA-CAD',
   chess: 'Шахматы',
   checkers: 'Шашки',
   portal: 'Личный кабинет',

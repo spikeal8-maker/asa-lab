@@ -47,6 +47,7 @@ import {
 import { createMutationSessionResolver, MutationAbuseProtection } from './abuse-protection.js';
 import { requestMutationAdmission } from './mutation-session-proof.js';
 import { registerLearningFileTransport } from './learning-file-transport.js';
+import { registerCadDraftTransport } from './cad-draft-transport.js';
 import { registerAiAttachmentTransport } from './ai-attachments/transport.js';
 import { assertTrustedProxyConfiguration } from './client-address.js';
 import {
@@ -367,6 +368,7 @@ export async function createApiApp(
     fastify.addHook('onClose', cleanup);
     const blocksRuntimeOrigin = optionalBlocksRuntimeOrigin();
     registerBlocksRuntimeTransport(fastify, blocksRuntimeOrigin);
+    registerCadDraftTransport(fastify);
     registerAiAttachmentTransport(fastify);
     registerLearningFileTransport(fastify);
     await fastify.register(fastifyCookie);

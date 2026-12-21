@@ -146,7 +146,7 @@ const ACCESS_SQL = `(
 // classroom flow. A personal card may only read its owner's work (including
 // linked accounts), or a class project managed by the caller.
 const OWN_PREVIEW_FILTER = `AND p.status <> 'trashed'
-  AND p.module_key IN ('electronics','three-d','robotics')
+  AND p.module_key IN ('electronics','three-d','robotics','cad')
   AND (
     p.owner_principal_id = $3
     OR (p.owner_principal_id IS NULL AND p.created_by = $4)
@@ -189,7 +189,8 @@ export type ProjectTransactionGuard = (
     readonly actor: ProjectActor;
     readonly projectId?: string;
     readonly moduleKey?: string;
-    readonly operation?: 'list';
+    readonly operation?: 'list' | 'create';
+    readonly scope?: ProjectScope;
   },
 ) => Promise<void | { readonly excludeGames: true }>;
 
@@ -242,11 +243,17 @@ export class PgProjectRepository implements ProjectRepositoryPort {
     private readonly pool: pg.Pool,
     private readonly transactionClient?: pg.PoolClient,
     private readonly transactionGuard?: ProjectTransactionGuard,
+    private readonly hideConvertedLegacy = false,
   ) {}
 
   /** Reuse the caller's transaction for a multi-domain command. */
   inTransaction(client: pg.PoolClient): PgProjectRepository {
-    return new PgProjectRepository(this.pool, client, this.transactionGuard);
+    return new PgProjectRepository(
+      this.pool,
+      client,
+      this.transactionGuard,
+      this.hideConvertedLegacy,
+    );
   }
 
   private async withEditorWriteContext<T>(
@@ -442,6 +449,8 @@ export class PgProjectRepository implements ProjectRepositoryPort {
         tenantId: projectTenantId,
         actor: input.actor,
         moduleKey: input.moduleKey,
+        operation: 'create',
+        scope: input.scope,
       });
       let projectTitle = input.title;
       if (input.automaticTitlePrefix) {
@@ -738,15 +747,42 @@ export class PgProjectRepository implements ProjectRepositoryPort {
     actor: ProjectActor,
     filter: ProjectListFilter,
   ): Promise<Project[]> {
+    // Group the two personal editors in one query, before applying the cursor
+    // and LIMIT. Individual rows retain their real module and route.
+    const models = filter.scope === 'personal' && filter.moduleKey === 'models';
     const status = filter.status ?? 'active';
     const kind = filter.kind ?? 'all';
+    // Apply this before the cursor and LIMIT. The explicit three-d filter,
+    // older installations and a disabled CAD pilot always expose originals.
+    const withoutCopies = async (client: pg.PoolClient): Promise<string> => {
+      if (
+        !this.hideConvertedLegacy ||
+        status !== 'active' ||
+        filter.scope === 'classroom' ||
+        kind === 'learning' ||
+        (filter.moduleKey !== undefined && !models)
+      )
+        return '';
+      const schema = await client.query<{ installed: boolean }>(
+        `SELECT set_config('app.cad_legacy_owner',$1,true),
+                to_regclass('public.cad_active_legacy_copies') IS NOT NULL AS installed`,
+        [actor.principalId],
+      );
+      return schema.rows[0]?.installed
+        ? `AND NOT EXISTS (
+             SELECT 1 FROM public.cad_active_legacy_copies link
+              WHERE link.tenant_id=$1 AND link.owner_principal_id=$2
+                AND link.source_project_id=p.id AND link.source_revision=link.current_revision
+           )`
+        : '';
+    };
     // Cursor precision matches the ISO milliseconds exposed by the API. ID is
     // the tie breaker, including multiple writes in the same millisecond.
     const sortColumn =
       filter.sort === 'title' ? 'p.title COLLATE "C"' : "date_trunc('milliseconds', d.updated_at)";
     const ascending = filter.sort === 'title' || filter.sort === 'oldest';
     const tail = (index: number): string =>
-      ` AND ($${index}::text IS NULL OR p.module_key=$${index})
+      ` AND ($${index}::text IS NULL OR ${models ? "p.module_key IN ('three-d','cad')" : `p.module_key=$${index}`})
         AND ($${index + 2}::text IS NULL OR strpos(lower(p.title), lower($${index + 2})) > 0)
         AND (NOT $${index + 3}::boolean OR p.module_key NOT IN ('chess', 'checkers'))
         AND ($${index + 4}::uuid IS NULL OR (${sortColumn}, p.id) ${ascending ? '>' : '<'}
@@ -817,7 +853,8 @@ export class PgProjectRepository implements ProjectRepositoryPort {
       return this.mergeLinkedPersonalProjects(
         actor,
         status,
-        { ...filter, excludeGames },
+        // Linked coursework may include legacy scenes. CAD is personal-only.
+        { ...filter, ...(models ? { moduleKey: 'three-d' } : {}), excludeGames },
         personalProjects,
       );
     };
@@ -866,6 +903,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
                     COALESCE(learning_project_archive_bucket($2,p.id),'active') <> 'learning_archive')
                    OR ($11::text IS NOT NULL AND
                     COALESCE(learning_project_archive_bucket($2,p.id),'active') = $11))
+            ${await withoutCopies(client)}
             ${tail(4)}`,
           [tenantId, actor.principalId, status, ...pageValues, kind, filter.collection ?? null],
         );
@@ -898,6 +936,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
                     COALESCE(learning_project_archive_bucket($2,p.id),'active') <> 'learning_archive')
                    OR ($12::text IS NOT NULL AND
                     COALESCE(learning_project_archive_bucket($2,p.id),'active') = $12))
+            ${await withoutCopies(client)}
             ${tail(5)}`,
           [
             tenantId,
@@ -937,6 +976,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
                      AND (m.member_role IN ('owner', 'co_teacher')
                           OR NOT learning_seat_owned_classroom_assignment_work_project(p.id)
                           OR learning_legacy_classroom_work_access($2, p.id))))
+          ${await withoutCopies(client)}
           ${tail(5)}`,
         [tenantId, actor.principalId, actor.userId, status, ...pageValues],
       );

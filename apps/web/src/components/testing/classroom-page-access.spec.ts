@@ -137,10 +137,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   document.body.classList.remove('student-access-printing');
 });
-function render(id: string) {
+function render(id: string, openSeatId?: string) {
   root.render(
     createElement(ClassroomPage, {
       classroomId: id,
+      ...(openSeatId ? { openSeatId } : {}),
       onBack: vi.fn(),
       onOpenProjects: vi.fn(),
       onOpenProject: vi.fn(),
@@ -156,6 +157,16 @@ function button(name: string, scope: ParentNode = document): HTMLButtonElement {
 }
 
 describe('classroom route and credential state ownership', () => {
+  it('keeps the class visible when the returning editor points to a learner outside this roster', async () => {
+    await act(async () => render(classroomA.id, seatB.id));
+    const workspace = container.querySelector<HTMLElement>('main.classroom-workspace');
+    expect(workspace?.id).toBe('main-content');
+    expect(workspace?.getAttribute('aria-hidden')).toBeNull();
+    expect(workspace?.style.display).not.toBe('none');
+    expect(workspace?.textContent).toContain(classroomA.title);
+    expect(container.textContent).not.toContain(seatB.displayLabel);
+  });
+
   it('disposes A data and credential dialogs before B loads, refuses B without A controls, and retries B', async () => {
     const policy = vi.spyOn(api, 'updateClassroomPolicy');
     await act(async () => render(classroomA.id));

@@ -46,7 +46,7 @@ export interface ObservationProjectReview {
 }
 export interface ObservationFreeProjectPreview {
   projectId: string;
-  moduleKey: 'three-d' | 'electronics' | 'robotics';
+  moduleKey: 'three-d' | 'cad' | 'electronics' | 'robotics';
   revision: number;
   document: unknown;
   preview: ModulePreviewDescriptor | null;

@@ -28,7 +28,7 @@ apps/web/public/assets/electronics/owner-audit/state-family-map.json
 
 # Three.js typefaces are deterministic generated assets. Pretty-printing their
 # per-glyph paths multiplies bundle source size without changing font geometry.
-apps/web/src/three-d/fonts/*.typeface.json
+contexts/three-d/fonts/*.typeface.json
 
 # Recovery files contain explicit long owner-archive paths. They remain subject to
 # ESLint, strict TypeScript checks and focused tests; only reflow is suppressed.

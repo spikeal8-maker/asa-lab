@@ -12,6 +12,7 @@ import { CloseIcon } from '../electronics/workbench-icons';
 import { ModuleGlyph, moduleAccent } from '../modules/ModuleGlyph';
 import { orderModulesForCreation } from './create-project-modal.model';
 
+import { chooseCadProject, checkCadRelease, type CadChoice } from '../creator-portal/cad-launch';
 export function CreateProjectModal({
   scope,
   classroomId,
@@ -137,7 +138,23 @@ export function CreateProjectModal({
     }
     setBusy(true);
     setError(null);
+    let choice: CadChoice | null = null;
+    if (selectedModule === 'cad') {
+      try {
+        choice = await chooseCadProject();
+        if (!choice) {
+          setBusy(false);
+          return;
+        }
+        await checkCadRelease();
+      } catch {
+        setBusy(false);
+        setError('Не удалось подключить ASA-CAD. Повторите попытку.');
+        return;
+      }
+    }
     const result = await api.createProject({
+      ...(choice ? { cadKind: choice.kind, cadEditor: choice.editor } : {}),
       scope,
       classroomId: scope === 'classroom' ? (classroomId ?? null) : null,
       title: trimmed,

@@ -1,4 +1,5 @@
 import { publicArduinoBlocks } from './public-arduino-blocks.js';
+import { validatePublicCadArtifact, type PublicCadArtifact } from './public-cad-artifact.js';
 import {
   validatePublicThreeDArtifact,
   type PublicThreeDArtifact,
@@ -120,6 +121,7 @@ export interface ClassroomFreeElectronicsSimulation {
 
 export type PublicProjectDisplayArtifact =
   | PublicArtifact
+  | PublicCadArtifact
   | ElectronicsDisplayArtifact
   | ElectronicsSimulationArtifact
   | PublicThreeDArtifact
@@ -343,6 +345,12 @@ export function validatePublicProjectDisplayArtifact(
 ):
   | { readonly ok: true; readonly artifact: PublicProjectDisplayArtifact }
   | { readonly ok: false; readonly reason: 'invalid-public-artifact' } {
+  if (
+    input &&
+    typeof input === 'object' &&
+    Object.getOwnPropertyDescriptor(input, 'schemaVersion')?.value === 9
+  )
+    return validatePublicCadArtifact(input);
   if (
     input &&
     typeof input === 'object' &&

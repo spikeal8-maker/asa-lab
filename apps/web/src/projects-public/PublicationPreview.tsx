@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { PublicProject } from './api';
+import { CadHover } from '../modules/CadPreview';
 import { ThreeDHoverPreview } from '../three-d/ThreeDHoverPreview';
 
 export function PublicationPreview({
@@ -33,7 +34,18 @@ export function PublicationPreview({
       className={`publication-preview${detail ? ' is-detail' : ''}`}
       data-module={publication.moduleKey}
     >
-      {publication.moduleKey === 'three-d' && !detail ? (
+      {publication.moduleKey === 'cad' && !detail ? (
+        <CadHover
+          source={{
+            kind: 'publication',
+            id: publication.publicationId,
+            revisionId: publication.revisionId,
+            revisionNo: publication.revisionNo,
+          }}
+        >
+          {content}
+        </CadHover>
+      ) : publication.moduleKey === 'three-d' && !detail ? (
         <ThreeDHoverPreview
           source={{
             kind: 'publication',

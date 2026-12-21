@@ -30,7 +30,7 @@ export interface ScratchPublicationReviewArtifact {
 }
 
 export type StudentPublicationReviewArtifact =
-  | Extract<PublicProjectDisplayArtifact, { schemaVersion: 3 | 4 }>
+  | Extract<PublicProjectDisplayArtifact, { schemaVersion: 3 | 4 | 9 }>
   | RoboticsPublicationReviewArtifact
   | ScratchPublicationReviewArtifact;
 
@@ -56,6 +56,7 @@ export function validateStudentPublicationReviewArtifact(
     if (!publicArtifact.ok) return null;
     const candidate = publicArtifact.artifact;
     return (candidate.viewerFamily === 'three-d' && candidate.schemaVersion === 4) ||
+      (candidate.viewerFamily === 'cad' && candidate.schemaVersion === 9) ||
       (candidate.viewerFamily === 'electronics' &&
         candidate.schemaVersion === 3 &&
         candidate.status === 'simulation')

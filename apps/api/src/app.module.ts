@@ -16,7 +16,7 @@ import { EmailController } from './email.controller.js';
 import { PgPresentationPreferences, PresentationPreferencesUseCase } from '@asa-lab/identity';
 import { PresentationPreferencesController } from './presentation-preferences.controller.js';
 import { CrmUserController } from './crm-user.controller.js';
-import { Module, type DynamicModule } from '@nestjs/common';
+import { HttpException, Module, type DynamicModule } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import type pg from 'pg';
 import { runSessionContextQuery } from './session-database-diagnostics.js';
@@ -127,6 +127,7 @@ import { BlocksRuntimeSessionIssuer } from './blocks-runtime-session-issuer.js';
 import { BlocksRuntimePersistenceService } from './blocks-runtime-persistence.service.js';
 import { VersionController } from './version.controller.js';
 import { createApiModuleRegistry } from './module-registry.js';
+import { cadTemplate } from './cad-document.js';
 import { SeatContextUseCase } from './seat-context.js';
 import { ProjectFeedbackService } from './project-feedback.js';
 import { BotChallengeService } from './bot-challenge.js';
@@ -194,9 +195,33 @@ export class AppModule {
     const aiAccessService = new AiAccessService(requirePool());
     const aiPolzaService = new AiPolzaService(requirePool());
     const productAnalytics = options.productAnalytics ?? new ProductAnalyticsService(pool);
+    const moduleRegistry = createApiModuleRegistry(process.env['ASA_CAD_ENABLED'] === '1');
     const projectRepository = (): PgProjectRepository =>
-      new PgProjectRepository(requirePool(), undefined, gamesProjectGuard);
-    const moduleRegistry = createApiModuleRegistry();
+      new PgProjectRepository(
+        requirePool(),
+        undefined,
+        async (client, input) => {
+          // The shared writer also handles copies. Recheck admission here so
+          // duplicate cannot create a new CAD project after a pilot rollback.
+          if (
+            input.operation === 'create' &&
+            input.moduleKey === 'cad' &&
+            !moduleRegistry.getCreatable('cad')
+          ) {
+            throw new HttpException(
+              {
+                error: {
+                  code: 'cad_creation_disabled',
+                  message: 'Создание проектов ASA-CAD недоступно.',
+                },
+              },
+              403,
+            );
+          }
+          return gamesProjectGuard(client, input);
+        },
+        !!moduleRegistry.getCreatable('cad'),
+      );
     // Health-only composition may be built without a DB. Every normal runtime
     // with APP_DATABASE_URL uses the durable RLS-protected repository.
     const persistentChessLiveRepository = pool ? new PgChessLiveRepository(pool) : null;
@@ -255,10 +280,16 @@ export class AppModule {
         const entry = moduleRegistry.get(moduleKey);
         return entry?.provider ? toProjectModule(entry) : null;
       },
-      getCreatable: (moduleKey) => {
+      getCreatable: (moduleKey, options) => {
         const entry = moduleRegistry.getCreatable(moduleKey);
         const provider = entry?.provider;
         if (!entry || !provider) return null;
+        if (options !== undefined) {
+          const template =
+            moduleKey === 'cad' &&
+            cadTemplate(options, (document) => provider.validate(document).ok);
+          return template ? { ...toProjectModule(entry), ...template } : null;
+        }
         const module: CreatableProjectModule = {
           ...toProjectModule(entry),
           createEmptyProject: () => provider.createEmptyProject(),

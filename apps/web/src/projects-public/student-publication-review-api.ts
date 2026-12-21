@@ -56,6 +56,7 @@ const moduleBySchema = {
   4: 'three-d',
   7: 'robotics',
   8: 'blocks',
+  9: 'cad',
 } as const;
 
 export const studentPublicationReviewerApi = {

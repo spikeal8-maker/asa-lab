@@ -140,7 +140,9 @@ export function ProjectCard({
               href={open.href}
               onNavigate={open.onNavigate}
             >
-              {primaryLabel}
+              {project.moduleKey === 'three-d' && primaryLabel === 'Изменить'
+                ? 'Открыть'
+                : primaryLabel}
             </PortalLink>
           ) : null}
           {primaryAction ? (

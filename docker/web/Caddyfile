@@ -67,6 +67,12 @@
 	@shell not path /internal/blocks/* /api/* /health/* /guest-lab/*
 	header @shell {
 		Content-Security-Policy "base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
+	}
+	# OpenCascade registers many JS bindings at startup. Applying the portal's
+	# experimental script reporting to each one stalls the geometry thread.
+	# The enforced policy above still covers the entire CAD mount.
+	@portalReports not path /internal/blocks/* /api/* /health/* /guest-lab/* /cad/*
+	header @portalReports {
 		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://st.max.ru; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' blob:; frame-src 'self' blob: https://rutube.ru/play/embed/ https://vkvideo.ru/video_ext.php; report-uri /csp-report; report-to asa-csp"
 		Reporting-Endpoints `asa-csp="/csp-report"`
 	}
@@ -79,6 +85,39 @@
 	}
 	handle @cspReport {
 		respond 204
+	}
+	# Default installations carry the editor in the same web image. The local
+	# pilot may substitute a candidate container on the private network.
+	@cad path /cad /cad/*
+	handle @cad {
+		@write not method GET HEAD
+		respond @write 405
+		# Keep standalone creation and local storage outside the portal.
+		@standalone path /cad /cad/ /cad/index.html /cad/kompas/* /cad/fusion/* /cad/vassalite/* /cad/dev/*
+		redir @standalone "/#/projects" 302
+		header X-Robots-Tag "noindex, nofollow"
+		route {
+			@candidate expression `{env.ASA_CAD_MOUNT} == "1"`
+			reverse_proxy @candidate asa-cad-web:8080 {
+				header_up -Cookie
+				header_up -Authorization
+				header_down -Set-Cookie
+				header_down -X-Frame-Options
+				header_down -X-Content-Type-Options
+				header_down -Referrer-Policy
+			}
+			root * /srv
+			header {
+				Cross-Origin-Opener-Policy same-origin
+				Cross-Origin-Embedder-Policy require-corp
+				Cache-Control no-cache
+			}
+			@cadHashed path_regexp cadHashed ^/cad/.*[.-][a-fA-F0-9]{8,}\.[A-Za-z0-9]+$
+			header @cadHashed Cache-Control "public, max-age=31536000, immutable"
+			@cadDocument path /cad/projects/* /cad/view/*
+			rewrite @cadDocument /cad/index.html
+			file_server
+		}
 	}
 	# Embedded component assets share the ASA entry point; this is not a second site.
 	handle_path /internal/blocks/* {
@@ -122,10 +161,9 @@
 		file_server
 	}
 
-	# Electronics uses a real browser path so that a saved project survives a
-	# refresh. It is the only non-file SPA path; hash routes reach the root
-	# document and never arrive at the server.
-	@spa path /projects/* /max-login /max-login/
+	# Real editor paths, including historical 3D bookmarks, must survive a
+	# refresh. Hash routes already reach the root document.
+	@spa path /projects/* /max-login /max-login/ /3d/*
 	handle @spa {
 		root * /srv
 		rewrite * /index.html

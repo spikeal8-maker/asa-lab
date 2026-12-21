@@ -7,7 +7,7 @@ import { CollectPicker } from '../components/CollectPicker';
 import type { ProjectCardMenuItem } from './ProjectCard';
 
 /** Home uses the same API commands and dialogs as the personal project list. */
-export function useHomeProjectActions(onChanged: () => void) {
+export function useHomeProjectActions(onChanged: () => void, cadEnabled = false) {
   const [properties, setProperties] = useState<Project | null>(null);
   const [section, setSection] = useState<'properties' | 'publication'>('properties');
   const [history, setHistory] = useState<Project | null>(null);
@@ -67,7 +67,7 @@ export function useHomeProjectActions(onChanged: () => void) {
             },
           ]
         : []),
-      ...(!learning && !project.privateClassroomCopy
+      ...(!learning && !project.privateClassroomCopy && (project.moduleKey !== 'cad' || cadEnabled)
         ? [
             {
               action: 'publication' as const,
@@ -80,7 +80,9 @@ export function useHomeProjectActions(onChanged: () => void) {
             },
           ]
         : []),
-      ...(!project.privateClassroomCopy && (!learning || allowed?.duplicate)
+      ...(!project.privateClassroomCopy &&
+      (project.moduleKey !== 'cad' || cadEnabled) &&
+      (!learning || allowed?.duplicate)
         ? [{ label: 'Дублировать', disabled, onSelect: () => void mutate(project, 'duplicate') }]
         : []),
       { label: 'Журнал версий', onSelect: () => setHistory(project) },
@@ -122,6 +124,8 @@ export function useHomeProjectActions(onChanged: () => void) {
         <ProjectHistoryDialog
           projectId={history.id}
           title={history.title}
+          canSaveVersion={history.moduleKey === 'cad' && !history.isLearningWork}
+          onRestored={onChanged}
           onClose={() => setHistory(null)}
         />
       ) : null}

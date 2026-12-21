@@ -251,6 +251,10 @@ export default defineConfig(({ command }) => {
           replacement: resolve(repositoryRoot, 'contexts/electronics/index.ts'),
         },
         {
+          find: '@asa-lab/three-d/geometry',
+          replacement: resolve(repositoryRoot, 'contexts/three-d/geometry/legacy.ts'),
+        },
+        {
           find: '@asa-lab/three-d/document',
           replacement: resolve(repositoryRoot, 'contexts/three-d/domain/document.ts'),
         },

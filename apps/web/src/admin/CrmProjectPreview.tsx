@@ -149,7 +149,12 @@ function CrmSavedScene({ value, subject, versionId }: SceneProps) {
       </Suspense>
     );
   }
-  if (moduleKey !== 'three-d' && moduleKey !== 'electronics' && moduleKey !== 'robotics')
+  if (
+    moduleKey !== 'cad' &&
+    moduleKey !== 'three-d' &&
+    moduleKey !== 'electronics' &&
+    moduleKey !== 'robotics'
+  )
     return snapshot;
   return (
     <Suspense fallback={<p role="status">Открываем просмотр…</p>}>

@@ -73,6 +73,7 @@ export function projectRequestFingerprint(input: {
   moduleKey: string;
   title: string;
   automaticTitle?: boolean;
+  templateId?: string;
 }): string {
   const payload = input.automaticTitle
     ? {
@@ -87,7 +88,10 @@ export function projectRequestFingerprint(input: {
         moduleKey: input.moduleKey,
         title: input.title,
       };
-  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  // Preserve retry fingerprints for existing requests without a template.
+  return createHash('sha256')
+    .update(JSON.stringify({ ...payload, templateId: input.templateId }))
+    .digest('hex');
 }
 
 export class CreateProjectUseCase {
@@ -107,6 +111,7 @@ export class CreateProjectUseCase {
     classroomId: unknown;
     actor: ProjectActor;
     moduleKey: unknown;
+    creationOptions?: unknown;
     title: unknown;
     automaticTitle?: unknown;
     idempotencyKey: string;
@@ -128,7 +133,7 @@ export class CreateProjectUseCase {
     if (typeof input.moduleKey !== 'string' || input.moduleKey.length === 0) {
       return fail('validation_error', 'module is required');
     }
-    const module = this.modules.getCreatable(input.moduleKey);
+    const module = this.modules.getCreatable(input.moduleKey, input.creationOptions);
     if (!module) {
       return fail('validation_error', `module "${input.moduleKey}" is not available for creation`);
     }
@@ -163,6 +168,7 @@ export class CreateProjectUseCase {
         moduleKey: module.moduleKey,
         title,
         automaticTitle,
+        ...(module.templateId ? { templateId: module.templateId } : {}),
       }),
       initialDocument,
       initialPreview: previewOf(module, initialDocument),
@@ -193,6 +199,7 @@ export class SuggestProjectTitleUseCase {
     classroomId: unknown;
     actor: ProjectActor;
     moduleKey: unknown;
+    creationOptions?: unknown;
   }): Promise<UseCaseResult<{ title: string; sequence: number }>> {
     if (!isProjectScope(input.scope)) {
       return fail('validation_error', 'scope must be personal or classroom');
@@ -209,7 +216,7 @@ export class SuggestProjectTitleUseCase {
     if (typeof input.moduleKey !== 'string' || input.moduleKey.length === 0) {
       return fail('validation_error', 'module is required');
     }
-    const module = this.modules.getCreatable(input.moduleKey);
+    const module = this.modules.getCreatable(input.moduleKey, input.creationOptions);
     if (!module) {
       return fail('validation_error', `module "${input.moduleKey}" is not available for creation`);
     }
@@ -533,6 +540,8 @@ export class SaveDraftUseCase {
     document: unknown;
     baseRevision: number;
     mutationId: string;
+    /** Set by a module-specific transport, never by the request JSON. */
+    expectedModuleKey?: string;
   }): Promise<UseCaseResult<ProjectDraft>> {
     const result = await this.executeWithModule(input);
     return result.ok ? { ok: true, value: result.value.draft } : result;
@@ -583,6 +592,9 @@ export class SaveDraftUseCase {
       return fail('project_not_found', 'project not found');
     }
     const moduleKey = prepared?.moduleKey ?? loaded!.project.moduleKey;
+    if (input.expectedModuleKey !== undefined && input.expectedModuleKey !== moduleKey) {
+      return fail('validation_error', 'Draft media type does not match the project module.');
+    }
     const module = this.modules.get(moduleKey);
     if (!module) {
       return fail(

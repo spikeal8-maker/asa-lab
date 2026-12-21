@@ -234,7 +234,7 @@ export class ClassroomParticipantsController {
   ) {
     if (
       (module !== undefined &&
-        !['three-d', 'electronics', 'blocks', 'robotics'].includes(module)) ||
+        !['three-d', 'cad', 'electronics', 'blocks', 'robotics'].includes(module)) ||
       (archive !== undefined && !['true', 'false'].includes(archive)) ||
       (assignments !== undefined && !['true', 'false'].includes(assignments)) ||
       (offset !== undefined && !/^\d{1,6}$/.test(offset)) ||

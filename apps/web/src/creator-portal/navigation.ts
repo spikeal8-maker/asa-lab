@@ -1,5 +1,6 @@
 import type { Project } from '../api';
 import { isGameModule, projectEntries } from '../games/game-catalog';
+import type { CadEditor } from './cad-launch';
 
 export type CreatorPortalSection =
   | 'home'
@@ -112,6 +113,7 @@ export type CreatorPortalView =
       kind: 'editor';
       projectId: string;
       moduleKey?: string;
+      cadEditor?: CadEditor;
       returnTo:
         | { kind: 'home' }
         | ProjectListView
@@ -122,6 +124,18 @@ export type CreatorPortalView =
     };
 
 export type CreatorPortalReturnView = Extract<CreatorPortalView, { kind: 'editor' }>['returnTo'];
+
+const classroomUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Only identifiers cross the CAD page boundary. Lab resolves the learner in the teacher's class. */
+function cadReturnPath(view: CreatorPortalReturnView): string {
+  if (view.kind === 'home') return '/home';
+  if (view.kind !== 'classroom' && view.kind !== 'classroom-projects') return '/projects';
+  if (!classroomUuid.test(view.classroomId)) return '/projects';
+  const path = `/classrooms/${view.classroomId}`;
+  if (view.kind === 'classroom-projects') return `${path}/projects`;
+  return view.seatId && classroomUuid.test(view.seatId) ? `${path}?seat=${view.seatId}` : path;
+}
 
 export interface PortalNavigationItem {
   readonly section: CreatorPortalSection;
@@ -256,7 +270,8 @@ export function creatorViewToHash(view: CreatorPortalView): string {
   const simpleRoute = PORTAL_ROUTES.find((route) => route.view.kind === view.kind);
   if (simpleRoute) return `#${simpleRoute.path}`;
   if (view.kind === 'classroom') {
-    return `#/classrooms/${view.classroomId}?title=${encodeURIComponent(view.classroomTitle)}`;
+    const seat = view.seatId && classroomUuid.test(view.seatId) ? `&seat=${view.seatId}` : '';
+    return `#/classrooms/${view.classroomId}?title=${encodeURIComponent(view.classroomTitle)}${seat}`;
   }
   if (view.kind === 'classroom-projects') {
     return `#/classrooms/${view.classroomId}/projects?title=${encodeURIComponent(view.classroomTitle)}`;
@@ -292,11 +307,16 @@ export function creatorViewToHash(view: CreatorPortalView): string {
 }
 
 /**
- * Browser-native destination for a Portal view. Electronics is the first
- * subject editor with a canonical path URL; other modules retain their stable
- * hash routes until their own migration is completed.
+ * Browser-native destination for a portal view, including modified clicks.
  */
 export function creatorViewToHref(view: CreatorPortalView): string {
+  if (view.kind === 'editor' && view.moduleKey === 'cad') {
+    const query = new URLSearchParams({
+      ...(view.cadEditor ? { editor: view.cadEditor } : {}),
+      returnTo: cadReturnPath(view.returnTo),
+    });
+    return `/cad/projects/${encodeURIComponent(view.projectId)}?${query}`;
+  }
   if (view.kind === 'editor' && view.moduleKey === 'electronics') {
     return `/projects/${encodeURIComponent(view.projectId)}/electronics/edit?returnTo=${encodeURIComponent(
       creatorViewToHash(view.returnTo),
@@ -314,7 +334,7 @@ export function threeDEditorHash(projectId: string, returnTo: CreatorPortalRetur
 }
 
 function threeDReturnView(query: string | undefined): CreatorPortalReturnView {
-  const returnTo = new URLSearchParams(query ?? '').get('returnTo');
+  const returnTo = new URLSearchParams(query ?? '').get('returnTo')?.replace(/^#/, '');
   if (returnTo === '/home') return { kind: 'home' };
   if (returnTo === '/projects') return { kind: 'my-projects' };
   if (returnTo?.startsWith('/projects?')) {
@@ -334,6 +354,17 @@ function threeDReturnView(query: string | undefined): CreatorPortalReturnView {
     }
   }
   return { kind: 'my-projects' };
+}
+
+// Both the old module manifest and dashboard bookmarks are still in use.
+// The project preview, not the spelling of the link, identifies a CAD copy.
+function threeDRoute(path: string, query?: string): CreatorPortalView | null {
+  const match =
+    /^\/3d\/([^/]+)\/?$/.exec(path) ?? /^\/projects\/([^/]+)\/three-d(?:\/edit)?\/?$/.exec(path);
+  if (!match) return null;
+  const projectId = decodeRouteParameter(match[1] as string);
+  if (!projectId || projectId === '.' || projectId === '..') return { kind: 'my-projects' };
+  return { kind: 'editor', projectId, moduleKey: 'three-d', returnTo: threeDReturnView(query) };
 }
 
 function electronicsReturnView(search: string): CreatorPortalReturnView {
@@ -414,23 +445,16 @@ export function creatorViewFromHash(hash: string): CreatorPortalView {
   }
   const classWorkspace = /^\/classrooms\/([^/]+)$/.exec(path ?? '');
   if (classWorkspace) {
+    const seatId = new URLSearchParams(query).get('seat');
     return {
       kind: 'classroom',
       classroomId: classWorkspace[1] as string,
       classroomTitle: title,
+      ...(seatId && classroomUuid.test(seatId) ? { seatId } : {}),
     };
   }
-  const independentThreeDEditor = /^\/3d\/([^/]+)$/.exec(path ?? '');
-  if (independentThreeDEditor) {
-    const projectId = decodeRouteParameter(independentThreeDEditor[1] as string);
-    if (!projectId) return { kind: 'my-projects' };
-    return {
-      kind: 'editor',
-      projectId,
-      moduleKey: 'three-d',
-      returnTo: threeDReturnView(query),
-    };
-  }
+  const threeD = threeDRoute(path ?? '', query);
+  if (threeD) return threeD;
   const independentCheckersPage =
     /^\/checkers\/([^/]+)(?:\/(?:home|play|network|bots|bot-campaign|local|learning|review|class|teacher))?$/.exec(
       path ?? '',
@@ -477,6 +501,8 @@ export function creatorViewFromLocation(location: {
   readonly search: string;
   readonly hash: string;
 }): CreatorPortalView {
+  const threeD = threeDRoute(location.pathname, location.search);
+  if (threeD) return threeD;
   const electronicsEditor = /^\/projects\/([^/]+)\/electronics\/edit\/?$/.exec(location.pathname);
   if (electronicsEditor) {
     const projectId = decodeRouteParameter(electronicsEditor[1] as string);

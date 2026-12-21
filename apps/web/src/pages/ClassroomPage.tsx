@@ -864,11 +864,11 @@ function ClassroomPageContent({
     <ClassroomActionFeedbackProvider value={feedback}>
       <SystemToastViewport scopeKey={feedback.scopeKey} />
       <main
-        id={openStudent === null ? 'main-content' : undefined}
+        id={studentNavigation === null ? 'main-content' : undefined}
         className="portal-content classroom-workspace classroom-owner-workspace teacher-open-compact"
         tabIndex={-1}
-        aria-hidden={openStudent !== null ? true : undefined}
-        style={openStudent !== null ? { display: 'none' } : undefined}
+        aria-hidden={studentNavigation !== null ? true : undefined}
+        style={studentNavigation !== null ? { display: 'none' } : undefined}
       >
         {/* Возврат и то, чей это класс, — одной строкой: раньше это были три
           строки одна над другой, и две из них ничего не решали. */}

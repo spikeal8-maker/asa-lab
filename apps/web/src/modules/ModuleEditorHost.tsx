@@ -4,7 +4,11 @@ import { api, type PublicUser } from '../api';
 import { loadChessEditor } from '../chess/load-chess-editor';
 import { chessRouteFromHash, chessRouteToHash } from '../chess/chess-navigation';
 import { loadCheckersEditor } from '../checkers/load-checkers-editor';
-import { threeDEditorHash, type CreatorPortalReturnView } from '../creator-portal/navigation';
+import {
+  creatorViewToHref,
+  threeDEditorHash,
+  type CreatorPortalReturnView,
+} from '../creator-portal/navigation';
 import { loadSchematicEditor } from '../electronics/load-schematic-editor';
 import { EditorErrorBoundary } from './EditorErrorBoundary';
 import { loadEditorChunk } from './lazy-editor';
@@ -22,6 +26,8 @@ import { useEditorAvatar } from '../components/editor-chrome/EditorAvatar';
 
 interface ModuleEditorProps {
   initialCheckers?: CheckersStart | undefined;
+  onClassicChange?: (enabled: boolean) => void;
+  returnTo?: CreatorPortalReturnView;
   projectId: string;
   onBack: () => void;
   user: PublicUser;
@@ -80,9 +86,7 @@ const EDITORS: Readonly<Record<string, ComponentType<ModuleEditorProps>>> = {
   ),
   chess: lazy(loadChessEditor),
   checkers: lazy(loadCheckersEditor),
-  'three-d': lazy(() =>
-    import('../three-d/ThreeDEditor').then((module) => ({ default: module.ThreeDEditor })),
-  ),
+  'three-d': lazy(() => import('./LegacyModel')),
 };
 
 type HostState =
@@ -124,6 +128,9 @@ export function ModuleEditorHost(props: ModuleEditorHostProps): JSX.Element {
 
 function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
   const recordedOpen = useRef<string | null>(null);
+  // A legacy URL can resolve to a read-only source or to an ASA-CAD document.
+  // Neither path starts a classic editor session.
+  const [classicOpen, setClassicOpen] = useState(false);
   const returnToRef = useRef(props.returnTo);
   returnToRef.current = props.returnTo;
   // A nested Chess URL reconstructs this navigation object without changing
@@ -144,7 +151,11 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
         props.projectId,
         returnToRef.current,
       );
-      if (canonicalHash && window.location.hash !== canonicalHash) {
+      if (canonicalHash && props.moduleKey === 'three-d') {
+        const { pathname, search, hash } = window.location;
+        if (pathname + search + hash !== '/' + canonicalHash)
+          window.history.replaceState(window.history.state, '', '/' + canonicalHash);
+      } else if (canonicalHash && window.location.hash !== canonicalHash) {
         window.history.replaceState(null, '', canonicalHash);
       }
       setState({ kind: 'ready', moduleKey: props.moduleKey, projectTitle: null });
@@ -204,14 +215,27 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
 
   useEffect(() => {
     if (state.kind !== 'ready') return undefined;
+    if (state.moduleKey === 'cad') {
+      // A historical project-only hash can resolve to a hosted document.
+      // Replace the alias so Back does not reopen the redirect.
+      window.location.replace(
+        creatorViewToHref({
+          kind: 'editor',
+          projectId: props.projectId,
+          moduleKey: 'cad',
+          returnTo: returnToRef.current,
+        }),
+      );
+      return undefined;
+    }
     if (
       state.moduleKey === 'electronics' ||
-      state.moduleKey === 'three-d' ||
+      (state.moduleKey === 'three-d' && classicOpen) ||
       state.moduleKey === 'robotics'
     )
       return beginDiagnosticContext(state.moduleKey);
     return undefined;
-  }, [state.kind, state.kind === 'ready' ? state.moduleKey : null, props.projectId]);
+  }, [state.kind, state.kind === 'ready' ? state.moduleKey : null, props.projectId, classicOpen]);
 
   useEffect(() => {
     if (state.kind !== 'ready') return;
@@ -232,6 +256,7 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
     if (
       state.kind !== 'ready' ||
       state.moduleKey === 'blocks' ||
+      (state.moduleKey === 'three-d' && !classicOpen) ||
       !isTelemetryModule(state.moduleKey) ||
       !Object.hasOwn(EDITORS, state.moduleKey)
     )
@@ -262,11 +287,11 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
       window.removeEventListener('keydown', interaction);
       activity.dispose();
     };
-  }, [props.projectId, state, props.telemetryActor]);
+  }, [props.projectId, state, props.telemetryActor, classicOpen]);
 
   const game = isGameModule(props.moduleKey) || props.returnTo.kind === 'games';
   const backLabel = game ? 'К играм' : 'К проектам';
-  if (state.kind === 'loading') {
+  if (state.kind === 'loading' || (state.kind === 'ready' && state.moduleKey === 'cad')) {
     return <AppBootShell label={game ? 'Открываем игру' : 'Открываем проект'} />;
   }
   if (state.kind === 'error') {
@@ -310,6 +335,9 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
         <Suspense fallback={<AppBootShell label="Открываем рабочую среду" />}>
           <Editor
             initialCheckers={state.initialCheckers}
+            {...(state.moduleKey === 'three-d'
+              ? { returnTo: props.returnTo, onClassicChange: setClassicOpen }
+              : {})}
             projectId={props.projectId}
             onBack={props.onBack}
             user={props.user}

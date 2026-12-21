@@ -754,6 +754,26 @@ const upgradeArtifacts = [
     '0375_learning_task_media.sql',
     '2d46edb580ffd8f5a6bdb77368311d58f9b6769bb5f7fb830ebd7d5b0b78ef00',
   ],
+  [
+    '0376',
+    '0376_cad_projects.sql',
+    '698dbf78b3231c9f70ebbfa5ec19b6f6e1bd982bde11e7d17fa77d5ca4a8d2a0',
+  ],
+  [
+    '0377',
+    '0377_cad_legacy_copies.sql',
+    '76518e5c510ef47312676089503b6b519ea2f787228bf29fe6eae4bb29328dda',
+  ],
+  [
+    '0378',
+    '0378_cad_document_access.sql',
+    'd62cc344f5dddfedccc5fe6cc1bef9e9d40c4c5712cc0cef26967f5fcfcc3f3e',
+  ],
+  [
+    '0379',
+    '0379_cad_project_metrics.sql',
+    'fae80a2d7ca8c598990a7806d2739ff48139511b18d67d86bfab26a2fcfe2c6a',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

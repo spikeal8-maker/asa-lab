@@ -252,6 +252,7 @@ export async function createProjectCollectionsFixture(page: Page) {
         const module = url.searchParams.get('module');
         if (
           (module === 'three-d' ||
+            module === 'models' ||
             module === 'electronics' ||
             module === 'blocks' ||
             module === 'robotics') &&

@@ -7,6 +7,7 @@ import {
   studentPublicationReviewerApi,
 } from './student-publication-review-api';
 
+import { CadPreview } from '../modules/CadPreview';
 const ThreeD = lazy(() =>
   import('./PublicThreeDViewer').then((module) => ({ default: module.PublicThreeDViewer })),
 );
@@ -126,7 +127,14 @@ export function StudentPublicationReviewArtifact({
     <ProjectPlaybackStage>
       <ViewerBoundary onReloadRequired={onReloadRequired}>
         <Suspense fallback={pending}>
-          {artifact.schemaVersion === 4 ? (
+          {artifact.schemaVersion === 9 ? (
+            <CadPreview
+              document={artifact.document}
+              fallback={null}
+              onReady={onReady}
+              onUnavailable={onUnavailable}
+            />
+          ) : artifact.schemaVersion === 4 ? (
             <ThreeD
               artifact={artifact}
               fallback={null}

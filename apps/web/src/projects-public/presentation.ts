@@ -1,4 +1,5 @@
 export const PUBLIC_PROJECT_MODULES = [
+  { value: 'cad', label: 'ASA-CAD' },
   { value: 'three-d', label: '3D-моделирование' },
   { value: 'electronics', label: 'Электроника' },
   { value: 'blocks', label: 'Блочное программирование' },

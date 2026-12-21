@@ -121,6 +121,21 @@ it('delays mouse hover, transfers the one live preview and releases an idle touc
   expect(b.stop).toHaveBeenCalledOnce();
 });
 
+it('starts on the first mouse move after a late mount without delaying for every move', () => {
+  const c = card();
+  c.fire('move', 90, 75, 'mouse');
+  vi.advanceTimersByTime(160);
+  c.fire('move', 130, 75, 'mouse');
+  vi.advanceTimersByTime(20);
+  expect(c.start).toHaveBeenCalledOnce();
+  c.fire('leave', 210, 75, 'mouse', 1, c.root);
+  expect(c.stop).toHaveBeenCalledOnce();
+  c.fire('move', 130, 70, 'mouse');
+  c.fire('leave', 210, 70, 'mouse', 1, c.root);
+  vi.runAllTimers();
+  expect(c.start).toHaveBeenCalledOnce();
+});
+
 it('honours cancellation, hidden documents, reduced motion and unmount', () => {
   const c = card();
   c.fire('down', 50, 50);
