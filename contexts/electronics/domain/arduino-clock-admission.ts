@@ -13,8 +13,18 @@ import {
 } from './model-identity.js';
 import { PNP_DEVICE_MODEL } from './models/pnp-dc-model.js';
 import { arduinoRuntimeStateMatchesProgram } from './arduino-program-runtime.js';
+import {
+  arduinoServoProfileIsOriginal,
+  arduinoServoDeclarationNames,
+} from './arduino-servo-runtime.js';
+import { servoMotorProfileIsOriginal } from './models/servo-runtime.js';
 import { motorDriverIsOriginal } from './models/l298n-dc-model.js';
-import { motorProfilesAreOriginal } from './models/brushed-motor-profiles.js';
+import {
+  BRUSHED_MOTOR_ASSEMBLY_PROFILES,
+  BRUSHED_MOTOR_PROFILE_SOURCES,
+  DEFAULT_BRUSHED_MOTOR_PROFILE_IDS,
+} from './models/brushed-motor-profiles.js';
+import { captureDeviceModelDefinition } from './models/device-model.js';
 import { piezoProfilesAreOriginal } from './models/piezo-audio-model.js';
 import { originalTextCommandTable, serialDefinitionsAreOriginal } from './arduino-capabilities.js';
 import {
@@ -340,7 +350,35 @@ const standaloneDefinitionsAreOriginal = () =>
   batteryModelIsOriginal() &&
   breadboardThermalProfilesAreOriginal();
 
-type PeripheralLayout = 'drive' | 'range' | 'piezo';
+type PeripheralLayout = 'drive' | 'range' | 'piezo' | 'servo';
+
+// This check only admits a private electrical layout. The normal interpreter
+// still parses the unmodified sketch and produces every servo edge.
+function peripheralSource(source: unknown, servo: boolean): boolean {
+  if (!servo) return ordinaryOwnedSource(source, true);
+  if (typeof source !== 'string') return false;
+  const names = arduinoServoDeclarationNames(source);
+  if (!names.length) return false;
+  const plain = source
+    .replace(/^[ \t]*#[ \t]*include[ \t]*<Servo\.h>[ \t]*\r?$/gm, '')
+    .replace(/\bServo\s+[A-Za-z_]\w*\s*;/g, '')
+    .replace(/\b([A-Za-z_]\w*)\s*\.\s*(?:attach|write|read|detach)\s*\(/g, (call, name: string) =>
+      names.includes(name) ? '(' : call,
+    );
+  return ordinaryOwnedSource(plain, true);
+}
+
+// The registry source is also an input to the robotics qualification. Keep
+// the optimisation here. Reject hooks installed before the clock was loaded,
+// then check the captured data descriptors at each continuation boundary.
+const motorRegistry = [
+  BRUSHED_MOTOR_ASSEMBLY_PROFILES,
+  BRUSHED_MOTOR_PROFILE_SOURCES,
+  DEFAULT_BRUSHED_MOTOR_PROFILE_IDS,
+];
+const motorRegistryIsStable = ordinaryOwnedGraph(motorRegistry)
+  ? captureDeviceModelDefinition(motorRegistry)
+  : () => false;
 
 function originalPeripheralModels(kind: PeripheralLayout): boolean {
   if (
@@ -349,8 +387,12 @@ function originalPeripheralModels(kind: PeripheralLayout): boolean {
     !peripheralIdentitiesAreOriginal()
   )
     return false;
-  if (kind === 'drive') return motorDriverIsOriginal() && motorProfilesAreOriginal();
-  return originalTextCommandTable() && (kind !== 'piezo' || piezoProfilesAreOriginal());
+  if (kind === 'drive') return motorDriverIsOriginal() && motorRegistryIsStable();
+  return (
+    originalTextCommandTable() &&
+    (kind !== 'piezo' || piezoProfilesAreOriginal()) &&
+    (kind !== 'servo' || (arduinoServoProfileIsOriginal() && servoMotorProfileIsOriginal()))
+  );
 }
 
 // No instruction or controller reuse. Only the electrical preparation belongs
@@ -360,6 +402,7 @@ function peripheralLayout(
   document: ElectronicsDocument,
   previous: ArduinoCircuitClockState | null,
 ): PeripheralLayout | undefined {
+  const servo = document.components.some((c) => c.componentTypeId === 'servo-motor');
   let boards = 0,
     drive = false,
     range = false,
@@ -396,8 +439,9 @@ function peripheralLayout(
     }
     if (c.kind !== 'visual') return;
     if (type === 'arduino-uno') {
-      if (++boards > 1 || !ordinaryOwnedSource(arduinoSourceFor(c), true)) return;
-    } else if (type === 'ultrasonic-sensor' || type === 'ultrasonic-hc-sr04') range = true;
+      if (++boards > 1 || !peripheralSource(arduinoSourceFor(c), servo)) return;
+    } else if (type === 'servo-motor') continue;
+    else if (type === 'ultrasonic-sensor' || type === 'ultrasonic-hc-sr04') range = true;
     else if (['l298n-motor-driver', 'dc-motor', 'gearmotor', 'vibration-motor'].includes(type))
       drive = true;
     else return;
@@ -408,8 +452,8 @@ function peripheralLayout(
       previous.boards.length !== boards ||
       previous.boards.some(
         (b) =>
-          b.runtime?.servo ||
-          (b.loadedSource != null && !ordinaryOwnedSource(b.loadedSource, true)),
+          (b.runtime?.servo && !servo) ||
+          (b.loadedSource != null && !peripheralSource(b.loadedSource, servo)),
       ) ||
       !Array.isArray(previous.inputs) ||
       previous.inputs.some(
@@ -417,6 +461,7 @@ function peripheralLayout(
       ))
   )
     return;
+  if (servo) return boards === 1 && !drive && !battery && !range && !piezo ? 'servo' : undefined;
   if (drive && battery && !range && !piezo && !boards) return 'drive';
   if (boards !== 1 || drive || battery || piezo === range) return;
   return range ? 'range' : 'piezo';

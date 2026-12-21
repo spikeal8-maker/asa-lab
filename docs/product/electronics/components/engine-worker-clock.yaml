@@ -187,6 +187,8 @@ components:
     sources:
     - contexts/electronics/domain/arduino-circuit-scheduler.ts
     - contexts/electronics/domain/arduino-clock-admission.ts
+    - contexts/electronics/domain/arduino-servo-runtime.ts
+    - contexts/electronics/domain/models/servo-runtime.ts
     - contexts/electronics/domain/arduino-capabilities.ts
     - contexts/electronics/domain/led-temporal-observation.ts
     - contexts/electronics/domain/simulation.ts
@@ -207,6 +209,9 @@ components:
     notes: Must unify physical time; UI cadence may not define simulation truth.
     symbols:
     - originalTextCommandTable
+    - arduinoServoDeclarationNames
+    - arduinoServoProfileIsOriginal
+    - servoMotorProfileIsOriginal
     - admitClockRequest
     - advanceArduinoCircuitClock
     - useElectronicsWorkbench

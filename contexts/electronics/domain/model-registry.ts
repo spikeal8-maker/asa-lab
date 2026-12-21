@@ -301,6 +301,7 @@ export const peripheralTerminalsAreOriginal = captureDeviceModelDefinition([
   DC_MOTOR_MODEL.requiredTerminals,
   HC_SR04_MODEL.requiredTerminals,
   PING_ULTRASONIC_MODEL.requiredTerminals,
+  SERVO_MOTOR_MODEL.requiredTerminals,
 ]);
 
 export function electricalModelFor(component: SchematicComponent): ElectricalModelDescriptor {

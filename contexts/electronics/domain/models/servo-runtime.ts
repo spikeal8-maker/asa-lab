@@ -1,3 +1,4 @@
+import { captureDeviceModelDefinition } from './device-model.js';
 import type { SchematicComponent } from '../document.js';
 import type { ArduinoTerminalVoltages } from '../arduino-program-runtime.js';
 
@@ -11,6 +12,8 @@ export const SERVO_MOTOR_PROFILE = {
   // Generic classroom servo. A 60-degree no-load move takes 0.2 seconds.
   noLoadDegreesPerSecond: 300,
 } as const;
+
+export const servoMotorProfileIsOriginal = captureDeviceModelDefinition(SERVO_MOTOR_PROFILE);
 
 export interface ServoMotorRuntimeState {
   readonly version: 1;

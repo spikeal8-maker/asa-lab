@@ -1,3 +1,4 @@
+import { captureDeviceModelDefinition } from './models/device-model.js';
 import type { ArduinoRuntimeState } from './arduino-program-runtime.js';
 import type { Terminal } from './document.js';
 import {
@@ -15,6 +16,8 @@ export const ARDUINO_SERVO_PROFILE = {
   maximumPulseMicroseconds: 2_400,
   defaultPulseMicroseconds: 1_500,
 } as const;
+
+export const arduinoServoProfileIsOriginal = captureDeviceModelDefinition(ARDUINO_SERVO_PROFILE);
 
 export interface ArduinoServoObjectState {
   readonly attached: boolean;

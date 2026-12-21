@@ -160,6 +160,7 @@ export const peripheralIdentitiesAreOriginal = captureDeviceModelDefinition([
   EXACT_IDENTITIES['ultrasonic-hc-sr04'],
   EXACT_IDENTITIES['piezo-disc'],
   EXACT_IDENTITIES['piezo-passive-buzzer'],
+  EXACT_IDENTITIES['servo-motor'],
 ]);
 
 export const rawDisplayIdentityIsOriginal = captureDeviceModelDefinition([
