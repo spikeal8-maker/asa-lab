@@ -13,10 +13,19 @@ import { STAGE_HEIGHT, STAGE_WIDTH } from './workbench-model';
 // one move. Only schedule actual pointer samples here. The Worker owns time.
 const physicalStop = (n: number) => (n <= 1e-5 ? 0 : n >= 1 - 1e-5 ? 1 : undefined);
 
+// A continuous pointer drag can send several positions between two electrical
+// observations. Keep one trailing sample for at most one 25 ms observation
+// interval plus the next paint. Physical stops and releases take precedence.
+// This never changes timestamps or drops events already admitted by the Worker.
+const DRAG_SAMPLE_MS = 25;
+
 export class PotentiometerMotion {
   private frame: number | undefined;
   private pending: number | undefined;
   private last: number | undefined;
+  private publishedAt = -Infinity;
+  private holdingStop = false;
+  private readonly queuedStops: number[] = [];
 
   constructor(
     private readonly publish: (value: number) => void,
@@ -26,6 +35,7 @@ export class PotentiometerMotion {
   private emit(value: number) {
     if (this.last === value) return;
     this.last = value;
+    this.publishedAt = performance.now();
     this.publish(value);
   }
 
@@ -36,22 +46,44 @@ export class PotentiometerMotion {
       this.emit(latest);
       return;
     }
-    let turn = physicalStop(position);
-    if (turn === undefined) {
-      for (const value of coalesced) turn = physicalStop(value) ?? turn;
+    // A single native event can span both sides of the knob's dead zone.
+    // Two synchronous publishes in that event would collapse to one React edit.
+    let started = false;
+    for (let i = 0; i <= coalesced.length; i++) {
+      const stop = physicalStop(i === coalesced.length ? position : coalesced[i]!);
+      if (stop === undefined || stop === (this.queuedStops.at(-1) ?? this.last)) continue;
+      if (!started && !this.queuedStops.length) {
+        this.cancel();
+        this.emit(stop);
+        this.waitForObservation();
+        started = true;
+      } else {
+        // Keep both extremes and the final direction without a growing backlog
+        // when a noisy pointer oscillates across the gap faster than a frame.
+        if (this.queuedStops.length === 2) this.queuedStops.pop();
+        else this.queuedStops.push(stop);
+      }
     }
-    if (turn !== undefined && turn !== this.last) {
-      this.cancel();
-      this.emit(turn);
-      this.waitForObservation();
-    }
+
     if (this.frame !== undefined) this.pending = latest;
-    else this.emit(latest);
+    else if (latest !== this.last && performance.now() - this.publishedAt < DRAG_SAMPLE_MS) {
+      this.pending = latest;
+      const publish = () => {
+        if (performance.now() - this.publishedAt < DRAG_SAMPLE_MS) {
+          this.frame = requestAnimationFrame(publish);
+          return;
+        }
+        this.frame = undefined;
+        this.flush();
+      };
+      this.frame = requestAnimationFrame(publish);
+    } else this.emit(latest);
   }
 
   private waitForObservation() {
     // A frame already in flight at the turn may predate it. Wait for the
     // next observation as well, bounded even if the clock stops advancing.
+    this.holdingStop = true;
     let previous = this.committed?.();
     let observations = 0;
     const start = performance.now();
@@ -65,6 +97,12 @@ export class PotentiometerMotion {
         return;
       }
       this.frame = undefined;
+      const stop = this.queuedStops.shift();
+      if (stop !== undefined) {
+        this.emit(stop);
+        this.waitForObservation();
+        return;
+      }
       this.flush();
     };
     this.frame = requestAnimationFrame(check);
@@ -73,7 +111,8 @@ export class PotentiometerMotion {
   finish(position: number | null) {
     if (position === null) return;
     const latest = physicalStop(position) ?? position;
-    if (this.frame !== undefined && latest !== this.last) this.pending = latest;
+    if (this.holdingStop && (latest !== this.last || this.queuedStops.length))
+      this.pending = latest;
     else {
       this.cancel();
       this.emit(latest);
@@ -90,6 +129,8 @@ export class PotentiometerMotion {
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.frame = undefined;
     this.pending = undefined;
+    this.holdingStop = false;
+    this.queuedStops.length = 0;
   }
 }
 
@@ -186,7 +227,7 @@ export class PotentiometerGesture {
     const position = positionOf(event);
     const points = event.nativeEvent?.getCoalescedEvents?.();
     const samples: number[] = [];
-    if (points && points.length > 1) {
+    if (points?.length) {
       for (const p of points) {
         if (p.pointerId !== event.pointerId) continue;
         const v = positionOf(p);

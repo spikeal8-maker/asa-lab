@@ -1078,10 +1078,10 @@ export function WorkbenchStage({
   }
 
   function renderComponentTerminalOverlay(component: SchematicComponent): JSX.Element | null {
-    const entry = catalogEntry(component);
-    if (!entry?.asset || !entry.terminals) return null;
     const selected = c.selection?.kind === 'component' && c.selection.ids.includes(component.id);
     if (component.kind === 'breadboard') {
+      const entry = catalogEntry(component);
+      if (!entry?.asset || !entry.terminals) return null;
       return (
         <BreadboardTerminalOverlay
           key={'terminals:' + component.id}
@@ -1100,104 +1100,19 @@ export function WorkbenchStage({
       );
     }
     return (
-      <g
+      <ComponentTerminals
         key={'terminals:' + component.id}
-        className={selected ? 'workbench-component-selected' : undefined}
-        data-testid="component-terminal-overlay"
-        data-component-id={component.id}
-        data-kind={component.kind}
-      >
-        {(component.componentTypeId === 'l298n-motor-driver'
-          ? (component.pinIds ?? Object.keys(entry.terminals))
-          : Object.keys(entry.terminals)
-        ).map((terminal) => {
-          if (component.holeBindings?.[terminal]) return null;
-          if (!entry.terminals[terminal] && !l298nExternalEnablePad(component, terminal))
-            return null;
-          const terminalSpec = entry.terminals[terminal] ?? { label: terminal };
-          const point = terminalPosition(
-            component,
-            component.position,
-            terminal,
-            component.rotation ?? 0,
-          );
-          if (!point) return null;
-          const dropTarget =
-            c.reconnectHover?.componentId === component.id &&
-            c.reconnectHover.terminal === terminal;
-          const pending =
-            (c.pendingTerminal?.componentId === component.id &&
-              c.pendingTerminal.terminal === terminal) ||
-            dropTarget;
-          const connected = c.terminalConnectionCount(component.id, terminal) > 0;
-          const terminalHitRadius = TERMINAL_HIT_RADIUS;
-          return (
-            <g
-              key={terminal}
-              className={`workbench-terminal${pending ? ' pending' : ''}${
-                dropTarget ? ' drop-target' : ''
-              }${connected ? ' connected' : ''}`}
-              transform={`translate(${point.x} ${point.y})`}
-              data-connected={connected ? 'true' : 'false'}
-            >
-              <rect
-                className="workbench-terminal-hit"
-                x={-terminalHitRadius}
-                y={-terminalHitRadius}
-                width={terminalHitRadius * 2}
-                height={terminalHitRadius * 2}
-                rx={TERMINAL_HIT_CORNER_RADIUS}
-                data-terminal-component-id={component.id}
-                data-terminal-id={terminal}
-                onPointerDown={(event) => c.startWireTerminalPointer(event, component.id, terminal)}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (!c.consumeTerminalClick(event.detail)) {
-                    c.clickTerminal(component.id, terminal, event.shiftKey, {
-                      x: event.clientX,
-                      y: event.clientY,
-                    });
-                  }
-                }}
-                role="button"
-                tabIndex={0}
-                aria-label={`${entry.label}: вывод ${terminalSpec.label}, ${
-                  connected ? 'подключён' : 'свободен'
-                }`}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    c.clickTerminal(component.id, terminal);
-                  }
-                }}
-              />
-              <rect
-                className="workbench-terminal-dot"
-                x={-TERMINAL_MARKER_SIZE / 2}
-                y={-TERMINAL_MARKER_SIZE / 2}
-                width={TERMINAL_MARKER_SIZE}
-                height={TERMINAL_MARKER_SIZE}
-                rx={1}
-              />
-              {(() => {
-                const label = terminalSpec.label;
-                const tooltip = tooltipPlacement(label, point, c.viewBox, c.viewport.zoom);
-                return (
-                  <g className="workbench-terminal-tooltip">
-                    <text
-                      x={tooltip.x + tooltip.width / 2}
-                      y={tooltip.textY}
-                      fontSize={12 / c.viewport.zoom}
-                    >
-                      {label}
-                    </text>
-                  </g>
-                );
-              })()}
-            </g>
-          );
-        })}
-      </g>
+        component={component}
+        selected={selected}
+        pendingTerminal={c.pendingTerminal}
+        reconnectHover={c.reconnectHover}
+        terminalConnectionCount={c.terminalConnectionCount}
+        controllerRef={controllerRef}
+        x={c.viewBox.x}
+        y={c.viewBox.y}
+        width={c.viewBox.width}
+        zoom={c.viewport.zoom}
+      />
     );
   }
 
@@ -1611,5 +1526,129 @@ const WirePaintPaths = memo(function WirePaintPaths({ routedWires }: { routedWir
         );
       })}
     </>
+  );
+});
+
+// Pointer handlers always consult the current editor. The terminals themselves
+// only depend on part geometry, visible wiring state and the tooltip viewport.
+const ComponentTerminals = memo(function ComponentTerminals({
+  component,
+  selected,
+  pendingTerminal,
+  reconnectHover,
+  terminalConnectionCount,
+  controllerRef,
+  x,
+  y,
+  width,
+  zoom,
+}: {
+  component: SchematicComponent;
+  selected: boolean;
+  pendingTerminal: ElectronicsWorkbenchController['pendingTerminal'];
+  reconnectHover: ElectronicsWorkbenchController['reconnectHover'];
+  terminalConnectionCount: ElectronicsWorkbenchController['terminalConnectionCount'];
+  controllerRef: { readonly current: ElectronicsWorkbenchController };
+  x: number;
+  y: number;
+  width: number;
+  zoom: number;
+}) {
+  const entry = catalogEntry(component);
+  if (!entry?.asset || !entry.terminals) return null;
+  return (
+    <g
+      className={selected ? 'workbench-component-selected' : undefined}
+      data-testid="component-terminal-overlay"
+      data-component-id={component.id}
+      data-kind={component.kind}
+    >
+      {(component.componentTypeId === 'l298n-motor-driver'
+        ? (component.pinIds ?? Object.keys(entry.terminals))
+        : Object.keys(entry.terminals)
+      ).map((terminal) => {
+        if (component.holeBindings?.[terminal]) return null;
+        if (!entry.terminals[terminal] && !l298nExternalEnablePad(component, terminal)) return null;
+        const terminalSpec = entry.terminals[terminal] ?? { label: terminal };
+        const point = terminalPosition(
+          component,
+          component.position,
+          terminal,
+          component.rotation ?? 0,
+        );
+        if (!point) return null;
+        const dropTarget =
+          reconnectHover?.componentId === component.id && reconnectHover.terminal === terminal;
+        const pending =
+          (pendingTerminal?.componentId === component.id &&
+            pendingTerminal.terminal === terminal) ||
+          dropTarget;
+        const connected = terminalConnectionCount(component.id, terminal) > 0;
+        const terminalHitRadius = TERMINAL_HIT_RADIUS;
+        return (
+          <g
+            key={terminal}
+            className={`workbench-terminal${pending ? ' pending' : ''}${
+              dropTarget ? ' drop-target' : ''
+            }${connected ? ' connected' : ''}`}
+            transform={`translate(${point.x} ${point.y})`}
+            data-connected={connected ? 'true' : 'false'}
+          >
+            <rect
+              className="workbench-terminal-hit"
+              x={-terminalHitRadius}
+              y={-terminalHitRadius}
+              width={terminalHitRadius * 2}
+              height={terminalHitRadius * 2}
+              rx={TERMINAL_HIT_CORNER_RADIUS}
+              data-terminal-component-id={component.id}
+              data-terminal-id={terminal}
+              onPointerDown={(event) =>
+                controllerRef.current.startWireTerminalPointer(event, component.id, terminal)
+              }
+              onClick={(event) => {
+                event.stopPropagation();
+                if (!controllerRef.current.consumeTerminalClick(event.detail)) {
+                  controllerRef.current.clickTerminal(component.id, terminal, event.shiftKey, {
+                    x: event.clientX,
+                    y: event.clientY,
+                  });
+                }
+              }}
+              role="button"
+              tabIndex={0}
+              aria-label={`${entry.label}: вывод ${terminalSpec.label}, ${
+                connected ? 'подключён' : 'свободен'
+              }`}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  controllerRef.current.clickTerminal(component.id, terminal);
+                }
+              }}
+            />
+            <rect
+              className="workbench-terminal-dot"
+              x={-TERMINAL_MARKER_SIZE / 2}
+              y={-TERMINAL_MARKER_SIZE / 2}
+              width={TERMINAL_MARKER_SIZE}
+              height={TERMINAL_MARKER_SIZE}
+              rx={1}
+            />
+            {(() => {
+              const label = terminalSpec.label;
+              const tooltip = tooltipPlacement(label, point, { x, y, width }, zoom);
+              return (
+                <g className="workbench-terminal-tooltip">
+                  <text x={tooltip.x + tooltip.width / 2} y={tooltip.textY} fontSize={12 / zoom}>
+                    {label}
+                  </text>
+                </g>
+              );
+            })()}
+          </g>
+        );
+      })}
+    </g>
   );
 });

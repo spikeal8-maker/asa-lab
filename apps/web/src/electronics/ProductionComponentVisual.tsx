@@ -22,6 +22,7 @@ import {
   multimeterRuntimeMarkup,
   piezoRuntimeMarkup,
   potentiometerKnobAngle,
+  potentiometerPointerTransform,
   potentiometerRuntimeMarkup,
   regulatedPowerSupplyRuntimeMarkup,
   oscilloscopeRuntimeMarkup,
@@ -1620,11 +1621,19 @@ function OwnerPotentiometerVisual({
 }): JSX.Element {
   const { source: ownerSvg, failed: ownerSvgFailed } = useOwnerSvgSource(asset);
   const angle = potentiometerKnobAngle(wiperPosition);
-  const markup = useMemo(
-    () => (ownerSvg ? potentiometerRuntimeMarkup(ownerSvg, wiperPosition) : ''),
-    [ownerSvg, wiperPosition],
+  const svg = useRef<SVGSVGElement>(null);
+  // The approved artwork stays mounted. Only its two pointer strokes rotate.
+  const artwork = useMemo(
+    () => ({ __html: ownerSvg ? potentiometerRuntimeMarkup(ownerSvg, 0) : '' }),
+    [ownerSvg],
   );
-  if (!markup) {
+  useLayoutEffect(() => {
+    const transform = potentiometerPointerTransform(wiperPosition);
+    svg.current?.querySelectorAll('line[data-wiper-pointer]').forEach((line) => {
+      line.setAttribute('transform', transform);
+    });
+  }, [artwork, wiperPosition]);
+  if (!artwork.__html) {
     return (
       <OwnerSvgFallback
         asset={asset}
@@ -1637,6 +1646,7 @@ function OwnerPotentiometerVisual({
   }
   return (
     <svg
+      ref={svg}
       data-testid="potentiometer-angle"
       data-owner-svg-state-angle={angle}
       x="0"
@@ -1646,7 +1656,7 @@ function OwnerPotentiometerVisual({
       viewBox="0 0 144 164"
       preserveAspectRatio="xMidYMid meet"
       pointerEvents="none"
-      dangerouslySetInnerHTML={{ __html: markup }}
+      dangerouslySetInnerHTML={artwork}
     />
   );
 }

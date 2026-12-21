@@ -606,9 +606,13 @@ export function potentiometerKnobAngle(wiperPosition: number): number {
   return 45 + Math.min(1, Math.max(0, wiperPosition)) * 270;
 }
 
+export function potentiometerPointerTransform(wiperPosition: number): string {
+  return 'rotate(' + (potentiometerKnobAngle(wiperPosition) - 45) + ' 71.5 71)';
+}
+
 export function potentiometerRuntimeMarkup(ownerSvg: string, wiperPosition: number): string {
-  const rotation = potentiometerKnobAngle(wiperPosition) - 45;
-  const transform = ` transform="rotate(${rotation} 71.5 71)"`;
+  const transform =
+    ' data-wiper-pointer="" transform="' + potentiometerPointerTransform(wiperPosition) + '"';
   const withMovingPointer = ownerSvg
     .replace(
       '<line x1="61" y1="82" x2="42" y2="101"',

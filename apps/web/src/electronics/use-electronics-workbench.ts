@@ -3720,9 +3720,11 @@ export function useElectronicsWorkbenchHost(
     return connections;
   }, [document]);
 
-  function terminalConnectionCount(componentId: string, terminal: Terminal): number {
-    return terminalConnections.get(terminalRefKey(componentId, terminal))?.length ?? 0;
-  }
+  const terminalConnectionCount = useCallback(
+    (componentId: string, terminal: Terminal): number =>
+      terminalConnections.get(terminalRefKey(componentId, terminal))?.length ?? 0,
+    [terminalConnections],
+  );
 
   function terminalConnectionLabel(componentId: string, terminal: Terminal): string {
     if (!document) return 'Свободен';

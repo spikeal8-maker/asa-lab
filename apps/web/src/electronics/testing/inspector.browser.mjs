@@ -125,6 +125,35 @@ async function shaft(page, out, width, type, reverse) {
   return { scene, width, before, ...observation };
 }
 
+async function checkWiperArtwork(page) {
+  const svg = page.getByTestId('potentiometer-angle');
+  const original = await svg.evaluateHandle((node) =>
+    Array.from(node.querySelectorAll('line[data-wiper-pointer]')),
+  );
+  try {
+    for (const value of [0, 1, 0.5]) {
+      await page.evaluate((position) => window.wb.setSelectedWiper(position), value);
+      await page.waitForFunction(
+        (angle) =>
+          document
+            .querySelector('[data-testid="potentiometer-angle"]')
+            ?.getAttribute('data-owner-svg-state-angle') === String(angle),
+        45 + 270 * value,
+      );
+      const strokes = await svg.evaluate(
+        (node, before) =>
+          Array.from(node.querySelectorAll('line[data-wiper-pointer]'), (line, i) =>
+            line === before[i] ? line.getAttribute('transform') : 'replaced',
+          ),
+        original,
+      );
+      assert.deepEqual(strokes, Array(2).fill('rotate(' + 270 * value + ' 71.5 71)'));
+    }
+  } finally {
+    await original.dispose();
+  }
+}
+
 export async function checkInspectors({ open, out, catalog }) {
   const live = process.argv.includes('--live');
   const rows = [],
@@ -231,6 +260,7 @@ export async function checkInspectors({ open, out, catalog }) {
           (live && [390, 1440].includes(width))
         )
           await page.screenshot({ path: resolve(out, type + '-' + width + '.png') });
+        if (live && type === 'potentiometer') await checkWiperArtwork(page);
         if (live) await page.evaluate(() => window.wb.toggleSimulation());
       }
       await writeFile(resolve(out, 'inspector.json'), JSON.stringify(rows));

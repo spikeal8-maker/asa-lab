@@ -171,8 +171,8 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(breadboardSource).not.toContain('<title>{hole.id}</title>');
     expect(stageSource).not.toContain('tooltipWidth(hole.id');
     expect(breadboardSource).not.toContain('tooltipWidth(hole.id');
-    expect(stageSource).toContain('tooltipPlacement(label, point, c.viewBox');
-    expect(stageSource).toContain('fontSize={12 / c.viewport.zoom}');
+    expect(stageSource).toContain('tooltipPlacement(label, point, { x, y, width }, zoom)');
+    expect(stageSource).toContain('fontSize={12 / zoom}');
     expect(workbenchCss).not.toMatch(/\.workbench-terminal text\s*\{[^}]*font-size:/s);
     const terminalTooltipMarkup =
       stageSource.match(/<g className="workbench-terminal-tooltip">[\s\S]*?<\/g>/)?.[0] ?? '';
@@ -840,7 +840,8 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(sidebarSource).toContain("c.selectedEntry?.key === 'regulated-power-supply'");
     expect(sidebarSource).toContain('aria-label={`Справка о компоненте');
     expect(productionVisualSource).toContain('<OwnerPotentiometerVisual');
-    expect(productionVisualSource).toContain('potentiometerRuntimeMarkup(ownerSvg, wiperPosition)');
+    expect(productionVisualSource).toContain('potentiometerRuntimeMarkup(ownerSvg, 0)');
+    expect(productionVisualSource).toContain('potentiometerPointerTransform(wiperPosition)');
     expect(productionVisualSource).toContain('data-testid="potentiometer-angle"');
     expect(productionVisualSource).toContain('<OwnerDcMotorVisual');
     expect(productionVisualSource).toContain('dcMotorRuntimeMarkup(ownerSvg)');
