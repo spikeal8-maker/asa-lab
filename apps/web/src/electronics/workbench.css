@@ -939,8 +939,10 @@ svg[data-servo-angle-degrees] {
     drop-shadow(0 0 7px var(--workbench-rgb-led-glow));
 }
 .workbench-seven-segment-glow {
-  /* Blur radius is in local (mm) units, so the halo scales together with the part. */
-  filter: blur(0.3px);
+  stroke-width: 0.46;
+  stroke-opacity: 0.32;
+  stroke-linejoin: round;
+  fill-opacity: 0.82;
 }
 @keyframes wb-wire-flow {
   to {

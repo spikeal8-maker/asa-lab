@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -396,7 +397,10 @@ function recoverOwnerImage(asset: string): Promise<string> {
   return pending;
 }
 
-function useOwnerImageHref(asset: string): {
+function useOwnerImageHref(
+  asset: string,
+  managed = false,
+): {
   readonly href: string;
   readonly mountHref: (element: SVGImageElement | null) => void;
   readonly failed: boolean;
@@ -410,6 +414,7 @@ function useOwnerImageHref(asset: string): {
   const earlyEvent = useRef<{ asset: string; kind: 'error' | 'load' } | null>(null);
   useEffect(() => {
     let active = true;
+    if (managed) return;
     const existingRecovery = recoveredOwnerImages.get(asset);
     const existingCycle = ownerImageCycles.get(asset);
     let ownEventReceived = false;
@@ -555,7 +560,7 @@ function useOwnerImageHref(asset: string): {
       window.removeEventListener('focus', retry);
       document.removeEventListener('visibilitychange', retryWhenVisible);
     };
-  }, [asset]);
+  }, [asset, managed]);
   const notify = (kind: 'error' | 'load'): void => {
     if (handlers.current?.asset === asset) handlers.current[kind]();
     else earlyEvent.current = { asset, kind };
@@ -714,7 +719,9 @@ type OwnerLedImageGeometry = {
   readonly preserveAspectRatio: string;
 };
 
-function OwnerLedAssetSlot({
+// The mounted binding owns its recovery state. A new frame token only affects
+// the active image. Keep the other slots mounted without reconciling them.
+const OwnerLedAssetSlot = memo(function OwnerLedAssetSlot({
   slot,
   asset,
   active,
@@ -769,7 +776,7 @@ function OwnerLedAssetSlot({
       )}
     </>
   );
-}
+});
 
 /** At most OFF + current + pending. A promoted node keeps its exact href. */
 function OwnerPreparedLedImage({
@@ -1042,7 +1049,7 @@ function OwnerPreparedLedImage({
               slot.asset === requiredAsset ||
               (running && (slot.asset === committed?.asset || slot.asset === rollback?.asset))
             }
-            token={activeToken}
+            token={slot.id === active ? activeToken : undefined}
             register={register}
             {...geometry}
           />
@@ -1871,6 +1878,69 @@ function multimeterDisplayValue(
   return `${value.toFixed(precision)} V`;
 }
 
+// Keep the true emitter opacity on the measured element. Unchanged segments
+// retain their SVG geometry across scans and across neighbouring digit changes.
+const Segment = memo(function Segment({
+  segment,
+  brightness,
+  simulationRunning,
+  segmentColour,
+}: {
+  segment: SevenSegmentId;
+  brightness: number;
+  simulationRunning: boolean;
+  segmentColour: string;
+}) {
+  const opacity = brightness / 100;
+  // The physical duty cycle remains on the emitter. A dark lens
+  // and a perceptual halo keep scanned digits legible at 25% duty.
+  const halo = Math.sqrt(opacity) * 0.94;
+  return segment === 'dp' ? (
+    <g>
+      <circle
+        className="workbench-seven-segment-glow"
+        stroke={segmentColour}
+        cx={SEGMENT_DP_CIRCLE.cx}
+        cy={SEGMENT_DP_CIRCLE.cy}
+        r={SEGMENT_DP_CIRCLE.r}
+        fill={segmentColour}
+        opacity={opacity * 0.6}
+      />
+      <circle
+        data-segment={segment}
+        cx={SEGMENT_DP_CIRCLE.cx}
+        cy={SEGMENT_DP_CIRCLE.cy}
+        r={SEGMENT_DP_CIRCLE.r}
+        fill={segmentColour}
+        opacity={opacity}
+      />
+    </g>
+  ) : (
+    <g>
+      <path
+        d={SEGMENT_PATHS[segment]}
+        fill={opacity > 0 ? segmentColour : '#24272b'}
+        opacity={
+          simulationRunning ? (opacity > 0 ? 0.83 * Math.sqrt(Math.sqrt(opacity)) : 0.83) : 0
+        }
+      />
+      <path
+        className="workbench-seven-segment-glow"
+        stroke={segmentColour}
+        d={SEGMENT_PATHS[segment]}
+        fill={segmentColour}
+        opacity={halo}
+      />
+      <path
+        data-segment={segment}
+        d={SEGMENT_PATHS[segment]}
+        fill={segmentColour}
+        opacity={opacity}
+      />
+    </g>
+  );
+});
+
 export function ProductionComponentVisual({
   entry,
   component,
@@ -1984,7 +2054,9 @@ export function ProductionComponentVisual({
           'off',
         )
       : asset;
-  const ownerImage = useOwnerImageHref(asset);
+  // Prepared LED slots subscribe to recovery for their own mounted image.
+  // The ordinary image is absent here, so there is no second load to watch.
+  const ownerImage = useOwnerImageHref(asset, entry.key === 'led-5mm' && !!onLedAssetReadiness);
   const toleranceValue = Number(properties['tolerancePercent'] ?? 5);
   const tolerance: ResistorTolerancePercent = [1, 2, 5, 10].includes(toleranceValue)
     ? (toleranceValue as ResistorTolerancePercent)
@@ -1995,7 +2067,7 @@ export function ProductionComponentVisual({
       : null;
   const selectionModelRadius = selectionOffset / TINKERCAD_MODEL_TO_WORLD;
   const selectionFilterId = `component-selection-${component.id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-  const arduinoGlowFilterId = `arduino-led-glow-${component.id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  const arduinoGlowId = `arduino-led-glow-${component.id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   const imageFit = entry.assetFit === 'stretch' ? 'none' : 'xMidYMid meet';
   const arduinoScale = Math.min(width / 992, height / 741);
   const arduinoOffsetX = (width - 992 * arduinoScale) / 2;
@@ -2587,13 +2659,12 @@ export function ProductionComponentVisual({
           transform={`translate(${arduinoOffsetX} ${arduinoOffsetY}) scale(${arduinoScale})`}
         >
           <defs>
-            <filter id={arduinoGlowFilterId} x="-100%" y="-100%" width="300%" height="300%">
-              <feGaussianBlur stdDeviation="8" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
+            {['#a8ff7a', '#fff16a'].map((color, i) => (
+              <radialGradient key={color} id={arduinoGlowId + i}>
+                <stop stopColor={color} stopOpacity=".68" />
+                <stop offset="1" stopColor={color} stopOpacity="0" />
+              </radialGradient>
+            ))}
           </defs>
           {[
             { id: 'l', x: 443, y: 178, width: 16, height: 15, active: arduinoLActive },
@@ -2608,20 +2679,27 @@ export function ProductionComponentVisual({
               active: simulationRunning,
             },
           ].map((indicator) => (
-            <rect
-              key={indicator.id}
-              data-testid={`arduino-led-${indicator.id}`}
-              data-active={indicator.active ? 'true' : 'false'}
-              x={indicator.x}
-              y={indicator.y}
-              width={indicator.width}
-              height={indicator.height}
-              rx="2"
-              fill={indicator.id === 'on' ? '#a8ff7a' : '#fff16a'}
-              opacity={indicator.active ? 1 : 0}
-              filter={indicator.active ? `url(#${arduinoGlowFilterId})` : undefined}
-              pointerEvents="none"
-            />
+            <g key={indicator.id} pointerEvents="none">
+              <ellipse
+                cx={indicator.x + indicator.width / 2}
+                cy={indicator.y + indicator.height / 2}
+                rx={indicator.width * 1.5}
+                ry={indicator.height * 1.5}
+                fill={'url(#' + arduinoGlowId + (indicator.id === 'on' ? 0 : 1) + ')'}
+                opacity={indicator.active ? 1 : 0}
+              />
+              <rect
+                data-testid={`arduino-led-${indicator.id}`}
+                data-active={indicator.active ? 'true' : 'false'}
+                x={indicator.x}
+                y={indicator.y}
+                width={indicator.width}
+                height={indicator.height}
+                rx="2"
+                fill={indicator.id === 'on' ? '#a8ff7a' : '#fff16a'}
+                opacity={indicator.active ? 1 : 0}
+              />
+            </g>
           ))}
           {onArduinoReset ? (
             <rect
@@ -2688,55 +2766,14 @@ export function ProductionComponentVisual({
                     ),
                   )
                 : 0;
-              const opacity = brightness / 100;
-              // The physical duty cycle remains on the emitter. A dark lens
-              // and a perceptual halo keep scanned digits legible at 25% duty.
-              const halo = Math.sqrt(opacity) * 0.94;
-              return segment === 'dp' ? (
-                <g key={segment}>
-                  <circle
-                    className="workbench-seven-segment-glow"
-                    cx={SEGMENT_DP_CIRCLE.cx}
-                    cy={SEGMENT_DP_CIRCLE.cy}
-                    r={SEGMENT_DP_CIRCLE.r}
-                    fill={segmentColour}
-                    opacity={opacity * 0.6}
-                  />
-                  <circle
-                    data-segment={segment}
-                    cx={SEGMENT_DP_CIRCLE.cx}
-                    cy={SEGMENT_DP_CIRCLE.cy}
-                    r={SEGMENT_DP_CIRCLE.r}
-                    fill={segmentColour}
-                    opacity={opacity}
-                  />
-                </g>
-              ) : (
-                <g key={segment}>
-                  <path
-                    d={SEGMENT_PATHS[segment]}
-                    fill={opacity > 0 ? segmentColour : '#24272b'}
-                    opacity={
-                      simulationRunning
-                        ? opacity > 0
-                          ? 0.83 * Math.sqrt(Math.sqrt(opacity))
-                          : 0.83
-                        : 0
-                    }
-                  />
-                  <path
-                    className="workbench-seven-segment-glow"
-                    d={SEGMENT_PATHS[segment]}
-                    fill={segmentColour}
-                    opacity={halo}
-                  />
-                  <path
-                    data-segment={segment}
-                    d={SEGMENT_PATHS[segment]}
-                    fill={segmentColour}
-                    opacity={opacity}
-                  />
-                </g>
+              return (
+                <Segment
+                  key={segment}
+                  segment={segment}
+                  brightness={brightness}
+                  simulationRunning={simulationRunning}
+                  segmentColour={segmentColour}
+                />
               );
             })}
           </g>

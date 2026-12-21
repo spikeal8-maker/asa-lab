@@ -828,42 +828,45 @@ describe('Arduino wake reservation', () => {
     controller.dispose();
   });
 
-  it('prepares a confirmed short LED wake on a delayed first receipt without publishing ahead of wall time', async () => {
-    // Captured 20 ms blink. The first response reached the page at 9.7 ms,
-    // just outside the final poll. The next frame occupied the main thread.
-    const executor = Object.assign(new FakeExecutor(), {
-      prepareAdvance: vi.fn(() => 'first-edge'),
-      discardPreparedAdvance: vi.fn(),
-    });
-    const source = withSketch(shortSource);
-    const first = { requested: 800, received: 9700 };
-    const { controller, scheduleArduinoWake, setHorizon, complete, tick } = await start(
-      true,
-      source,
-      false,
-      executor,
-      first,
-    );
-    expect(executor.prepareAdvance).toHaveBeenCalledOnce();
-    expect(scheduleArduinoWake).toHaveBeenCalledExactlyOnceWith(20_004, expect.any(Function));
-    expect(executor.advances).toHaveLength(2);
-    expect(controller.committedHorizonMicroseconds).toBe(first.requested);
-    tick(16_800);
-    expect(executor.prepareAdvance).toHaveBeenCalledOnce();
-    expect(executor.advances).toHaveLength(2);
-    setHorizon(25_800);
-    scheduleArduinoWake.mock.calls[0]![1]();
-    expect(executor.advances[2]).toMatchObject({
-      preparedRequestId: 'first-edge',
-      requestedHorizonMicroseconds: 25_800,
-    });
-    const actual = await complete();
-    const ordinary = await start(false, source, false, new FakeExecutor(), first);
-    ordinary.tick(25_800);
-    expect(actual).toEqual(await ordinary.complete());
-    ordinary.controller.dispose();
-    controller.dispose();
-  });
+  it.each([3100, 9700])(
+    'prepares the short LED wake after a receipt at %i µs without publishing ahead of wall time',
+    async (received) => {
+      // Both fast and delayed receipts can precede a busy refresh. The next
+      // poll must not consume the slot needed for the real 20 ms edge.
+      const executor = Object.assign(new FakeExecutor(), {
+        prepareAdvance: vi.fn(() => 'first-edge'),
+        discardPreparedAdvance: vi.fn(),
+      });
+      const source = withSketch(shortSource);
+      const first = { requested: 800, received };
+      const { controller, scheduleArduinoWake, setHorizon, complete, tick } = await start(
+        true,
+        source,
+        false,
+        executor,
+        first,
+      );
+      expect(executor.prepareAdvance).toHaveBeenCalledOnce();
+      expect(scheduleArduinoWake).toHaveBeenCalledExactlyOnceWith(20_004, expect.any(Function));
+      expect(executor.advances).toHaveLength(2);
+      expect(controller.committedHorizonMicroseconds).toBe(first.requested);
+      tick(16_800);
+      expect(executor.prepareAdvance).toHaveBeenCalledOnce();
+      expect(executor.advances).toHaveLength(2);
+      setHorizon(25_800);
+      scheduleArduinoWake.mock.calls[0]![1]();
+      expect(executor.advances[2]).toMatchObject({
+        preparedRequestId: 'first-edge',
+        requestedHorizonMicroseconds: 25_800,
+      });
+      const actual = await complete();
+      const ordinary = await start(false, source, false, new FakeExecutor(), first);
+      ordinary.tick(25_800);
+      expect(actual).toEqual(await ordinary.complete());
+      ordinary.controller.dispose();
+      controller.dispose();
+    },
+  );
 
   it.each(['stop', 'Serial input'] as const)(
     'leaves the reentrant action in control if the host disallows coalescing after %s',

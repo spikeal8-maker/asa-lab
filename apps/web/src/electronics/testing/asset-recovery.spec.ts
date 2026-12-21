@@ -1411,6 +1411,31 @@ describe('resident LED body preparation and joint DOM commit', () => {
     expect(f.images()).toHaveLength(2);
   });
 
+  it('reuses mounted LED listeners through ten complete blink cycles', async () => {
+    const f = fixture();
+    await f.render({ prepared: { token: 'warm', asset: f.asset(70) } });
+    const off = f.imageFor(f.asset(0));
+    const high = f.imageFor(f.asset(70));
+    await f.load(off);
+    await f.load(high);
+    const listeners = vi.spyOn(window, 'addEventListener');
+    try {
+      for (let i = 0; i < 20; i++) {
+        const brightness = i % 2 === 0 ? 70 : 0;
+        const request = { token: 'blink-' + i, asset: f.asset(brightness) };
+        await f.render({ prepared: request });
+        const committed = f.ready(request.token);
+        await f.render({ brightness, committed });
+        expect(committed.isActive()).toBe(true);
+        expect(f.lActive()).toBe(brightness ? '1' : '0');
+        expect(f.images()[0]).toBe(brightness ? high : off);
+      }
+      expect(listeners.mock.calls.filter(([type]) => type === 'online')).toHaveLength(0);
+    } finally {
+      listeners.mockRestore();
+    }
+  });
+
   it('bounds arbitrary brightness to OFF+active+pending without evicting active or accepting its old native handler', async () => {
     const f = fixture();
     const first = { token: 'g1:first', asset: f.asset(70) };

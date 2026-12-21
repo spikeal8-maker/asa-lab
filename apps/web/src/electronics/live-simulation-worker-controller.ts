@@ -772,11 +772,15 @@ export class ElectronicsLiveSimulationWorkerController {
     const preparationLead = this.executor.prepareAdvance
       ? Math.min(ARDUINO_WAKE_RESERVATION_MICROSECONDS, Math.max(0, horizon - committed))
       : 0;
+    // A real reply can arrive early in a short, confirmed delay. Reserving
+    // that wake now lets the Worker prepare while the browser paints. Polls
+    // with no measured progress and executors without preparation keep the
+    // smaller reservation. Never defer past one complete observation window.
     if (
       (proactive &&
         !balanced &&
         (!coalesceIdlePolls ||
-          due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS + preparationLead)) ||
+          (preparationLead === 0 && due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS))) ||
       horizon >= due ||
       due > committed + window ||
       (!coalesceIdlePolls && due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS)
