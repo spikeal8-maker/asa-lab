@@ -1,3 +1,4 @@
+import { captureDeviceModelDefinition } from './device-model.js';
 import type { SchematicComponent, Terminal } from '../document.js';
 import type {
   IterativeDcDeviceModel,
@@ -734,3 +735,8 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
     };
   },
 };
+
+export const motorDriverIsOriginal = captureDeviceModelDefinition([
+  L298N_DC_MODEL,
+  L298N_TERMINALS,
+]);

@@ -1,3 +1,4 @@
+import { captureDeviceModelDefinition } from './models/device-model.js';
 import { analyseArduinoProgramSyntax, cachedArduinoSyntaxKey } from './arduino-program-runtime.js';
 import { parseArduinoVoidFunctions } from './arduino-user-functions.js';
 import { arduinoServoDeclarationNames } from './arduino-servo-runtime.js';
@@ -84,6 +85,8 @@ export const ARDUINO_TEXT_COMMAND_SUPPORT = {
 } as const satisfies Readonly<Record<string, ArduinoBlockSupport>>;
 
 export type ArduinoTextCommand = keyof typeof ARDUINO_TEXT_COMMAND_SUPPORT;
+
+export const originalTextCommandTable = captureDeviceModelDefinition(ARDUINO_TEXT_COMMAND_SUPPORT);
 
 // A private display request may retain its source analysis across worker
 // slices. The public command table is mutable, even inside an existing entry.

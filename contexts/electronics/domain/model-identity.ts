@@ -151,6 +151,18 @@ export const breadboardLoadIdentitiesAreOriginal = captureDeviceModelDefinition(
     .map(([, identity]) => identity),
 ]);
 
+export const peripheralIdentitiesAreOriginal = captureDeviceModelDefinition([
+  EXACT_IDENTITIES['l298n-motor-driver'],
+  EXACT_IDENTITIES['dc-motor'],
+  EXACT_IDENTITIES.gearmotor,
+  EXACT_IDENTITIES['vibration-motor'],
+  EXACT_IDENTITIES['ultrasonic-sensor'],
+  EXACT_IDENTITIES['ultrasonic-hc-sr04'],
+  EXACT_IDENTITIES['piezo-disc'],
+  EXACT_IDENTITIES['piezo-passive-buzzer'],
+  EXACT_IDENTITIES['servo-motor'],
+]);
+
 export const rawDisplayIdentityIsOriginal = captureDeviceModelDefinition([
   EXACT_IDENTITIES['seven-segment-display'],
 ]);

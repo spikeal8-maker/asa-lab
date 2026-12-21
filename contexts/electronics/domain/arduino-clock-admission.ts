@@ -6,13 +6,27 @@ import {
 } from './models/linear-dc-models.js';
 import { NPN_DEVICE_MODEL, npnDefinitionsAreOriginal } from './models/npn-dc-model.js';
 import {
+  peripheralIdentitiesAreOriginal,
   strictElectricalIdentitiesHaveOriginalDefinition,
   breadboardLoadIdentitiesAreOriginal,
   passiveScanIdentitiesAreOriginal,
 } from './model-identity.js';
 import { PNP_DEVICE_MODEL } from './models/pnp-dc-model.js';
 import { arduinoRuntimeStateMatchesProgram } from './arduino-program-runtime.js';
-import { serialDefinitionsAreOriginal } from './arduino-capabilities.js';
+import {
+  arduinoServoProfileIsOriginal,
+  arduinoServoDeclarationNames,
+} from './arduino-servo-runtime.js';
+import { servoMotorProfileIsOriginal } from './models/servo-runtime.js';
+import { motorDriverIsOriginal } from './models/l298n-dc-model.js';
+import {
+  BRUSHED_MOTOR_ASSEMBLY_PROFILES,
+  BRUSHED_MOTOR_PROFILE_SOURCES,
+  DEFAULT_BRUSHED_MOTOR_PROFILE_IDS,
+} from './models/brushed-motor-profiles.js';
+import { captureDeviceModelDefinition } from './models/device-model.js';
+import { piezoProfilesAreOriginal } from './models/piezo-audio-model.js';
+import { originalTextCommandTable, serialDefinitionsAreOriginal } from './arduino-capabilities.js';
 import {
   batteryCase,
   breadboardThermalProfilesAreOriginal,
@@ -20,6 +34,7 @@ import {
 } from './models/thermal-transient-model.js';
 import {
   electricalModelFor,
+  peripheralTerminalsAreOriginal,
   breadboardLoadTerminalsAreOriginal,
   strictElectricalTerminalsHaveOriginalDefinition,
 } from './model-registry.js';
@@ -335,6 +350,123 @@ const standaloneDefinitionsAreOriginal = () =>
   batteryModelIsOriginal() &&
   breadboardThermalProfilesAreOriginal();
 
+type PeripheralLayout = 'drive' | 'range' | 'piezo' | 'servo';
+
+// This check only admits a private electrical layout. The normal interpreter
+// still parses the unmodified sketch and produces every servo edge.
+function peripheralSource(source: unknown, servo: boolean): boolean {
+  if (!servo) return ordinaryOwnedSource(source, true);
+  if (typeof source !== 'string') return false;
+  const names = arduinoServoDeclarationNames(source);
+  if (!names.length) return false;
+  const plain = source
+    .replace(/^[ \t]*#[ \t]*include[ \t]*<Servo\.h>[ \t]*\r?$/gm, '')
+    .replace(/\bServo\s+[A-Za-z_]\w*\s*;/g, '')
+    .replace(/\b([A-Za-z_]\w*)\s*\.\s*(?:attach|write|read|detach)\s*\(/g, (call, name: string) =>
+      names.includes(name) ? '(' : call,
+    );
+  return ordinaryOwnedSource(plain, true);
+}
+
+// The registry source is also an input to the robotics qualification. Keep
+// the optimisation here. Reject hooks installed before the clock was loaded,
+// then check the captured data descriptors at each continuation boundary.
+const motorRegistry = [
+  BRUSHED_MOTOR_ASSEMBLY_PROFILES,
+  BRUSHED_MOTOR_PROFILE_SOURCES,
+  DEFAULT_BRUSHED_MOTOR_PROFILE_IDS,
+];
+const motorRegistryIsStable = ordinaryOwnedGraph(motorRegistry)
+  ? captureDeviceModelDefinition(motorRegistry)
+  : () => false;
+
+function originalPeripheralModels(kind: PeripheralLayout): boolean {
+  if (
+    !standaloneDefinitionsAreOriginal() ||
+    !peripheralTerminalsAreOriginal() ||
+    !peripheralIdentitiesAreOriginal()
+  )
+    return false;
+  if (kind === 'drive') return motorDriverIsOriginal() && motorRegistryIsStable();
+  return (
+    originalTextCommandTable() &&
+    (kind !== 'piezo' || piezoProfilesAreOriginal()) &&
+    (kind !== 'servo' || (arduinoServoProfileIsOriginal() && servoMotorProfileIsOriginal()))
+  );
+}
+
+// No instruction or controller reuse. Only the electrical preparation belongs
+// to this private request. Applying a switch or range change replaces the
+// document, invalidating both the stamps and the quality traversal.
+function peripheralLayout(
+  document: ElectronicsDocument,
+  previous: ArduinoCircuitClockState | null,
+): PeripheralLayout | undefined {
+  const servo = document.components.some((c) => c.componentTypeId === 'servo-motor');
+  let boards = 0,
+    drive = false,
+    range = false,
+    piezo = false,
+    battery = false;
+  for (const c of document.components) {
+    const type = c.componentTypeId;
+    if (
+      !type ||
+      (c.variantId !== undefined && c.variantId !== type) ||
+      Object.values(c.stateProperties ?? {}).some(
+        (v) => !['number', 'string', 'boolean'].includes(typeof v),
+      )
+    )
+      return;
+    if (c.kind === 'resistor' && type === 'resistor-axial') continue;
+    if (c.kind === 'button' && type === 'button-tactile-6mm') continue;
+    if (c.kind === 'source' && batteryCase(type)) {
+      battery = true;
+      continue;
+    }
+    if (c.kind === 'led' && type === 'led-5mm') {
+      const colour = c.stateProperties?.['ledColour'];
+      if (
+        colour !== undefined &&
+        !['red', 'orange', 'yellow', 'green', 'blue', 'white'].includes(String(colour))
+      )
+        return;
+      continue;
+    }
+    if (c.kind === 'piezo' && (type === 'piezo-disc' || type === 'piezo-passive-buzzer')) {
+      piezo = true;
+      continue;
+    }
+    if (c.kind !== 'visual') return;
+    if (type === 'arduino-uno') {
+      if (++boards > 1 || !peripheralSource(arduinoSourceFor(c), servo)) return;
+    } else if (type === 'servo-motor') continue;
+    else if (type === 'ultrasonic-sensor' || type === 'ultrasonic-hc-sr04') range = true;
+    else if (['l298n-motor-driver', 'dc-motor', 'gearmotor', 'vibration-motor'].includes(type))
+      drive = true;
+    else return;
+  }
+  if (
+    previous &&
+    (!Array.isArray(previous.boards) ||
+      previous.boards.length !== boards ||
+      previous.boards.some(
+        (b) =>
+          (b.runtime?.servo && !servo) ||
+          (b.loadedSource != null && !peripheralSource(b.loadedSource, servo)),
+      ) ||
+      !Array.isArray(previous.inputs) ||
+      previous.inputs.some(
+        (e) => !['state', 'distanceMeters', 'echoAvailable'].includes(e.property),
+      ))
+  )
+    return;
+  if (servo) return boards === 1 && !drive && !battery && !range && !piezo ? 'servo' : undefined;
+  if (drive && battery && !range && !piezo && !boards) return 'drive';
+  if (boards !== 1 || drive || battery || piezo === range) return;
+  return range ? 'range' : 'piezo';
+}
+
 export function admitClockRequest(
   document: ElectronicsDocument,
   request: {
@@ -346,6 +478,7 @@ export function admitClockRequest(
   // could have seen it, restoration of the public producers cannot promote it.
   let admitted = false;
   let standalone = false;
+  let peripheral: PeripheralLayout | undefined;
   let rawDisplay = false;
   let scannedDisplay = false;
   let plainProgram = false;
@@ -393,6 +526,22 @@ export function admitClockRequest(
           previous.boards.length === 0)) &&
       standaloneBreadboard(document) &&
       standaloneDefinitionsAreOriginal();
+    if (
+      privateGraph &&
+      !admitted &&
+      !scannedDisplay &&
+      !rawDisplay &&
+      !standalone &&
+      (!continuation || previous) &&
+      (request.inputEvents === undefined ||
+        (Array.isArray(request.inputEvents) &&
+          request.inputEvents.every((e) =>
+            ['state', 'distanceMeters', 'echoAvailable'].includes(e?.operation),
+          )))
+    ) {
+      const candidate = peripheralLayout(document, previous);
+      if (candidate && originalPeripheralModels(candidate)) peripheral = candidate;
+    }
     // Serial may reuse its request-local electrical layout. Its mutable
     // peripheral definitions and RX state still require the normal interpreter.
     // A failed edit leaves the previously loaded sketch running. Check
@@ -410,6 +559,7 @@ export function admitClockRequest(
     // Malformed public arguments retain their original validation/exception path.
   }
   const check = () => {
+    if (peripheral && !originalPeripheralModels(peripheral)) peripheral = undefined;
     standalone = standalone && standaloneDefinitionsAreOriginal();
     admitted = admitted && originalOwnedProducers();
     rawDisplay =
@@ -424,11 +574,12 @@ export function admitClockRequest(
   return {
     check,
     privateLayout: () =>
-      standalone
+      peripheral ??
+      (standalone
         ? ('breadboard' as const)
         : rawDisplay || scannedDisplay
           ? ('display' as const)
-          : undefined,
+          : undefined),
     canRetainScan: () => scannedDisplay && plainProgram,
   };
 }

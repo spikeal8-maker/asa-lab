@@ -10,6 +10,9 @@ import {
   type ElectronicsEngineDocument,
 } from '../engine';
 
+import mixedServo from './fixtures/mixed-servo-observation.json';
+import { SERVO_MOTOR_PROFILE } from '../domain/models/servo-runtime';
+import { ARDUINO_SERVO_PROFILE } from '../domain/arduino-servo-runtime';
 import * as simulation from '../domain/simulation';
 import * as inputDigest from '../domain/simulation-input-digest';
 import * as solver from '../domain/solver';
@@ -24,6 +27,7 @@ import {
   resolveElectricalModelIdentity,
 } from '../domain/model-identity';
 import type { SchematicComponent } from '../domain/document';
+import { L298N_DC_MODEL } from '../domain/models/l298n-dc-model';
 import { ORDINARY_LED_PROFILES } from '../domain/led-model';
 import { RESISTOR_DEVICE_MODEL, SOURCE_DEVICE_MODEL } from '../domain/models/linear-dc-models';
 import { thermalProfileFor } from '../domain/models/thermal-transient-model';
@@ -204,7 +208,7 @@ function batteryBoard(size: 'small' | 'medium' | 'large', lamp: boolean) {
   return { doc: parsed.document, holes };
 }
 
-function boardAdvance(
+function runPrivateSession(
   doc: ElectronicsEngineDocument,
   request: Parameters<typeof advanceElectronicsToHorizon>[1],
 ) {
@@ -231,7 +235,7 @@ describe('battery breadboard physical steps', () => {
         const prep = vi.spyOn(solver, 'prepareCircuitSolve');
         const quality = vi.spyOn(simulation, 'verifyCircuitQuality');
         try {
-          const first = boardAdvance(doc, request);
+          const first = runPrivateSession(doc, request);
           expect(first).toStrictEqual(expected);
           expect(prep).toHaveBeenCalledTimes(1);
           expect(quality.mock.calls.length).toBeGreaterThanOrEqual(8);
@@ -245,7 +249,9 @@ describe('battery breadboard physical steps', () => {
           expect(voltages.A2).toBeGreaterThan(3);
           expect(voltages['J1']).toBe(0);
           const next = { state: first.state, requestedHorizonMicroseconds: 16000 };
-          expect(boardAdvance(doc, next)).toStrictEqual(advanceElectronicsToHorizon(doc, next));
+          expect(runPrivateSession(doc, next)).toStrictEqual(
+            advanceElectronicsToHorizon(doc, next),
+          );
         } finally {
           quality.mockRestore();
           prep.mockRestore();
@@ -257,9 +263,9 @@ describe('battery breadboard physical steps', () => {
   it('does not keep the previous wiring when the same battery board is disconnected', () => {
     const { doc } = batteryBoard('medium', false);
     const request = { requestedHorizonMicroseconds: 4200 };
-    const on = boardAdvance(doc, request);
+    const on = runPrivateSession(doc, request);
     const disconnected = { ...doc, connections: doc.connections.filter((w) => w.id !== 'return') };
-    const off = boardAdvance(disconnected, request);
+    const off = runPrivateSession(disconnected, request);
     expect(off).toStrictEqual(advanceElectronicsToHorizon(disconnected, request));
     expect(
       on.observation?.components.find((c) => c.componentId === 'led')?.brightness,
@@ -310,7 +316,7 @@ describe('battery breadboard physical steps', () => {
         return { ...quality, passed: false, powerBalanceResidualWatt: 1 };
       });
       try {
-        expect(boardAdvance(doc, { requestedHorizonMicroseconds: 8000 })).toMatchObject({
+        expect(runPrivateSession(doc, { requestedHorizonMicroseconds: 8000 })).toMatchObject({
           executionStatus: 'fault',
           observation: null,
           committedHorizonMicroseconds: 0,
@@ -323,6 +329,399 @@ describe('battery breadboard physical steps', () => {
   );
 });
 
+function peripheralCircuit(device: 'drive' | 'piezo' | 'hc' | 'ping') {
+  const part = (
+    id: string,
+    kind: string,
+    componentTypeId: string,
+    value: number,
+    pinIds: string[],
+    stateProperties: Record<string, string | boolean | number> = {},
+  ) => ({
+    id,
+    kind,
+    componentTypeId,
+    variantId: componentTypeId,
+    value,
+    pinIds,
+    position: { x: 0, y: 0 },
+    stateProperties,
+  });
+  const connect = (a: string, x: string, b: string, y: string) => ({
+    id: [a, x, b, y].join('-'),
+    from: { componentId: a, terminal: x },
+    to: { componentId: b, terminal: y },
+  });
+  const output =
+    device === 'piezo'
+      ? 'tone(8,880);delay(4);noTone(8);delay(2);'
+      : `
+ pinMode(13,OUTPUT);digitalWrite(13,LOW);delayMicroseconds(2);digitalWrite(13,HIGH);
+ delayMicroseconds(10);digitalWrite(13,LOW);pinMode(${device === 'hc' ? 2 : 13},INPUT);
+ Serial.println(pulseIn(${device === 'hc' ? 2 : 13},HIGH,12000));delay(1);`;
+  const source =
+    'void setup(){Serial.begin(9600);pinMode(8,OUTPUT);pinMode(7,OUTPUT);}void loop(){digitalWrite(7,HIGH);' +
+    output +
+    'digitalWrite(7,LOW);delay(1);}';
+  const ping = device === 'ping';
+  const parsed = parseElectronicsEngineDocument({
+    schemaVersion: 4,
+    components:
+      device === 'drive'
+        ? [
+            part('pack', 'source', 'battery-holder-aa-4', 6, ['BAT-', 'BAT+'], {
+              cells: 4,
+              internalResistanceOhm: 0.9,
+            }),
+            part(
+              'driver',
+              'visual',
+              'l298n-motor-driver',
+              0,
+              ['+12V', 'GND', '+5V', 'OUT1', 'OUT2', 'OUT3', 'OUT4', 'IN1', 'IN2', 'IN3', 'IN4'],
+              {
+                enaJumperInstalled: true,
+                enbJumperInstalled: true,
+                regulatorJumperInstalled: true,
+                inputPullDowns: true,
+                lowDropoutRegulator: true,
+              },
+            ),
+            part('motor', 'visual', 'gearmotor', 6, ['negative', 'positive']),
+            ...['forward', 'reverse'].map((id) =>
+              part(id, 'button', 'button-tactile-6mm', 0, ['SW-A1', 'SW-A2', 'SW-B1', 'SW-B2'], {
+                contactState: 'released',
+              }),
+            ),
+          ]
+        : [
+            part(
+              'uno',
+              'visual',
+              'arduino-uno',
+              5,
+              ['power-5v', 'power-3v3', 'power-gnd-1', 'd2', 'd7', 'd8', 'd13'],
+              { arduinoSource: source },
+            ),
+            part('r', 'resistor', 'resistor-axial', 1000, ['lead-1', 'lead-2']),
+            part('led', 'led', 'led-5mm', 2, ['anode', 'cathode']),
+            device === 'piezo'
+              ? part('disc', 'piezo', 'piezo-disc', 0, ['positive', 'negative'], {
+                  piezoMode: 'passive',
+                })
+              : part(
+                  'meter',
+                  'visual',
+                  ping ? 'ultrasonic-sensor' : 'ultrasonic-hc-sr04',
+                  0,
+                  ping ? ['vcc', 'signal', 'gnd'] : ['vcc', 'trigger', 'echo', 'gnd'],
+                  { distanceMeters: 0.2 },
+                ),
+          ],
+    connections:
+      device === 'drive'
+        ? [
+            connect('pack', 'BAT+', 'driver', '+12V'),
+            connect('pack', 'BAT-', 'driver', 'GND'),
+            connect('driver', 'OUT1', 'motor', 'positive'),
+            connect('driver', 'OUT2', 'motor', 'negative'),
+            ...['forward', 'reverse'].flatMap((id, i) => [
+              connect('driver', '+5V', id, 'SW-A1'),
+              connect(id, 'SW-B1', 'driver', 'IN' + (i + 1)),
+            ]),
+          ]
+        : [
+            connect('uno', 'd7', 'r', 'lead-1'),
+            connect('r', 'lead-2', 'led', 'anode'),
+            connect('led', 'cathode', 'uno', 'power-gnd-1'),
+            ...(device === 'piezo'
+              ? [
+                  connect('uno', 'd8', 'disc', 'positive'),
+                  connect('uno', 'power-gnd-1', 'disc', 'negative'),
+                ]
+              : [
+                  connect('uno', 'power-5v', 'meter', 'vcc'),
+                  connect('uno', 'power-gnd-1', 'meter', 'gnd'),
+                  ...(ping
+                    ? [connect('uno', 'd13', 'meter', 'signal')]
+                    : [
+                        connect('uno', 'd13', 'meter', 'trigger'),
+                        connect('meter', 'echo', 'uno', 'd2'),
+                      ]),
+                ]),
+          ],
+  });
+  if (!parsed.ok) throw new Error(parsed.message);
+  return parsed.document;
+}
+
+function servoWithPilot(servoLoadPercent: number) {
+  const keep = new Set(['uno', 'servo', 'led', 'led-r']);
+  const arduinoSource = [
+    '#include <Servo.h>',
+    'Servo arm;',
+    'void setup(){pinMode(13,OUTPUT);arm.attach(3);}',
+    'void loop(){digitalWrite(13,HIGH);arm.write(120);delay(100);',
+    'digitalWrite(13,LOW);arm.write(45);delay(100);}',
+  ].join('\n');
+  const parsed = parseElectronicsEngineDocument({
+    ...mixedServo,
+    components: mixedServo.components
+      .filter((c) => keep.has(c.id))
+      .map((c) => {
+        if (c.id === 'uno') return { ...c, stateProperties: { arduinoSource } };
+        if (c.id === 'servo') return { ...c, stateProperties: { servoLoadPercent } };
+        return c;
+      }),
+    connections: mixedServo.connections.filter(
+      (w) => keep.has(w.from.componentId) && keep.has(w.to.componentId),
+    ),
+  });
+  if (!parsed.ok) throw new Error(parsed.message);
+  return parsed.document;
+}
+
+describe('private Servo electrical preparation', () => {
+  it.each([0, 50, 100])('preserves pulse, shaft and LED at %i percent load', (load) => {
+    const doc = servoWithPilot(load);
+    const prep = vi.spyOn(solver, 'prepareCircuitSolve');
+    const create = vi.spyOn(arduinoRuntime, 'createOwnedClockedArduinoRuntime');
+    let state: Parameters<typeof advanceElectronicsToHorizon>[1]['state'];
+    const angles: number[] = [];
+    try {
+      for (const time of [1000, 30000, 60000, 120000, 170000]) {
+        const request = { requestedHorizonMicroseconds: time, state };
+        const expected = advanceElectronicsToHorizon(doc, request);
+        expect(expected.executionStatus, JSON.stringify(expected.diagnostics)).toBe('ready');
+        prep.mockClear();
+        const current = runPrivateSession(doc, { ...request, maxEvents: 16 });
+        expect(current).toStrictEqual(expected);
+        expect(prep).toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+        const parts = current.observation?.components;
+        const arm = parts?.find((c) => c.componentId === 'servo');
+        angles.push(arm!.servoShaftAngleDegrees!);
+        const led = parts?.find((c) => c.componentId === 'led');
+        if (time < 100000) expect(led?.brightness).toBeGreaterThan(0);
+        else expect(led?.brightness).toBe(0);
+        state = JSON.parse(JSON.stringify(current.state));
+      }
+      expect(angles[2]! - angles[1]!).toBeCloseTo(9 * (1 - load / 100), 4);
+      expect(angles[3]! - angles[4]!).toBeCloseTo(15 * (1 - load / 100), 4);
+      if (load === 100) expect(new Set(angles).size).toBe(1);
+    } finally {
+      prep.mockRestore();
+      create.mockRestore();
+    }
+  });
+
+  it.each(['motor', 'board'] as const)(
+    'rejects a changed %s profile imported before the clock',
+    async (kind) => {
+      const doc = servoWithPilot(0);
+      vi.resetModules();
+      const [profile, key] =
+        kind === 'motor'
+          ? ([
+              (await import('../domain/models/servo-runtime')).SERVO_MOTOR_PROFILE,
+              'noLoadDegreesPerSecond',
+            ] as const)
+          : ([
+              (await import('../domain/arduino-servo-runtime')).ARDUINO_SERVO_PROFILE,
+              'refreshMicroseconds',
+            ] as const);
+      const original = Object.getOwnPropertyDescriptor(profile, key)!;
+      try {
+        Object.defineProperty(profile, key, { ...original, writable: !original.writable });
+        const clock = await import('../domain/arduino-clock-admission');
+        expect(clock.admitClockRequest(doc, {}).privateLayout()).toBeUndefined();
+        Object.defineProperty(profile, key, original);
+        expect(clock.admitClockRequest(doc, {}).privateLayout()).toBe('servo');
+      } finally {
+        Object.defineProperty(profile, key, original);
+        vi.resetModules();
+      }
+    },
+  );
+
+  it.each([
+    [SERVO_MOTOR_PROFILE, 'noLoadDegreesPerSecond'],
+    [ARDUINO_SERVO_PROFILE, 'refreshMicroseconds'],
+  ] as const)('drops preparation on a replaced Servo profile field (%s, %s)', (profile, key) => {
+    const doc = servoWithPilot(0);
+    const original = Object.getOwnPropertyDescriptor(profile, key)!;
+    const prep = vi.spyOn(solver, 'prepareCircuitSolve');
+    try {
+      Object.defineProperty(profile, key, { ...original, writable: !original.writable });
+      const request = { requestedHorizonMicroseconds: 2500 };
+      expect(runPrivateSession(doc, request)).toStrictEqual(
+        advanceElectronicsToHorizon(doc, request),
+      );
+      expect(prep).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(profile, key, original);
+      prep.mockRestore();
+    }
+  });
+});
+
+describe('private drive and peripheral layouts', () => {
+  it.each(['drive', 'hc', 'ping', 'piezo'] as const)(
+    'matches every public %s response across changed inputs, suspension and restore',
+    (device) => {
+      const doc = peripheralCircuit(device);
+      const events =
+        device === 'drive'
+          ? [
+              { atMicroseconds: 500, targetId: 'forward', operation: 'state', payload: true },
+              { atMicroseconds: 5050, targetId: 'forward', operation: 'state', payload: false },
+              { atMicroseconds: 5050, targetId: 'reverse', operation: 'state', payload: true },
+            ]
+          : device === 'piezo'
+            ? []
+            : [
+                {
+                  atMicroseconds: 4750,
+                  targetId: 'meter',
+                  operation: 'distanceMeters',
+                  payload: 0.45,
+                },
+              ];
+      const request = { requestedHorizonMicroseconds: 11500, inputEvents: events };
+      const expected = advanceElectronicsToHorizon(doc, request);
+      expect(expected.executionStatus, JSON.stringify(expected.diagnostics)).toBe('ready');
+      const prep = vi.spyOn(solver, 'prepareCircuitSolve');
+      const create = vi.spyOn(arduinoRuntime, 'createOwnedClockedArduinoRuntime');
+      try {
+        const worker = runPrivateSession(doc, { ...request, maxEvents: 3 });
+        expect(worker).toStrictEqual(expected);
+        expect(prep).toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+        const continuation = {
+          requestedHorizonMicroseconds: 24870,
+          state: JSON.parse(JSON.stringify(worker.state)),
+        };
+        const restored = runPrivateSession(doc, { ...continuation, maxEvents: 5 });
+        expect(restored).toStrictEqual(advanceElectronicsToHorizon(doc, continuation));
+        expect(restored.executionStatus).toBe('ready');
+        if (device === 'drive')
+          expect(
+            restored.observation?.components.find((c) => c.componentId === 'motor')?.motorRpm,
+          ).toBeLessThan(0);
+      } finally {
+        prep.mockRestore();
+        create.mockRestore();
+      }
+    },
+  );
+  it('preserves tone edges and intervening horizons with the public physical voltages', () => {
+    const doc = peripheralCircuit('piezo');
+    // The sketch starts tone at 5 µs. Half a period at 880 Hz takes 568 µs.
+    const samples = [
+      // Horizon (µs), D8 (V), audible frequency (Hz)
+      [4, 0, 0],
+      [5, 5, 880],
+      [6, 5, 880],
+      [572, 5, 880],
+      [573, 0, 880],
+      [574, 0, 880],
+      [1140, 0, 880],
+      [1141, 5, 880],
+      [1142, 5, 880],
+      [4006, 0, 880],
+      [4007, 0, 0],
+      [4008, 0, 0],
+      [7000, 0, 0],
+      [7350, 5, 880],
+      [8400, 5, 880],
+      [11900, 0, 0],
+    ] as const;
+    let state: Parameters<typeof advanceElectronicsToHorizon>[1]['state'];
+    for (const [requestedHorizonMicroseconds, volts, hz] of samples) {
+      const request = { requestedHorizonMicroseconds, state };
+      const current = runPrivateSession(doc, { ...request, maxEvents: 2 });
+      expect(current).toStrictEqual(advanceElectronicsToHorizon(doc, request));
+      expect(current.executionStatus).toBe('ready');
+      const parts = current.observation?.components;
+      const uno = parts?.find((c) => c.componentId === 'uno');
+      const disc = parts?.find((c) => c.componentId === 'disc');
+      expect(uno?.terminalVoltages?.['d8']).toBeCloseTo(volts, 5);
+      expect(disc?.voltageDrop).toBeCloseTo(volts, 5);
+      expect(disc?.frequencyHz).toBe(hz);
+      expect(disc?.piezoDriveState).toBe(hz ? 'sounding' : 'silent');
+      state = current.state;
+    }
+  });
+  it('excludes a motor registry hook installed before clock admission without calling it', async () => {
+    const doc = peripheralCircuit('drive');
+    vi.resetModules();
+    const { BRUSHED_MOTOR_ASSEMBLY_PROFILES: profiles } =
+      await import('../domain/models/brushed-motor-profiles');
+    const original = Object.getOwnPropertyDescriptor(profiles[0]!, 'profileId')!;
+    const read = vi.fn(() => original.value);
+    try {
+      Object.defineProperty(profiles[0]!, 'profileId', { configurable: true, get: read });
+      const clock = await import('../domain/arduino-clock-admission');
+      expect(clock.admitClockRequest(doc, {}).privateLayout()).toBeUndefined();
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(profiles[0]!, 'profileId', original);
+      vi.resetModules();
+    }
+  });
+
+  it('revokes the drive layout after a nested profile change between steps', async () => {
+    const doc = peripheralCircuit('drive');
+    const { BRUSHED_MOTOR_ASSEMBLY_PROFILES: profiles } =
+      await import('../domain/models/brushed-motor-profiles');
+    const { admitClockRequest } = await import('../domain/arduino-clock-admission');
+    const admission = admitClockRequest(doc, {});
+    expect(admission.privateLayout()).toBe('drive');
+    const winding = profiles[0]!.armatureResistanceOhm;
+    const original = Object.getOwnPropertyDescriptor(winding, 'value')!;
+    try {
+      Object.defineProperty(winding, 'value', { ...original, value: original.value + 1 });
+      admission.check();
+      expect(admission.privateLayout()).toBeUndefined();
+    } finally {
+      Object.defineProperty(winding, 'value', original);
+    }
+    admission.check();
+    expect(admission.privateLayout()).toBeUndefined();
+    expect(admitClockRequest(doc, {}).privateLayout()).toBe('drive');
+  });
+
+  it('rechecks an L298N model before the next privately scheduled button edge', () => {
+    const doc = peripheralCircuit('drive');
+    const request = {
+      requestedHorizonMicroseconds: 6200,
+      inputEvents: [
+        { atMicroseconds: 3000, targetId: 'forward', operation: 'state', payload: true },
+      ],
+    };
+    const expected = advanceElectronicsToHorizon(doc, request);
+    const session = createElectronicsAdvanceSession(doc, { ...request, maxEvents: 1 });
+    const prep = vi.spyOn(solver, 'prepareCircuitSolve');
+    try {
+      expect(session.step()).toBeNull();
+      expect(prep).toHaveBeenCalledOnce();
+      const stamp = vi.spyOn(L298N_DC_MODEL, 'stampDc');
+      try {
+        expect(session.step()).toBeNull();
+        expect(stamp).toHaveBeenCalled();
+      } finally {
+        stamp.mockRestore();
+      }
+      let result = session.step();
+      for (let i = 0; !result && i < 16; i++) result = session.step();
+      expect(result).toStrictEqual(expected);
+      expect(prep).toHaveBeenCalledOnce();
+    } finally {
+      prep.mockRestore();
+      session.dispose();
+    }
+  });
+});
 describe('Electronics canonical timed engine facade', () => {
   it('rejects non-finite node, display and pin readings even at the tail of a scan', () => {
     const doc = rawDisplayCircuit();

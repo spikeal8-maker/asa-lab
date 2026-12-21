@@ -1,3 +1,4 @@
+import { captureDeviceModelDefinition } from './device-model.js';
 import type { SchematicComponent } from '../document.js';
 
 export type PiezoOperatingMode = 'passive' | 'active';
@@ -78,6 +79,8 @@ export const PIEZO_TRANSDUCER_PROFILES: Readonly<
     acousticLevel: 0.62,
   },
 };
+
+export const piezoProfilesAreOriginal = captureDeviceModelDefinition(PIEZO_TRANSDUCER_PROFILES);
 
 /**
  * Electrical/audio contract prepared for the future speaker component. It is
