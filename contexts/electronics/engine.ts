@@ -460,6 +460,18 @@ function openElectronicsAdvanceSession(
     iterator.return(undefined as never);
   };
   return {
+    // Only the dedicated Worker exposes this projection. Its graph was
+    // cloned before the first yield and validated by the engine itself.
+    presentationLayout: () => {
+      const topologySignature = ownership.topologySignature();
+      if (disposed || topologySignature === undefined) return undefined;
+      return {
+        topologySignature,
+        arduino: ownedDocument.components.some(
+          (component) => component.componentTypeId === 'arduino-uno',
+        ),
+      };
+    },
     canPrepare: () => !disposed && ownership.check(),
     setPrefixHorizon: (actual: number) => {
       if (
@@ -550,6 +562,7 @@ function dedicatedSession(
 ) {
   return {
     step: () => session.step(),
+    presentationLayout: session.presentationLayout,
     stepThroughOwnedPauses(deadline: number) {
       // A stalled clock still yields after a finite number of the existing canonical batches.
       let remaining = 256;

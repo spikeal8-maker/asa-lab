@@ -115,6 +115,42 @@ function pirCircuit(): ElectronicsEngineDocument {
 }
 
 describe('Electronics canonical timed engine facade', () => {
+  it('rejects non-finite node, display and pin readings even at the tail of a scan', () => {
+    const doc = rawDisplayCircuit();
+    const topology = simulation.compileCircuit(doc);
+    const frame = simulation.analyseCircuit(doc, { simulationTimeMs: 5 });
+    const verify = (sample: typeof frame) =>
+      simulation.verifyCircuitQuality(doc, topology, sample, { simulationTimeMs: 5 });
+    expect(verify(frame)).toMatchObject({ finite: true, passed: true });
+    const badNode = structuredClone(frame);
+    Object.assign(badNode.nodes.at(-1)!, { voltage: Number.POSITIVE_INFINITY });
+    expect(verify(badNode)).toMatchObject({ finite: false, passed: false });
+    for (const key of [
+      'terminalVoltages',
+      'terminalCurrents',
+      'branchCurrents',
+      'branchBrightness',
+    ] as const) {
+      const bad = structuredClone(frame);
+      const last = bad.components.at(-1)!;
+      Object.assign(last, { [key]: { ...last[key], tail: Number.NaN } });
+      expect(verify(bad), key).toMatchObject({ finite: false, passed: false });
+      expect(
+        simulation.verifyComponentCurrents(
+          doc,
+          topology,
+          {
+            components: bad.components,
+            controllerState: bad.controllerState,
+            transientState: bad.transientState,
+          },
+          { simulationTimeMs: 5 },
+        ).finite,
+        key,
+      ).toBe(false);
+    }
+  });
+
   it('upgrades only the exact installed HC-SR04 v1 profile to the rail-connected output profile', () => {
     const legacy: SchematicComponent = {
       id: 'sonar',

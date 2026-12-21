@@ -144,6 +144,7 @@ components:
     - docs/product/electronics/contracts/CANONICAL_CLOCK_CONTRACT.md#ordinary-led-temporal-observation-v1
     sources:
     - apps/web/src/electronics/live-simulation-worker-controller.ts
+    - apps/web/src/electronics/live-pointer-timing.ts
     - apps/web/src/electronics/stopped-simulation-preflight.ts
     - apps/web/src/electronics/simulation-pacing.ts
     - apps/web/src/electronics/load-simulation-worker-controller.ts
@@ -165,6 +166,7 @@ components:
     - electronics.worker.protocol
     symbols:
     - ElectronicsLiveSimulationWorkerController
+    - LivePointerTiming
     - StoppedSimulationPreflightController
     - stoppedSimulationInputKey
     - useStoppedSimulationPreflight

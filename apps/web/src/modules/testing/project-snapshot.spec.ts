@@ -24,6 +24,7 @@ import {
   registerProjectSnapshotSource,
   sendProjectSnapshot,
   setProjectSnapshotWriteAllowed,
+  startProjectSnapshots,
 } from '../project-snapshot';
 
 const canvas = () => ({ width: 640, height: 360 }) as HTMLCanvasElement;
@@ -59,6 +60,49 @@ describe('project snapshot delivery', () => {
     vi.useRealTimers();
     mocks.loggedOut?.();
     vi.unstubAllGlobals();
+  });
+
+  it('defers only timer captures while an editor is busy and rearms after stop', async () => {
+    vi.useFakeTimers();
+    const page = Object.assign(new EventTarget(), {
+      visibilityState: 'visible',
+      createElement: document.createElement,
+    });
+    vi.stubGlobal('document', page);
+    vi.stubGlobal(
+      'window',
+      Object.assign(new EventTarget(), { setTimeout, clearTimeout, setInterval, clearInterval }),
+    );
+    const capture = vi.fn(canvas);
+    const id = 'live-display';
+    const release = registerProjectSnapshotSource(id, capture, () => 2);
+    let busy = true;
+    let stop = startProjectSnapshots(id, { deferPeriodic: () => busy });
+    try {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(capture).not.toHaveBeenCalled();
+      page.visibilityState = 'hidden';
+      page.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(capture).toHaveBeenCalledTimes(1);
+      window.dispatchEvent(new Event('pagehide'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(capture).toHaveBeenCalledTimes(2);
+      page.visibilityState = 'visible';
+      busy = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(capture).toHaveBeenCalledTimes(3);
+      stop();
+      stop = startProjectSnapshots(id);
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(capture).toHaveBeenCalledTimes(4);
+      expect(mocks.saveProjectSnapshot).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+      release();
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(capture).toHaveBeenCalledTimes(4);
   });
 
   it.each([0, 401, 409, 500])(

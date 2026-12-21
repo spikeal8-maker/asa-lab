@@ -20,6 +20,7 @@ import {
   type ArduinoWake,
   type ArduinoWakeSnapshot,
 } from './live-simulation-arduino-wake';
+import { LivePointerTiming } from './live-pointer-timing';
 import { LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS } from './led-temporal-presentation';
 
 export interface ElectronicsSimulationWorkerExecutor {
@@ -110,10 +111,6 @@ const DISPLAY_ONLY_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
 };
 const ARDUINO_SOURCE_PROPERTY = 'arduinoSource' as const;
 const RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS = 100_000;
-// A human tap may start and end while one frame is in flight. Give the
-// sketch time to sample both levels, including a short release debounce.
-// Recorded engine inputs and host-driven, exact timelines stay untouched.
-const BUTTON_LEVEL_MIN_US = 30_000;
 // Presentation requests are finite even when host demand accumulates faster than
 // physics can advance. This does not change the engine's barriers/work budget.
 // At most 25 ms separates complete observations, including during catch-up.
@@ -130,7 +127,7 @@ function boundedInputObservationHorizon(
   return Math.max(
     eventAtMicroseconds,
     Math.min(
-      Math.max(eventAtMicroseconds, ceilingMicroseconds),
+      ceilingMicroseconds,
       eventAtMicroseconds + RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS,
     ),
   );
@@ -326,7 +323,7 @@ export class ElectronicsLiveSimulationWorkerController {
   private inputBudgetExhausted = false;
   private publishedInputBudget: LiveSimulationInputBudget | null = null;
   private lastInputEventAtMicroseconds = -1;
-  private readonly lastButtonEdge = new Map<string, number>();
+  private readonly pointerTiming = new LivePointerTiming();
   private horizonOffsetMicroseconds = 0;
   private acknowledgedWake: ArduinoWake | null = null;
   private balancedWakeDeadline: number | null = null;
@@ -357,7 +354,7 @@ export class ElectronicsLiveSimulationWorkerController {
 
   constructor(
     private readonly executor: ElectronicsSimulationWorkerExecutor = new ElectronicsSimulationWorkerClient(),
-    private readonly buttonTiming: 'exact' | 'pointer' = 'exact',
+    private readonly inputTiming: 'exact' | 'pointer' = 'exact',
   ) {}
 
   start(
@@ -381,7 +378,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.beginGeneration(document, 0);
   }
 
-  update(document: SchematicDocument, hostHorizonMicroseconds: number): void {
+  update(document: SchematicDocument, hostHorizonMicroseconds: number, receivedUs?: number): void {
     if (
       this.generationId === null ||
       !Number.isSafeInteger(hostHorizonMicroseconds) ||
@@ -410,20 +407,15 @@ export class ElectronicsLiveSimulationWorkerController {
     const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     const eventAtMicroseconds = Math.max(committed + 1, this.lastInputEventAtMicroseconds + 1);
     let events = timedRuntimeEvents(previousDocument, document, eventAtMicroseconds);
-    if (this.buttonTiming === 'pointer' && events.length) {
-      const edges = events.filter(
-        (e) =>
-          e.operation === 'state' &&
-          document.components.some((c) => c.id === e.targetId && c.kind === 'button'),
+    if (this.inputTiming === 'pointer' && events.length) {
+      events = this.pointerTiming.place(
+        previousDocument,
+        document,
+        events,
+        this.pendingInputEvents,
+        this.observationWindowMicroseconds,
+        this.paused ? undefined : receivedUs,
       );
-      let at = eventAtMicroseconds;
-      for (const edge of edges) {
-        const last = this.lastButtonEdge.get(edge.targetId);
-        if (last !== undefined) at = Math.max(at, last + BUTTON_LEVEL_MIN_US);
-      }
-      // One document edit is one simultaneous group, including other inputs.
-      if (at !== eventAtMicroseconds) events = events.map((e) => ({ ...e, atMicroseconds: at }));
-      for (const edge of edges) this.lastButtonEdge.set(edge.targetId, at);
     }
     this.lastRuntimeDocument = document;
     const requestedHorizonMicroseconds = this.enqueueInputEvents(events, canonicalHorizon);
@@ -522,6 +514,7 @@ export class ElectronicsLiveSimulationWorkerController {
   /** A host transition drops obsolete wall demand, never input/continuation work. */
   reanchorHostDemand(): void {
     this.hostDemandRevision++;
+    this.pointerTiming.clearTravel();
     this.balancedWakeDeadline = null;
     this.releaseWakeReservation();
     this.latestTarget =
@@ -533,6 +526,7 @@ export class ElectronicsLiveSimulationWorkerController {
   setPaused(paused: boolean, reanchor?: (committedMicroseconds: number) => void): void {
     this.paused = paused;
     if (paused) {
+      this.pointerTiming.clearTravel();
       this.balancedWakeDeadline = null;
       this.releaseWakeReservation();
       return;
@@ -599,20 +593,13 @@ export class ElectronicsLiveSimulationWorkerController {
     return Math.max(canonicalHorizonMicroseconds, lastAt);
   }
 
-  private beginGeneration(document: SchematicDocument, canonicalHorizonMicroseconds: number): void {
-    const projectSessionId = this.projectSessionId;
-    if (!projectSessionId) return;
+  private resetGenerationState(): void {
     this.releaseWakeReservation();
     this.acknowledgedWake = null;
     this.balancedWakeDeadline = null;
-    this.canonicalDocument = document;
-    this.serialPrograms.clear();
-    this.lastRuntimeDocument = document;
     this.timedState = resetElectronicsTimedState();
     this.dispatchedDocument = null;
     this.heldAdvance = null;
-    this.latestTarget = { requestedHorizonMicroseconds: canonicalHorizonMicroseconds };
-    this.startupTarget = { requestedHorizonMicroseconds: 0 };
     this.continuationTarget = null;
     this.inputTarget = null;
     this.earlierScans = [];
@@ -622,9 +609,20 @@ export class ElectronicsLiveSimulationWorkerController {
     this.inputBudgetExhausted = false;
     this.publishedInputBudget = null;
     this.lastInputEventAtMicroseconds = -1;
-    this.lastButtonEdge.clear();
-    this.observationWindowMicroseconds = COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
+    this.pointerTiming.reset();
     this.firstPositiveObservation = false;
+  }
+
+  private beginGeneration(document: SchematicDocument, canonicalHorizonMicroseconds: number): void {
+    const projectSessionId = this.projectSessionId;
+    if (!projectSessionId) return;
+    this.resetGenerationState();
+    this.canonicalDocument = document;
+    this.serialPrograms.clear();
+    this.lastRuntimeDocument = document;
+    this.latestTarget = { requestedHorizonMicroseconds: canonicalHorizonMicroseconds };
+    this.startupTarget = { requestedHorizonMicroseconds: 0 };
+    this.observationWindowMicroseconds = COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
     this.callbacks?.onSerialProjection?.([]);
     const generationId = this.executor.beginGeneration(projectSessionId);
     this.generationId = generationId;
@@ -640,36 +638,20 @@ export class ElectronicsLiveSimulationWorkerController {
   }
 
   private clearGeneration(): void {
-    this.releaseWakeReservation();
-    this.acknowledgedWake = null;
-    this.balancedWakeDeadline = null;
+    this.resetGenerationState();
     this.generationId = null;
     this.projectSessionId = null;
     this.callbacks = null;
     this.canonicalDocument = null;
     this.lastRuntimeDocument = null;
-    this.dispatchedDocument = null;
-    this.timedState = resetElectronicsTimedState();
     this.latestTarget = null;
     this.startupTarget = null;
-    this.continuationTarget = null;
-    this.inputTarget = null;
-    this.earlierScans = [];
-    this.pendingInputEvents = [];
     this.inputEventLimit = null;
-    this.acceptedInputEventCount = 0;
-    this.inFlightInputEventCount = 0;
-    this.inputBudgetExhausted = false;
-    this.publishedInputBudget = null;
-    this.lastInputEventAtMicroseconds = -1;
-    this.lastButtonEdge.clear();
     this.horizonOffsetMicroseconds = 0;
-    this.firstPositiveObservation = false;
     this.inFlight = false;
     this.inFlightKind = null;
     this.paused = false;
     this.resuming = false;
-    this.heldAdvance = null;
   }
 
   private retimePendingInputsAfterCommitted(
@@ -685,10 +667,7 @@ export class ElectronicsLiveSimulationWorkerController {
       atMicroseconds: event.atMicroseconds + deltaMicroseconds,
     }));
     this.pendingInputEvents = retimed;
-    for (const e of retimed) {
-      if (e.operation === 'state' && this.lastButtonEdge.has(e.targetId))
-        this.lastButtonEdge.set(e.targetId, e.atMicroseconds);
-    }
+    this.pointerTiming.retimed(retimed);
     const lastEventMicrosecond = retimed[retimed.length - 1]!.atMicroseconds;
     this.lastInputEventAtMicroseconds = Math.max(
       this.lastInputEventAtMicroseconds,
@@ -900,29 +879,36 @@ export class ElectronicsLiveSimulationWorkerController {
       (!this.paused || pendingTarget === this.startupTarget) &&
       pendingTarget ===
         (this.startupTarget ?? this.inputTarget ?? this.continuationTarget ?? this.latestTarget);
-    if (pendingTarget === this.latestTarget && this.callbacks?.readHostHorizonMicroseconds) {
-      // A native RAF may acknowledge new progress between the last host tick
-      // and this serial dispatch. Refresh the same bounded demand at its use.
-      const hostHorizon = this.callbacks.readHostHorizonMicroseconds();
-      if (
-        !isCurrent() ||
-        hostHorizon === null ||
-        !Number.isSafeInteger(hostHorizon) ||
-        hostHorizon < 0
-      )
-        return;
-      // A scheduled wake replaces an earlier poll. Its presentation ceiling
-      // may have moved back since reservation, even if rearming is unavailable.
-      // Only ordinary polls accumulate demand. Inputs and continuations have
-      // their own targets and never enter this branch.
-      const currentHorizon = Math.max(0, hostHorizon - this.horizonOffsetMicroseconds);
-      pendingTarget = {
-        requestedHorizonMicroseconds:
-          trigger === 'reserved-wake'
-            ? currentHorizon
-            : Math.max(pendingTarget.requestedHorizonMicroseconds, currentHorizon),
-      };
-      this.latestTarget = pendingTarget;
+    // During a drag the previous timer tick can be stale at dispatch.
+    // Refresh bounded demand without changing any input timestamp.
+    const wiper =
+      pendingTarget === this.inputTarget &&
+      this.pendingInputEvents.every((e) => e.operation === 'wiperPosition') &&
+      document.components.some((c) => c.kind === 'seven-segment') &&
+      this.pendingInputEvents.at(-1);
+    if (
+      (pendingTarget === this.latestTarget || wiper) &&
+      this.callbacks?.readHostHorizonMicroseconds
+    ) {
+      const host = this.callbacks.readHostHorizonMicroseconds();
+      if (!isCurrent()) return;
+      if (host === null || !Number.isSafeInteger(host) || host < 0) {
+        if (!wiper) return;
+      } else {
+        const horizon = Math.max(0, host - this.horizonOffsetMicroseconds);
+        const demand = wiper
+          ? boundedInputObservationHorizon(wiper.atMicroseconds, horizon)
+          : horizon;
+        // A reserved wake replaces its earlier poll. Other demand accumulates.
+        pendingTarget = {
+          requestedHorizonMicroseconds:
+            !wiper && trigger === 'reserved-wake'
+              ? demand
+              : Math.max(pendingTarget.requestedHorizonMicroseconds, demand),
+        };
+        if (wiper) this.inputTarget = pendingTarget;
+        else this.latestTarget = pendingTarget;
+      }
     }
     const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     const isStartup = pendingTarget === this.startupTarget;
@@ -1194,7 +1180,15 @@ export class ElectronicsLiveSimulationWorkerController {
       this.canonicalDocument &&
       sameArduinoSources(completedDocument, this.canonicalDocument);
     if (!compatible || temporal.fromMicroseconds !== last?.toMicroseconds) this.earlierScans = [];
-    if (isStartup || this.pendingInputEvents.length === 0) {
+    // Later wiper samples must not hide a completed scan during a continuous drag.
+    const trackingWiper =
+      compatible &&
+      this.pendingInputEvents.every(
+        (event) =>
+          event.operation === 'wiperPosition' &&
+          event.atMicroseconds > advance.committedHorizonMicroseconds,
+      );
+    if (isStartup || this.pendingInputEvents.length === 0 || trackingWiper) {
       const prior = this.earlierScans;
       this.earlierScans = [];
       this.callbacks?.onCommittedHorizon?.(advance.committedHorizonMicroseconds);

@@ -5490,11 +5490,32 @@ for (const { mode, segment, widths } of compactControlSegments) {
       const caption = running ? 'Остановить моделирование' : 'Начать моделирование';
       expect(observation.primary.ariaLabel).toBe(caption);
       expect(observation.primary.text).toBe(running ? 'Стоп' : 'Пуск');
+      type Bounds = Pick<typeof observation.primary.rect, 'left' | 'right' | 'top' | 'bottom'>;
+      // These are immutable measurements. Check locally to avoid thousands of
+      // Playwright trace steps for individual coordinates across the breakpoints.
+      function assertInside(label: string, rect: Bounds, bounds: Bounds, tolerance = 1) {
+        if (
+          Number.isFinite(rect.left) &&
+          Number.isFinite(rect.right) &&
+          Number.isFinite(rect.top) &&
+          Number.isFinite(rect.bottom) &&
+          rect.left >= bounds.left - tolerance &&
+          rect.right <= bounds.right + tolerance &&
+          rect.top >= bounds.top - tolerance &&
+          rect.bottom <= bounds.bottom + tolerance
+        )
+          return;
+        throw new Error(`${phase} ${label}: ${JSON.stringify({ rect, bounds, tolerance })}`);
+      }
+      const viewport = {
+        left: 0,
+        top: 0,
+        right: observation.viewport.width + 1,
+        bottom: observation.viewport.height + 1,
+      };
       function assertFits(control: typeof observation.primary, allowNativeMenuCorners = false) {
-        expect(control.rect.left).toBeGreaterThanOrEqual(0);
-        expect(control.rect.right).toBeLessThanOrEqual(observation.viewport.width + 1);
-        expect(control.rect.top).toBeGreaterThanOrEqual(0);
-        expect(control.rect.bottom).toBeLessThanOrEqual(observation.viewport.height + 1);
+        const label = control.ariaLabel || control.selector;
+        assertInside(`${label} viewport`, control.rect, viewport, 0);
         expect(
           control.points.every((point, index) => {
             if (point.owned) return true;
@@ -5517,15 +5538,9 @@ for (const { mode, segment, widths } of compactControlSegments) {
         ).toBe(true);
         // The browser resolves real clipping, including fixed containing blocks.
         // Overflow ancestors above remain diagnostic; they are not all actual clips.
-        expect(control.rect.left).toBeGreaterThanOrEqual(control.intersection.left - 1);
-        expect(control.rect.right).toBeLessThanOrEqual(control.intersection.right + 1);
-        expect(control.rect.top).toBeGreaterThanOrEqual(control.intersection.top - 1);
-        expect(control.rect.bottom).toBeLessThanOrEqual(control.intersection.bottom + 1);
+        assertInside(`${label} intersection`, control.rect, control.intersection);
         for (const text of control.textRects) {
-          expect(text.left).toBeGreaterThanOrEqual(control.rect.left - 1);
-          expect(text.right).toBeLessThanOrEqual(control.rect.right + 1);
-          expect(text.top).toBeGreaterThanOrEqual(control.rect.top - 1);
-          expect(text.bottom).toBeLessThanOrEqual(control.rect.bottom + 1);
+          assertInside(`${label} text`, text, control.rect);
         }
       }
       assertFits(observation.primary);
@@ -5586,10 +5601,7 @@ for (const { mode, segment, widths } of compactControlSegments) {
           expect(control.rect.width).toBeGreaterThan(0);
           expect(control.rect.height).toBeGreaterThan(0);
           for (const icon of control.iconRects) {
-            expect(icon.left).toBeGreaterThanOrEqual(control.rect.left - 1);
-            expect(icon.right).toBeLessThanOrEqual(control.rect.right + 1);
-            expect(icon.top).toBeGreaterThanOrEqual(control.rect.top - 1);
-            expect(icon.bottom).toBeLessThanOrEqual(control.rect.bottom + 1);
+            assertInside(`${control.ariaLabel || control.selector} icon`, icon, control.rect);
           }
         }
         if (running) {
