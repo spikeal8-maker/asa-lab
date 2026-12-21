@@ -412,6 +412,7 @@ interface ClockObservers {
 }
 interface ClockPreparation {
   readonly standalone: boolean;
+  readonly piezo: boolean;
   bank?: ScanBank | undefined;
   readonly sourceSupport: Map<string, ReturnType<typeof analyseArduinoSourceSupport>>;
   activeDocument?: ElectronicsDocument;
@@ -597,6 +598,7 @@ function createArduinoCircuitClockRequest(
   if (stillOwned() || privateLayout()) {
     ownership.preparation = {
       standalone: privateLayout() === 'breadboard',
+      piezo: privateLayout() === 'piezo',
       sourceSupport: new Map(),
       bank,
       ...(scanCircuit ? { qualityCircuit: scanCircuit, qualityDocument: document } : {}),
@@ -2132,6 +2134,7 @@ function* iterateArduinoCircuitClock(
     const failureDue = eventPhysics && failureTime === time;
     const physicsDue = nextPhysicsTime() === time || failureDue;
     let heldPoint: ReturnType<typeof passiveSample>;
+    let toneSample: Pick<SolveResult, 'components'> | undefined;
     if (hasPhysics && eventPhysics) {
       if (!commitPhysics(time)) return fault('physical_advance_failed', 'Physical barrier failed.');
     } else if (hasPhysics && !winding) {
@@ -2150,6 +2153,15 @@ function* iterateArduinoCircuitClock(
               'Не удалось согласовать токи, напряжения и мощность на этом шаге расчёта.',
           );
         physicalState = advanced.transientState;
+        // In this passive load only a failure can change a resistance while
+        // integrating. Reuse the checked pre-instruction voltages, never a
+        // previous tone edge or a frame after a GPIO/input change.
+        if (
+          ownedPreparation?.piezo &&
+          time < targetMicroseconds &&
+          physicalState.thermal.every((t) => t.failureMode !== 'open')
+        )
+          toneSample = advanced;
       }
       cachedFrame = undefined;
     }
@@ -2227,7 +2239,8 @@ function* iterateArduinoCircuitClock(
     // Only a checked passive circuit without peripherals can use this
     // projection. Public observations still materialize a fresh full frame.
     const passive =
-      !lazyPhysicsObservation && (inputChanged ? undefined : (heldPoint ?? passiveSample(time)));
+      !lazyPhysicsObservation &&
+      (inputChanged ? undefined : (toneSample ?? heldPoint ?? passiveSample(time)));
     if (passive) {
       observers?.observeRawDisplayState?.(time, passive.components);
     } else if (!lazyPhysicsObservation) {

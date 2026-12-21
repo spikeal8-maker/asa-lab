@@ -1,3 +1,4 @@
+import { captureDeviceModelDefinition } from './device-model.js';
 import type { SchematicComponent } from '../document.js';
 
 export const BRUSHED_MOTOR_PROFILE_REGISTRY_VERSION = 2;
@@ -476,6 +477,11 @@ export const DEFAULT_BRUSHED_MOTOR_PROFILE_IDS: Readonly<Record<MotorComponentTy
   gearmotor: 'adafruit-3777-tt-48to1',
   'vibration-motor': 'precision-microdrives-310-101-3v',
 };
+
+export const motorProfilesAreOriginal = captureDeviceModelDefinition([
+  BRUSHED_MOTOR_ASSEMBLY_PROFILES,
+  DEFAULT_BRUSHED_MOTOR_PROFILE_IDS,
+]);
 
 function ordinalCompare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;

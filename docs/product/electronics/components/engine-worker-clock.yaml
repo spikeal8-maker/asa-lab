@@ -100,6 +100,9 @@ components:
     - contexts/electronics/domain/model-registry.ts
     - contexts/electronics/domain/models/device-model.ts
     - contexts/electronics/domain/models/linear-dc-models.ts
+    - contexts/electronics/domain/models/l298n-dc-model.ts
+    - contexts/electronics/domain/models/brushed-motor-profiles.ts
+    - contexts/electronics/domain/models/piezo-audio-model.ts
     - contexts/electronics/domain/led-model.ts
     - contexts/electronics/domain/arduino-model.ts
     - contexts/electronics/domain/models/thermal-transient-model.ts
@@ -184,6 +187,7 @@ components:
     sources:
     - contexts/electronics/domain/arduino-circuit-scheduler.ts
     - contexts/electronics/domain/arduino-clock-admission.ts
+    - contexts/electronics/domain/arduino-capabilities.ts
     - contexts/electronics/domain/led-temporal-observation.ts
     - contexts/electronics/domain/simulation.ts
     - apps/web/src/electronics/use-electronics-workbench.ts
@@ -202,6 +206,7 @@ components:
     - electronics.worker.protocol
     notes: Must unify physical time; UI cadence may not define simulation truth.
     symbols:
+    - originalTextCommandTable
     - admitClockRequest
     - advanceArduinoCircuitClock
     - useElectronicsWorkbench

@@ -294,6 +294,15 @@ const OSCILLOSCOPE_MODEL: ElectricalModelDescriptor = {
   requiredTerminals: ['signal', 'ground'],
 };
 
+export const peripheralTerminalsAreOriginal = captureDeviceModelDefinition([
+  MODELS.button.requiredTerminals,
+  MODELS.piezo.requiredTerminals,
+  L298N_MODEL.requiredTerminals,
+  DC_MOTOR_MODEL.requiredTerminals,
+  HC_SR04_MODEL.requiredTerminals,
+  PING_ULTRASONIC_MODEL.requiredTerminals,
+]);
+
 export function electricalModelFor(component: SchematicComponent): ElectricalModelDescriptor {
   const identity = electricalModelIdentityForComponent(component);
   const installed = componentModelIdentityIsInstalled(component);
