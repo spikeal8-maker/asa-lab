@@ -15,6 +15,7 @@ import {
   oscilloscopeRuntimeMarkup,
   piezoRuntimeMarkup,
   potentiometerKnobAngle,
+  potentiometerPointerTransform,
   potentiometerRuntimeMarkup,
   regulatedPowerSupplyKnobAngle,
   regulatedPowerSupplyRuntimeMarkup,
@@ -112,6 +113,12 @@ describe('typed Electronics state and animation contracts', () => {
     const markup = potentiometerRuntimeMarkup(ownerSvg, 0.5);
     expect(markup.match(/transform="rotate\(135 71\.5 71\)"/g)).toHaveLength(2);
     expect(markup).toContain('<circle cx="71.5" cy="71" r="49"/>');
+    expect(markup.match(/data-wiper-pointer=""/g)).toHaveLength(2);
+    expect([0, 0.25, 1].map(potentiometerPointerTransform)).toEqual([
+      'rotate(0 71.5 71)',
+      'rotate(67.5 71.5 71)',
+      'rotate(270 71.5 71)',
+    ]);
     expect(ownerSvg).not.toContain('transform=');
   });
 

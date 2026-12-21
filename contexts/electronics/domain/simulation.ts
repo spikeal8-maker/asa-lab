@@ -345,7 +345,11 @@ function allNumbers(result: SolveResult): readonly number[] {
   ];
 }
 function componentNumbers(result: ComponentReading): readonly number[] {
-  return result.components.flatMap((component) => [
+  return result.components.flatMap(numericComponentRow);
+}
+
+function numericComponentRow(component: ComponentResult): number[] {
+  return [
     component.voltageDrop,
     component.current,
     component.power ?? 0,
@@ -393,7 +397,7 @@ function componentNumbers(result: ComponentReading): readonly number[] {
       (value): value is number => value !== undefined,
     ),
     ...Object.values(component.branchBrightness ?? {}),
-  ]);
+  ];
 }
 
 export function verifyCircuitQuality(
@@ -418,6 +422,37 @@ export function verifyComponentCurrents(
       ? allNumbers(result).every(Number.isFinite)
       : stateNumbers(result).every(Number.isFinite) &&
         componentNumbers(result).every(Number.isFinite);
+  return checkBalance(document, compiled, result, options, finite);
+}
+
+/** The passive scanner recombines private, already solved rows. Validate each
+ * row in place without flattening all its numbers into another large array.
+ * Keep the public projection (including Array species) and all balance checks. */
+export function verifyPassiveScanCurrents(
+  document: ElectronicsDocument,
+  compiled: NumericalCircuitTopology,
+  result: ComponentReading,
+  options: SimulationOptions,
+): SimulationQuality {
+  let finite = stateNumbers(result).every(Number.isFinite);
+  let maxCurrent = 0;
+  for (const row of result.components) {
+    if (finite) finite = numericComponentRow(row).every(Number.isFinite);
+    if (row.terminalCurrents)
+      for (const value of Object.values(row.terminalCurrents))
+        maxCurrent = Math.max(maxCurrent, Math.abs(value ?? 0));
+  }
+  return checkBalance(document, compiled, result, options, finite, maxCurrent);
+}
+
+function checkBalance(
+  document: ElectronicsDocument,
+  compiled: NumericalCircuitTopology,
+  result: SolveResult | ComponentReading,
+  options: SimulationOptions,
+  finite: boolean,
+  scanMaxCurrent?: number,
+): SimulationQuality {
   if (result.components.length === 0) {
     return {
       finite,
@@ -606,18 +641,21 @@ export function verifyComponentCurrents(
     }
   }
 
-  const maxKclResidualAmp = Math.max(
-    0,
-    ...Array.from({ length: compiled.netlist.nodeCount }, (_, node) =>
-      Math.abs(residualByNode.get(node) ?? 0),
-    ),
-  );
-  const maxTerminalCurrentAmp = Math.max(
-    0,
-    ...result.components.flatMap((component) =>
-      Object.values(component.terminalCurrents ?? {}).map((value) => Math.abs(value ?? 0)),
-    ),
-  );
+  let maxKclResidualAmp = 0;
+  // Unconnected breadboard strips have zero residual. Only nodes that
+  // received a contribution can change the maximum.
+  for (const [node, residual] of residualByNode) {
+    if (node >= 0 && node < compiled.netlist.nodeCount && Number.isInteger(node))
+      maxKclResidualAmp = Math.max(maxKclResidualAmp, Math.abs(residual));
+  }
+  const maxTerminalCurrentAmp =
+    scanMaxCurrent ??
+    Math.max(
+      0,
+      ...result.components.flatMap((component) =>
+        Object.values(component.terminalCurrents ?? {}).map((value) => Math.abs(value ?? 0)),
+      ),
+    );
   const kclToleranceAmp = kclTolerance(!!result.transientState, maxTerminalCurrentAmp);
   const powerBalanceComponents = document.components.filter(
     (component) =>

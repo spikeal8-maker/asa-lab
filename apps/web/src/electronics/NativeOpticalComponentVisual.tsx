@@ -1,12 +1,18 @@
 import {
   createContext,
+  memo,
   useContext,
   useLayoutEffect,
+  useMemo,
   useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
 } from 'react';
-import { ProductionComponentVisual as OwnerVisual } from './ProductionComponentVisual';
+import {
+  arduinoSerialIndicator,
+  LedBodyRequests,
+  ProductionComponentVisual as Visual,
+} from './ProductionComponentVisual';
 import {
   committedResultProjection,
   useCommittedObservation,
@@ -15,6 +21,7 @@ import {
   EMPTY_NATIVE_OPTICAL_SNAPSHOT,
   NativeOpticalPresentation,
 } from './native-optical-presentation';
+const OwnerVisual = memo(Visual);
 const Context = createContext<NativeOpticalPresentation | null>(null);
 const idleSubscribe = () => () => {};
 const idleSnapshot = () => EMPTY_NATIVE_OPTICAL_SNAPSHOT;
@@ -56,10 +63,28 @@ export function ProductionComponentVisual(props: ComponentProps<typeof OwnerVisu
     if (opticalPort) return opticalPort.rendered(componentId, snapshot);
     return undefined;
   }, [opticalPort, componentId, snapshot]);
-  // Native resource leases belong to the mounted OwnerVisual. Keep its parent
-  // path identical across Run/Stop rather than remounting it through a wrapper.
-  if (!opticalPort)
+  const asset = snapshot.preparation?.assets.get(componentId);
+  const token = snapshot.preparation?.token;
+  const committed = snapshot.observation?.ledAssets.get(componentId);
+  const rollback = snapshot.rollback?.get(componentId);
+  const body = useMemo(
+    () =>
+      nativeKind === 0 && opticalPort
+        ? { prepared: asset && token ? { token, asset } : undefined, committed, rollback }
+        : null,
+    [nativeKind, opticalPort, asset, token, committed, rollback],
+  );
+  // Keep the mounted body and its actual nodes across Run/Stop. The parent
+  // layout receipt above is required on every snapshot, even for a held LED.
+  if (!opticalPort) {
+    if (nativeKind === 0)
+      return (
+        <LedBodyRequests.Provider value={null}>
+          <OwnerVisual {...props} />
+        </LedBodyRequests.Provider>
+      );
     return nativeKind >= 0 ? <OwnerVisual {...props} /> : <CommittedComponentVisual {...props} />;
+  }
   // Servo and raw display follow committed physics without waiting for an editor render.
   // Proposed optical frames still belong to the LED/native-asset commit barrier.
   const observation =
@@ -69,6 +94,19 @@ export function ProductionComponentVisual(props: ComponentProps<typeof OwnerVisu
       : snapshot.observation;
   const result = opticalPort.resultMap(observation).get(componentId);
   const optical = observation?.frame.brightness.get(componentId);
+  // A held Uno observation still participates in the parent layout
+  // receipt, but only a change to the lamps needs to redraw the board.
+  if (props.entry.key === 'arduino-uno')
+    return (
+      <OwnerVisual
+        {...props}
+        effectiveArduinoLActive={
+          observation?.frame.arduinoLStates.get(componentId) ??
+          Number(result?.terminalVoltages['d13'] ?? 0) >= 2.5
+        }
+        serialIndicator={arduinoSerialIndicator((observation?.frame.atMicroseconds ?? 0) / 1000)}
+      />
+    );
   let visualState = props.visualState;
   if (props.component.kind === 'led') {
     visualState =
@@ -84,7 +122,16 @@ export function ProductionComponentVisual(props: ComponentProps<typeof OwnerVisu
               ? 'lit'
               : 'off';
   }
-  const asset = snapshot.preparation?.assets.get(componentId);
+  if (nativeKind === 0)
+    return (
+      <LedBodyRequests.Provider value={body}>
+        <OwnerVisual
+          {...props}
+          visualState={visualState}
+          effectiveBrightness={optical ?? result?.brightness ?? 0}
+        />
+      </LedBodyRequests.Provider>
+    );
   return (
     <OwnerVisual
       {...props}
@@ -94,11 +141,6 @@ export function ProductionComponentVisual(props: ComponentProps<typeof OwnerVisu
       effectiveBrightness={optical ?? result?.brightness ?? 0}
       effectiveArduinoLActive={observation?.frame.arduinoLStates.get(componentId)}
       effectiveSevenSegmentBrightness={observation?.frame.sevenSegmentBrightness?.get(componentId)}
-      preparedLedAsset={
-        asset && snapshot.preparation ? { token: snapshot.preparation.token, asset } : undefined
-      }
-      committedLedAsset={observation?.ledAssets.get(componentId)}
-      rollbackLedAsset={snapshot.rollback?.get(componentId)}
     />
   );
 }

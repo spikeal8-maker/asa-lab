@@ -303,6 +303,24 @@ svg[data-servo-angle-degrees] {
   margin: 0;
 }
 
+.workbench-pin-current {
+  display: block;
+  font-size: 11px;
+}
+
+.workbench-terminal-list dd,
+.workbench-measurements dd {
+  min-width: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.workbench-measurements dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .workbench-terminal-status {
   color: #a43b2f;
   font-weight: 700;
@@ -484,9 +502,9 @@ svg[data-servo-angle-degrees] {
 .workbench-part:active {
   cursor: grabbing;
 }
-.workbench-part:focus-visible {
-  outline: none;
-  filter: drop-shadow(0 0 5px rgba(16, 132, 185, 0.8));
+.workbench-part.live-indicator {
+  filter: none;
+  transition: none;
 }
 .workbench-production-visual {
   display: block;
@@ -921,8 +939,10 @@ svg[data-servo-angle-degrees] {
     drop-shadow(0 0 7px var(--workbench-rgb-led-glow));
 }
 .workbench-seven-segment-glow {
-  /* Blur radius is in local (mm) units, so the halo scales together with the part. */
-  filter: blur(0.3px);
+  stroke-width: 0.46;
+  stroke-opacity: 0.32;
+  stroke-linejoin: round;
+  fill-opacity: 0.82;
 }
 @keyframes wb-wire-flow {
   to {
@@ -1677,10 +1697,12 @@ svg[data-servo-angle-degrees] {
 }
 /* The part body stays rigid on hover — only the connection point under the
    pointer may light up. A whole-part opacity dip read as the part blinking. */
-.workbench-part:focus,
-.workbench-part:focus-visible {
+.workbench-part:focus {
   outline: none;
   filter: none;
+}
+.workbench-part:focus-visible {
+  filter: drop-shadow(0 0 5px #1084b9);
 }
 .workbench-selection-box {
   display: none;

@@ -17,6 +17,7 @@ import { ElectronicsSimulationWorkerClient } from './simulation-worker-client';
 import type { SimulationTimedAdvancePayload } from './simulation-worker-protocol';
 import {
   acknowledgedArduinoWake,
+  planArduinoWake,
   type ArduinoWake,
   type ArduinoWakeSnapshot,
 } from './live-simulation-arduino-wake';
@@ -117,8 +118,6 @@ const RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS = 100_000;
 // A 100 ms observation grid aliases a 50 ms HIGH / 50 ms LOW sketch.
 // This is a model-time bound, not a wall-time/throughput promise.
 const COMPLETE_OBSERVATION_WINDOW_MICROSECONDS = LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS;
-// Only defer the last ordinary poll before a known wake, within one host tick.
-const ARDUINO_WAKE_RESERVATION_MICROSECONDS = 10_000;
 
 function boundedInputObservationHorizon(
   eventAtMicroseconds: number,
@@ -175,9 +174,33 @@ function stripTimedRuntimeInputs(document: SchematicDocument): unknown {
   };
 }
 
+// A live edit shares topology, wires and untouched parts with the current
+// project. Serialize only the changed branches in that case. Preserve the
+// original comparison for replaced documents and structural edits.
 function sameCanonicalStructure(left: SchematicDocument, right: SchematicDocument): boolean {
+  if (left === right) return true;
+  const keys = Object.keys(left) as (keyof SchematicDocument)[];
+  const nextKeys = Object.keys(right);
+  if (
+    left.components.length === right.components.length &&
+    keys.length === nextKeys.length &&
+    keys.every(
+      (k, i) =>
+        k === nextKeys[i] && (k === 'simulation' || k === 'components' || left[k] === right[k]),
+    )
+  ) {
+    const changed = left.components.flatMap((part, i) => (part === right.components[i] ? [] : [i]));
+    const inputs = (d: SchematicDocument) =>
+      stripTimedRuntimeInputs({
+        schemaVersion: d.schemaVersion,
+        simulation: d.simulation,
+        components: changed.map((i) => d.components[i]!),
+        connections: [],
+        viewport: d.viewport,
+      });
+    return JSON.stringify(inputs(left)) === JSON.stringify(inputs(right));
+  }
   return (
-    left === right ||
     JSON.stringify(stripTimedRuntimeInputs(left)) === JSON.stringify(stripTimedRuntimeInputs(right))
   );
 }
@@ -735,29 +758,18 @@ export class ElectronicsLiveSimulationWorkerController {
     const window = this.observationWindowMicroseconds;
     const gap = wake.dueMicroseconds - committed;
     const balanced = coalesceIdlePolls && this.shouldBalanceSleep(wake);
-    // Reserve the physical wake, with just enough earlier refreshes to stay
-    // within the normal observation window. Retain that plan for its last span.
-    const due = balanced
-      ? committed + Math.ceil(gap / Math.ceil(gap / window))
-      : coalesceIdlePolls
-        ? Math.min(wake.dueMicroseconds, committed + window)
-        : wake.dueMicroseconds;
-    // A delayed receipt can leave too little of the next poll for the Worker
-    // to prepare the edge. Allow up to one poll of measured lag for private
-    // preparation. The timer and admission still use the actual MCU deadline.
-    const preparationLead = this.executor.prepareAdvance
-      ? Math.min(ARDUINO_WAKE_RESERVATION_MICROSECONDS, Math.max(0, horizon - committed))
-      : 0;
-    if (
-      (proactive &&
-        !balanced &&
-        (!coalesceIdlePolls ||
-          due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS + preparationLead)) ||
-      horizon >= due ||
-      due > committed + window ||
-      (!coalesceIdlePolls && due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS)
-    )
-      return false;
+    const plan = planArduinoWake({
+      wake,
+      committed,
+      horizon,
+      window,
+      coalesceIdlePolls,
+      balanced,
+      proactive,
+      canPrepare: !!this.executor.prepareAdvance,
+    });
+    if (!plan) return false;
+    const { due, preparationLead } = plan;
     const existingReservation = this.wakeReservation;
     if (existingReservation) return true;
     const hostDue = due + this.horizonOffsetMicroseconds;
@@ -862,13 +874,26 @@ export class ElectronicsLiveSimulationWorkerController {
         hostHorizon !== null &&
         Number.isSafeInteger(hostHorizon) &&
         hostHorizon >= this.horizonOffsetMicroseconds
-      )
-        this.reserveArduinoWake(
-          hostHorizon - this.horizonOffsetMicroseconds,
-          generationId,
-          ownsIdle,
-          true,
-        );
+      ) {
+        const horizon = hostHorizon - this.horizonOffsetMicroseconds;
+        // A busy main thread can receive a completed slice after the next
+        // confirmed MCU wake. There is then no future deadline to arm. Use
+        // the same elapsed demand as a poll, with all ordinary dispatch caps.
+        if (
+          callbacks.scheduleArduinoWake &&
+          horizon >= wake.dueMicroseconds &&
+          wake.dueMicroseconds > this.committedHorizonMicroseconds &&
+          !this.pendingInputEvents.length &&
+          callbacks.allowIdlePollCoalescing?.() === true
+        ) {
+          if (ownsIdle() && wake === this.acknowledgedWake && !this.pendingInputEvents.length) {
+            this.latestTarget = { requestedHorizonMicroseconds: horizon };
+            this.pump();
+          }
+          return;
+        }
+        if (ownsIdle()) this.reserveArduinoWake(horizon, generationId, ownsIdle, true);
+      }
       return;
     }
     const isCurrent = () =>

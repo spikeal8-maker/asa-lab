@@ -171,8 +171,8 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(breadboardSource).not.toContain('<title>{hole.id}</title>');
     expect(stageSource).not.toContain('tooltipWidth(hole.id');
     expect(breadboardSource).not.toContain('tooltipWidth(hole.id');
-    expect(stageSource).toContain('tooltipPlacement(label, point, c.viewBox');
-    expect(stageSource).toContain('fontSize={12 / c.viewport.zoom}');
+    expect(stageSource).toContain('tooltipPlacement(label, point, { x, y, width }, zoom)');
+    expect(stageSource).toContain('fontSize={12 / zoom}');
     expect(workbenchCss).not.toMatch(/\.workbench-terminal text\s*\{[^}]*font-size:/s);
     const terminalTooltipMarkup =
       stageSource.match(/<g className="workbench-terminal-tooltip">[\s\S]*?<\/g>/)?.[0] ?? '';
@@ -613,7 +613,7 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(controllerSource).toContain('simulationWorkerRef.current?.stop();');
     const componentDrag = controllerSource.slice(
       controllerSource.indexOf('function startComponentDrag'),
-      controllerSource.indexOf('function wiperPositionFromPointer'),
+      controllerSource.indexOf('function startPotentiometerControl'),
     );
     expect(componentDrag).toContain("simulationRunning && component.kind === 'button'");
     expect(componentDrag).toContain("simulationRunning && component.kind === 'switch'");
@@ -828,14 +828,20 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(sidebarSource).toContain('data-diagnostic-severity={selectedDiagnosticSeverity}');
     expect(workbenchCss).toContain("data-diagnostic-severity='error'");
     expect(workbenchCss).toContain("data-diagnostic-severity='warning'");
-    expect(sidebarSource).toContain('Внутреннее сопротивление');
-    expect(sidebarSource).toContain('Просадка напряжения');
-    expect(sidebarSource).toContain('Нагрев источника');
+    expect(sidebarSource).toContain('<ComponentMeasurements measurement={measurement} />');
+    const readingsSource = readFileSync(
+      resolve(electronicsRoot, 'ComponentMeasurements.tsx'),
+      'utf8',
+    );
+    expect(readingsSource).toContain('Внутреннее сопротивление');
+    expect(readingsSource).toContain('Просадка напряжения');
+    expect(readingsSource).toContain('Нагрев источника');
     expect(sidebarSource).toContain('Нагрузка по току');
     expect(sidebarSource).toContain("c.selectedEntry?.key === 'regulated-power-supply'");
     expect(sidebarSource).toContain('aria-label={`Справка о компоненте');
     expect(productionVisualSource).toContain('<OwnerPotentiometerVisual');
-    expect(productionVisualSource).toContain('potentiometerRuntimeMarkup(ownerSvg, wiperPosition)');
+    expect(productionVisualSource).toContain('potentiometerRuntimeMarkup(ownerSvg, 0)');
+    expect(productionVisualSource).toContain('potentiometerPointerTransform(wiperPosition)');
     expect(productionVisualSource).toContain('data-testid="potentiometer-angle"');
     expect(productionVisualSource).toContain('<OwnerDcMotorVisual');
     expect(productionVisualSource).toContain('dcMotorRuntimeMarkup(ownerSvg)');
@@ -916,8 +922,8 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(sidebarSource).not.toContain(
       'Измерения появятся после внедрения его математической модели.',
     );
-    expect(sidebarSource).toContain(
-      'stateOpen && measurement && !selectedIsGearmotor && technicalMetrics.length > 0',
+    expect(sidebarSource).toMatch(
+      /stateOpen\s*&&\s*measurement\s*&&\s*!selectedIsGearmotor\s*&&\s*\(technicalMetrics.length > 0\s*\|\|\s*selectedIsSignalGenerator\s*\|\|\s*selectedIsOscilloscope\s*\|\|\s*measurement.temperatureCelsius !== undefined\)/,
     );
     expect(sidebarSource).toContain('stateOpen && selectedDiagnostics.length > 0');
     expect(sidebarSource).not.toContain('workbench-led-electrical-state');
@@ -936,8 +942,8 @@ describe('owner-reference Electronics presentation contract', () => {
       "{c.selectedEntry.key === 'seven-segment-display' && stateOpen ? (",
     );
     expect(sidebarSource).toContain('workbench-primary-controls');
-    expect(sidebarSource).toContain(
-      '{stateOpen && !selectedIsRgbLed && !selectedIsSevenSegment ? (',
+    expect(sidebarSource).toMatch(
+      /\{stateOpen\s*&&\s*!selectedIsRgbLed\s*&&\s*!selectedIsSevenSegment\s*&&\s*c.selectedComponent.kind !== 'breadboard'\s*\? \(/,
     );
     expect(workbenchCss).toMatch(
       /\.workbench-primary-controls label\s*\{[^}]*grid-template-columns:\s*104px minmax\(0, 1fr\);/s,

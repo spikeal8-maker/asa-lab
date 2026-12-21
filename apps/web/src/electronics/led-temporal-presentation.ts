@@ -321,6 +321,10 @@ export class LedTemporalPresentation {
   private elapsedFrame: { readonly proposal: LedPresentationFrame; readonly slot: number } | null =
     null;
   private elapsedAckSlot = -1;
+  private rafStarted: number | null = null;
+  private layoutCost = 0;
+  private highLayoutCost: number | null = null;
+  private lowLayoutCost: number | null = null;
   private distinctCommitWallMicroseconds: number | null = null;
   private firstRafAfterCommit: number | null = null;
   private paintDeferred = false;
@@ -430,6 +434,9 @@ export class LedTemporalPresentation {
     this.paceFrame = null;
     this.elapsedFrame = null;
     this.elapsedAckSlot = -1;
+    this.rafStarted = null;
+    this.layoutCost = 0;
+    this.highLayoutCost = this.lowLayoutCost = null;
     this.k = null;
     this.j = null;
     this.l = null;
@@ -750,6 +757,7 @@ export class LedTemporalPresentation {
    */
   prepareFrame(wallMicroseconds: number): LedPresentationFrame | null {
     this.h++;
+    this.rafStarted = wallMicroseconds;
     if (this.j && this.firstRafAfterCommit === null) this.firstRafAfterCommit = wallMicroseconds;
     if (this.h === this.elapsedAckSlot) {
       this.pulse = this.j && this.shortPulseAt(this.j.atMicroseconds, wallMicroseconds);
@@ -917,13 +925,21 @@ export class LedTemporalPresentation {
     // when the accumulated imbalance exceeds a full physical phase.
     if (!last || !this.e || this.h !== this.i + (betweenFrames ? 0 : 1)) return false;
     const next = this.shortPulseAt(target, wall);
+    if (!next) return false;
+    // Mounting the lit and dark SVGs can take very different amounts of time.
+    // Budget for the level we are about to show. Until both have been measured,
+    // keep the last synchronous commit as the estimate.
+    const cost = (next.high ? this.highLayoutCost : this.lowLayoutCost) ?? this.layoutCost;
+    const reserve =
+      !betweenFrames && this.i === this.elapsedAckSlot && next.visible < FAST_PHASE_MICROSECONDS
+        ? Math.max(cost, FAST_PHASE_MICROSECONDS / 2)
+        : cost;
     return (
-      !!next &&
       next.visible > 0 &&
-      next.visible < next.duration &&
+      next.visible + cost < next.duration &&
       next.visible + last.visible <= next.duration + last.duration &&
-      wall - this.e.w + this.e.m - next.edge < FAST_PHASE_MICROSECONDS &&
-      (last.high ? next.skew : -next.skew) < -next.duration
+      wall - this.e.w + this.e.m - next.edge + reserve < FAST_PHASE_MICROSECONDS &&
+      (last.high ? next.skew : -next.skew) + cost < -next.duration
     );
   }
 
@@ -987,6 +1003,20 @@ export class LedTemporalPresentation {
     // refresh was missed, protect the visible part of a long phase once.
     // The next sample still uses the original wall epoch and solved history.
     const transitionWall = this.e.w + (to - this.e.m);
+    // A long, steady phase can alternate between a late commit and an
+    // early refresh just past the following edge. If that would cut off
+    // more than one refresh, use the next slot once. Never extend a cold
+    // start, a short successor or a phase already late by a full slot.
+    if (
+      path === 'raf' &&
+      established &&
+      this.h > this.i + 1 &&
+      to - from > 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
+      sinceCommit + FAST_PHASE_MICROSECONDS < to - from &&
+      sinceCommit + 2 * FAST_PHASE_MICROSECONDS >= to - from &&
+      wall - transitionWall < FAST_PHASE_MICROSECONDS / 3
+    )
+      return true;
     // Two full observation intervals leave room for a missed refresh.
     // Shorter pulses need every opportunity, even before the next edge is known.
     if (
@@ -1106,7 +1136,17 @@ export class LedTemporalPresentation {
       const reserved = this.elapsedFrame?.proposal === frame ? this.elapsedFrame.slot : this.h;
       this.i = Math.max(this.h, reserved);
       if (reserved > this.h) this.elapsedAckSlot = reserved;
-      else this.pulse = this.shortPulseAt(frame.atMicroseconds, wallMicroseconds);
+      else {
+        this.pulse = this.shortPulseAt(frame.atMicroseconds, wallMicroseconds);
+        // Never turn a pending asset or a paused tab into an estimate.
+        const cost = wallMicroseconds - (this.rafStarted ?? wallMicroseconds);
+        if (!this.pulse?.duration) this.highLayoutCost = this.lowLayoutCost = null;
+        if (this.pulse && cost >= 0 && cost < FAST_PHASE_MICROSECONDS) {
+          this.layoutCost = cost;
+          if (this.pulse.high) this.highLayoutCost = cost;
+          else this.lowLayoutCost = cost;
+        }
+      }
     }
     this.elapsedFrame = null;
     return true;

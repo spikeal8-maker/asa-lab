@@ -366,23 +366,47 @@ try {
         errors,
       });
     } catch (error) {
-      await writeFile(
-        resolve(output, focused ? 'failure.json' : `failure-${fixture}-${width}.json`),
-        JSON.stringify(
-          {
-            error: String(error),
-            errors,
-            document: await page.evaluate(() => window.fixture.wb?.document),
-            requests: await page.evaluate(() => window.fixture.requests),
-            responses: await page.evaluate(() => window.fixture.responses),
-            snapshot: await page.evaluate(() =>
-              window.fixture.wb && window.fixture.live ? window.fixture.snapshot() : null,
-            ),
-          },
-          null,
-          2,
-        ),
-      );
+      // Each reply includes the physical continuation. Never copy the entire running
+      // replay into Node on failure or a serialization error can hide the first fault.
+      try {
+        const details = await page.evaluate(() => {
+          const fixture = window.fixture;
+          if (!fixture) return null;
+          const { requests, responses, wb, live } = fixture;
+          const snapshot = wb && live ? fixture.snapshot() : null;
+          return {
+            document: wb?.document,
+            requestCount: requests.length,
+            responseCount: responses.length,
+            requests: requests
+              .slice(-8)
+              .map(({ kind, requestId, requestedHorizonMicroseconds }) => ({
+                kind,
+                requestId,
+                requestedHorizonMicroseconds,
+              })),
+            responses: responses.slice(-8).map(({ kind, requestId, ok, advance }) => ({
+              kind,
+              requestId,
+              ok,
+              committed: advance?.committedHorizonMicroseconds,
+            })),
+            held: fixture.held?.requestId,
+            rate: document
+              .querySelector('.workbench-simulation-rate')
+              ?.getAttribute('data-actual-rate'),
+            committed: snapshot?.C,
+            presented: snapshot?.P,
+            serial: snapshot?.serial.uno?.tx.slice(-8),
+          };
+        });
+        await writeFile(
+          resolve(output, focused ? 'failure.json' : `failure-${fixture}-${width}.json`),
+          JSON.stringify({ error: String(error), errors: errors.slice(-8), ...details }, null, 2),
+        );
+      } catch (diagnosticError) {
+        console.error('Could not save the simulation failure details', diagnosticError);
+      }
       throw error;
     } finally {
       await context.close();
@@ -476,12 +500,16 @@ async function verifyOverload(page) {
     worker.dispatchEvent(new MessageEvent('message', { data: held }));
     return window.performance.now();
   });
-  await waitForActualProgress(page);
-  await page.waitForFunction(() =>
-    Object.values(window.fixture.wb.arduinoSerialByBoard).some((s) =>
-      s.tx.some((t) => t.text.includes('90')),
+  // The next rate sample can arrive after the finite TX history has rolled over.
+  // Observe the Uno's one-off response while waiting for the live badge to recover.
+  const [, echo] = await Promise.all([
+    waitForActualProgress(page),
+    page.waitForFunction(() =>
+      window.fixture.wb.arduinoSerialByBoard.uno?.tx.find((entry) => entry.text.trim() === '90'),
     ),
-  );
+  ]);
+  const serialEcho = await echo.jsonValue();
+  assert.ok(serialEcho.atMicroseconds > held.C);
   const recoveredRate = await readRate(page);
   const { recovered, replay, rendered } = await page.evaluate(async () => {
     const { snapshot } = window.fixture;
@@ -529,6 +557,7 @@ async function verifyOverload(page) {
     stalledRate: 0,
     recoveredRate,
     heldRequestId: held.requestId,
+    serialEcho,
     deliveryDelayMs: delivery - held.at,
     stalledCommittedMicroseconds: stall.C,
     recoveredPresentedMicroseconds: recovered.P,

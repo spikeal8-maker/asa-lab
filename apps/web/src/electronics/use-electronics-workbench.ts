@@ -1,6 +1,7 @@
 import { compactWorkbench, emptyInitialViewport, sceneViewport } from './scene-viewport';
 import { ordinaryLedVisualState } from './component-result-presentation';
 import {
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -33,7 +34,6 @@ import type {
 } from '../api';
 import {
   catalogEntry,
-  componentPointPosition,
   familyById,
   familyForVariant,
   familyMatchesCategory,
@@ -52,7 +52,6 @@ import {
   freeWirePoint,
   lockOrthogonalBend,
   lockOrthogonalPoint,
-  potentiometerWiperPosition,
   resolveWireAssist,
   resolveWireVertexAssist,
   viewportViewBox,
@@ -100,6 +99,7 @@ import {
   updateSelectionProperties,
   updateSelectionValue,
   updateSelectionVariant,
+  liIonHolders,
 } from './workbench-document';
 import { diagnosticsGroupedByComponent } from './diagnostic-presentation';
 import {
@@ -114,7 +114,6 @@ import {
   type EndpointDrag,
   type MarqueeDrag,
   type PanDrag,
-  type PotentiometerDrag,
   type SegmentDrag,
   nextComponentSelection,
   type Selection,
@@ -122,6 +121,7 @@ import {
   type VertexDrag,
 } from './workbench-model';
 import { calculateLiveSimulation } from './live-simulation';
+import { PotentiometerGesture } from './potentiometer-motion';
 import { useStoppedLedWarmup, useStoppedSimulationPreflight } from './stopped-simulation-preflight';
 import type {
   ElectronicsLiveSimulationWorkerController,
@@ -354,6 +354,13 @@ export function useElectronicsWorkbenchHost(
     (componentId: string, patch: RuntimeComponentOverride): void => {
       setRuntimeOverrides((current) => {
         const previous = current[componentId];
+        if (
+          patch.wiperPosition !== undefined &&
+          patch.wiperPosition === previous?.wiperPosition &&
+          patch.state === undefined &&
+          !patch.stateProperties
+        )
+          return current;
         return {
           ...current,
           [componentId]: {
@@ -1274,8 +1281,17 @@ export function useElectronicsWorkbenchHost(
           if (!generationConfirmed) {
             generationConfirmed = true;
             clearStartupDeadline();
-            setGenerationPending(false);
-            confirmSimulationStarted();
+            // A cold toolbar/inspector render can otherwise block receipt
+            // of the first positive slice while the OFF vector is mounting.
+            // Only the status UI is interruptible. The clock, the native
+            // image leases and their layout acknowledgements stay synchronous.
+            const showRunning = () => {
+              setGenerationPending(false);
+              confirmSimulationStarted();
+            };
+            if (ledTemporal?.components.length && !simulationPacing.explicit)
+              startTransition(showRunning);
+            else showRunning();
           }
           if (ledTemporal && opticsIdle) queueMicrotask(publishElapsedFrame);
           queueNativePreparation();
@@ -1495,7 +1511,9 @@ export function useElectronicsWorkbenchHost(
   const wireAssistAxisRef = useRef<WireAssistAxis | null>(null);
   const vertexAssistTargetRef = useRef<WireVertexAssistTarget | null>(null);
   const actuatorPressRef = useRef<ActuatorPress | null>(null);
-  const potentiometerDragRef = useRef<PotentiometerDrag | null>(null);
+  const [knob] = useState(() => new PotentiometerGesture());
+  const cancelKnob = knob.cancel;
+  useLayoutEffect(() => cancelKnob, [cancelKnob, projectId, simulationRunning]);
   const spacePressedRef = useRef(false);
   const counterRef = useRef(0);
   const viewportProjectRef = useRef<string | null>(null);
@@ -1530,7 +1548,7 @@ export function useElectronicsWorkbenchHost(
     endpointDragRef.current = null;
     wireStartPressRef.current = null;
     suppressTerminalClickRef.current = false;
-    potentiometerDragRef.current = null;
+    cancelKnob();
     panDragRef.current = null;
     pinchRef.current = null;
     touchPointsRef.current.clear();
@@ -1611,7 +1629,7 @@ export function useElectronicsWorkbenchHost(
       endpointDragRef.current = null;
       wireStartPressRef.current = null;
       suppressTerminalClickRef.current = false;
-      potentiometerDragRef.current = null;
+      cancelKnob();
       panDragRef.current = null;
       pinchRef.current = null;
       touchPointsRef.current.clear();
@@ -2023,6 +2041,7 @@ export function useElectronicsWorkbenchHost(
     if (selection?.kind !== 'component' || !Number.isFinite(position)) return;
     const component = runtimeDocument.components.find((item) => item.id === selection.id);
     if (!component || component.kind !== 'potentiometer') return;
+    knob.settle();
     setRuntimeComponentOverride(component.id, { wiperPosition: clamp(position, 0, 1) });
   }
 
@@ -2383,6 +2402,7 @@ export function useElectronicsWorkbenchHost(
     }
     const currentRuntimeDocument = runtimeDocumentRef.current;
     if (!currentRuntimeDocument) return;
+    cancelKnob();
     resetHostClock();
     simulationHostOffsetMicrosecondsRef.current = 0;
     ledPresentation.reset();
@@ -2397,9 +2417,11 @@ export function useElectronicsWorkbenchHost(
     const family = familyForVariant(
       selectedComponent?.variantId ?? selectedComponent?.componentTypeId,
     );
+    const pack = liIonHolders.find((item) => item.id === variantId);
+    const entryId = pack?.holder ?? variantId;
     if (
       !family?.enabled ||
-      !family.variants.some((variant) => variant.variantId === variantId && variant.enabled)
+      !family.variants.some((variant) => variant.variantId === entryId && variant.enabled)
     ) {
       return;
     }
@@ -2407,7 +2429,7 @@ export function useElectronicsWorkbenchHost(
     if (next)
       commitDocument(
         next,
-        `Выбран вариант ${selectedFamilyVariant(family, variantId).variantLabel}.`,
+        `Выбран вариант ${pack?.label ?? selectedFamilyVariant(family, entryId).variantLabel}.`,
       );
   }
 
@@ -2848,40 +2870,24 @@ export function useElectronicsWorkbenchHost(
     event.stopPropagation();
   }
 
-  function wiperPositionFromPointer(component: SchematicComponent, point: Point): number | null {
-    const entry = catalogEntry(component);
-    if (!entry) return null;
-    const center = componentPointPosition(
-      component,
-      component.position,
-      {
-        xMm: entry.physicalSizeMm.width / 2,
-        yMm: entry.physicalSizeMm.height * 0.45,
-      },
-      component.rotation ?? 0,
-    );
-    if (!center) return null;
-    return potentiometerWiperPosition(center, point, component.rotation ?? 0);
-  }
-
-  function updatePotentiometerFromPointer(componentId: string, point: Point): void {
-    if (!runtimeDocument || !simulationRunning) return;
-    const component = runtimeDocument.components.find((item) => item.id === componentId);
-    if (!component || component.kind !== 'potentiometer') return;
-    const position = wiperPositionFromPointer(component, point);
-    if (position === null) return;
-    setRuntimeComponentOverride(componentId, { wiperPosition: position });
-  }
-
   function startPotentiometerControl(
     event: PointerEvent<SVGCircleElement>,
     component: SchematicComponent,
   ): void {
-    if (event.button !== 0 || !simulationRunning) return;
-    potentiometerDragRef.current = { componentId: component.id, pointerId: event.pointerId };
-    stageRef.current?.setPointerCapture(event.pointerId);
+    const stage = stageRef.current;
+    if (!stage || event.button !== 0 || !simulationRunning) return;
+    knob.start(
+      stage,
+      event,
+      component,
+      toWorld(event),
+      (wiperPosition) => setRuntimeComponentOverride(component.id, { wiperPosition }),
+      () =>
+        simulationPacing.explicit
+          ? undefined
+          : simulationWorkerRef.current?.committedHorizonMicroseconds,
+    );
     setSelection({ kind: 'component', id: component.id, ids: [component.id] });
-    updatePotentiometerFromPointer(component.id, toWorld(event));
     event.stopPropagation();
     event.preventDefault();
   }
@@ -3089,6 +3095,7 @@ export function useElectronicsWorkbenchHost(
       event.preventDefault();
       return;
     }
+    if (knob.move(event, panViewportRef.current ?? viewport)) return;
     const world = toWorld(event);
     const wireStartPress = wireStartPressRef.current;
     if (wireStartPress?.pointerId === event.pointerId) {
@@ -3119,11 +3126,6 @@ export function useElectronicsWorkbenchHost(
     if (endpointDrag?.pointerId === event.pointerId) {
       setWirePreviewEnd(world);
       setReconnectHover(terminalTargetAt(event.clientX, event.clientY));
-      return;
-    }
-    const potentiometerDrag = potentiometerDragRef.current;
-    if (potentiometerDrag?.pointerId === event.pointerId) {
-      updatePotentiometerFromPointer(potentiometerDrag.componentId, world);
       return;
     }
     if (catalogPlacement?.mode === 'keyboard') {
@@ -3297,10 +3299,7 @@ export function useElectronicsWorkbenchHost(
         setNotice('Наведите конец провода на подсвеченный контакт и отпустите.');
       }
     }
-    const potentiometerDrag = potentiometerDragRef.current;
-    if (potentiometerDrag?.pointerId === event.pointerId) {
-      potentiometerDragRef.current = null;
-    }
+    knob.finish(event, panViewportRef.current ?? viewport);
     const actuatorPress = actuatorPressRef.current;
     if (actuatorPress?.pointerId === event.pointerId) {
       actuatorPressRef.current = null;
@@ -3731,9 +3730,11 @@ export function useElectronicsWorkbenchHost(
     return connections;
   }, [document]);
 
-  function terminalConnectionCount(componentId: string, terminal: Terminal): number {
-    return terminalConnections.get(terminalRefKey(componentId, terminal))?.length ?? 0;
-  }
+  const terminalConnectionCount = useCallback(
+    (componentId: string, terminal: Terminal): number =>
+      terminalConnections.get(terminalRefKey(componentId, terminal))?.length ?? 0,
+    [terminalConnections],
+  );
 
   function terminalConnectionLabel(componentId: string, terminal: Terminal): string {
     if (!document) return 'Свободен';

@@ -122,6 +122,16 @@ describe('Electronics canonical timed engine facade', () => {
     const verify = (sample: typeof frame) =>
       simulation.verifyCircuitQuality(doc, topology, sample, { simulationTimeMs: 5 });
     expect(verify(frame)).toMatchObject({ finite: true, passed: true });
+    const scan = (sample: typeof frame) => ({
+      components: sample.components,
+      controllerState: sample.controllerState,
+      transientState: sample.transientState,
+    });
+    expect(
+      simulation.verifyPassiveScanCurrents(doc, topology, scan(frame), { simulationTimeMs: 5 }),
+    ).toEqual(
+      simulation.verifyComponentCurrents(doc, topology, scan(frame), { simulationTimeMs: 5 }),
+    );
     const badNode = structuredClone(frame);
     Object.assign(badNode.nodes.at(-1)!, { voltage: Number.POSITIVE_INFINITY });
     expect(verify(badNode)).toMatchObject({ finite: false, passed: false });
@@ -135,6 +145,10 @@ describe('Electronics canonical timed engine facade', () => {
       const last = bad.components.at(-1)!;
       Object.assign(last, { [key]: { ...last[key], tail: Number.NaN } });
       expect(verify(bad), key).toMatchObject({ finite: false, passed: false });
+      expect(
+        simulation.verifyPassiveScanCurrents(doc, topology, scan(bad), { simulationTimeMs: 5 }),
+        key,
+      ).toMatchObject({ finite: false, passed: false });
       expect(
         simulation.verifyComponentCurrents(
           doc,

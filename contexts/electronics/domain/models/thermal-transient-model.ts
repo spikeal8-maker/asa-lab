@@ -130,6 +130,22 @@ for (const n of [1, 2, 3, 4, 6, 8]) {
     thermalTimeConstantSeconds: 40 * 20,
   });
 }
+// Lumped cell model for the nominal 18650 preset. Approximate 45 J/K
+// per cell and 30 K/W to ambient. Series cells share the total I²R loss.
+const liIonCases = new Map(
+  [1, 2].map(
+    (n) =>
+      [
+        'battery-holder-aa-' + n,
+        {
+          ...CR2032,
+          id: 'li-ion-18650-' + n + '-internal-loss@1',
+          caseKelvinPerWatt: 30 / n,
+          thermalTimeConstantSeconds: 30 * 45,
+        },
+      ] as const,
+  ),
+);
 export function batteryCase(typeId: string | undefined): ThermalProfile | undefined {
   return typeId ? batteryCases.get(typeId) : undefined;
 }
@@ -174,6 +190,10 @@ export function thermalProfileFor(component: SchematicComponent): ThermalProfile
   if (isElectrolyticCapacitor(component)) return PROFILES.capacitor;
   switch (component.kind) {
     case 'source':
+      if (component.stateProperties?.['cellFormat'] === '18650') {
+        const pack = liIonCases.get(component.componentTypeId ?? '');
+        if (pack) return pack;
+      }
       return batteryCase(component.componentTypeId) ?? PROFILES.source;
     case 'resistor':
       return PROFILES.resistor;

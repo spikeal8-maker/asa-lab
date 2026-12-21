@@ -1,8 +1,10 @@
 import { ScopeSamples } from './ScopeSamples';
+import { createWireLayout, type WireRoutes } from './wire-layout';
 import { SPST_COMPONENT_TYPE } from './component-catalog';
 import { computeSupplySwitchClipGeometry } from './supply-switch-hit-geometry';
 import {
   useCallback,
+  memo,
   useId,
   useEffect,
   useLayoutEffect,
@@ -447,7 +449,14 @@ export function WorkbenchComponentBody({
         </g>
       ) : null}
       <g
-        className={`workbench-part${selected ? ' selected' : ''}`}
+        className={`workbench-part${selected ? ' selected' : ''}${
+          c.simulationRunning &&
+          (entry.key === 'arduino-uno' ||
+            entry.key === 'led-5mm' ||
+            entry.key === 'seven-segment-display')
+            ? ' live-indicator'
+            : ''
+        }`}
         transform={componentTransform(component)}
         onPointerDown={(e) => {
           if (isVisibleComponentBody(e, entry, baseSize)) {
@@ -984,27 +993,14 @@ export function WorkbenchStage({
     selectedWire && selectedWireToComponent
       ? terminalPositionInDocument(document, selectedWireToComponent, selectedWire.to.terminal)
       : null;
-  const routedWires = document.connections.flatMap((wire) => {
-    const fromComponent = document.components.find((item) => item.id === wire.from.componentId);
-    const toComponent = document.components.find((item) => item.id === wire.to.componentId);
-    if (!fromComponent || !toComponent) return [];
-    const from = terminalPositionInDocument(document, fromComponent, wire.from.terminal);
-    const to = terminalPositionInDocument(document, toComponent, wire.to.terminal);
-    if (!from || !to) return [];
-    const selected = c.selection?.kind === 'wire' && c.selection.id === wire.id;
-    const displayedFrom =
-      selected && c.reconnectEndpoint === 'from' && c.wirePreviewEnd ? c.wirePreviewEnd : from;
-    const displayedTo =
-      selected && c.reconnectEndpoint === 'to' && c.wirePreviewEnd ? c.wirePreviewEnd : to;
-    return [
-      {
-        wire,
-        selected,
-        points: wirePoints(displayedFrom, displayedTo, wire.vertices),
-        path: roundedWirePath(wirePoints(displayedFrom, displayedTo, wire.vertices)),
-      },
-    ];
+  const [layout] = useState(createWireLayout);
+  const routedWires = layout(document, selectedWire?.id, c.reconnectEndpoint, c.wirePreviewEnd);
+  // Cached hit targets dispatch to the current committed editing tools.
+  const wireDown = useRef(handleWirePointerDown);
+  useLayoutEffect(() => {
+    wireDown.current = handleWirePointerDown;
   });
+  const dispatchWireDown = useCallback<WireDown>((...args) => wireDown.current(...args), []);
   const bodyPaintOrder = [
     ...orderedComponents.filter(wiresAboveComponentBody),
     ...orderedComponents.filter((part) => part.kind !== 'wire' && !wiresAboveComponentBody(part)),
@@ -1089,10 +1085,10 @@ export function WorkbenchStage({
   }
 
   function renderComponentTerminalOverlay(component: SchematicComponent): JSX.Element | null {
-    const entry = catalogEntry(component);
-    if (!entry?.asset || !entry.terminals) return null;
     const selected = c.selection?.kind === 'component' && c.selection.ids.includes(component.id);
     if (component.kind === 'breadboard') {
+      const entry = catalogEntry(component);
+      if (!entry?.asset || !entry.terminals) return null;
       return (
         <BreadboardTerminalOverlay
           key={'terminals:' + component.id}
@@ -1111,104 +1107,19 @@ export function WorkbenchStage({
       );
     }
     return (
-      <g
+      <ComponentTerminals
         key={'terminals:' + component.id}
-        className={selected ? 'workbench-component-selected' : undefined}
-        data-testid="component-terminal-overlay"
-        data-component-id={component.id}
-        data-kind={component.kind}
-      >
-        {(component.componentTypeId === 'l298n-motor-driver'
-          ? (component.pinIds ?? Object.keys(entry.terminals))
-          : Object.keys(entry.terminals)
-        ).map((terminal) => {
-          if (component.holeBindings?.[terminal]) return null;
-          if (!entry.terminals[terminal] && !l298nExternalEnablePad(component, terminal))
-            return null;
-          const terminalSpec = entry.terminals[terminal] ?? { label: terminal };
-          const point = terminalPosition(
-            component,
-            component.position,
-            terminal,
-            component.rotation ?? 0,
-          );
-          if (!point) return null;
-          const dropTarget =
-            c.reconnectHover?.componentId === component.id &&
-            c.reconnectHover.terminal === terminal;
-          const pending =
-            (c.pendingTerminal?.componentId === component.id &&
-              c.pendingTerminal.terminal === terminal) ||
-            dropTarget;
-          const connected = c.terminalConnectionCount(component.id, terminal) > 0;
-          const terminalHitRadius = TERMINAL_HIT_RADIUS;
-          return (
-            <g
-              key={terminal}
-              className={`workbench-terminal${pending ? ' pending' : ''}${
-                dropTarget ? ' drop-target' : ''
-              }${connected ? ' connected' : ''}`}
-              transform={`translate(${point.x} ${point.y})`}
-              data-connected={connected ? 'true' : 'false'}
-            >
-              <rect
-                className="workbench-terminal-hit"
-                x={-terminalHitRadius}
-                y={-terminalHitRadius}
-                width={terminalHitRadius * 2}
-                height={terminalHitRadius * 2}
-                rx={TERMINAL_HIT_CORNER_RADIUS}
-                data-terminal-component-id={component.id}
-                data-terminal-id={terminal}
-                onPointerDown={(event) => c.startWireTerminalPointer(event, component.id, terminal)}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (!c.consumeTerminalClick(event.detail)) {
-                    c.clickTerminal(component.id, terminal, event.shiftKey, {
-                      x: event.clientX,
-                      y: event.clientY,
-                    });
-                  }
-                }}
-                role="button"
-                tabIndex={0}
-                aria-label={`${entry.label}: вывод ${terminalSpec.label}, ${
-                  connected ? 'подключён' : 'свободен'
-                }`}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    c.clickTerminal(component.id, terminal);
-                  }
-                }}
-              />
-              <rect
-                className="workbench-terminal-dot"
-                x={-TERMINAL_MARKER_SIZE / 2}
-                y={-TERMINAL_MARKER_SIZE / 2}
-                width={TERMINAL_MARKER_SIZE}
-                height={TERMINAL_MARKER_SIZE}
-                rx={1}
-              />
-              {(() => {
-                const label = terminalSpec.label;
-                const tooltip = tooltipPlacement(label, point, c.viewBox, c.viewport.zoom);
-                return (
-                  <g className="workbench-terminal-tooltip">
-                    <text
-                      x={tooltip.x + tooltip.width / 2}
-                      y={tooltip.textY}
-                      fontSize={12 / c.viewport.zoom}
-                    >
-                      {label}
-                    </text>
-                  </g>
-                );
-              })()}
-            </g>
-          );
-        })}
-      </g>
+        component={component}
+        selected={selected}
+        pendingTerminal={c.pendingTerminal}
+        reconnectHover={c.reconnectHover}
+        terminalConnectionCount={c.terminalConnectionCount}
+        controllerRef={controllerRef}
+        x={c.viewBox.x}
+        y={c.viewBox.y}
+        width={c.viewBox.width}
+        zoom={c.viewport.zoom}
+      />
     );
   }
 
@@ -1294,61 +1205,10 @@ export function WorkbenchStage({
               : undefined
           }
         >
-          {routedWires.map(({ wire, path }) => (
-            <path
-              key={wire.id}
-              data-testid="wire-hit"
-              data-wire-id={wire.id}
-              className="workbench-wire-hit"
-              d={path}
-              vectorEffect="non-scaling-stroke"
-              onPointerDown={(event) => handleWirePointerDown(event, wire.id)}
-              onClick={(event) => event.stopPropagation()}
-            />
-          ))}
-          {routedWires.flatMap(({ wire, points }) =>
-            points.slice(0, -1).map((start, segmentIndex) => {
-              const end = points[segmentIndex + 1];
-              if (!end) return null;
-              const horizontal = Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
-              return (
-                <path
-                  key={`${wire.id}-segment-${segmentIndex}`}
-                  data-testid="wire-segment"
-                  data-wire-id={wire.id}
-                  data-wire-segment-index={segmentIndex}
-                  className={`workbench-wire-segment-hit ${horizontal ? 'horizontal' : 'vertical'}`}
-                  d={`M ${start.x} ${start.y} L ${end.x} ${end.y}`}
-                  vectorEffect="non-scaling-stroke"
-                  onPointerDown={(event) => handleWirePointerDown(event, wire.id, segmentIndex)}
-                  onClick={(event) => event.stopPropagation()}
-                />
-              );
-            }),
-          )}
+          <WireHitPaths routedWires={routedWires} handleWirePointerDown={dispatchWireDown} />
         </g>
         <g className="workbench-wire-layer workbench-wire-overlay" data-testid="wire-layer">
-          {routedWires.map(({ wire, path, selected }) => {
-            return (
-              <g key={wire.id} data-wire-id={wire.id}>
-                {/* No non-scaling-stroke on the wire itself. A wire is a physical
-                    object: zoom in and it should thicken along with the parts it
-                    connects. Pinning its width to screen pixels made it look like
-                    a hair stretched across magnified components. The hit path
-                    keeps a constant screen width, because that one is a target for
-                    the pointer rather than a thing being looked at. */}
-                {selected ? <path className="workbench-wire-selection" d={path} /> : null}
-                <path
-                  data-testid="schematic-wire"
-                  data-wire-id={wire.id}
-                  className="workbench-wire"
-                  d={path}
-                  stroke={wire.color ?? DEFAULT_WIRE_COLOR}
-                  pointerEvents="none"
-                />
-              </g>
-            );
-          })}
+          <WirePaintPaths routedWires={routedWires} />
           {c.pendingStart && c.wirePreviewEnd ? (
             <path
               className="workbench-wire-preview"
@@ -1595,3 +1455,207 @@ export function WorkbenchStage({
     </section>
   );
 }
+
+type WireDown = (
+  event: ReactPointerEvent<SVGPathElement>,
+  wireId: string,
+  segmentIndex?: number,
+) => void;
+const WireHitPaths = memo(function WireHitPaths({
+  routedWires,
+  handleWirePointerDown,
+}: {
+  routedWires: WireRoutes;
+  handleWirePointerDown: WireDown;
+}) {
+  return (
+    <>
+      {' '}
+      {routedWires.map(({ wire, path }) => (
+        <path
+          key={wire.id}
+          data-testid="wire-hit"
+          data-wire-id={wire.id}
+          className="workbench-wire-hit"
+          d={path}
+          vectorEffect="non-scaling-stroke"
+          onPointerDown={(event) => handleWirePointerDown(event, wire.id)}
+          onClick={(event) => event.stopPropagation()}
+        />
+      ))}
+      {routedWires.flatMap(({ wire, points }) =>
+        points.slice(0, -1).map((start, segmentIndex) => {
+          const end = points[segmentIndex + 1];
+          if (!end) return null;
+          const horizontal = Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
+          return (
+            <path
+              key={`${wire.id}-segment-${segmentIndex}`}
+              data-testid="wire-segment"
+              data-wire-id={wire.id}
+              data-wire-segment-index={segmentIndex}
+              className={`workbench-wire-segment-hit ${horizontal ? 'horizontal' : 'vertical'}`}
+              d={`M ${start.x} ${start.y} L ${end.x} ${end.y}`}
+              vectorEffect="non-scaling-stroke"
+              onPointerDown={(event) => handleWirePointerDown(event, wire.id, segmentIndex)}
+              onClick={(event) => event.stopPropagation()}
+            />
+          );
+        }),
+      )}
+    </>
+  );
+});
+
+const WirePaintPaths = memo(function WirePaintPaths({ routedWires }: { routedWires: WireRoutes }) {
+  return (
+    <>
+      {' '}
+      {routedWires.map(({ wire, path, selected }) => {
+        return (
+          <g key={wire.id} data-wire-id={wire.id}>
+            {/* No non-scaling-stroke on the wire itself. A wire is a physical
+                    object: zoom in and it should thicken along with the parts it
+                    connects. Pinning its width to screen pixels made it look like
+                    a hair stretched across magnified components. The hit path
+                    keeps a constant screen width, because that one is a target for
+                    the pointer rather than a thing being looked at. */}
+            {selected ? <path className="workbench-wire-selection" d={path} /> : null}
+            <path
+              data-testid="schematic-wire"
+              data-wire-id={wire.id}
+              className="workbench-wire"
+              d={path}
+              stroke={wire.color ?? DEFAULT_WIRE_COLOR}
+              pointerEvents="none"
+            />
+          </g>
+        );
+      })}
+    </>
+  );
+});
+
+// Pointer handlers always consult the current editor. The terminals themselves
+// only depend on part geometry, visible wiring state and the tooltip viewport.
+const ComponentTerminals = memo(function ComponentTerminals({
+  component,
+  selected,
+  pendingTerminal,
+  reconnectHover,
+  terminalConnectionCount,
+  controllerRef,
+  x,
+  y,
+  width,
+  zoom,
+}: {
+  component: SchematicComponent;
+  selected: boolean;
+  pendingTerminal: ElectronicsWorkbenchController['pendingTerminal'];
+  reconnectHover: ElectronicsWorkbenchController['reconnectHover'];
+  terminalConnectionCount: ElectronicsWorkbenchController['terminalConnectionCount'];
+  controllerRef: { readonly current: ElectronicsWorkbenchController };
+  x: number;
+  y: number;
+  width: number;
+  zoom: number;
+}) {
+  const entry = catalogEntry(component);
+  if (!entry?.asset || !entry.terminals) return null;
+  return (
+    <g
+      className={selected ? 'workbench-component-selected' : undefined}
+      data-testid="component-terminal-overlay"
+      data-component-id={component.id}
+      data-kind={component.kind}
+    >
+      {(component.componentTypeId === 'l298n-motor-driver'
+        ? (component.pinIds ?? Object.keys(entry.terminals))
+        : Object.keys(entry.terminals)
+      ).map((terminal) => {
+        if (component.holeBindings?.[terminal]) return null;
+        if (!entry.terminals[terminal] && !l298nExternalEnablePad(component, terminal)) return null;
+        const terminalSpec = entry.terminals[terminal] ?? { label: terminal };
+        const point = terminalPosition(
+          component,
+          component.position,
+          terminal,
+          component.rotation ?? 0,
+        );
+        if (!point) return null;
+        const dropTarget =
+          reconnectHover?.componentId === component.id && reconnectHover.terminal === terminal;
+        const pending =
+          (pendingTerminal?.componentId === component.id &&
+            pendingTerminal.terminal === terminal) ||
+          dropTarget;
+        const connected = terminalConnectionCount(component.id, terminal) > 0;
+        const terminalHitRadius = TERMINAL_HIT_RADIUS;
+        return (
+          <g
+            key={terminal}
+            className={`workbench-terminal${pending ? ' pending' : ''}${
+              dropTarget ? ' drop-target' : ''
+            }${connected ? ' connected' : ''}`}
+            transform={`translate(${point.x} ${point.y})`}
+            data-connected={connected ? 'true' : 'false'}
+          >
+            <rect
+              className="workbench-terminal-hit"
+              x={-terminalHitRadius}
+              y={-terminalHitRadius}
+              width={terminalHitRadius * 2}
+              height={terminalHitRadius * 2}
+              rx={TERMINAL_HIT_CORNER_RADIUS}
+              data-terminal-component-id={component.id}
+              data-terminal-id={terminal}
+              onPointerDown={(event) =>
+                controllerRef.current.startWireTerminalPointer(event, component.id, terminal)
+              }
+              onClick={(event) => {
+                event.stopPropagation();
+                if (!controllerRef.current.consumeTerminalClick(event.detail)) {
+                  controllerRef.current.clickTerminal(component.id, terminal, event.shiftKey, {
+                    x: event.clientX,
+                    y: event.clientY,
+                  });
+                }
+              }}
+              role="button"
+              tabIndex={0}
+              aria-label={`${entry.label}: вывод ${terminalSpec.label}, ${
+                connected ? 'подключён' : 'свободен'
+              }`}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  controllerRef.current.clickTerminal(component.id, terminal);
+                }
+              }}
+            />
+            <rect
+              className="workbench-terminal-dot"
+              x={-TERMINAL_MARKER_SIZE / 2}
+              y={-TERMINAL_MARKER_SIZE / 2}
+              width={TERMINAL_MARKER_SIZE}
+              height={TERMINAL_MARKER_SIZE}
+              rx={1}
+            />
+            {(() => {
+              const label = terminalSpec.label;
+              const tooltip = tooltipPlacement(label, point, { x, y, width }, zoom);
+              return (
+                <g className="workbench-terminal-tooltip">
+                  <text x={tooltip.x + tooltip.width / 2} y={tooltip.textY} fontSize={12 / zoom}>
+                    {label}
+                  </text>
+                </g>
+              );
+            })()}
+          </g>
+        );
+      })}
+    </g>
+  );
+});

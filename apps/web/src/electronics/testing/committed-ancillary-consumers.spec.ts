@@ -213,10 +213,75 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 describe('committed ancillary result consumers', () => {
-  it('retains the native LED owner and resident image through Run, preparation, generation clear and Stop', async () => {
+  it('keeps the Uno image mounted and updates only the indicated lamps on timed frames', async () => {
+    const entry = catalogEntry('arduino-uno')!;
+    const component = {
+      id: 'uno',
+      kind: entry.kind,
+      componentTypeId: entry.key,
+      value: entry.defaultValue,
+      position: { x: 0, y: 0 },
+    };
+    await act(async () =>
+      root.render(
+        createElement(
+          NativeOpticalProvider,
+          { port },
+          createElement(
+            'svg',
+            null,
+            createElement(ProductionComponentVisual, {
+              entry,
+              component,
+              width: 345,
+              height: 267,
+              visualState: 'default',
+              simulationRunning: true,
+            }),
+          ),
+        ),
+      ),
+    );
+    const body = host.querySelector('image');
+    expect(body).not.toBeNull();
+    const lamp = (id: string) =>
+      host.querySelector('[data-testid="arduino-led-' + id + '"]')?.getAttribute('data-active');
+    for (const [ms, high, signal] of [
+      [0, false, ''],
+      [99, true, ''],
+      [100, true, 'tx'],
+      [219, true, 'tx'],
+      [220, false, ''],
+      [300, false, 'rx'],
+      [420, true, ''],
+      [540, true, 'tx'],
+      [660, false, ''],
+      [740, false, 'rx'],
+      [860, true, ''],
+    ] as const) {
+      const sample = observation(false);
+      await act(async () =>
+        port.setObservation({
+          ...sample,
+          frame: {
+            ...sample.frame,
+            atMicroseconds: ms * 1000,
+            arduinoLStates: new Map([['uno', high]]),
+          },
+        }),
+      );
+      expect(host.querySelector('image')).toBe(body);
+      expect(lamp('l')).toBe(String(high));
+      expect(lamp('tx')).toBe(String(signal === 'tx'));
+      expect(lamp('rx')).toBe(String(signal === 'rx'));
+    }
+  });
+
+  it.each(['preview', 'managed'])('retains the %s LED image across Run and Stop', async (mode) => {
     const component = schematic.components[0]!;
     const entry = catalogEntry(component);
     if (!entry) throw new Error('Missing LED fixture catalog entry');
+    const onLedAssetReadiness = mode === 'managed' ? vi.fn() : undefined;
     const renderNative = (running: boolean) =>
       createElement(
         NativeOpticalProvider,
@@ -231,6 +296,7 @@ describe('committed ancillary result consumers', () => {
             height: 60,
             visualState: 'off',
             simulationRunning: running,
+            onLedAssetReadiness,
           }),
         ),
       );
@@ -239,6 +305,7 @@ describe('committed ancillary result consumers', () => {
       'image.workbench-led-asset[href$="_i000.svg"]',
     );
     expect(resident).not.toBeNull();
+    expect(resident!.hasAttribute('data-led-asset-active')).toBe(mode === 'managed');
     const asset = resident!.getAttribute('href')!.replace('_i000.svg', '_i080.svg');
     await act(async () =>
       port.setPreparation({ token: 'native-continuity', assets: new Map([['led', asset]]) }),
@@ -256,6 +323,46 @@ describe('committed ancillary result consumers', () => {
     await act(async () => root.render(renderNative(false)));
     expect(resident!.isConnected).toBe(true);
     expect(host.querySelector('image.workbench-led-asset[href$="_i000.svg"]')).toBe(resident);
+  });
+
+  it('prepares a mounted image without rebuilding the held LED artwork', async () => {
+    const component = schematic.components[0]!;
+    const entry = catalogEntry(component)!;
+    const readFit = vi.fn(() => entry.assetFit);
+    const measured = Object.defineProperty({ ...entry }, 'assetFit', { get: readFit });
+    await act(async () =>
+      root.render(
+        createElement(
+          NativeOpticalProvider,
+          { port },
+          createElement(
+            'svg',
+            null,
+            createElement(ProductionComponentVisual, {
+              entry: measured,
+              component,
+              width: 40,
+              height: 60,
+              visualState: 'off',
+              simulationRunning: true,
+              onLedAssetReadiness: vi.fn(),
+            }),
+          ),
+        ),
+      ),
+    );
+    const resident = host.querySelector('image.workbench-led-asset');
+    const asset = resident!.getAttribute('href')!.replace('_i000.svg', '_i080.svg');
+    expect(readFit).toHaveBeenCalled();
+    readFit.mockClear();
+    for (const token of ['native:1:1', '1:2'])
+      await act(async () => port.setPreparation({ token, assets: new Map([['led', asset]]) }));
+    expect(host.querySelector('image[data-led-asset-active="true"]')).toBe(resident);
+    expect(host.querySelector('image[href$="_i080.svg"]')).not.toBeNull();
+    expect(readFit).not.toHaveBeenCalled();
+    expect(port.getCommittedSnapshot()).toBeNull();
+    await act(async () => port.setObservation(observation(false)));
+    expect(readFit).toHaveBeenCalled();
   });
 
   it('routes real body pointer-down and click through the owner alpha hit check', async () => {

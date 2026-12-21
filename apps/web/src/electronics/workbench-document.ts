@@ -7,6 +7,7 @@ import type {
 } from '../api';
 import { photoresistorLightSourceId } from '@asa-lab/electronics';
 import { resolveElectricalModelIdentity } from '@asa-lab/electronics/simulation';
+import { liIonHolders } from './li-ion-holder';
 import { newClientId } from '../client-id';
 import { terminalPositionInDocument } from './circuit-presentation';
 export { terminalPositionInDocument };
@@ -172,16 +173,29 @@ export function boardVariantFits(
   );
 }
 
+export { liIonHolders };
+
+export function selectedLiIonHolder(
+  component: Pick<SchematicComponent, 'componentTypeId' | 'stateProperties'> | null | undefined,
+) {
+  return component?.stateProperties?.['cellFormat'] === '18650'
+    ? liIonHolders.find((p) => p.holder === component.componentTypeId)
+    : undefined;
+}
+
 export function updateSelectionVariant(
   document: SchematicDocument,
   selection: Selection,
-  componentTypeId: string,
+  variantId: string,
 ): SchematicDocument | null {
   if (selection?.kind !== 'component' || selection.ids.length !== 1) return null;
+  const pack = liIonHolders.find((item) => item.id === variantId);
+  const componentTypeId = pack?.holder ?? variantId;
   const entry = catalogEntry(componentTypeId);
   const current = document.components.find((component) => component.id === selection.id);
   const currentEntry = current ? catalogEntry(current) : null;
   if (!entry || !current || !currentEntry) return null;
+  if (pack && currentEntry.familyId !== 'battery-holder-aa') return null;
 
   if (current.kind === 'breadboard' && !boardVariantFits(document, current.id, componentTypeId))
     return null;
@@ -211,22 +225,36 @@ export function updateSelectionVariant(
     360) as NonNullable<SchematicComponent['rotation']>;
   const currentSize = currentEntry ? renderedSize(currentEntry, currentRotation) : null;
   const nextSize = renderedSize(entry, rotation);
+  const resizingHolder =
+    currentEntry.familyId === 'battery-holder-aa' && entry.familyId === 'battery-holder-aa';
   const component: SchematicComponent = {
     ...current,
     kind: entry.kind,
     componentTypeId,
     variantId: componentTypeId,
     ...modelIdentity,
-    value: entry.defaultValue,
+    value: pack?.value ?? entry.defaultValue,
     ...(current.name === undefined
       ? {}
-      : { name: current.name === currentEntry?.label ? entry.label : current.name }),
+      : {
+          name:
+            current.name === currentEntry.label ||
+            current.name === selectedLiIonHolder(current)?.label
+              ? (pack?.label ?? entry.label)
+              : current.name,
+        }),
     ...(entry.defaultState === undefined ? {} : { state: entry.defaultState }),
     ...(entry.defaultWiperPosition === undefined
       ? {}
       : { wiperPosition: entry.defaultWiperPosition }),
-    stateProperties:
-      currentEntry.familyId === 'piezo' && entry.familyId === 'piezo'
+    stateProperties: pack
+      ? {
+          ...entry.defaultStateProperties,
+          cellFormat: '18650',
+          internalResistanceOhm: pack.resistance,
+          maxContinuousCurrentAmp: 2.55,
+        }
+      : currentEntry.familyId === 'piezo' && entry.familyId === 'piezo'
         ? {
             ...entry.defaultStateProperties,
             piezoMode: current.stateProperties?.['piezoMode'] ?? 'passive',
@@ -251,10 +279,13 @@ export function updateSelectionVariant(
     ),
     internalConnections,
   };
+  // AA and 18650 have different lengths. Align the wire exit instead of
+  // the centre, keeping both endpoints fixed for any rotation or mirror.
+  const replacement = resizingHolder ? alignHolder(current, component) : component;
   const remapTerminal = (terminal: Terminal): Terminal => replacementMap.get(terminal) ?? terminal;
   return {
     ...document,
-    components: document.components.map((item) => (item.id === selection.id ? component : item)),
+    components: document.components.map((item) => (item.id === selection.id ? replacement : item)),
     connections: document.connections.map((wire) => ({
       ...wire,
       from:
@@ -267,6 +298,21 @@ export function updateSelectionVariant(
           : wire.to,
     })),
   };
+}
+
+function alignHolder(current: SchematicComponent, next: SchematicComponent): SchematicComponent {
+  const oriented = {
+    ...next,
+    stateProperties: {
+      ...next.stateProperties,
+      ...(current.stateProperties?.['mirrorX'] === true ? { mirrorX: true } : {}),
+      ...(current.stateProperties?.['mirrorY'] === true ? { mirrorY: true } : {}),
+    },
+  };
+  const before = terminalPosition(current, current.position, 'BAT-', current.rotation);
+  const offset = terminalPosition(oriented, { x: 0, y: 0 }, 'BAT-', oriented.rotation);
+  if (!before || !offset) return oriented;
+  return { ...oriented, position: { x: before.x - offset.x, y: before.y - offset.y } };
 }
 
 export function duplicateComponentInDocument(
@@ -522,6 +568,7 @@ export function updateSelectionProperties(
   // selector out of the saved circuit and of the electrical model.
   if ('aaPackPreset' in properties) {
     const battery = document.components.find((c) => c.id === selection.id);
+    if (selectedLiIonHolder(battery)) return null;
     const pack = aaPackOptions(battery?.componentTypeId)?.find(
       (item) => item.id === properties.aaPackPreset,
     );

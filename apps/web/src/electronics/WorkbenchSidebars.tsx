@@ -1,4 +1,6 @@
 import { arduinoPinRuntimeLabel } from './arduino-pin-label';
+import { ComponentMeasurements } from './ComponentMeasurements';
+import { additionalMeasurements, currentText, metricText } from './component-measurements';
 import { ToolButton } from './WorkbenchToolButton';
 import { MotorControls, MotorMotion, motorDirectionLabel } from './MotorControls';
 import {
@@ -36,7 +38,12 @@ import {
   type ComponentCategory,
 } from './component-catalog';
 import { ComponentPreview as ProductionPreview } from './component-preview';
-import { aaPackOptions, boardVariantFits } from './workbench-document';
+import {
+  aaPackOptions,
+  boardVariantFits,
+  liIonHolders,
+  selectedLiIonHolder,
+} from './workbench-document';
 import { L298nControls } from './L298nControls';
 import { ServoLoadControls } from './ServoLoadControls';
 import { PirSensorControls } from './PirSensorControls';
@@ -169,10 +176,12 @@ function GearmotorMeasurements({
           <dt>Обмотка</dt>
           <dd>{windingLabel}</dd>
         </div>
-        <div>
-          <dt>Температура</dt>
-          <dd>{(measurement.temperatureCelsius ?? 25).toFixed(1)} °C</dd>
-        </div>
+        {measurement.temperatureCelsius !== undefined ? (
+          <div>
+            <dt>Температура</dt>
+            <dd>{measurement.temperatureCelsius.toFixed(1)} °C</dd>
+          </div>
+        ) : null}
       </dl>
       <details className="workbench-gearmotor-details">
         <summary>Подробные параметры</summary>
@@ -720,7 +729,8 @@ export function WorkbenchInspector({
   const selectedIsArduino = c.selectedEntry?.key === 'arduino-uno';
   const selectedIsL298n = c.selectedEntry?.key === 'l298n-motor-driver';
   const holder = c.selectedComponent;
-  const packs = aaPackOptions(holder?.componentTypeId);
+  const lithium = selectedLiIonHolder(holder);
+  const packs = lithium ? undefined : aaPackOptions(holder?.componentTypeId);
   const cells =
     holder && packs
       ? packs.find(
@@ -858,7 +868,11 @@ export function WorkbenchInspector({
             c.selectedComponent!.kind,
             c.selectedEntry!.description,
             c.selectedEntry!.key,
-            selectedLedColour ? { ledColour: selectedLedColour } : undefined,
+            lithium
+              ? { lithiumVoltage: lithium.value }
+              : selectedLedColour
+                ? { ledColour: selectedLedColour }
+                : undefined,
           ),
         );
       }
@@ -866,17 +880,21 @@ export function WorkbenchInspector({
     return () => {
       active = false;
     };
-  }, [c.selectedComponent, c.selectedEntry, helpOpen, selectedLedColour]);
+  }, [c.selectedComponent, c.selectedEntry, helpOpen, selectedLedColour, lithium]);
   const informationProfile =
     c.selectedComponent && c.selectedFamily
       ? componentInformationProfile(c.selectedFamily.familyId, c.selectedComponent.kind)
       : null;
   const technicalMetrics =
-    informationProfile && measurement
+    stateOpen && informationProfile && measurement
       ? informationProfile.technicalMetrics.flatMap((metric) => {
           const value = readMetricBinding(metric.metricBindingId, measurement);
           return value === null ? [] : [{ ...metric, value }];
         })
+      : [];
+  const extra =
+    stateOpen && measurement && c.selectedEntry && !selectedIsSevenSegment
+      ? additionalMeasurements(c.selectedEntry.key, measurement)
       : [];
   const resistanceComponent =
     c.selectedComponent && ['resistor', 'potentiometer'].includes(c.selectedComponent.kind)
@@ -982,7 +1000,9 @@ export function WorkbenchInspector({
                     ? 'Провод'
                     : c.selection.ids.length > 1
                       ? `Выбрано: ${c.selection.ids.length}`
-                      : (c.selectedFamily?.familyLabel ?? c.selectedEntry?.label ?? 'Компонент')}
+                      : lithium
+                        ? 'Отсек 18650'
+                        : (c.selectedFamily?.familyLabel ?? c.selectedEntry?.label ?? 'Компонент')}
                 </span>
               </div>
               {c.selectedComponent ? (
@@ -1056,7 +1076,7 @@ export function WorkbenchInspector({
                     title={
                       c.simulationRunning ? 'Остановите симуляцию для замены детали' : undefined
                     }
-                    value={c.selectedComponent.variantId ?? c.selectedEntry.key}
+                    value={lithium?.id ?? c.selectedComponent.variantId ?? c.selectedEntry.key}
                     onChange={(event) => c.setSelectedVariant(event.target.value)}
                   >
                     {c.selectedFamily.variants.map((variant) => (
@@ -1073,6 +1093,21 @@ export function WorkbenchInspector({
                         {boardChoices?.has(variant.variantId) ? ' · нет нужных контактов' : ''}
                       </option>
                     ))}
+                    {c.selectedFamily.familyId === 'battery-holder-aa'
+                      ? liIonHolders.map((pack) => (
+                          <option
+                            key={pack.id}
+                            value={pack.id}
+                            disabled={
+                              !c.selectedFamily?.variants.some(
+                                (v) => v.enabled && v.variantId === pack.holder,
+                              )
+                            }
+                          >
+                            {pack.label}
+                          </option>
+                        ))
+                      : null}
                   </select>
                 </label>
               ) : null}
@@ -1085,6 +1120,13 @@ export function WorkbenchInspector({
                   onChange={(event) => c.updateSelectedName(event.target.value)}
                 />
               </label>
+              {lithium && (
+                <p className="workbench-component-note">
+                  Li-ion · {lithium.label}. Сопротивление отсека{' '}
+                  {lithium.resistance.toLocaleString('ru-RU')} Ом. Модель учитывает просадку и
+                  нагрев. Заряд и разряд во времени не моделируются.
+                </p>
+              )}
               {packs && holder ? (
                 <label className="workbench-battery-preset">
                   <span>Батарейки</span>
@@ -1902,19 +1944,23 @@ export function WorkbenchInspector({
                     <strong>{transistorStateLabel}</strong>
                     <small>{transistorStateExplanation}</small>
                   </div>
-                  {transistorType === 'npn' && measurement ? (
+                  {transistorType !== 'fet' &&
+                  measurement &&
+                  measurement.baseCurrent !== undefined &&
+                  measurement.collectorCurrent !== undefined &&
+                  measurement.emitterCurrent !== undefined ? (
                     <dl className="workbench-transistor-currents" aria-label="Токи транзистора">
                       <div>
                         <dt>Ток управления (база)</dt>
-                        <dd>{((measurement.baseCurrent ?? 0) * 1_000).toFixed(2)} мА</dd>
+                        <dd>{currentText(measurement.baseCurrent)}</dd>
                       </div>
                       <div>
                         <dt>Ток нагрузки (коллектор)</dt>
-                        <dd>{((measurement.collectorCurrent ?? 0) * 1_000).toFixed(2)} мА</dd>
+                        <dd>{currentText(measurement.collectorCurrent)}</dd>
                       </div>
                       <div>
                         <dt>Общий ток (эмиттер)</dt>
-                        <dd>{((measurement.emitterCurrent ?? 0) * 1_000).toFixed(2)} мА</dd>
+                        <dd>{currentText(measurement.emitterCurrent)}</dd>
                       </div>
                     </dl>
                   ) : null}
@@ -2036,38 +2082,62 @@ export function WorkbenchInspector({
                 </div>
               ) : null}
 
-              {stateOpen && !selectedIsRgbLed && !selectedIsSevenSegment ? (
+              {extra.length > 0 ? (
+                <dl
+                  className="workbench-measurements"
+                  aria-label="Показания модели"
+                  data-testid="component-model-readings"
+                >
+                  {extra.map(([label, value]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
+              {stateOpen &&
+              !selectedIsRgbLed &&
+              !selectedIsSevenSegment &&
+              c.selectedComponent.kind !== 'breadboard' ? (
                 <dl
                   className="workbench-terminal-list"
                   aria-label="Подключение выводов"
                   data-testid={selectedIsArduino ? 'arduino-pin-details' : undefined}
                 >
-                  {Object.entries(c.selectedEntry.terminals)
-                    .slice(0, c.selectedComponent.kind === 'breadboard' ? 0 : undefined)
-                    .map(([terminal, spec]) => {
-                      const connected =
-                        c.terminalConnectionCount(c.selectedComponent!.id, terminal) > 0;
-                      const voltage = measurement?.terminalVoltages[terminal];
-                      return (
-                        <div key={terminal}>
-                          <dt>{spec?.label ?? terminal}</dt>
-                          <dd
-                            className={`workbench-terminal-status${connected ? ' connected' : ''}${
-                              selectedIsArduino ? ' arduino-pin-status' : ''
-                            }`}
-                            title={c.terminalConnectionLabel(c.selectedComponent!.id, terminal)}
-                          >
-                            {connected ? 'Подключён' : 'Свободен'}
-                            {c.simulationRunning && voltage !== undefined
-                              ? ` · ${voltage.toFixed(3)} В`
-                              : ''}
-                            {c.simulationRunning && selectedIsArduino
-                              ? arduinoPinRuntimeLabel(terminal, measurement)
-                              : ''}
-                          </dd>
-                        </div>
-                      );
-                    })}
+                  {Object.entries(c.selectedEntry.terminals).map(([terminal, spec]) => {
+                    const connected =
+                      c.terminalConnectionCount(c.selectedComponent!.id, terminal) > 0;
+                    const voltage = measurement?.terminalVoltages[terminal];
+                    const current = measurement?.terminalCurrents?.[terminal];
+                    return (
+                      <div key={terminal}>
+                        <dt>{spec?.label ?? terminal}</dt>
+                        <dd
+                          className={`workbench-terminal-status${connected ? ' connected' : ''}${
+                            selectedIsArduino ? ' arduino-pin-status' : ''
+                          }`}
+                          title={c.terminalConnectionLabel(c.selectedComponent!.id, terminal)}
+                        >
+                          {connected ? 'Подключён' : 'Свободен'}
+                          {c.simulationRunning && voltage !== undefined
+                            ? ` · ${metricText(voltage, 'В', 3)}`
+                            : ''}
+                          {c.simulationRunning && connected && current !== undefined ? (
+                            <span
+                              className="workbench-pin-current"
+                              title="Положительный ток входит в компонент"
+                            >
+                              {currentText(current)}
+                            </span>
+                          ) : null}
+                          {c.simulationRunning && selectedIsArduino
+                            ? arduinoPinRuntimeLabel(terminal, measurement)
+                            : ''}
+                        </dd>
+                      </div>
+                    );
+                  })}
                 </dl>
               ) : null}
 
@@ -2209,7 +2279,13 @@ export function WorkbenchInspector({
                 </dl>
               ) : null}
 
-              {stateOpen && measurement && !selectedIsGearmotor && technicalMetrics.length > 0 ? (
+              {stateOpen &&
+              measurement &&
+              !selectedIsGearmotor &&
+              (technicalMetrics.length > 0 ||
+                selectedIsSignalGenerator ||
+                selectedIsOscilloscope ||
+                measurement.temperatureCelsius !== undefined) ? (
                 <dl
                   className="workbench-measurements"
                   data-profile-family={informationProfile?.componentFamilyId}
@@ -2219,9 +2295,8 @@ export function WorkbenchInspector({
                       <dt>{metric.label}</dt>
                       <dd>
                         {typeof metric.value === 'number'
-                          ? metric.value.toFixed(metric.precision)
-                          : metric.value}{' '}
-                        {metric.unit}
+                          ? metricText(metric.value, metric.unit, metric.precision)
+                          : metric.value}
                       </dd>
                     </div>
                   ))}
@@ -2332,63 +2407,7 @@ export function WorkbenchInspector({
                       </div>
                     </>
                   ) : null}
-                  {measurement.temperatureCelsius !== undefined ? (
-                    <div>
-                      <dt>Температура</dt>
-                      <dd>{measurement.temperatureCelsius.toFixed(1)} °C</dd>
-                    </div>
-                  ) : null}
-                  {measurement.accumulatedDamagePercent !== undefined &&
-                  measurement.accumulatedDamagePercent > 0 ? (
-                    <div>
-                      <dt>Накопленный износ</dt>
-                      <dd>{measurement.accumulatedDamagePercent.toFixed(0)}%</dd>
-                    </div>
-                  ) : null}
-                  {measurement.internalResistanceOhm !== undefined ? (
-                    <div>
-                      <dt>Внутреннее сопротивление</dt>
-                      <dd>{measurement.internalResistanceOhm.toFixed(3)} Ом</dd>
-                    </div>
-                  ) : null}
-                  {measurement.voltageSag !== undefined ? (
-                    <div>
-                      <dt>Просадка напряжения</dt>
-                      <dd>{measurement.voltageSag.toFixed(3)} В</dd>
-                    </div>
-                  ) : null}
-                  {measurement.internalPower !== undefined ? (
-                    <div>
-                      <dt>Нагрев источника</dt>
-                      <dd>{measurement.internalPower.toFixed(3)} Вт</dd>
-                    </div>
-                  ) : null}
-                  {selectedIsAdjustableSource && measurement.regulationMode ? (
-                    <>
-                      <div>
-                        <dt>Выход</dt>
-                        <dd>{measurement.regulatedOutputEnabled ? 'Включён' : 'Выключен'}</dd>
-                      </div>
-                      <div>
-                        <dt>Режим стабилизации</dt>
-                        <dd>
-                          {measurement.regulationMode === 'cc'
-                            ? 'CC · ограничение тока'
-                            : measurement.regulationMode === 'cv'
-                              ? 'CV · стабилизация напряжения'
-                              : 'Выход выключен'}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>Уставка</dt>
-                        <dd>{(measurement.voltageSetpointVolt ?? 0).toFixed(1)} В</dd>
-                      </div>
-                      <div>
-                        <dt>Предел тока</dt>
-                        <dd>{(measurement.currentLimitAmp ?? 0).toFixed(2)} А</dd>
-                      </div>
-                    </>
-                  ) : null}
+                  <ComponentMeasurements measurement={measurement} />
                   {selectedIsSignalGenerator && measurement.signalWaveform ? (
                     <>
                       <div>

@@ -54,6 +54,24 @@ export type CommittedPresentationController = Pick<
   | 'errorDiagnosticComponentIds'
 >;
 
+// One immutable workbench controller and one committed frame are shared by
+// every body in the stage. Copy the controller once per pair, not once per part.
+const presented = new WeakMap<
+  CommittedPresentationController,
+  { projection: ReturnType<typeof projectResult>; controller: CommittedPresentationController }
+>();
+
+function withProjection<T extends CommittedPresentationController>(
+  controller: T,
+  projection: ReturnType<typeof projectResult>,
+): T {
+  const held = presented.get(controller);
+  if (held?.projection === projection) return held.controller as T;
+  const next = { ...controller, ...projection };
+  presented.set(controller, { projection, controller: next });
+  return next;
+}
+
 export function useCommittedWorkbenchPresentation<T extends CommittedPresentationController>(
   controller: T,
   select?: (projection: ReturnType<typeof projectResult>) => string,
@@ -68,7 +86,7 @@ export function useCommittedWorkbenchPresentation<T extends CommittedPresentatio
     presentation?.getCommittedSnapshot()?.result ?? null,
   );
   return useMemo(
-    () => (!presentation ? controller : { ...controller, ...projection }),
+    () => (!presentation ? controller : withProjection(controller, projection)),
     [controller, presentation, projection],
   );
 }
