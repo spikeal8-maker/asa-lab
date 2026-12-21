@@ -43,6 +43,9 @@ export function CanvasAnnotationLayer({
     }
   }, []);
   useLayoutEffect(() => {
+    // Only the selected annotation has screen-sized handles. Querying an SVG
+    // transform on every simulation frame otherwise forces a layout flush.
+    if (controller.selectedIds.length === 0) return;
     const matrix = layer.current?.getScreenCTM?.();
     const scale = matrix ? Math.hypot(matrix.a, matrix.b) : 1;
     if (Number.isFinite(scale) && scale > 0)

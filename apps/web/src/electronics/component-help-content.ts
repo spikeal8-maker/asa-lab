@@ -19,7 +19,7 @@ export function componentHelpSections(
   kind: ComponentKind,
   catalogDescription: string,
   variantId?: string,
-  options?: { readonly ledColour?: string },
+  options?: { readonly ledColour?: string; readonly lithiumVoltage?: number },
 ): readonly HelpSection[] {
   if (variantId === 'l298n-motor-driver')
     return [
@@ -496,9 +496,12 @@ export function componentHelpSections(
       {
         id: 'description',
         title: 'Описание',
-        text: holder
-          ? `Батарейный отсек соединяет ${holder[1]} элементов AA последовательно и даёт номинально ${voltage} В.`
-          : `Батарея — фиксированный источник постоянного напряжения${Number.isFinite(voltage) ? ` ${voltage} В` : ''}.`,
+        text:
+          holder && options?.lithiumVoltage !== undefined
+            ? `Литий-ионный отсек ${holder[1]} × 18650. Номинальное напряжение ${options.lithiumVoltage.toLocaleString('ru-RU')} В. Модель учитывает просадку напряжения и нагрев. Заряд и разряд во времени не моделируются.`
+            : holder
+              ? `Батарейный отсек ${holder[1]} × AA. Номинальное напряжение ${voltage.toLocaleString('ru-RU')} В.`
+              : `Батарея — фиксированный источник постоянного напряжения${Number.isFinite(voltage) ? ` ${voltage} В` : ''}.`,
       },
       {
         id: 'principle',
@@ -508,7 +511,7 @@ export function componentHelpSections(
       {
         id: 'safety',
         title: 'Перегрузка',
-        text: 'Короткое замыкание или слишком малая нагрузка вызывает большой ток. Вкладка I показывает нагрузку по току, просадку напряжения и мощность нагрева источника.',
+        text: 'Короткое замыкание или слишком малое сопротивление нагрузки вызывает большой ток. Вкладка I показывает нагрузку по току, просадку напряжения и мощность нагрева источника.',
       },
     ];
   }

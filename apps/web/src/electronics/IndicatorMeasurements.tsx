@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { metricText } from './component-measurements';
 import {
   SEVEN_SEGMENT_COMMON_TERMINALS,
   SEVEN_SEGMENT_TERMINALS,
@@ -46,10 +47,18 @@ export function RgbLedMeasurements({
           {isConnected('common') ? 'Подключён' : 'Свободен'}
         </dd>
       </div>
-      <div>
-        <dt>Общая мощность</dt>
-        <dd>{(measurement?.power ?? 0).toFixed(3)} Вт</dd>
-      </div>
+      {measurement?.power !== undefined ? (
+        <div>
+          <dt>Общая мощность</dt>
+          <dd>{metricText(measurement.power, 'Вт', 3)}</dd>
+        </div>
+      ) : null}
+      {measurement?.currentUtilizationPercent !== undefined ? (
+        <div>
+          <dt>Нагрузка по току</dt>
+          <dd>{measurement.currentUtilizationPercent.toFixed(1)}%</dd>
+        </div>
+      ) : null}
     </dl>
   );
 }
@@ -118,6 +127,18 @@ export function SevenSegmentMeasurements({
           <dt>Общий ток сегментов</dt>
           <dd>{(Math.abs(measurement?.current ?? 0) * 1_000).toFixed(2)} мА</dd>
         </div>
+        {measurement?.power !== undefined ? (
+          <div>
+            <dt>Общая мощность</dt>
+            <dd>{metricText(measurement.power, 'Вт', 3)}</dd>
+          </div>
+        ) : null}
+        {measurement?.currentUtilizationPercent !== undefined ? (
+          <div>
+            <dt>Нагрузка по току</dt>
+            <dd>{measurement.currentUtilizationPercent.toFixed(1)}%</dd>
+          </div>
+        ) : null}
       </dl>
     </>
   );

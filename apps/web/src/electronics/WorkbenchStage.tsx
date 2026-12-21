@@ -1,8 +1,10 @@
 import { ScopeSamples } from './ScopeSamples';
+import { createWireLayout, type WireRoutes } from './wire-layout';
 import { SPST_COMPONENT_TYPE } from './component-catalog';
 import { computeSupplySwitchClipGeometry } from './supply-switch-hit-geometry';
 import {
   useCallback,
+  memo,
   useId,
   useEffect,
   useLayoutEffect,
@@ -984,27 +986,14 @@ export function WorkbenchStage({
     selectedWire && selectedWireToComponent
       ? terminalPositionInDocument(document, selectedWireToComponent, selectedWire.to.terminal)
       : null;
-  const routedWires = document.connections.flatMap((wire) => {
-    const fromComponent = document.components.find((item) => item.id === wire.from.componentId);
-    const toComponent = document.components.find((item) => item.id === wire.to.componentId);
-    if (!fromComponent || !toComponent) return [];
-    const from = terminalPositionInDocument(document, fromComponent, wire.from.terminal);
-    const to = terminalPositionInDocument(document, toComponent, wire.to.terminal);
-    if (!from || !to) return [];
-    const selected = c.selection?.kind === 'wire' && c.selection.id === wire.id;
-    const displayedFrom =
-      selected && c.reconnectEndpoint === 'from' && c.wirePreviewEnd ? c.wirePreviewEnd : from;
-    const displayedTo =
-      selected && c.reconnectEndpoint === 'to' && c.wirePreviewEnd ? c.wirePreviewEnd : to;
-    return [
-      {
-        wire,
-        selected,
-        points: wirePoints(displayedFrom, displayedTo, wire.vertices),
-        path: roundedWirePath(wirePoints(displayedFrom, displayedTo, wire.vertices)),
-      },
-    ];
+  const [layout] = useState(createWireLayout);
+  const routedWires = layout(document, selectedWire?.id, c.reconnectEndpoint, c.wirePreviewEnd);
+  // Cached hit targets dispatch to the current committed editing tools.
+  const wireDown = useRef(handleWirePointerDown);
+  useLayoutEffect(() => {
+    wireDown.current = handleWirePointerDown;
   });
+  const dispatchWireDown = useCallback<WireDown>((...args) => wireDown.current(...args), []);
   const bodyPaintOrder = [
     ...orderedComponents.filter(wiresAboveComponentBody),
     ...orderedComponents.filter((part) => part.kind !== 'wire' && !wiresAboveComponentBody(part)),
@@ -1294,61 +1283,10 @@ export function WorkbenchStage({
               : undefined
           }
         >
-          {routedWires.map(({ wire, path }) => (
-            <path
-              key={wire.id}
-              data-testid="wire-hit"
-              data-wire-id={wire.id}
-              className="workbench-wire-hit"
-              d={path}
-              vectorEffect="non-scaling-stroke"
-              onPointerDown={(event) => handleWirePointerDown(event, wire.id)}
-              onClick={(event) => event.stopPropagation()}
-            />
-          ))}
-          {routedWires.flatMap(({ wire, points }) =>
-            points.slice(0, -1).map((start, segmentIndex) => {
-              const end = points[segmentIndex + 1];
-              if (!end) return null;
-              const horizontal = Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
-              return (
-                <path
-                  key={`${wire.id}-segment-${segmentIndex}`}
-                  data-testid="wire-segment"
-                  data-wire-id={wire.id}
-                  data-wire-segment-index={segmentIndex}
-                  className={`workbench-wire-segment-hit ${horizontal ? 'horizontal' : 'vertical'}`}
-                  d={`M ${start.x} ${start.y} L ${end.x} ${end.y}`}
-                  vectorEffect="non-scaling-stroke"
-                  onPointerDown={(event) => handleWirePointerDown(event, wire.id, segmentIndex)}
-                  onClick={(event) => event.stopPropagation()}
-                />
-              );
-            }),
-          )}
+          <WireHitPaths routedWires={routedWires} handleWirePointerDown={dispatchWireDown} />
         </g>
         <g className="workbench-wire-layer workbench-wire-overlay" data-testid="wire-layer">
-          {routedWires.map(({ wire, path, selected }) => {
-            return (
-              <g key={wire.id} data-wire-id={wire.id}>
-                {/* No non-scaling-stroke on the wire itself. A wire is a physical
-                    object: zoom in and it should thicken along with the parts it
-                    connects. Pinning its width to screen pixels made it look like
-                    a hair stretched across magnified components. The hit path
-                    keeps a constant screen width, because that one is a target for
-                    the pointer rather than a thing being looked at. */}
-                {selected ? <path className="workbench-wire-selection" d={path} /> : null}
-                <path
-                  data-testid="schematic-wire"
-                  data-wire-id={wire.id}
-                  className="workbench-wire"
-                  d={path}
-                  stroke={wire.color ?? DEFAULT_WIRE_COLOR}
-                  pointerEvents="none"
-                />
-              </g>
-            );
-          })}
+          <WirePaintPaths routedWires={routedWires} />
           {c.pendingStart && c.wirePreviewEnd ? (
             <path
               className="workbench-wire-preview"
@@ -1595,3 +1533,83 @@ export function WorkbenchStage({
     </section>
   );
 }
+
+type WireDown = (
+  event: ReactPointerEvent<SVGPathElement>,
+  wireId: string,
+  segmentIndex?: number,
+) => void;
+const WireHitPaths = memo(function WireHitPaths({
+  routedWires,
+  handleWirePointerDown,
+}: {
+  routedWires: WireRoutes;
+  handleWirePointerDown: WireDown;
+}) {
+  return (
+    <>
+      {' '}
+      {routedWires.map(({ wire, path }) => (
+        <path
+          key={wire.id}
+          data-testid="wire-hit"
+          data-wire-id={wire.id}
+          className="workbench-wire-hit"
+          d={path}
+          vectorEffect="non-scaling-stroke"
+          onPointerDown={(event) => handleWirePointerDown(event, wire.id)}
+          onClick={(event) => event.stopPropagation()}
+        />
+      ))}
+      {routedWires.flatMap(({ wire, points }) =>
+        points.slice(0, -1).map((start, segmentIndex) => {
+          const end = points[segmentIndex + 1];
+          if (!end) return null;
+          const horizontal = Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
+          return (
+            <path
+              key={`${wire.id}-segment-${segmentIndex}`}
+              data-testid="wire-segment"
+              data-wire-id={wire.id}
+              data-wire-segment-index={segmentIndex}
+              className={`workbench-wire-segment-hit ${horizontal ? 'horizontal' : 'vertical'}`}
+              d={`M ${start.x} ${start.y} L ${end.x} ${end.y}`}
+              vectorEffect="non-scaling-stroke"
+              onPointerDown={(event) => handleWirePointerDown(event, wire.id, segmentIndex)}
+              onClick={(event) => event.stopPropagation()}
+            />
+          );
+        }),
+      )}
+    </>
+  );
+});
+
+const WirePaintPaths = memo(function WirePaintPaths({ routedWires }: { routedWires: WireRoutes }) {
+  return (
+    <>
+      {' '}
+      {routedWires.map(({ wire, path, selected }) => {
+        return (
+          <g key={wire.id} data-wire-id={wire.id}>
+            {/* No non-scaling-stroke on the wire itself. A wire is a physical
+                    object: zoom in and it should thicken along with the parts it
+                    connects. Pinning its width to screen pixels made it look like
+                    a hair stretched across magnified components. The hit path
+                    keeps a constant screen width, because that one is a target for
+                    the pointer rather than a thing being looked at. */}
+            {selected ? <path className="workbench-wire-selection" d={path} /> : null}
+            <path
+              data-testid="schematic-wire"
+              data-wire-id={wire.id}
+              className="workbench-wire"
+              d={path}
+              stroke={wire.color ?? DEFAULT_WIRE_COLOR}
+              pointerEvents="none"
+            />
+          </g>
+        );
+      })}
+    </>
+  );
+});

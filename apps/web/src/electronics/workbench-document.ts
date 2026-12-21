@@ -172,16 +172,39 @@ export function boardVariantFits(
   );
 }
 
+// Reuse the verified holder artwork and BAT terminals. The selector id is
+// never persisted as a new catalogue/model identity.
+export const liIonHolders = [1, 2].map((count) => ({
+  id: 'li-ion-18650-' + count,
+  holder: 'battery-holder-aa-' + count,
+  label: count + ' × 18650 · ' + (3.7 * count).toLocaleString('ru-RU') + ' В',
+  value: 3.7 * count,
+  // Educational series resistance, not a measured DC discharge curve.
+  // KBS INR18650E IS-2600, Rev 8.20.24, p. 1 (46 ± 5 mΩ at 1 kHz).
+  resistance: 0.05 * count,
+}));
+
+export function selectedLiIonHolder(
+  component: Pick<SchematicComponent, 'componentTypeId' | 'stateProperties'> | null | undefined,
+) {
+  return component?.stateProperties?.['cellFormat'] === '18650'
+    ? liIonHolders.find((p) => p.holder === component.componentTypeId)
+    : undefined;
+}
+
 export function updateSelectionVariant(
   document: SchematicDocument,
   selection: Selection,
-  componentTypeId: string,
+  variantId: string,
 ): SchematicDocument | null {
   if (selection?.kind !== 'component' || selection.ids.length !== 1) return null;
+  const pack = liIonHolders.find((item) => item.id === variantId);
+  const componentTypeId = pack?.holder ?? variantId;
   const entry = catalogEntry(componentTypeId);
   const current = document.components.find((component) => component.id === selection.id);
   const currentEntry = current ? catalogEntry(current) : null;
   if (!entry || !current || !currentEntry) return null;
+  if (pack && currentEntry.familyId !== 'battery-holder-aa') return null;
 
   if (current.kind === 'breadboard' && !boardVariantFits(document, current.id, componentTypeId))
     return null;
@@ -217,16 +240,28 @@ export function updateSelectionVariant(
     componentTypeId,
     variantId: componentTypeId,
     ...modelIdentity,
-    value: entry.defaultValue,
+    value: pack?.value ?? entry.defaultValue,
     ...(current.name === undefined
       ? {}
-      : { name: current.name === currentEntry?.label ? entry.label : current.name }),
+      : {
+          name:
+            current.name === currentEntry.label ||
+            current.name === selectedLiIonHolder(current)?.label
+              ? (pack?.label ?? entry.label)
+              : current.name,
+        }),
     ...(entry.defaultState === undefined ? {} : { state: entry.defaultState }),
     ...(entry.defaultWiperPosition === undefined
       ? {}
       : { wiperPosition: entry.defaultWiperPosition }),
-    stateProperties:
-      currentEntry.familyId === 'piezo' && entry.familyId === 'piezo'
+    stateProperties: pack
+      ? {
+          ...entry.defaultStateProperties,
+          cellFormat: '18650',
+          internalResistanceOhm: pack.resistance,
+          maxContinuousCurrentAmp: 2.55,
+        }
+      : currentEntry.familyId === 'piezo' && entry.familyId === 'piezo'
         ? {
             ...entry.defaultStateProperties,
             piezoMode: current.stateProperties?.['piezoMode'] ?? 'passive',
@@ -522,6 +557,7 @@ export function updateSelectionProperties(
   // selector out of the saved circuit and of the electrical model.
   if ('aaPackPreset' in properties) {
     const battery = document.components.find((c) => c.id === selection.id);
+    if (selectedLiIonHolder(battery)) return null;
     const pack = aaPackOptions(battery?.componentTypeId)?.find(
       (item) => item.id === properties.aaPackPreset,
     );

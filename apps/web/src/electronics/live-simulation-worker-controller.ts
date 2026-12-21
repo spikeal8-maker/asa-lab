@@ -175,9 +175,33 @@ function stripTimedRuntimeInputs(document: SchematicDocument): unknown {
   };
 }
 
+// A live edit shares topology, wires and untouched parts with the current
+// project. Serialize only the changed branches in that case. Preserve the
+// original comparison for replaced documents and structural edits.
 function sameCanonicalStructure(left: SchematicDocument, right: SchematicDocument): boolean {
+  if (left === right) return true;
+  const keys = Object.keys(left) as (keyof SchematicDocument)[];
+  const nextKeys = Object.keys(right);
+  if (
+    left.components.length === right.components.length &&
+    keys.length === nextKeys.length &&
+    keys.every(
+      (k, i) =>
+        k === nextKeys[i] && (k === 'simulation' || k === 'components' || left[k] === right[k]),
+    )
+  ) {
+    const changed = left.components.flatMap((part, i) => (part === right.components[i] ? [] : [i]));
+    const inputs = (d: SchematicDocument) =>
+      stripTimedRuntimeInputs({
+        schemaVersion: d.schemaVersion,
+        simulation: d.simulation,
+        components: changed.map((i) => d.components[i]!),
+        connections: [],
+        viewport: d.viewport,
+      });
+    return JSON.stringify(inputs(left)) === JSON.stringify(inputs(right));
+  }
   return (
-    left === right ||
     JSON.stringify(stripTimedRuntimeInputs(left)) === JSON.stringify(stripTimedRuntimeInputs(right))
   );
 }

@@ -2456,6 +2456,37 @@ export function ProductionComponentVisual({
               )}
             </>
           )}
+          {properties['cellFormat'] === '18650' &&
+          (entry.key === 'battery-holder-aa-1' || entry.key === 'battery-holder-aa-2') ? (
+            <g
+              data-testid="li-ion-cell-label"
+              pointerEvents="none"
+              transform={`translate(${width / 2} ${height * 0.53}) rotate(-90)`}
+            >
+              <rect
+                x={-height * 0.29}
+                y={-width * 0.37}
+                width={height * 0.58}
+                height={width * 0.74}
+                rx={height * 0.025}
+                fill="#102c36"
+                stroke="#c3eee9"
+                strokeWidth={height * 0.005}
+              />
+              <text
+                textAnchor="middle"
+                y={-height * 0.012}
+                fill="#e6fffa"
+                fontWeight="700"
+                fontSize={height * 0.081}
+              >
+                {entry.key.endsWith('-2') ? '2 × 18650' : '18650'}
+              </text>
+              <text textAnchor="middle" y={height * 0.068} fill="#a7ebd4" fontSize={height * 0.058}>
+                Li-ion · {component.value.toLocaleString('ru-RU')} В
+              </text>
+            </g>
+          ) : null}
           {entry.key === 'temperature-sensor' ? (
             <g className="workbench-temperature-sensor-mark" pointerEvents="none">
               <rect

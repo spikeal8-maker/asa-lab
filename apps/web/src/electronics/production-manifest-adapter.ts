@@ -230,7 +230,7 @@ const COMPONENT_DESCRIPTIONS: Readonly<Record<string, string>> = {
   gearmotor: 'Двигатель постоянного тока со встроенным редуктором.',
   'dc-motor': 'Двигатель постоянного тока с управлением скоростью и направлением.',
   servo: 'Сервопривод с управляемым углом поворота.',
-  'battery-holder-aa': 'Батарейный отсек AA: выберите количество элементов после размещения.',
+  'battery-holder-aa': 'Выберите AA или 18650 и число элементов в свойствах отсека.',
   diode: 'Пропускает ток преимущественно в одном направлении.',
   'rgb-led': 'Четырёхконтактный RGB-светодиод смешивает красный, зелёный и синий каналы.',
   'seven-segment': 'Семисегментный индикатор отображает цифры и отдельные сегменты.',
@@ -721,6 +721,7 @@ function toCatalogItem(item: OwnerCatalogComponent): ProductionCatalogItem {
         : (item.blockReason ?? 'Недоступно.')),
     keywords: [
       ...item.searchAliases,
+      ...(item.familyId === 'battery-holder-aa' ? ['18650', 'Li-ion', 'аккумулятор'] : []),
       item.componentId,
       item.displayName,
       item.displayNameEn,

@@ -1,5 +1,5 @@
 /* global window, document, console, process */
-// node apps/web/src/electronics/testing/catalog-gallery.browser.mjs <out> --inspectors
+// node apps/web/src/electronics/testing/catalog-gallery.browser.mjs <out> --inspectors [--live]
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { writeFile } from 'node:fs/promises';
@@ -126,6 +126,7 @@ async function shaft(page, out, width, type, reverse) {
 }
 
 export async function checkInspectors({ open, out, catalog }) {
+  const live = process.argv.includes('--live');
   const rows = [],
     motors = [];
   const widths = [
@@ -158,6 +159,32 @@ export async function checkInspectors({ open, out, catalog }) {
         const id = scene.doc.components.find((c) => c.componentTypeId === type).id;
         const sheet = await select(page, scene.id, id);
         await sheet.getByRole('button', { name: /^Техническое состояние/ }).click();
+        if (live) {
+          await page.evaluate(() => window.wb.toggleSimulation());
+          await page.waitForFunction(() => window.wb.simulationTimeMs >= 100);
+          // Live direct controls minimize the sheet to leave the actuator accessible.
+          const reopen = sheet.getByRole('button', { name: 'Открыть параметры компонента' });
+          if (await reopen.isVisible()) await reopen.click();
+          await sheet.getByTestId('component-compact-properties').waitFor();
+          const values = await sheet.innerText();
+          assert.doesNotMatch(values, /NaN|Infinity|undefined/);
+          const expected = {
+            'resistor-axial': ['Температура', 'Тепловая нагрузка', 'Накопленный износ'],
+            'led-5mm': ['Температура', 'Нагрузка по току'],
+            'piezo-disc': ['Звук', 'Мощность'],
+            'piezo-passive-buzzer': ['Звук', 'Ток'],
+            'transistor-fet': ['Ток затвора', 'Ток стока', 'Ток истока'],
+            'transistor-pnp': ['Ток управления (база)', 'Ток нагрузки (коллектор)'],
+            'pir-sensor': ['Питание датчика', 'Режим выхода', 'Ток выхода'],
+            'temperature-sensor': ['Температура среды', 'Питание датчика'],
+            'soil-moisture-sensor': ['Влажность грунта', 'Сопротивление датчика'],
+            'seven-segment-display': ['Общая мощность', 'Общий ток сегментов'],
+            oscilloscope: ['По горизонтали', 'Уровень запуска'],
+            'signal-generator': ['ЭДС генератора'],
+          };
+          for (const label of expected[type] ?? [])
+            assert.ok(values.includes(label), [width, type, label, values].join(' '));
+        }
         const row = await sheet.evaluate((panel) => {
           const rect = panel.getBoundingClientRect();
           const body = panel.querySelector('.workbench-inspector-body');
@@ -194,15 +221,17 @@ export async function checkInspectors({ open, out, catalog }) {
               rect.bottom > window.innerHeight + 1,
           };
         });
-        rows.push({ width, type, ...row });
+        rows.push({ width, type, ...row, ...(live ? { values: await sheet.innerText() } : {}) });
         if (
           row.split.length ||
           row.clipped.length ||
           row.overflow > 1 ||
           row.outside ||
-          /breadboard|capacitor|gearmotor|dc-motor/.test(type)
+          /breadboard|capacitor|gearmotor|dc-motor/.test(type) ||
+          (live && [390, 1440].includes(width))
         )
           await page.screenshot({ path: resolve(out, type + '-' + width + '.png') });
+        if (live) await page.evaluate(() => window.wb.toggleSimulation());
       }
       await writeFile(resolve(out, 'inspector.json'), JSON.stringify(rows));
       console.log(width, rows.length, motors.length);

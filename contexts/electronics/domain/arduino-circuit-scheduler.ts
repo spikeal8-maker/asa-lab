@@ -63,7 +63,7 @@ import {
   compileQualityTopology,
   transientNumbers,
   verifyCircuitQuality,
-  verifyComponentCurrents,
+  verifyPassiveScanCurrents,
   createArduinoQualityTraversal,
   createArduinoCheckpointQuality,
   type SimulationQuality,
@@ -1406,7 +1406,7 @@ function* iterateArduinoCircuitClock(
       (components, runtime) =>
         !!qualityCircuit &&
         !!physicalState &&
-        verifyComponentCurrents(
+        verifyPassiveScanCurrents(
           activeDocument,
           qualityCircuit,
           {

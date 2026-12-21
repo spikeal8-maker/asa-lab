@@ -1715,7 +1715,9 @@ export interface ComponentResult {
   readonly sensorResistanceOhm?: number;
   readonly sensorTemperatureCelsius?: number;
   readonly sensorPowerState?: 'powered' | 'unpowered' | 'undervoltage' | 'overvoltage' | 'reversed';
-  readonly sensorOutputRegion?: 'regulated' | 'current-limit' | 'high-impedance' | 'divider';
+  readonly sensorOutputRegion?:
+    'regulated' | 'current-limit' | 'high-impedance' | 'divider' | 'digital-high' | 'digital-low';
+  readonly sensorMotionDetected?: boolean;
   readonly sensorOutputVoltageVolt?: number;
   readonly sensorSupplyVoltageVolt?: number;
   readonly sensorOutputCurrentAmp?: number;
@@ -1796,6 +1798,8 @@ export interface ComponentResult {
   maxPower?: number;
   frequencyHz?: number;
   soundLevel?: number;
+  piezoMode?: 'passive' | 'active';
+  piezoDriveState?: 'silent' | 'below_voltage' | 'sounding' | 'reverse_polarity' | 'overvoltage';
   speedPercent?: number;
   direction?: 'clockwise' | 'counterclockwise' | 'stopped';
   motorRpm?: number;

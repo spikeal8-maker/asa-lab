@@ -303,6 +303,24 @@ svg[data-servo-angle-degrees] {
   margin: 0;
 }
 
+.workbench-pin-current {
+  display: block;
+  font-size: 11px;
+}
+
+.workbench-terminal-list dd,
+.workbench-measurements dd {
+  min-width: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.workbench-measurements dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .workbench-terminal-status {
   color: #a43b2f;
   font-weight: 700;

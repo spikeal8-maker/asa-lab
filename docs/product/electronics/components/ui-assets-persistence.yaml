@@ -66,6 +66,8 @@ components:
     - apps/web/src/electronics/native-optical-presentation.ts
     - apps/web/src/electronics/WorkbenchTooltip.tsx
     - apps/web/src/electronics/workbench-geometry.ts
+    - apps/web/src/electronics/potentiometer-motion.ts
+    - apps/web/src/electronics/wire-layout.ts
     - apps/web/src/electronics/workbench-document.ts
     - apps/web/src/electronics/workbench-drag-preview.ts
     - apps/web/src/electronics/CanvasAnnotationLayer.tsx
@@ -92,6 +94,9 @@ components:
     - apps/web/src/electronics/testing/psu-setpoint-persistence.spec.ts
     - apps/web/src/electronics/testing/asset-recovery.spec.ts
     - apps/web/src/electronics/testing/component-hit-testing.spec.ts
+    - apps/web/src/electronics/testing/potentiometer-motion.spec.ts
+    - apps/web/src/electronics/testing/wire-layout.spec.ts
+    - apps/web/src/electronics/testing/source-preset.spec.ts
     - apps/web/src/electronics/testing/workbench-presentation.spec.ts
     - apps/web/src/electronics/testing/workbench-header-time.spec.ts
     - apps/web/src/electronics/testing/toolbar-oracle.browser.mjs
@@ -172,8 +177,11 @@ components:
     - docs/product/electronics/README.md#9-единый-инспектор
     sources:
     - apps/web/src/electronics/component-help-content.ts
+    - apps/web/src/electronics/component-measurements.ts
+    - apps/web/src/electronics/ComponentMeasurements.tsx
     - apps/web/src/electronics/WorkbenchSidebars.tsx
     tests:
+    - apps/web/src/electronics/testing/inspector-measurements.spec.ts
     - apps/web/src/electronics/testing/component-help-content.spec.ts
     - apps/web/src/electronics/testing/component-information.spec.ts
     - apps/web/src/electronics/testing/workbench-presentation.spec.ts

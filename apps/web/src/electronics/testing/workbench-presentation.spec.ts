@@ -613,7 +613,7 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(controllerSource).toContain('simulationWorkerRef.current?.stop();');
     const componentDrag = controllerSource.slice(
       controllerSource.indexOf('function startComponentDrag'),
-      controllerSource.indexOf('function wiperPositionFromPointer'),
+      controllerSource.indexOf('function startPotentiometerControl'),
     );
     expect(componentDrag).toContain("simulationRunning && component.kind === 'button'");
     expect(componentDrag).toContain("simulationRunning && component.kind === 'switch'");
@@ -828,9 +828,14 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(sidebarSource).toContain('data-diagnostic-severity={selectedDiagnosticSeverity}');
     expect(workbenchCss).toContain("data-diagnostic-severity='error'");
     expect(workbenchCss).toContain("data-diagnostic-severity='warning'");
-    expect(sidebarSource).toContain('Внутреннее сопротивление');
-    expect(sidebarSource).toContain('Просадка напряжения');
-    expect(sidebarSource).toContain('Нагрев источника');
+    expect(sidebarSource).toContain('<ComponentMeasurements measurement={measurement} />');
+    const readingsSource = readFileSync(
+      resolve(electronicsRoot, 'ComponentMeasurements.tsx'),
+      'utf8',
+    );
+    expect(readingsSource).toContain('Внутреннее сопротивление');
+    expect(readingsSource).toContain('Просадка напряжения');
+    expect(readingsSource).toContain('Нагрев источника');
     expect(sidebarSource).toContain('Нагрузка по току');
     expect(sidebarSource).toContain("c.selectedEntry?.key === 'regulated-power-supply'");
     expect(sidebarSource).toContain('aria-label={`Справка о компоненте');
@@ -916,8 +921,8 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(sidebarSource).not.toContain(
       'Измерения появятся после внедрения его математической модели.',
     );
-    expect(sidebarSource).toContain(
-      'stateOpen && measurement && !selectedIsGearmotor && technicalMetrics.length > 0',
+    expect(sidebarSource).toMatch(
+      /stateOpen\s*&&\s*measurement\s*&&\s*!selectedIsGearmotor\s*&&\s*\(technicalMetrics.length > 0\s*\|\|\s*selectedIsSignalGenerator\s*\|\|\s*selectedIsOscilloscope\s*\|\|\s*measurement.temperatureCelsius !== undefined\)/,
     );
     expect(sidebarSource).toContain('stateOpen && selectedDiagnostics.length > 0');
     expect(sidebarSource).not.toContain('workbench-led-electrical-state');
@@ -936,8 +941,8 @@ describe('owner-reference Electronics presentation contract', () => {
       "{c.selectedEntry.key === 'seven-segment-display' && stateOpen ? (",
     );
     expect(sidebarSource).toContain('workbench-primary-controls');
-    expect(sidebarSource).toContain(
-      '{stateOpen && !selectedIsRgbLed && !selectedIsSevenSegment ? (',
+    expect(sidebarSource).toMatch(
+      /\{stateOpen\s*&&\s*!selectedIsRgbLed\s*&&\s*!selectedIsSevenSegment\s*&&\s*c.selectedComponent.kind !== 'breadboard'\s*\? \(/,
     );
     expect(workbenchCss).toMatch(
       /\.workbench-primary-controls label\s*\{[^}]*grid-template-columns:\s*104px minmax\(0, 1fr\);/s,
