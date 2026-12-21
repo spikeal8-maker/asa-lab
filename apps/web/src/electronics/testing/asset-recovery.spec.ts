@@ -1081,7 +1081,7 @@ describe('resident LED body preparation and joint DOM commit', () => {
     }, [callback]);
     return null;
   }
-  function fixture() {
+  function fixture(selected = false) {
     (
       globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
     ).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1179,6 +1179,7 @@ describe('resident LED body preparation and joint DOM commit', () => {
           createElement(ProductionComponentVisual, {
             entry: led,
             component: component(shown),
+            selected,
             width: 40,
             height: 60,
             visualState: shown.brightness > 0 ? 'lit' : 'off',
@@ -1409,6 +1410,39 @@ describe('resident LED body preparation and joint DOM commit', () => {
     expect(offLease.isActive()).toBe(true);
     expect(f.lActive()).toBe('0');
     expect(f.images()).toHaveLength(2);
+  });
+
+  it('recovers the visible LED and the selected silhouette without giving its copy a lease', async () => {
+    const probes: string[] = [];
+    class RetryImage {
+      naturalWidth = 10;
+      naturalHeight = 10;
+      onload: (() => void) | null = null;
+      set src(href: string) {
+        probes.push(href);
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('Image', RetryImage);
+    const f = fixture(true);
+    await f.render({ colour: 'blue' });
+    const request = { token: 'selected-off', asset: f.asset(0) };
+    await f.render({ prepared: request });
+    const body = f.imageFor(request.asset);
+    const outline = f.host.querySelector<SVGImageElement>('.workbench-selection-silhouette image')!;
+    expect(outline.getAttribute('href')).toBe(request.asset);
+    await act(async () => {
+      nativeCallback(body, 'error')();
+      nativeCallback(outline, 'error')();
+    });
+    expect(probes).toHaveLength(1);
+    expect(new URL(probes[0]!).pathname).toBe(request.asset);
+    expect(body.getAttribute('href')).toBe(probes[0]);
+    expect(outline.getAttribute('href')).toBe(probes[0]);
+    await f.load(outline);
+    expect(f.events.some((e) => e.status === 'ready')).toBe(false);
+    await f.load(body);
+    expect(f.ready(request.token).element).toBe(body);
   });
 
   it('reuses mounted LED listeners through ten complete blink cycles', async () => {

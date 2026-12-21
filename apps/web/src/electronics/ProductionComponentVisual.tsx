@@ -2055,8 +2055,11 @@ export function ProductionComponentVisual({
         )
       : asset;
   // Prepared LED slots subscribe to recovery for their own mounted image.
-  // The ordinary image is absent here, so there is no second load to watch.
-  const ownerImage = useOwnerImageHref(asset, entry.key === 'led-5mm' && !!onLedAssetReadiness);
+  // A selected LED also mounts a separate image for its outline.
+  const ownerImage = useOwnerImageHref(
+    asset,
+    entry.key === 'led-5mm' && !!onLedAssetReadiness && !selected,
+  );
   const toleranceValue = Number(properties['tolerancePercent'] ?? 5);
   const tolerance: ResistorTolerancePercent = [1, 2, 5, 10].includes(toleranceValue)
     ? (toleranceValue as ResistorTolerancePercent)
