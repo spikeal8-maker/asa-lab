@@ -696,6 +696,31 @@ describe('one early elapsed optical phase', () => {
     }
   });
 
+  it('keeps a late 20 ms edge after a slow synchronous SVG commit', () => {
+    const presenter = withDarkFrame();
+    let from = 0;
+    let level = 0;
+    for (const [index, [raf, ready]] of (
+      [
+        [21_000, 22_000],
+        [47_000, 49_000],
+        [59_000, 60_000],
+        [80_100, 88_600],
+        [96_200, 105_000],
+      ] as const
+    ).entries()) {
+      const edge = 2 + index * 20_000 + Math.floor(index / 2) * 5 + (index % 2) * 2;
+      const next = accepted(from, edge, [point(from, level), point(edge, 80 - level)]);
+      presenter.accept(solved(next), next, edge);
+      from = edge;
+      level = 80 - level;
+      const frame = presenter.prepareFrame(raf)!;
+      expect(frame?.brightness.get('led')).toBe(level);
+      expect(presenter.acknowledgeFrame(frame, ready, true)).toBe(true);
+      expect(presenter.arduinoLStates().get('uno')).toBe(level > 0);
+    }
+  });
+
   it('avoids shortening a steady five-second phase by two refreshes after a late commit', () => {
     const presenter = withDarkFrame();
     const change = (from: number, at: number, level: number) => {

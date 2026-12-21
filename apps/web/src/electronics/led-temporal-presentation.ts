@@ -321,6 +321,8 @@ export class LedTemporalPresentation {
   private elapsedFrame: { readonly proposal: LedPresentationFrame; readonly slot: number } | null =
     null;
   private elapsedAckSlot = -1;
+  private rafStarted: number | null = null;
+  private layoutCost = 0;
   private distinctCommitWallMicroseconds: number | null = null;
   private firstRafAfterCommit: number | null = null;
   private paintDeferred = false;
@@ -430,6 +432,8 @@ export class LedTemporalPresentation {
     this.paceFrame = null;
     this.elapsedFrame = null;
     this.elapsedAckSlot = -1;
+    this.rafStarted = null;
+    this.layoutCost = 0;
     this.k = null;
     this.j = null;
     this.l = null;
@@ -750,6 +754,7 @@ export class LedTemporalPresentation {
    */
   prepareFrame(wallMicroseconds: number): LedPresentationFrame | null {
     this.h++;
+    this.rafStarted = wallMicroseconds;
     if (this.j && this.firstRafAfterCommit === null) this.firstRafAfterCommit = wallMicroseconds;
     if (this.h === this.elapsedAckSlot) {
       this.pulse = this.j && this.shortPulseAt(this.j.atMicroseconds, wallMicroseconds);
@@ -917,20 +922,20 @@ export class LedTemporalPresentation {
     // when the accumulated imbalance exceeds a full physical phase.
     if (!last || !this.e || this.h !== this.i + (betweenFrames ? 0 : 1)) return false;
     const next = this.shortPulseAt(target, wall);
+    if (!next) return false;
+    // A deferred repaint also needs time to mount the real SVG. Count the
+    // last measured layout cost, including after a synchronous commit. A
+    // short catch-up refresh after a reserved slot can leave a longer gap.
+    const reserve =
+      !betweenFrames && this.i === this.elapsedAckSlot && next.visible < FAST_PHASE_MICROSECONDS
+        ? Math.max(this.layoutCost, FAST_PHASE_MICROSECONDS / 2)
+        : this.layoutCost;
     return (
-      !!next &&
       next.visible > 0 &&
-      next.visible < next.duration &&
+      next.visible + this.layoutCost < next.duration &&
       next.visible + last.visible <= next.duration + last.duration &&
-      // After a between-frame commit, a short catch-up refresh can be
-      // followed by a long gap. Once half a refresh late, use this paint
-      // instead of spending another whole slot on duty compensation.
-      (betweenFrames ||
-        this.i !== this.elapsedAckSlot ||
-        next.visible >= FAST_PHASE_MICROSECONDS ||
-        wall - this.e.w + this.e.m - next.edge < FAST_PHASE_MICROSECONDS / 2) &&
-      wall - this.e.w + this.e.m - next.edge < FAST_PHASE_MICROSECONDS &&
-      (last.high ? next.skew : -next.skew) < -next.duration
+      wall - this.e.w + this.e.m - next.edge + reserve < FAST_PHASE_MICROSECONDS &&
+      (last.high ? next.skew : -next.skew) + this.layoutCost < -next.duration
     );
   }
 
@@ -1127,7 +1132,12 @@ export class LedTemporalPresentation {
       const reserved = this.elapsedFrame?.proposal === frame ? this.elapsedFrame.slot : this.h;
       this.i = Math.max(this.h, reserved);
       if (reserved > this.h) this.elapsedAckSlot = reserved;
-      else this.pulse = this.shortPulseAt(frame.atMicroseconds, wallMicroseconds);
+      else {
+        this.pulse = this.shortPulseAt(frame.atMicroseconds, wallMicroseconds);
+        // Never turn a pending asset or a paused tab into an estimate.
+        const cost = wallMicroseconds - (this.rafStarted ?? wallMicroseconds);
+        if (this.pulse && cost >= 0 && cost < FAST_PHASE_MICROSECONDS) this.layoutCost = cost;
+      }
     }
     this.elapsedFrame = null;
     return true;
