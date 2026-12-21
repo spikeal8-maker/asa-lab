@@ -213,10 +213,11 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 describe('committed ancillary result consumers', () => {
-  it('retains the native LED owner and resident image through Run, preparation, generation clear and Stop', async () => {
+  it.each(['preview', 'managed'])('retains the %s LED image across Run and Stop', async (mode) => {
     const component = schematic.components[0]!;
     const entry = catalogEntry(component);
     if (!entry) throw new Error('Missing LED fixture catalog entry');
+    const onLedAssetReadiness = mode === 'managed' ? vi.fn() : undefined;
     const renderNative = (running: boolean) =>
       createElement(
         NativeOpticalProvider,
@@ -231,6 +232,7 @@ describe('committed ancillary result consumers', () => {
             height: 60,
             visualState: 'off',
             simulationRunning: running,
+            onLedAssetReadiness,
           }),
         ),
       );
@@ -239,6 +241,7 @@ describe('committed ancillary result consumers', () => {
       'image.workbench-led-asset[href$="_i000.svg"]',
     );
     expect(resident).not.toBeNull();
+    expect(resident!.hasAttribute('data-led-asset-active')).toBe(mode === 'managed');
     const asset = resident!.getAttribute('href')!.replace('_i000.svg', '_i080.svg');
     await act(async () =>
       port.setPreparation({ token: 'native-continuity', assets: new Map([['led', asset]]) }),
@@ -256,6 +259,46 @@ describe('committed ancillary result consumers', () => {
     await act(async () => root.render(renderNative(false)));
     expect(resident!.isConnected).toBe(true);
     expect(host.querySelector('image.workbench-led-asset[href$="_i000.svg"]')).toBe(resident);
+  });
+
+  it('prepares a mounted image without rebuilding the held LED artwork', async () => {
+    const component = schematic.components[0]!;
+    const entry = catalogEntry(component)!;
+    const readFit = vi.fn(() => entry.assetFit);
+    const measured = Object.defineProperty({ ...entry }, 'assetFit', { get: readFit });
+    await act(async () =>
+      root.render(
+        createElement(
+          NativeOpticalProvider,
+          { port },
+          createElement(
+            'svg',
+            null,
+            createElement(ProductionComponentVisual, {
+              entry: measured,
+              component,
+              width: 40,
+              height: 60,
+              visualState: 'off',
+              simulationRunning: true,
+              onLedAssetReadiness: vi.fn(),
+            }),
+          ),
+        ),
+      ),
+    );
+    const resident = host.querySelector('image.workbench-led-asset');
+    const asset = resident!.getAttribute('href')!.replace('_i000.svg', '_i080.svg');
+    expect(readFit).toHaveBeenCalled();
+    readFit.mockClear();
+    for (const token of ['native:1:1', '1:2'])
+      await act(async () => port.setPreparation({ token, assets: new Map([['led', asset]]) }));
+    expect(host.querySelector('image[data-led-asset-active="true"]')).toBe(resident);
+    expect(host.querySelector('image[href$="_i080.svg"]')).not.toBeNull();
+    expect(readFit).not.toHaveBeenCalled();
+    expect(port.getCommittedSnapshot()).toBeNull();
+    await act(async () => port.setObservation(observation(false)));
+    expect(readFit).toHaveBeenCalled();
   });
 
   it('routes real body pointer-down and click through the owner alpha hit check', async () => {

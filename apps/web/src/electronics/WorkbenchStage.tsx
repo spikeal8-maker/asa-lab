@@ -449,7 +449,14 @@ export function WorkbenchComponentBody({
         </g>
       ) : null}
       <g
-        className={`workbench-part${selected ? ' selected' : ''}`}
+        className={`workbench-part${selected ? ' selected' : ''}${
+          c.simulationRunning &&
+          (entry.key === 'arduino-uno' ||
+            entry.key === 'led-5mm' ||
+            entry.key === 'seven-segment-display')
+            ? ' live-indicator'
+            : ''
+        }`}
         transform={componentTransform(component)}
         onPointerDown={(e) => {
           if (isVisibleComponentBody(e, entry, baseSize)) {

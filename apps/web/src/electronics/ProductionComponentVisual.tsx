@@ -1,6 +1,8 @@
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -778,15 +780,23 @@ const OwnerLedAssetSlot = memo(function OwnerLedAssetSlot({
   );
 });
 
+// Frame ownership changes independently of the LED's visible brightness.
+// Only the mounted images need to reconcile preparation and rollback tokens.
+export const LedBodyRequests = createContext<{
+  prepared: LedAssetPreparation | undefined;
+  committed: LedAssetReadiness | undefined;
+  rollback: LedAssetReadiness | undefined;
+} | null>(null);
+
 /** At most OFF + current + pending. A promoted node keeps its exact href. */
 function OwnerPreparedLedImage({
   asset,
   offAsset,
   componentId,
   running,
-  prepared,
-  committed,
-  rollback,
+  prepared: fallbackPreparation,
+  committed: fallbackCommitted,
+  rollback: fallbackRollback,
   onReadiness,
   ...geometry
 }: OwnerLedImageGeometry & {
@@ -799,6 +809,11 @@ function OwnerPreparedLedImage({
   readonly rollback: LedAssetReadiness | undefined;
   readonly onReadiness: (event: LedAssetReadiness) => void;
 }) {
+  const { prepared, committed, rollback } = useContext(LedBodyRequests) ?? {
+    prepared: fallbackPreparation,
+    committed: fallbackCommitted,
+    rollback: fallbackRollback,
+  };
   const [slots, setSlots] = useState<readonly { id: number; asset: string }[]>([
     { id: 0, asset: offAsset },
   ]);
