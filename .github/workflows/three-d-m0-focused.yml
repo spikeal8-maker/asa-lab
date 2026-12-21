@@ -168,7 +168,7 @@ jobs:
           ASA_CAD_PILOT_E2E: '1'
           ASA_E2E_EXTERNAL: 'true'
           ASA_E2E_BASE_URL: 'http://127.0.0.1:4612'
-        run: pnpm exec playwright test e2e/cad-pilot.spec.ts --workers=1 --timeout=120000
+        run: pnpm exec playwright test e2e/cad-pilot.spec.ts --workers=1 --timeout=120000 --output=reports/playwright-cad
 
       - name: Show isolated stack state
         if: always()
