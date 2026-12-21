@@ -42,36 +42,48 @@ function failure(
   };
 }
 
+type WorkerLayout = { readonly topologySignature: string; readonly arduino: boolean };
+
 function presentationResult(
   document: SchematicDocument,
   timed: ElectronicsTimedAdvanceResult,
+  layout?: WorkerLayout,
 ): SolveResult | null {
   if (timed.executionStatus !== 'ready' || !timed.observation) return null;
   const continuation = timed.state.continuation;
-  const prepared = prepareElectronicsSnapshot(document);
+  const topologySignature =
+    layout?.topologySignature ?? prepareElectronicsSnapshot(document).topologySignature;
+  const arduino =
+    layout?.arduino ??
+    document.components.some((component) => component.componentTypeId === 'arduino-uno');
   const transient = continuation?.clockProfileId !== 'dc-inputs-v1';
   return {
     solved: timed.observation.solved,
     status: timed.observation.solved ? 'solved' : 'invalid',
     current: timed.observation.current,
-    components: structuredClone(timed.observation.components) as SolveResult['components'],
-    nodes: timed.observation.nodes.map((node) => ({ ...node, terminals: [...node.terminals] })),
-    diagnostics: structuredClone(timed.observation.diagnostics) as SolveResult['diagnostics'],
+    // The dedicated session is the sole owner of this final observation.
+    // postMessage makes the detached UI copy, including every board hole.
+    // In-process callers still receive independent mutable projections.
+    components: (layout
+      ? timed.observation.components
+      : structuredClone(timed.observation.components)) as SolveResult['components'],
+    nodes: layout
+      ? (timed.observation.nodes as SolveResult['nodes'])
+      : timed.observation.nodes.map((node) => ({ ...node, terminals: [...node.terminals] })),
+    diagnostics: (layout
+      ? timed.observation.diagnostics
+      : structuredClone(timed.observation.diagnostics)) as SolveResult['diagnostics'],
     iterations: timed.observation.iterations,
     numericalResidual: timed.observation.numericalResidual,
     numericalTolerance: timed.observation.numericalTolerance,
     quality: timed.observation.quality,
-    topologySignature: prepared.topologySignature,
+    topologySignature,
     ...(continuation ? { simulationInputDigest: continuation.documentDigest } : {}),
     solverRevision: ELECTRONICS_SIMULATION_ENGINE_REVISION,
     ...(continuation ? { modelSetDigest: continuation.modelSetDigest } : {}),
     analysis: {
       electricalMode: transient ? 'transient' : 'dc',
-      controllerRuntime: document.components.some(
-        (component) => component.componentTypeId === 'arduino-uno',
-      )
-        ? 'arduino'
-        : 'none',
+      controllerRuntime: arduino ? 'arduino' : 'none',
     },
   };
 }
@@ -79,13 +91,14 @@ function presentationResult(
 function advancePayload(
   document: SchematicDocument,
   timed: ElectronicsTimedAdvanceResult,
+  layout?: WorkerLayout,
 ): SimulationTimedAdvancePayload {
   return {
     executionStatus: timed.executionStatus,
     requestedHorizonMicroseconds: timed.requestedHorizonMicroseconds,
     committedHorizonMicroseconds: timed.committedHorizonMicroseconds,
     state: timed.state,
-    result: presentationResult(document, timed),
+    result: presentationResult(document, timed, layout),
     ...(timed.observation?.ledTemporal ? { ledTemporal: timed.observation.ledTemporal } : {}),
     serial: projectElectronicsArduinoSerial(timed.state),
     diagnostics: timed.diagnostics,
@@ -175,9 +188,10 @@ function timedResponse(
   timed: ElectronicsTimedAdvanceResult,
   computeMs: number,
   preparedComputeMs?: number,
+  layout?: WorkerLayout,
 ): ElectronicsSimulationWorkerResponse {
   const projectionStarted = globalThis.performance.now();
-  const advance = advancePayload(request.document, timed);
+  const advance = advancePayload(request.document, timed, layout);
   return {
     protocolVersion: ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
     requestId: request.requestId,
@@ -339,7 +353,9 @@ async function evaluateBatches(
   let session: ReturnType<typeof createElectronicsAdvanceSession> | undefined = prepared?.session;
   try {
     const prepareStarted = globalThis.performance.now();
-    const owned = structuredClone(request);
+    // A dedicated session takes its own deep snapshot synchronously. Keep
+    // the envelope by value and avoid cloning the graph a second time.
+    const owned = { ...request };
     const advance = {
       requestedHorizonMicroseconds: owned.requestedHorizonMicroseconds,
       state: owned.state,
@@ -352,6 +368,7 @@ async function evaluateBatches(
     };
     const dedicated =
       prepared?.session ?? openDedicatedSession?.(owned.document, advance, observations);
+    if (!dedicated) owned.document = structuredClone(owned.document);
     session = dedicated ?? createElectronicsAdvanceSession(owned.document, advance, observations);
     let computeMs = (prepared?.computeMs ?? 0) + globalThis.performance.now() - prepareStarted;
     let sliceStarted = globalThis.performance.now();
@@ -364,7 +381,14 @@ async function evaluateBatches(
       const now = globalThis.performance.now();
       computeMs += now - before;
       if (!isCurrent()) return null;
-      if (timed) return timedResponse(owned, timed, computeMs, prepared?.computeMs);
+      if (timed)
+        return timedResponse(
+          owned,
+          timed,
+          computeMs,
+          prepared?.computeMs,
+          timed.executionStatus === 'ready' ? dedicated?.presentationLayout() : undefined,
+        );
       if (batch?.sliceExhausted || now - sliceStarted >= 8) {
         await yieldControl();
         sliceStarted = globalThis.performance.now();

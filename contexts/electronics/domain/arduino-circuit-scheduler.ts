@@ -482,18 +482,23 @@ export function createOwnedArduinoCircuitClockRequest(
   const { check, hasPrivateDisplay, canRetainScan } = admitClockRequest(document, request);
   let validatedDigest: string | undefined;
   let scanLayout: ReturnType<typeof scanLayouts.get>;
+  let topologySignature: string | undefined;
   return {
     check,
+    // Expose only the immutable signature from this request's validation.
+    topologySignature: () => topologySignature,
     validateDigest: () => {
       const owner = scanOwner ?? electricalTemplateOwner ?? document;
       if (!canRetainScan() || !request.state?.continuation) scanLayouts.delete(owner);
       const prior = scanLayouts.get(owner);
       if (prior && sameScanDocument(document, prior.document)) {
         scanLayout = prior;
+        topologySignature = prior.compiled.topologySignature;
         validatedDigest = prior.digest;
         return prior.digest;
       }
       const compiled = compileCircuit(document);
+      topologySignature = compiled.topologySignature;
       const digest = simulationInputDigest(document, 0);
       validatedDigest = check() || canRetainScan() ? digest : undefined;
       if (canRetainScan()) {
@@ -1198,8 +1203,21 @@ function* iterateArduinoCircuitClock(
   ) {
     activeDocument = ownedPreparation.activeDocument;
   } else {
-    for (const event of inputs.slice(0, nextInputIndex))
-      activeDocument = applyInput(activeDocument, event);
+    const committedInputs = inputs.slice(0, nextInputIndex);
+    if (
+      ownedPreparation?.bank &&
+      nextInputIndex > 1 &&
+      committedInputs.every((e) => e.property === 'state' || e.property === 'wiperPosition')
+    ) {
+      // A restored passive scan already committed the physics of this prefix.
+      // Each validated potentiometer or switch has just one level. Rebuild
+      // those levels once, keeping the entire ordered input log for replay.
+      const levels = new Map<string, ArduinoCircuitInputEvent>();
+      for (const event of committedInputs) levels.set(event.componentId, event);
+      for (const event of levels.values()) activeDocument = applyInput(activeDocument, event);
+    } else {
+      for (const event of committedInputs) activeDocument = applyInput(activeDocument, event);
+    }
   }
   const states = new Map(
     previous?.boards.map((entry) => [entry.componentId, entry.runtime] as const),

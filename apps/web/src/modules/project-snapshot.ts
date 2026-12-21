@@ -284,16 +284,24 @@ export function sendProjectSnapshot(
  * the editor settles, again on a slow timer, and once more when the page is
  * hidden or unloaded — the last one best-effort, the earlier ones reliable.
  */
-export function startProjectSnapshots(projectId: string): () => void {
+export function startProjectSnapshots(
+  projectId: string,
+  options: { readonly deferPeriodic?: () => boolean } = {},
+): () => void {
   let stopped = false;
   const run = (unloading: boolean): void => {
     if (stopped) return;
     void sendProjectSnapshot(projectId, { unloading });
   };
 
-  const first = window.setTimeout(() => run(false), FIRST_CAPTURE_MS);
+  // Only automatic timers can yield to an editor's live simulation.
+  // Manual, visibility and unload captures retain their ordinary paths.
+  const periodic = (): void => {
+    if (!stopped && !options.deferPeriodic?.()) run(false);
+  };
+  const first = window.setTimeout(periodic, FIRST_CAPTURE_MS);
   const repeat = window.setInterval(() => {
-    if (document.visibilityState === 'visible') run(false);
+    if (document.visibilityState === 'visible') periodic();
   }, REPEAT_CAPTURE_MS);
 
   const onVisibility = (): void => {

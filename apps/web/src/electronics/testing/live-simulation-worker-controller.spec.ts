@@ -2074,6 +2074,150 @@ describe('Electronics canonical Worker controller', () => {
     }
   });
 
+  const displayWithPot = (wiperPosition: number): SchematicDocument => ({
+    ...circuit,
+    components: [
+      ...circuit.components,
+      { id: 'pot', kind: 'potentiometer', value: 10000, wiperPosition, position: { x: 75, y: 0 } },
+      { id: 'display', kind: 'seven-segment', value: 1, position: { x: 100, y: 0 } },
+    ],
+  });
+
+  it.each([
+    { mode: 'pointer', peak: 1, next: 0.9, elapsed: 17_000, gap: 12_500 },
+    { mode: 'pointer', peak: 0, next: 0.1, elapsed: 9_000, gap: 9_000 },
+    { mode: 'pointer', peak: 0.6, next: 0.55, elapsed: 3_000, gap: 3_000 },
+    { mode: 'pointer', peak: 0.6, next: 0.7, elapsed: 17_000, gap: 1 },
+    { mode: 'pointer', peak: 0.6, next: 0.5, elapsed: -1, gap: 1 },
+    { mode: 'pointer', peak: 0.6, next: 0.5, elapsed: NaN, gap: 1 },
+    { mode: 'exact', peak: 1, next: 0.9, elapsed: 17_000, gap: 1 },
+  ] as const)(
+    'times a queued wiper turn at a held horizon ($mode, $peak → $next, $elapsed µs)',
+    async ({ mode, peak, next, elapsed, gap }) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor, mode);
+      const onFailure = vi.fn();
+      controller.start('turn', displayWithPot(0.5), { onResult: vi.fn(), onFailure });
+      await completeCanonicalStart(executor, 1);
+      controller.update(displayWithPot(0.4), 25_000, 800_000);
+      controller.update(displayWithPot(peak), 25_000, 900_000);
+      controller.update(displayWithPot(next), 25_000, 900_000 + elapsed);
+      executor.advances[1]!.deferred.resolve(timedAdvance('ready', 25_000, 25_000));
+      await flush();
+      expect(executor.advances[2]!.inputEvents).toEqual([
+        { atMicroseconds: 25_001, targetId: 'pot', operation: 'wiperPosition', payload: peak },
+        {
+          atMicroseconds: 25_001 + gap,
+          targetId: 'pot',
+          operation: 'wiperPosition',
+          payload: next,
+        },
+      ]);
+      expect(executor.advances[2]!.requestedHorizonMicroseconds).toBeLessThanOrEqual(50_000);
+      expect(onFailure).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps a burst of turns ordered within one window and clears pointer time on reanchor', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor, 'pointer');
+    controller.start('burst', displayWithPot(0), { onResult: vi.fn(), onFailure: vi.fn() });
+    await completeCanonicalStart(executor, 1);
+    controller.update(displayWithPot(0.2), 25_000, 100);
+    controller.update(displayWithPot(0.7), 25_000, 200);
+    controller.reanchorHostDemand();
+    controller.update(displayWithPot(0.3), 25_000, 40_000);
+    controller.update(displayWithPot(0.8), 25_000, 80_000);
+    controller.update(displayWithPot(0.2), 25_000, 120_000);
+    executor.advances[1]!.deferred.resolve(timedAdvance('ready', 25_000, 25_000));
+    await flush();
+    expect(executor.advances[2]!.inputEvents.map((e) => [e.atMicroseconds, e.payload])).toEqual([
+      [25_001, 0.7],
+      [25_002, 0.3],
+      [37_502, 0.8],
+      [50_000, 0.2],
+    ]);
+  });
+
+  it('keeps the exact wiper sample when sampling host demand pauses the simulation', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    let pauseOnRead = false;
+    controller.start('pause-pot', displayWithPot(0), {
+      inputEventLimit: 4,
+      onResult: vi.fn(),
+      onFailure: vi.fn(),
+      readHostHorizonMicroseconds: () => {
+        if (pauseOnRead) controller.setPaused(true);
+        return pauseOnRead ? 20_000 : 0;
+      },
+    });
+    await completeCanonicalStart(executor, 1);
+    pauseOnRead = true;
+    controller.update(displayWithPot(0.4), 0);
+    expect(executor.advances).toHaveLength(1);
+    expect(controller.inputBudget).toMatchObject({ pending: 1, inFlight: 0 });
+    pauseOnRead = false;
+    controller.setPaused(false);
+    expect(executor.advances.at(-1)!.inputEvents).toEqual([
+      { atMicroseconds: 1, targetId: 'pot', operation: 'wiperPosition', payload: 0.4 },
+    ]);
+    controller.dispose();
+  });
+
+  it('presents complete seven-segment scans during a continuous drag without dropping or backdating wiper samples', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const onResult = vi.fn();
+    const onFailure = vi.fn();
+    const onCommittedHorizon = vi.fn();
+    let host = 0;
+    controller.start('pot', displayWithPot(0), {
+      onResult,
+      onFailure,
+      onCommittedHorizon,
+      readHostHorizonMicroseconds: () => host,
+    });
+    await completeCanonicalStart(executor, 1);
+    onResult.mockClear();
+    onCommittedHorizon.mockClear();
+    let committed = 0;
+    host = 20_000;
+    controller.update(displayWithPot(0.1), 0);
+    for (let index = 1; index <= 5; index++) {
+      const next = executor.advances.at(-1)!;
+      const end = index === 1 ? 20_000 : committed + 25_000;
+      expect(next.inputEvents).toEqual([
+        {
+          atMicroseconds: committed + 1,
+          targetId: 'pot',
+          operation: 'wiperPosition',
+          payload: index / 10,
+        },
+      ]);
+      expect(next.requestedHorizonMicroseconds).toBe(end);
+      if (index < 5) {
+        host += 30_000;
+        controller.update(displayWithPot((index + 1) / 10), committed);
+      }
+      const ledTemporal = {
+        profile: 'ordinary-led-held-v1' as const,
+        fromMicroseconds: committed,
+        toMicroseconds: end,
+        components: [],
+        sevenSegments: [{ componentId: 'display', branches: [] }],
+      };
+      next.deferred.resolve({ ...timedAdvance('ready', end, end, index), ledTemporal });
+      await flush();
+      expect(onResult).toHaveBeenCalledTimes(index);
+      expect(onResult).toHaveBeenLastCalledWith(result(index), ledTemporal, 'dc-inputs-v1');
+      expect(onCommittedHorizon).toHaveBeenLastCalledWith(end);
+      committed = end;
+    }
+    expect(onFailure).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+
   it.each(['contiguous', 'gap', 'restart'] as const)(
     'defers a completed display scan when the next pointer input is already queued (%s)',
     async (mode) => {

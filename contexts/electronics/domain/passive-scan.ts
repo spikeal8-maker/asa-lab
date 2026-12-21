@@ -62,6 +62,19 @@ function isolateControls(prepared: Preparation) {
 type Bank = Map<string, Rows>;
 export interface ScanBank {
   readonly points: Bank;
+  // The netlist belongs to exactly one validated scan layout. No live
+  // component or published terminal array is shared between requests.
+  wiring?: {
+    readonly topology: object;
+    readonly terminalNodes: Preparation['terminalNodes'];
+    readonly columns: ReadonlyMap<
+      string,
+      {
+        readonly terminals: readonly Terminal[];
+        readonly nodes: readonly (number | undefined)[];
+      }
+    >;
+  };
   active?: {
     inputs: string;
     rows: Bank;

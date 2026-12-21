@@ -295,7 +295,7 @@ export function SchematicEditor({
   // The card picture is the stage as the learner sees it, rasterised from the
   // live SVG. Project Core owns the size, the format and the schedule.
   useEffect(() => {
-    const release = registerProjectSnapshotSource(
+    return registerProjectSnapshotSource(
       projectId,
       () => {
         const stage = controller.stageRef.current;
@@ -309,12 +309,22 @@ export function SchematicEditor({
       // has been confirmed before publishing its card image.
       () => (controller.saveStatus === 'saved' ? controller.serverRevision : null),
     );
-    const stop = startProjectSnapshots(projectId);
-    return () => {
-      stop();
-      release();
-    };
   }, [controller.saveStatus, controller.serverRevision, controller.stageRef, projectId]);
+
+  // Re-arm only the timer on start/stop. Replacing the source would discard
+  // an image still being rasterised for the same saved revision.
+  useEffect(() => {
+    return startProjectSnapshots(projectId, {
+      deferPeriodic: () =>
+        controller.simulationRunning && controller.simulationPacing.read().phase !== 'paused',
+    });
+  }, [
+    controller.saveStatus,
+    controller.serverRevision,
+    controller.simulationRunning,
+    controller.simulationPacing,
+    projectId,
+  ]);
   function updateNotes(value: string): void {
     setNotes(value);
     try {

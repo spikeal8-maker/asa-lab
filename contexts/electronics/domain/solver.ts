@@ -947,7 +947,11 @@ function branchesByComponent<T extends { readonly component: SchematicComponent 
 }
 
 /** Document-only routing; numeric observations and active branches are never retained. */
-function prepareObservationRouting(document: ElectronicsDocument, netlist: Netlist) {
+function prepareObservationRouting(
+  document: ElectronicsDocument,
+  netlist: Netlist,
+  wiring?: ScanBank['wiring'],
+) {
   const nonlinearComponents: SchematicComponent[] = [];
   const nonlinearBranches = document.components.flatMap((component) => {
     const branches = nonlinearDcBranchesForComponent(component);
@@ -959,6 +963,8 @@ function prepareObservationRouting(document: ElectronicsDocument, netlist: Netli
       document.components
         .filter((component) => component.kind !== 'wire')
         .map((component) => {
+          const column = wiring?.columns.get(component.id);
+          if (column) return Object.freeze({ component, ...column });
           const terminals = Object.freeze([...terminalsForComponent(component)]);
           return Object.freeze({
             component,
@@ -1020,6 +1026,30 @@ export function prepareCircuitSolve(
         ),
       }
     : buildNetlist(document);
+  // Only the scheduler can supply the bank and immutable topology from a
+  // verified private scan. Pin indices survive a wiper or switch edit, while
+  // nonlinear stamps and every numerical reading still use the live document.
+  let wiring: ScanBank['wiring'];
+  if (privateScan && bank && topology) {
+    if (bank.wiring?.topology !== topology) {
+      const terminalNodes = circuitTerminalNodes(document, topology);
+      const columns = new Map(
+        document.components.map((component) => {
+          const terminals = Object.freeze([...terminalsForComponent(component)]);
+          const pins = terminalNodes.get(component.id)!;
+          return [
+            component.id,
+            {
+              terminals,
+              nodes: Object.freeze(terminals.map((terminal) => pins.get(terminal))),
+            },
+          ] as const;
+        }),
+      );
+      bank.wiring = { topology, terminalNodes, columns };
+    }
+    wiring = bank.wiring;
+  }
   const preparation = Object.freeze({
     receipts: new WeakMap<SolveResult['nodes'], { key: string; point: SolveResult }>(),
     scanPoints:
@@ -1050,8 +1080,8 @@ export function prepareCircuitSolve(
         : undefined,
     netlist,
     l298nExternalSquareWaves: prepareL298nExternalSquareWaves(document, netlist.nodeOf),
-    observationRouting: prepareObservationRouting(document, netlist),
-    terminalNodes: circuitTerminalNodes(document, netlist),
+    observationRouting: prepareObservationRouting(document, netlist, wiring),
+    terminalNodes: wiring?.terminalNodes ?? circuitTerminalNodes(document, netlist),
     orderedCapacitors: ordered.filter(isElectrolyticCapacitor),
     orderedMotors: ordered.filter(isBrushedMotor),
     orderedLamps: ordered.filter((component) => component.kind === 'lamp'),

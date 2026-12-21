@@ -2013,7 +2013,7 @@ describe('mounted workbench host demand clock', () => {
     const before = renders;
     await tick(30);
     expect(renders).toBe(before);
-    expect(worker().update.mock.calls.at(-1)).toEqual([runtimeDocument, 70_000]);
+    expect(worker().update.mock.calls.at(-1)).toEqual([runtimeDocument, 70_000, 70_000]);
     workbench.sendArduinoSerialRx('uno', 'hello');
     expect(worker().sendSerialRx).toHaveBeenCalledWith('uno', 'hello', 70_000);
     await act(async () => workbench.resetArduinoRuntime('uno'));
@@ -2023,7 +2023,8 @@ describe('mounted workbench host demand clock', () => {
     expect(worker().sendSerialRx).toHaveBeenLastCalledWith('uno', 'after reset', 0);
     await frame();
     await tick(10);
-    expect(worker().update.mock.calls.at(-1)).toEqual([runtimeDocument, 10_000]);
+    // The simulation restarts at zero. The input arrival clock remains monotonic.
+    expect(worker().update.mock.calls.at(-1)).toEqual([runtimeDocument, 10_000, 80_000]);
   });
 
   it('cancels old tick callbacks on Stop, starts from zero and cleans up on unmount', async () => {
@@ -3391,6 +3392,11 @@ describe('mounted workbench LED temporal display', () => {
     const before = renders;
     worker().update.mockClear();
     for (let turn = 0; turn < 10; turn++) await tick(10);
+    // Arrival times must still advance while the visual horizon is held.
+    const arrivals = worker().update.mock.calls.map((call) => call[2] as number);
+    expect(arrivals.map((t) => t - arrivals[0]!)).toEqual([
+      0, 10_000, 20_000, 30_000, 40_000, 50_000, 60_000, 70_000, 80_000, 90_000,
+    ]);
     expect(worker().update.mock.calls.map((call) => call[1])).toEqual([
       40_000, 50_000, 50_000, 50_000, 50_000, 50_000, 50_000, 50_000, 50_000, 50_000,
     ]);

@@ -290,6 +290,48 @@ function runScan(
   }
 }
 
+it('restores a fast sweep on 882 holes without losing button edges, ADC, heat or open pins', () => {
+  const doc = connected('breadboard-large');
+  // Exceed the history tail, with an independent button level on either
+  // side of it. No live event may be skipped while reconstructing a prefix.
+  const inputEvents = Array.from({ length: 70 }, (_, index) => ({
+    ...events[0],
+    atMicroseconds: 100 + index * 100,
+    payload: index / 69,
+  }));
+  const request = {
+    requestedHorizonMicroseconds: 7100,
+    inputEvents: [{ ...events[2], atMicroseconds: 15 }, ...inputEvents],
+  };
+  const first = runScan(doc, request);
+  expect(first).toStrictEqual(advanceElectronicsToHorizon(doc, request));
+  if (first.executionStatus !== 'ready') throw Error(JSON.stringify(first.diagnostics));
+  const restored = structuredClone(first.state);
+  const follow = {
+    state: restored,
+    requestedHorizonMicroseconds: 15800,
+    inputEvents: [
+      { ...events[4], atMicroseconds: 7200 },
+      { ...events[0], atMicroseconds: 7300, payload: 0.25 },
+      { ...events[0], atMicroseconds: 7350, payload: 0.5 },
+    ],
+  };
+  const expected = advanceElectronicsToHorizon(doc, follow);
+  const result = runScan(doc, follow);
+  expect(result).toStrictEqual(expected);
+  if (result.executionStatus !== 'ready') throw Error(JSON.stringify(result.diagnostics));
+  expect(result.observation.quality.passed).toBe(true);
+  const board = result.observation.components.find((c) => c.componentId === 'board')!;
+  expect(Object.keys(board.terminalVoltages)).toHaveLength(882);
+  // Mutating the wire view must not poison the next private preparation.
+  Object.assign(board.terminalVoltages, { A1: -99 });
+  const terminals = result.observation.nodes.find((n) =>
+    n.terminals.includes('board:A1'),
+  )!.terminals;
+  Object.assign(terminals, { 0: 'broken' });
+  expect(runScan(doc, follow)).toStrictEqual(expected);
+}, 30000);
+
 it('invalidates a warm scan when an existing breadboard jumper changes holes', () => {
   const doc = connected('breadboard-large');
   // Probe while digit 0 is actually selected on both sides of the edit.
