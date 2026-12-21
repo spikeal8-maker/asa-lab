@@ -95,6 +95,8 @@ test('personal 3D projects use one ASA Lab draft across editors, sessions and fo
   expect(creates).toBe(0);
 
   const choices = await picker(page);
+  // Control the editor's timers only. Both writes still go to the real Project Core.
+  await page.clock.install({ time: Date.now() - 60_000 });
   const create = page.waitForResponse(
     (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/projects',
   );
@@ -112,6 +114,14 @@ test('personal 3D projects use one ASA Lab draft across editors, sessions and fo
   const { project, draft: original } = await (await page.request.get(api)).json();
   expect(project.moduleKey).toBe('cad');
   expect(path).toBe('/cad/projects/' + project.id);
+  await page.clock.pauseAt(Date.now());
+  const writes: string[] = [];
+  page.on('request', (r) => {
+    const pathname = new URL(r.url()).pathname;
+    if (r.method() === 'PUT' && [api + '/draft', api + '/snapshot'].includes(pathname)) {
+      writes.push(pathname);
+    }
+  });
   const save = page.waitForResponse(
     (r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === api + '/draft',
     { timeout: 45000 },
@@ -124,9 +134,14 @@ test('personal 3D projects use one ASA Lab draft across editors, sessions and fo
     await page.getByRole('button', { name, exact: true }).click();
   }
   await ready(page, 'vassalite', 1);
+  await page.clock.fastForward(59_999);
+  expect(writes).toEqual([]);
+  await page.clock.fastForward(1);
   const [saved, preview] = await Promise.all([save, snapshot]);
+  await page.clock.resume();
   expect(saved.ok()).toBe(true);
   expect(preview.ok()).toBe(true);
+  expect(writes).toEqual([api + '/draft', api + '/snapshot']);
   const { draft } = await saved.json();
   expect(draft.revision).toBe(original.revision + 1);
   expect(draft.document.features).toHaveLength(1);
@@ -240,6 +255,7 @@ test('a lost save acknowledgement on a touch device replays one mutation', async
     const mobile = await phone.newPage();
     await mobile.goto('/#/home');
     const choices = await picker(mobile);
+    await mobile.clock.install({ time: Date.now() - 60_000 });
     await choices.locator('[data-editor=vassalite]').tap();
     await ready(mobile, 'vassalite', 0);
     const api = '/api/projects/' + new URL(mobile.url()).pathname.split('/').pop();
@@ -255,22 +271,32 @@ test('a lost save acknowledgement on a touch device replays one mutation', async
       }
       return route.continue();
     });
-    const lost = mobile.waitForEvent('requestfailed', (request) =>
-      request.url().endsWith(api + '/draft'),
-    );
+    await mobile.clock.pauseAt(Date.now());
     for (const name of ['Деталь', 'Брусок', 'Добавить']) {
       await mobile.getByRole('button', { name, exact: true }).tap();
     }
     await ready(mobile, 'vassalite', 1);
+    expect(envelopes).toHaveLength(0);
+    const lost = mobile.waitForEvent('requestfailed', (request) =>
+      request.url().endsWith(api + '/draft'),
+    );
+    await mobile.getByRole('button', { name: 'Сохранить', exact: true }).tap();
     await lost;
     expect(accepted).toBe(200);
+    await mobile
+      .getByText('Изменения пока не сохранены на сервере.', { exact: false })
+      .waitFor({ state: 'attached' });
     const beforeRetry = await (await mobile.request.get(api)).json();
     expect(beforeRetry.draft.revision).toBe(original.draft.revision + 1);
-    const retry = mobile.waitForResponse((r) => r.url().endsWith(api + '/draft'));
     await phone.setOffline(true);
     await mobile.waitForFunction(() => !navigator.onLine);
     await phone.setOffline(false);
+    await mobile.clock.fastForward(59_999);
+    expect(envelopes).toHaveLength(1);
+    const retry = mobile.waitForResponse((r) => r.url().endsWith(api + '/draft'));
+    await mobile.clock.fastForward(1);
     expect((await retry).status()).toBe(200);
+    await mobile.clock.resume();
     await expect(mobile.locator('.a3-editor')).toHaveAttribute('data-document-dirty', 'false');
     expect(envelopes).toHaveLength(2);
     expect(envelopes[1]).toBe(envelopes[0]);
@@ -317,6 +343,8 @@ test('a drawing and a self-contained assembly survive a clean browser and protec
   const partWrite = saved(part);
   for (const name of ['Деталь', 'Брусок', 'Добавить'])
     await page.getByRole('button', { name, exact: true }).click();
+  await ready(page, 'vassalite', 1);
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   expect((await partWrite).ok()).toBe(true);
   const drawing = await create('Чертёж', 'kompas');
   await page.locator('.kd-canvas').waitFor();
@@ -357,6 +385,8 @@ test('a drawing and a self-contained assembly survive a clean browser and protec
   await page.locator('select[aria-label="Деталь"]').selectOption(part);
   const put = saved(assembly);
   await page.getByRole('button', { name: 'Добавить компонент' }).click();
+  await expect(page.getByRole('table', { name: 'Компоненты' }).getByRole('row')).toHaveCount(1);
+  await page.keyboard.press('Control+s');
   expect((await put).ok()).toBe(true);
   const pair = await getDraft(assembly);
   expect(pair.document.occurrences[0].part).toEqual((await getDraft(part)).document);
