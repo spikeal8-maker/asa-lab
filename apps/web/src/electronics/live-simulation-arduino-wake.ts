@@ -26,6 +26,60 @@ export interface ArduinoWake {
   readonly coalesceIdlePolls: boolean;
 }
 
+// Only defer the last ordinary poll before a known wake, within one host tick.
+const ARDUINO_WAKE_RESERVATION_MICROSECONDS = 10_000;
+
+/** Pure deadline calculation. The controller retains timer and generation ownership. */
+export function planArduinoWake({
+  wake,
+  committed,
+  horizon,
+  window,
+  coalesceIdlePolls,
+  balanced,
+  proactive,
+  canPrepare,
+}: {
+  wake: ArduinoWake;
+  committed: number;
+  horizon: number;
+  window: number;
+  coalesceIdlePolls: boolean;
+  balanced: boolean;
+  proactive: boolean;
+  canPrepare: boolean;
+}) {
+  const gap = wake.dueMicroseconds - committed;
+  // Reserve the physical wake, with just enough earlier refreshes to stay
+  // within the normal observation window. Retain that plan for its last span.
+  const due = balanced
+    ? committed + Math.ceil(gap / Math.ceil(gap / window))
+    : coalesceIdlePolls
+      ? Math.min(wake.dueMicroseconds, committed + window)
+      : wake.dueMicroseconds;
+  // A delayed receipt can leave too little of the next poll for the Worker
+  // to prepare the edge. Allow up to one poll of measured lag for private
+  // preparation. The timer and admission still use the actual MCU deadline.
+  const preparationLead = canPrepare
+    ? Math.min(ARDUINO_WAKE_RESERVATION_MICROSECONDS, Math.max(0, horizon - committed))
+    : 0;
+  // A real reply can arrive early in a short, confirmed delay. Reserving
+  // that wake now lets the Worker prepare while the browser paints. Polls
+  // with no measured progress and executors without preparation keep the
+  // smaller reservation. Never defer past one complete observation window.
+  if (
+    (proactive &&
+      !balanced &&
+      (!coalesceIdlePolls ||
+        (preparationLead === 0 && due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS))) ||
+    horizon >= due ||
+    due > committed + window ||
+    (!coalesceIdlePolls && due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS)
+  )
+    return null;
+  return { due, preparationLead };
+}
+
 export function acknowledgedArduinoWake(
   advance: SimulationTimedAdvancePayload,
   snapshot: ArduinoWakeSnapshot,

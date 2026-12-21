@@ -17,6 +17,7 @@ import { ElectronicsSimulationWorkerClient } from './simulation-worker-client';
 import type { SimulationTimedAdvancePayload } from './simulation-worker-protocol';
 import {
   acknowledgedArduinoWake,
+  planArduinoWake,
   type ArduinoWake,
   type ArduinoWakeSnapshot,
 } from './live-simulation-arduino-wake';
@@ -117,8 +118,6 @@ const RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS = 100_000;
 // A 100 ms observation grid aliases a 50 ms HIGH / 50 ms LOW sketch.
 // This is a model-time bound, not a wall-time/throughput promise.
 const COMPLETE_OBSERVATION_WINDOW_MICROSECONDS = LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS;
-// Only defer the last ordinary poll before a known wake, within one host tick.
-const ARDUINO_WAKE_RESERVATION_MICROSECONDS = 10_000;
 
 function boundedInputObservationHorizon(
   eventAtMicroseconds: number,
@@ -759,33 +758,18 @@ export class ElectronicsLiveSimulationWorkerController {
     const window = this.observationWindowMicroseconds;
     const gap = wake.dueMicroseconds - committed;
     const balanced = coalesceIdlePolls && this.shouldBalanceSleep(wake);
-    // Reserve the physical wake, with just enough earlier refreshes to stay
-    // within the normal observation window. Retain that plan for its last span.
-    const due = balanced
-      ? committed + Math.ceil(gap / Math.ceil(gap / window))
-      : coalesceIdlePolls
-        ? Math.min(wake.dueMicroseconds, committed + window)
-        : wake.dueMicroseconds;
-    // A delayed receipt can leave too little of the next poll for the Worker
-    // to prepare the edge. Allow up to one poll of measured lag for private
-    // preparation. The timer and admission still use the actual MCU deadline.
-    const preparationLead = this.executor.prepareAdvance
-      ? Math.min(ARDUINO_WAKE_RESERVATION_MICROSECONDS, Math.max(0, horizon - committed))
-      : 0;
-    // A real reply can arrive early in a short, confirmed delay. Reserving
-    // that wake now lets the Worker prepare while the browser paints. Polls
-    // with no measured progress and executors without preparation keep the
-    // smaller reservation. Never defer past one complete observation window.
-    if (
-      (proactive &&
-        !balanced &&
-        (!coalesceIdlePolls ||
-          (preparationLead === 0 && due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS))) ||
-      horizon >= due ||
-      due > committed + window ||
-      (!coalesceIdlePolls && due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS)
-    )
-      return false;
+    const plan = planArduinoWake({
+      wake,
+      committed,
+      horizon,
+      window,
+      coalesceIdlePolls,
+      balanced,
+      proactive,
+      canPrepare: !!this.executor.prepareAdvance,
+    });
+    if (!plan) return false;
+    const { due, preparationLead } = plan;
     const existingReservation = this.wakeReservation;
     if (existingReservation) return true;
     const hostDue = due + this.horizonOffsetMicroseconds;
