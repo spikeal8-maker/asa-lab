@@ -579,6 +579,10 @@ def build_context(
                 "base_branch",
                 "pr",
                 "normative_refs",
+                "owner_authorization",
+                "program_authorization_id",
+                "selection_type",
+                "planned_paths",
             )
         },
         "blocking": blockers_for_lane(document, lane),
@@ -599,6 +603,7 @@ def build_context(
         "contract_section_resolution": section_resolution,
         "contract_sections": sections,
         "owned_paths": list(owned_paths),
+        "shared_paths": list(shared_paths),
         "recovery": {
             "required": recovery_required,
             "command": recovery_command,
@@ -741,6 +746,12 @@ def build_targeted_context(
         "scope": base["scope"],
         "bounded_context": target["context"],
         "task": base["task"],
+        "blocking": base["blocking"],
+        "gate_commands": base["gate_commands"],
+        "owned_paths": base["owned_paths"],
+        "shared_paths": base["shared_paths"],
+        "recovery": base["recovery"],
+        "dirty": base["dirty"],
         "revisions": base["revisions"],
         "selector": selector,
         "surfaces": [
@@ -786,11 +797,13 @@ def render_targeted_text(context: dict[str, Any]) -> str:
         f"scope: {context['scope']}",
         f"boundedContext: {context['bounded_context']}",
         f"task: {task.get('id')}",
+        f"status: {task.get('status')}",
         f"target: {selected}",
         f"changeClass: {context['change_class']}",
         f"policy: {context['policy']}",
         "readMode: targeted; do not read whole master specifications unless an escalationRef is needed",
     ]
+    _render_required_context(lines, context)
     _render_split_revisions(lines, context.get("revisions") or {})
     lines.append("surfaces:")
     lines.extend(f"  {item['id']}  # {', '.join(item.get('routes') or [])}" for item in context["surfaces"])
@@ -878,7 +891,7 @@ def _render_split_revisions(lines: list[str], revisions: dict[str, Any]) -> bool
     return True
 
 
-def _render_observed_snapshot(lines: list[str], revisions: dict[str, Any]) -> bool:
+def _render_observed_snapshot(lines: list[str], revisions: dict[str, Any], *, compact: bool = False) -> bool:
     if revisions.get("kind") != "observed_snapshot":
         return False
     lines.append("revisionState: observed_snapshot; no static field claims the live current HEAD")
@@ -887,13 +900,46 @@ def _render_observed_snapshot(lines: list[str], revisions: dict[str, Any]) -> bo
     ref = revisions.get("main") or {}
     lines.append(f"observedMain: {ref.get('branch')} @ {ref.get('sha')}")
     note = revisions.get("observation_note")
-    if note:
+    if note and not compact:
         lines.append(f"observationNote: {note}")
+    elif note:
+        lines.append("observationNote: omitted from startup text; see the canonical record")
     lines.append("refresh: fetch main and read exact-SHA CI before writes; observation grants no authority")
     return True
 
 
-def render_text(context: dict[str, Any]) -> str:
+def _render_required_context(lines: list[str], context: dict[str, Any]) -> None:
+    task = context["task"]
+    for key in ("owner_authorization", "program_authorization_id", "selection_type"):
+        if task.get(key) is not None:
+            lines.append(f"{key}: {task[key]}")
+    for label, paths in (("plannedPaths", task.get("planned_paths")),
+                         ("ownedPaths (advisory)", context["owned_paths"]),
+                         ("sharedPaths", context["shared_paths"])):
+        if paths:
+            lines.append(f"{label}:")
+            lines.extend(f"  {path}" for path in paths)
+    if context["recovery"]["required"]:
+        lines.append(f"recoveryCommand: {context['recovery']['command']}")
+    if context["blocking"]:
+        lines.append("blockers:")
+        for blocker in context["blocking"]:
+            if not isinstance(blocker, dict):
+                lines.append(f"  legacy: {blocker}")
+                continue
+            kind = blocker.get("kind") or "execution_blocker (legacy default)"
+            lines.append(f"  {blocker.get('id')}: {kind}")
+            for key in ("blocks", "allows"):
+                actions = blocker.get(key)
+                if actions:
+                    value = ", ".join(str(item) for item in actions) if isinstance(actions, list) else actions
+                    lines.append(f"    {key}: {value}")
+    lines.append("gates:")
+    for name, commands in context["gate_commands"].items():
+        lines.append(f"  {name}: {' && '.join(commands)}")
+
+
+def render_text(context: dict[str, Any], *, compact: bool = False) -> str:
     task = context["task"]
     lines = [
         "ASA Lab agent context",
@@ -913,24 +959,7 @@ def render_text(context: dict[str, Any]) -> str:
         f"blocking: {len(context['blocking'])}",
         f"recoveryRequired: {'true' if context['recovery']['required'] else 'false'}",
     ]
-    if context["blocking"]:
-        lines.append("blockers:")
-        for blocker in context["blocking"]:
-            if not isinstance(blocker, dict):
-                lines.append(f"  legacy: {blocker}")
-                continue
-            kind = blocker.get("kind") or "execution_blocker (legacy default)"
-            lines.append(f"  {blocker.get('id')}: {kind}")
-            blocks = blocker.get("blocks")
-            if isinstance(blocks, list):
-                lines.append(f"    blocks: {', '.join(str(item) for item in blocks)}")
-            elif blocks:
-                lines.append(f"    blocks: {blocks}")
-            allows = blocker.get("allows") or []
-            if isinstance(allows, list) and allows:
-                lines.append(f"    allows: {', '.join(str(item) for item in allows)}")
-    if context["recovery"]["required"]:
-        lines.append(f"recoveryCommand: {context['recovery']['command']}")
+    _render_required_context(lines, context)
     if context["milestone"]:
         lines.append(f"milestone: {context['milestone'].get('id')}")
         lines.append(
@@ -938,12 +967,9 @@ def render_text(context: dict[str, Any]) -> str:
         )
     if context["revisions"]:
         revisions = context["revisions"]
-        if not _render_split_revisions(lines, revisions) and not _render_observed_snapshot(lines, revisions):
+        if not _render_split_revisions(lines, revisions) and not _render_observed_snapshot(lines, revisions, compact=compact):
             lines.append("revisions:")
             lines.extend(f"  {key}: {value}" for key, value in revisions.items())
-    lines.append("gates:")
-    for name, commands in context["gate_commands"].items():
-        lines.append(f"  {name}: {' && '.join(commands)}")
     lines.append(f"documentRegistry: {context['document_registry']}")
     lines.append("read:")
     lines.append("  AGENTS.md")
@@ -1014,10 +1040,13 @@ def render_text(context: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def validate_all(root: Path, document: dict[str, Any]) -> list[str]:
+def validate_all(root: Path, document: dict[str, Any], *, startup_scope: str | None = None,
+                 warnings: list[str] | None = None) -> list[str]:
     errors: list[str] = []
     try:
         lanes = collect_lanes(document)
+        if startup_scope is not None and not any(lane.get("id") == startup_scope for lane in lanes):
+            return [f"unknown startup scope {startup_scope!r}"]
         # Share a coherent snapshot only within this validation invocation.
         # Standalone builders and subsequent validations still read fresh state.
         git_status = _git_status(root)
@@ -1034,10 +1063,12 @@ def validate_all(root: Path, document: dict[str, Any]) -> list[str]:
             errors.append(str(exc))
             continue
         if len(rendered) > MAX_RENDERED_CHARS:
-            errors.append(
-                f"lane {lane.get('id')} context is {len(rendered)} chars; "
-                f"maximum is {MAX_RENDERED_CHARS}"
-            )
+            reason = f"lane {lane.get('id')} context is {len(rendered)} chars; maximum is {MAX_RENDERED_CHARS}"
+            if startup_scope is not None and len(render_text(context, compact=True)) <= MAX_RENDERED_CHARS:
+                if warnings is not None:
+                    warnings.append(f"{reason} (historical observation note only)")
+            else:
+                errors.append(reason)
         if context["scope"] != lane.get("id"):
             errors.append(f"lane {lane.get('id')} rendered with the wrong scope")
         if not context["gate_commands"]:
@@ -1060,6 +1091,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--list", action="store_true", help="list available lane ids")
     parser.add_argument("--json", action="store_true", help="emit JSON instead of text")
     parser.add_argument("--check", action="store_true", help="validate every lane context")
+    parser.add_argument("--startup-scope", help=argparse.SUPPRESS)
     parser.add_argument("--root", help=argparse.SUPPRESS)
     return parser.parse_args()
 
@@ -1082,6 +1114,9 @@ def main() -> int:
         print(f"agent context: FAIL\n- {exc}", file=sys.stderr)
         return 1
     targeted = args.surface is not None or args.control is not None or args.target_path is not None
+    if args.startup_scope is not None and not args.check:
+        print("--startup-scope requires --check", file=sys.stderr)
+        return 2
     if args.list:
         if targeted:
             print("--list cannot be combined with a targeted selector", file=sys.stderr)
@@ -1094,13 +1129,16 @@ def main() -> int:
         if targeted:
             print("--check cannot be combined with a targeted selector", file=sys.stderr)
             return 2
-        errors = validate_all(root, document)
+        warnings: list[str] = []
+        errors = validate_all(root, document, startup_scope=args.startup_scope, warnings=warnings)
         if errors:
             print("ASA Lab agent context validation: FAIL", file=sys.stderr)
             for error in errors:
                 print(f"- {error}", file=sys.stderr)
             return 1
         print(f"ASA Lab agent context validation: PASS ({len(lanes)} lanes)")
+        for warning in warnings:
+            print(f"warning: {warning}")
         return 0
 
     target_context: dict[str, Any] | None = None
@@ -1129,7 +1167,7 @@ def main() -> int:
             if target_context is not None
             else build_context(root, document, lane)
         )
-        rendered = render_targeted_text(context) if target_context is not None else render_text(context)
+        rendered = render_targeted_text(context) if target_context is not None else render_text(context, compact=True)
     except ValueError as exc:
         print(f"agent context: FAIL\n- {exc}", file=sys.stderr)
         return 1
