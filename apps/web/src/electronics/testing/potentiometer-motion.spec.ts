@@ -69,6 +69,25 @@ describe('physical potentiometer stops', () => {
     expect(callbacks.size).toBe(0);
   });
 
+  it('keeps the input cadence across 60 Hz paints without a backlog after a stall', () => {
+    const { motion, seen, tick, callbacks } = setup();
+    motion.sample(0.1);
+    for (let i = 1; i <= 6; i++) {
+      motion.sample((i + 1) / 10);
+      tick(17, i * 17000);
+    }
+    expect(seen).toEqual([0.1, 0.3, 0.4, 0.6, 0.7]);
+    motion.sample(0.8);
+    tick(200, 200000);
+    motion.sample(0.83);
+    tick(17, 217000);
+    expect(seen.at(-1)).toBe(0.8);
+    motion.sample(0.86);
+    tick(8, 225000);
+    expect(seen.slice(-2)).toEqual([0.8, 0.86]);
+    expect(callbacks.size).toBe(0);
+  });
+
   it.each([0, 1])('shows both coalesced stops from %i before the return', (first) => {
     const { seen, motion, tick, callbacks } = setup();
     const second = 1 - first;

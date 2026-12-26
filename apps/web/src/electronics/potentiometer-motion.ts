@@ -23,7 +23,7 @@ export class PotentiometerMotion {
   private frame: number | undefined;
   private pending: number | undefined;
   private last: number | undefined;
-  private publishedAt = -Infinity;
+  private nextSampleAt = -Infinity;
   private holdingStop = false;
   private readonly queuedStops: number[] = [];
 
@@ -32,10 +32,16 @@ export class PotentiometerMotion {
     private readonly committed?: () => number | undefined,
   ) {}
 
-  private emit(value: number) {
+  private emit(value: number, continuous = false) {
     if (this.last === value) return;
     this.last = value;
-    this.publishedAt = performance.now();
+    const now = performance.now();
+    // Otherwise every 25 ms window rounds up to two 60 Hz paints. Carry
+    // only a bounded paint delay, never replay a backlog or shorten a stop.
+    const late = now - this.nextSampleAt;
+    const credit =
+      continuous && late >= 0 && late < DRAG_SAMPLE_MS ? Math.min(late, DRAG_SAMPLE_MS / 2) : 0;
+    this.nextSampleAt = now + DRAG_SAMPLE_MS - credit;
     this.publish(value);
   }
 
@@ -66,15 +72,17 @@ export class PotentiometerMotion {
     }
 
     if (this.frame !== undefined) this.pending = latest;
-    else if (latest !== this.last && performance.now() - this.publishedAt < DRAG_SAMPLE_MS) {
+    else if (latest !== this.last && performance.now() < this.nextSampleAt) {
       this.pending = latest;
       const publish = () => {
-        if (performance.now() - this.publishedAt < DRAG_SAMPLE_MS) {
+        if (performance.now() < this.nextSampleAt) {
           this.frame = requestAnimationFrame(publish);
           return;
         }
         this.frame = undefined;
-        this.flush();
+        const next = this.pending;
+        this.pending = undefined;
+        if (next !== undefined) this.emit(next, true);
       };
       this.frame = requestAnimationFrame(publish);
     } else this.emit(latest);

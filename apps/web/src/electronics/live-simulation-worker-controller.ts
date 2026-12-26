@@ -500,6 +500,21 @@ export class ElectronicsLiveSimulationWorkerController {
     return this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
   }
 
+  /** A lower bound on the next change, never permission to advance model time. */
+  get confirmedIdleUntilMicroseconds(): number | undefined {
+    if (
+      !this.acknowledgedWake?.coalesceIdlePolls ||
+      this.paused ||
+      this.resuming ||
+      this.inFlight ||
+      this.pendingInputEvents.length ||
+      !this.canonicalDocument ||
+      !sameArduinoSources(this.dispatchedDocument, this.canonicalDocument)
+    )
+      return undefined;
+    return this.acknowledgedWake.dueMicroseconds;
+  }
+
   get hasPendingAdvance(): boolean {
     return this.inFlightKind === 'advance';
   }
