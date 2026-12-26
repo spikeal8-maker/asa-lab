@@ -74,19 +74,9 @@ jobs:
         run: pnpm exec tsc -p apps/web/tsconfig.json --noEmit
       - name: Check robotics physics, hardware, assemblies, programs and storage
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        # Frozen #1071 source and fixture hashes from docs/execution/current.yaml.
-        # These three read-only checks require no native engine or acquisition.
-        env:
-          ASA_TT_TERRAIN_SOURCE_SHA256: '04c2c1ed04200f179eeebee58bc0f8f8bf50913a4d8f9c5b802de9196cc823f4'
-          ASA_TT_TERRAIN_FIXTURE_SHA256: 'd6e7b291107eab02aba46ed301cd39df78e67d697a4ceb56ac24b2942c435271'
-          ASA_TT_UNION_SOURCE_SHA256: '04c2c1ed04200f179eeebee58bc0f8f8bf50913a4d8f9c5b802de9196cc823f4'
-          ASA_TT_UNION_FIXTURE_SHA256: 'eb1b88ef37a9589f0df23b91793a9d9197e8fd326361af8df3baf22dc07fd74f'
-          ASA_TT_UNION_RECOVERY_SOURCE_SHA256: '04c2c1ed04200f179eeebee58bc0f8f8bf50913a4d8f9c5b802de9196cc823f4'
-          ASA_TT_UNION_RECOVERY_FIXTURE_SHA256: 'eb1b88ef37a9589f0df23b91793a9d9197e8fd326361af8df3baf22dc07fd74f'
         run: |
-          mkdir -p reports/robotics
-          pnpm exec vitest run --maxWorkers=2 tests/robotics/ contexts/robotics/testing apps/web/src/robotics/testing \
-            --reporter=default --reporter=junit --outputFile.junit=reports/robotics/vitest.xml
+          python3 tools/robotics/test_physics_qualification.py
+          python3 tools/robotics/physics-qualification.py
       - name: Verify on-demand loading, custom assemblies and touch controls in Chromium
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node apps/web/src/robotics/testing/studio-garage.browser.mjs
@@ -143,8 +133,11 @@ jobs:
               print(f"\nПри открытии поля 1440 × 900 запрошено {size:,} байт моделей TT до сжатия.")
               print(f"Повторных запросов EV3 при переходе из конструктора на поле и обратно — {repeats}.")
           PYTHON
-          if test -f reports/robotics/vitest.xml; then
-            python3 tools/robotics/check-studio-skips.py reports/robotics/vitest.xml >> "$GITHUB_STEP_SUMMARY"
+          if test -f reports/robotics/physics.json; then
+            python3 tools/robotics/check-studio-skips.py reports/robotics/physics.json >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Для физики нет отчёта. Проверка не завершена.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
       - uses: actions/upload-artifact@v4
         if: always()

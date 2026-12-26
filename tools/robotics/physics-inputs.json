@@ -1,0 +1,32 @@
+{
+  "stock": {
+    "url": "https://registry.npmjs.org/@mujoco/mujoco/-/mujoco-4.0.0.tgz",
+    "bytes": 5990516,
+    "sha256": "66b97038b28d323dee676cf6c696074ef57e5e6f62521a5f48045ebaebdd27a0"
+  },
+  "sha256": {
+    "arduino-tt-composed-terrain-seams.fixture.json": "d6e7b291107eab02aba46ed301cd39df78e67d697a4ceb56ac24b2942c435271",
+    "arduino-tt-composed-terrain-seams.spec.ts": "04c2c1ed04200f179eeebee58bc0f8f8bf50913a4d8f9c5b802de9196cc823f4",
+    "arduino-tt-composed-terrain-union.fixture.json": "eb1b88ef37a9589f0df23b91793a9d9197e8fd326361af8df3baf22dc07fd74f",
+    "arduino-tt-native-drive.fixture.json": "397f29ae62b28a609647458939a21bc9f6df43d16506001913a6d8f35e65f22f",
+    "arduino-tt-native-drive.spec.ts": "9b83452679735d459025d60cf260bfd28f986176ed1d44833e02c62cfb759b08",
+    "arduino-tt-sphere-push.fixture.json": "1408eea509829091d9b190d07539cbe7fb0103c863a2497970a4a115def25d36",
+    "arduino-tt-sphere-push.spec.ts": "e594505f80bfae69e3cd384b8fdc7ca9f908e47ec44bfff67caa808cea6d2a22",
+    "editable-ramp-native-static.fixture.json": "de240f43259a8d75bd62eb443a5eb432df373c756e1a477fd4eed400115abd46",
+    "editable-ramp-native-static.spec.ts": "04c7cfe00fa15121dc5d14908dbacc5eb5b0b85c51c15ab9836cdc36f541b042",
+    "editable-ramp-rolling.fixture.json": "a19ee99f42914311771ef54c5c69fedde0a403b5a9dec9224b3e71bf5ba2a83a",
+    "editable-ramp-rolling.spec.ts": "d7a08dd2e0fe7aa6e561b923d20463ef249a17e4962e177de1e6c287a284ab06",
+    "mujoco-cylinder-primary-trace.fixture.json": "f575915bf82d969288d1be4214a40b2851c4bce3002d980d2a89ffb302c889c8",
+    "mujoco-finite-cap-admission.fixture.json": "2f6c313dfc0240a4b9bfb2fb0aebae0bae15e92bdd2255c10b057ccfb0a78905",
+    "mujoco-finite-cap-admission.spec.ts": "4c9e51f122b38c67bdb72cfcd0b44cbeaf0adf669408c538bba35c105658a7fa",
+    "mujoco-finite-cap-biased-sweep.fixture.json": "8e12e5580deffae69b0462063d2e9b5c08771ee8e4adc080f714b46ae9124a8e",
+    "mujoco-finite-cap-biased-sweep.spec.ts": "8df202316f38505e794a94feb161db1a09df3e3410f8fde1f44c9c6599bc1e95",
+    "mujoco-finite-cap-near-threshold.fixture.json": "33d33145157e3e19b0208f3eaadadd9d31b6560f3479d648c4d7810d375e171d",
+    "mujoco-finite-cap-near-threshold.spec.ts": "8e76c25edaabddf0f32bfef9f0da62fdf6646b196b1a49838c1c16962d6b6c3c",
+    "mujoco-finite-cap-stage6-diagnostic.fixture.json": "007a810d502b37f211665623563cc5f50b2997de6a99cd9fe6b7e96bfb0ef273",
+    "mujoco-phy01-current-artifact.fixture.json": "182a5843dc591b93b77d2aef2d5927342c3d9567f97fe593c053950f85f47379",
+    "mujoco-phy01-current-artifact.spec.ts": "4f8442e3fb9d0e51ef83a1920237ab518a253eb706398d505816ec975ba35bad",
+    "mujoco-union-cylinder-static-witness.fixture.json": "6c23b162a3fbc0935afd0f80d489bffb9bcb3dd04e4063ec8e3ac50c95daec65",
+    "mujoco-union-cylinder-static-witness.spec.ts": "c7c84fe4a2e6e26ba424c497f3d6ae5eadc59771d8d8412a55250ddfe7a41b13"
+  }
+}
