@@ -1,3 +1,4 @@
+import { timeFirstMove } from './game-action-timing';
 import { mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import {
@@ -605,9 +606,11 @@ test('real two-pupil Chess, teacher controls, reconnect/history and all opponent
       contentType: 'text/plain',
     });
     await a.page.locator('[data-square="e2"]').click();
+    const reportMove = await timeFirstMove(a.page, b.page, 'chess');
     const moveStarted = Date.now();
     await a.page.locator('[data-square="e4"]').click();
     await expect(b.page.locator('[data-square="e4"]')).toHaveAttribute('data-piece', 'white-pawn');
+    await reportMove();
     await test.info().attach('Chess move to peer ms', {
       body: String(Date.now() - moveStarted),
       contentType: 'text/plain',

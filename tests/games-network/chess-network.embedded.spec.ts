@@ -1,3 +1,4 @@
+import { latencyProbe } from './latency-probe';
 import { beforeAll, afterAll, describe } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import type pg from 'pg';
@@ -31,5 +32,6 @@ describe('Chess network migrated SQL — disposable embedded PostgreSQL', () => 
   afterAll(async () => {
     await db?.close();
   });
-  chessNetworkStorageContract(() => ({ admin, pool }));
+  const fixture = chessNetworkStorageContract(() => ({ admin, pool }));
+  if (process.env['ASA_GAME_PROBE'] === '1') latencyProbe(fixture, () => pool, false);
 });

@@ -1,3 +1,4 @@
+import { latencyProbe } from './latency-probe';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
@@ -50,6 +51,7 @@ describe.skipIf(!enabled)(
       }
     });
     const fixture = chessNetworkStorageContract(() => ({ admin, pool }));
+    latencyProbe(fixture, () => pool, true);
     it('shares a cold award snapshot only within one authorized classroom', async () => {
       const f = await fixture();
       const rooms = [f.classroomId, await f.classroom('Another room')];
