@@ -70,7 +70,15 @@ export function QuizActivityEditor({
   readonly onDirty: (dirty: boolean) => void;
 }): JSX.Element {
   const [rows, setRows] = useState<Row[]>([]);
+  const pendingQuestion = useRef<string | null>(null);
+  const prompt = useRef<HTMLTextAreaElement>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  useEffect(() => {
+    if (!expanded || expanded !== pendingQuestion.current) return;
+    pendingQuestion.current = null;
+    prompt.current?.focus({ preventScroll: true });
+    prompt.current?.scrollIntoView?.({ block: 'center' });
+  }, [expanded]);
   const [bank, setBank] = useState<QuestionBankItem[] | null>(null);
   const [bankOpen, setBankOpen] = useState(false);
   const [bankSearch, setBankSearch] = useState('');
@@ -356,286 +364,332 @@ export function QuizActivityEditor({
       </details>
       {loading ? <p role="status">Открываем вопросы…</p> : null}
       {error ? <p role="alert">{error}</p> : null}
-      {rows.map((row, index) => (
-        <details key={row.key} open={expanded === row.key}>
-          <summary
-            onClick={(event) => {
-              event.preventDefault();
-              setExpanded(expanded === row.key ? null : row.key);
-            }}
-          >
-            Вопрос {index + 1} · {QUIZ_TYPES[row.payload.questionType]} ·{' '}
-            {row.payload.promptBlocks[0]?.text || 'Без текста'} · {row.payload.maxPoints ?? '—'}{' '}
-            балл(а)
-          </summary>
-          {row.changedElsewhere ? (
-            <div role="alert">
-              <p>
-                Вопрос изменён в другом окне. Показана текущая редакция; состав сохранённого теста
-                ещё не изменён.
-              </p>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => {
-                  setRows((current) =>
-                    current.map((item) =>
-                      item.key === row.key ? { ...item, changedElsewhere: false } : item,
-                    ),
-                  );
-                  onDirty(true);
-                }}
-              >
-                Использовать текущую ревизию вопроса
-              </button>
-            </div>
-          ) : null}
-          {row.pinnedVersion ? (
-            <div className="quiz-actions">
-              {row.id ? (
+      {rows.map((row, index) => {
+        const multiple = row.payload.questionType === 'multiple_choice';
+        const chooseAnswer =
+          !row.pinnedVersion && (multiple || row.payload.questionType === 'single_choice');
+        const selected = (row.payload.answerKey.values as string[] | undefined) ?? [];
+        return (
+          <details key={row.key} open={expanded === row.key}>
+            <summary
+              onClick={(event) => {
+                event.preventDefault();
+                setExpanded(expanded === row.key ? null : row.key);
+              }}
+            >
+              Вопрос {index + 1} · {QUIZ_TYPES[row.payload.questionType]} ·{' '}
+              {row.payload.promptBlocks[0]?.text || 'Без текста'} · {row.payload.maxPoints ?? '—'}{' '}
+              балл(а)
+            </summary>
+            {row.changedElsewhere ? (
+              <div role="alert">
+                <p>
+                  Вопрос изменён в другом окне. Показана текущая редакция; состав сохранённого теста
+                  ещё не изменён.
+                </p>
                 <button
                   type="button"
                   disabled={disabled}
                   onClick={() => {
-                    void api.questionDraft(row.id!).then((result) => {
-                      if (!result.ok) {
-                        setError(result.error.message);
-                        return;
-                      }
-                      setError(null);
-                      setRows((current) =>
-                        current.map((item) =>
-                          item.key === row.key
-                            ? {
-                                key: row.key,
-                                id: result.data.id,
-                                revision: result.data.draftRevision,
-                                head: result.data.latestVersionId,
-                                payload: result.data.draft,
-                                saved: JSON.stringify(result.data.draft),
-                              }
-                            : item,
-                        ),
-                      );
-                      onDirty(true);
-                    });
+                    setRows((current) =>
+                      current.map((item) =>
+                        item.key === row.key ? { ...item, changedElsewhere: false } : item,
+                      ),
+                    );
+                    onDirty(true);
                   }}
                 >
-                  Редактировать исходный черновик
+                  Использовать текущую ревизию вопроса
                 </button>
-              ) : (
-                <p>Закреплённый вопрос другого автора — только чтение.</p>
+              </div>
+            ) : null}
+            {row.pinnedVersion ? (
+              <div className="quiz-actions">
+                {row.id ? (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => {
+                      void api.questionDraft(row.id!).then((result) => {
+                        if (!result.ok) {
+                          setError(result.error.message);
+                          return;
+                        }
+                        setError(null);
+                        setRows((current) =>
+                          current.map((item) =>
+                            item.key === row.key
+                              ? {
+                                  key: row.key,
+                                  id: result.data.id,
+                                  revision: result.data.draftRevision,
+                                  head: result.data.latestVersionId,
+                                  payload: result.data.draft,
+                                  saved: JSON.stringify(result.data.draft),
+                                }
+                              : item,
+                          ),
+                        );
+                        onDirty(true);
+                      });
+                    }}
+                  >
+                    Редактировать исходный черновик
+                  </button>
+                ) : (
+                  <p>Закреплённый вопрос другого автора — только чтение.</p>
+                )}
+              </div>
+            ) : null}
+            <fieldset disabled={disabled || loading || !!row.pinnedVersion || row.changedElsewhere}>
+              <legend>Вопрос {index + 1}</legend>
+              <label>
+                Тип вопроса
+                <select
+                  aria-label={`Тип вопроса ${index + 1}`}
+                  value={row.payload.questionType}
+                  onChange={(event) =>
+                    change(row.key, {
+                      ...emptyQuestion(event.target.value as QuizQuestionType),
+                      promptBlocks: row.payload.promptBlocks,
+                      maxPoints: row.payload.maxPoints,
+                    })
+                  }
+                >
+                  {Object.entries(QUIZ_TYPES).map(([type, label]) => (
+                    <option key={type} value={type}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Вопрос
+                <textarea
+                  ref={expanded === row.key ? prompt : undefined}
+                  aria-label={`Текст вопроса ${index + 1}`}
+                  maxLength={12000}
+                  value={row.payload.promptBlocks.map((block) => block.text).join('\n')}
+                  onChange={(event) =>
+                    change(row.key, {
+                      ...row.payload,
+                      promptBlocks: [{ type: 'text', text: event.target.value }],
+                    })
+                  }
+                />
+              </label>
+              <label>
+                Баллы
+                <input
+                  aria-label={`Баллы за вопрос ${index + 1}`}
+                  type="number"
+                  min={1}
+                  max={10000}
+                  value={row.payload.maxPoints ?? ''}
+                  onChange={(event) =>
+                    change(row.key, {
+                      ...row.payload,
+                      maxPoints: event.target.value === '' ? null : Number(event.target.value),
+                    })
+                  }
+                />
+              </label>
+              {(['options', 'left', 'right'] as const).map((group) =>
+                row.payload.responseSchema[group] ? (
+                  <div key={group}>
+                    <strong>
+                      {group === 'options'
+                        ? 'Варианты'
+                        : group === 'left'
+                          ? 'Левая часть'
+                          : 'Правая часть'}
+                    </strong>
+                    {chooseAnswer && (
+                      <p className="quiz-choice-help">
+                        {multiple
+                          ? 'Отметьте все правильные варианты.'
+                          : 'Отметьте один правильный вариант.'}
+                      </p>
+                    )}
+                    {row.payload.responseSchema[group]!.map((option, position) => (
+                      <div className="quiz-author-option" key={option.id}>
+                        {chooseAnswer && (
+                          <label className="quiz-author-key">
+                            <input
+                              type={multiple ? 'checkbox' : 'radio'}
+                              name={'answer-' + row.key}
+                              aria-label={'Верный ответ ' + (index + 1) + '.' + (position + 1)}
+                              checked={
+                                multiple
+                                  ? selected.includes(option.id)
+                                  : row.payload.answerKey.value === option.id
+                              }
+                              onChange={(event) =>
+                                change(row.key, {
+                                  ...row.payload,
+                                  answerKey: multiple
+                                    ? {
+                                        values: event.target.checked
+                                          ? [...selected, option.id]
+                                          : selected.filter((id) => id !== option.id),
+                                      }
+                                    : { value: option.id },
+                                })
+                              }
+                            />
+                          </label>
+                        )}
+                        <label>
+                          {group === 'options' ? 'Вариант' : 'Элемент'} {position + 1}
+                          <input
+                            aria-label={`${group === 'options' ? 'Вариант' : group === 'left' ? 'Левая часть' : 'Правая часть'} ${index + 1}.${position + 1}`}
+                            value={option.label}
+                            maxLength={2000}
+                            onChange={(event) =>
+                              change(row.key, {
+                                ...row.payload,
+                                responseSchema: {
+                                  ...row.payload.responseSchema,
+                                  [group]: row.payload.responseSchema[group]!.map((item) =>
+                                    item.id === option.id
+                                      ? { ...item, label: event.target.value }
+                                      : item,
+                                  ),
+                                },
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        change(row.key, {
+                          ...row.payload,
+                          responseSchema: {
+                            ...row.payload.responseSchema,
+                            [group]: [
+                              ...row.payload.responseSchema[group]!,
+                              { id: `v${crypto.randomUUID().replaceAll('-', '')}`, label: '' },
+                            ],
+                          },
+                        })
+                      }
+                    >
+                      {group === 'options' ? 'Добавить вариант' : 'Добавить элемент'}
+                    </button>
+                  </div>
+                ) : null,
               )}
-            </div>
-          ) : null}
-          <fieldset disabled={disabled || loading || !!row.pinnedVersion || row.changedElsewhere}>
-            <legend>Вопрос {index + 1}</legend>
-            <label>
-              Тип вопроса
-              <select
-                aria-label={`Тип вопроса ${index + 1}`}
-                value={row.payload.questionType}
-                onChange={(event) =>
-                  change(row.key, {
-                    ...emptyQuestion(event.target.value as QuizQuestionType),
-                    promptBlocks: row.payload.promptBlocks,
-                    maxPoints: row.payload.maxPoints,
-                  })
-                }
-              >
-                {Object.entries(QUIZ_TYPES).map(([type, label]) => (
-                  <option key={type} value={type}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Вопрос
-              <textarea
-                aria-label={`Текст вопроса ${index + 1}`}
-                maxLength={12000}
-                value={row.payload.promptBlocks.map((block) => block.text).join('\n')}
-                onChange={(event) =>
-                  change(row.key, {
-                    ...row.payload,
-                    promptBlocks: [{ type: 'text', text: event.target.value }],
-                  })
-                }
-              />
-            </label>
-            <label>
-              Баллы
-              <input
-                aria-label={`Баллы за вопрос ${index + 1}`}
-                type="number"
-                min={1}
-                max={10000}
-                value={row.payload.maxPoints ?? ''}
-                onChange={(event) =>
-                  change(row.key, {
-                    ...row.payload,
-                    maxPoints: event.target.value === '' ? null : Number(event.target.value),
-                  })
-                }
-              />
-            </label>
-            {(['options', 'left', 'right'] as const).map((group) =>
-              row.payload.responseSchema[group] ? (
-                <div key={group}>
-                  <strong>
-                    {group === 'options'
-                      ? 'Варианты'
-                      : group === 'left'
-                        ? 'Левая часть'
-                        : 'Правая часть'}
-                  </strong>
-                  {row.payload.responseSchema[group]!.map((option, position) => (
-                    <label key={option.id}>
-                      Элемент {position + 1}
-                      <input
-                        aria-label={`${group} ${index + 1}.${position + 1}`}
-                        value={option.label}
-                        maxLength={2000}
+              {row.pinnedVersion && !row.id ? (
+                <p>
+                  Правильные ответы этого вопроса закрыты. Проверка использует закреплённую версию.
+                </p>
+              ) : chooseAnswer ? null : row.payload.questionType === 'long_text_manual' ? (
+                <p>
+                  Ответ проверяет преподаватель. Автоматический итог до проверки не выставляется.
+                </p>
+              ) : (
+                <div>
+                  <strong>Правильный ответ</strong>
+                  {row.payload.questionType === 'short_text' ? (
+                    <label>
+                      Допустимые ответы, каждый с новой строки
+                      <textarea
+                        aria-label={`Допустимые ответы ${index + 1}`}
+                        value={
+                          (row.payload.answerKey.accepted as string[] | undefined)?.join('\n') ?? ''
+                        }
                         onChange={(event) =>
                           change(row.key, {
                             ...row.payload,
-                            responseSchema: {
-                              ...row.payload.responseSchema,
-                              [group]: row.payload.responseSchema[group]!.map((item) =>
-                                item.id === option.id
-                                  ? { ...item, label: event.target.value }
-                                  : item,
-                              ),
+                            answerKey: { accepted: event.target.value.split('\n') },
+                          })
+                        }
+                      />
+                    </label>
+                  ) : (
+                    <QuizQuestionFields
+                      question={{
+                        id: `key-${row.key}`,
+                        type: row.payload.questionType,
+                        promptBlocks: [],
+                        responseSchema: row.payload.responseSchema,
+                        maxPoints: row.payload.maxPoints ?? 0,
+                      }}
+                      answer={row.payload.answerKey as QuizAnswer}
+                      onChange={(answer) =>
+                        change(row.key, {
+                          ...row.payload,
+                          answerKey:
+                            row.payload.questionType === 'numeric'
+                              ? { ...row.payload.answerKey, ...answer }
+                              : answer,
+                        })
+                      }
+                    />
+                  )}
+                  {row.payload.questionType === 'numeric' ? (
+                    <label>
+                      Допуск
+                      <input
+                        aria-label={`Допуск ${index + 1}`}
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={String(row.payload.answerKey.tolerance ?? 0)}
+                        onChange={(event) =>
+                          change(row.key, {
+                            ...row.payload,
+                            answerKey: {
+                              ...row.payload.answerKey,
+                              tolerance: Number(event.target.value),
                             },
                           })
                         }
                       />
                     </label>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      change(row.key, {
-                        ...row.payload,
-                        responseSchema: {
-                          ...row.payload.responseSchema,
-                          [group]: [
-                            ...row.payload.responseSchema[group]!,
-                            { id: `v${crypto.randomUUID().replaceAll('-', '')}`, label: '' },
-                          ],
-                        },
-                      })
-                    }
-                  >
-                    Добавить элемент
-                  </button>
+                  ) : null}
                 </div>
-              ) : null,
-            )}
-            {row.pinnedVersion && !row.id ? (
-              <p>
-                Правильные ответы этого вопроса закрыты. Проверка использует закреплённую версию.
-              </p>
-            ) : row.payload.questionType === 'long_text_manual' ? (
-              <p>Ответ проверяет преподаватель. Автоматический итог до проверки не выставляется.</p>
-            ) : (
-              <div>
-                <strong>Правильный ответ</strong>
-                {row.payload.questionType === 'short_text' ? (
-                  <label>
-                    Допустимые ответы, каждый с новой строки
-                    <textarea
-                      aria-label={`Допустимые ответы ${index + 1}`}
-                      value={
-                        (row.payload.answerKey.accepted as string[] | undefined)?.join('\n') ?? ''
-                      }
-                      onChange={(event) =>
-                        change(row.key, {
-                          ...row.payload,
-                          answerKey: { accepted: event.target.value.split('\n') },
-                        })
-                      }
-                    />
-                  </label>
-                ) : (
-                  <QuizQuestionFields
-                    question={{
-                      id: `key-${row.key}`,
-                      type: row.payload.questionType,
-                      promptBlocks: [],
-                      responseSchema: row.payload.responseSchema,
-                      maxPoints: row.payload.maxPoints ?? 0,
-                    }}
-                    answer={row.payload.answerKey as QuizAnswer}
-                    onChange={(answer) =>
-                      change(row.key, {
-                        ...row.payload,
-                        answerKey:
-                          row.payload.questionType === 'numeric'
-                            ? { ...row.payload.answerKey, ...answer }
-                            : answer,
-                      })
-                    }
-                  />
-                )}
-                {row.payload.questionType === 'numeric' ? (
-                  <label>
-                    Допуск
-                    <input
-                      aria-label={`Допуск ${index + 1}`}
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={String(row.payload.answerKey.tolerance ?? 0)}
-                      onChange={(event) =>
-                        change(row.key, {
-                          ...row.payload,
-                          answerKey: {
-                            ...row.payload.answerKey,
-                            tolerance: Number(event.target.value),
-                          },
-                        })
-                      }
-                    />
-                  </label>
-                ) : null}
-              </div>
-            )}
-          </fieldset>
-          <div className="quiz-actions">
-            <button
-              type="button"
-              disabled={disabled || loading || index === 0}
-              onClick={() => {
-                setRows((current) => {
-                  const next = [...current];
-                  [next[index - 1], next[index]] = [next[index]!, next[index - 1]!];
-                  return next;
-                });
-                onDirty(true);
-              }}
-            >
-              Выше
-            </button>
-            <button
-              type="button"
-              disabled={disabled || loading}
-              onClick={() => {
-                setRows((current) => current.filter((item) => item.key !== row.key));
-                onDirty(true);
-              }}
-            >
-              Удалить вопрос
-            </button>
-          </div>
-        </details>
-      ))}
+              )}
+            </fieldset>
+            <div className="quiz-actions">
+              <button
+                type="button"
+                disabled={disabled || loading || index === 0}
+                onClick={() => {
+                  setRows((current) => {
+                    const next = [...current];
+                    [next[index - 1], next[index]] = [next[index]!, next[index - 1]!];
+                    return next;
+                  });
+                  onDirty(true);
+                }}
+              >
+                Выше
+              </button>
+              <button
+                type="button"
+                disabled={disabled || loading}
+                onClick={() => {
+                  setRows((current) => current.filter((item) => item.key !== row.key));
+                  onDirty(true);
+                }}
+              >
+                Удалить вопрос
+              </button>
+            </div>
+          </details>
+        );
+      })}
       <button
         type="button"
         disabled={disabled || loading || error !== null}
+        className="quiz-add-question"
         onClick={() => {
           const key = crypto.randomUUID();
+          pendingQuestion.current = key;
           setExpanded(key);
           setRows((current) => [
             ...current,

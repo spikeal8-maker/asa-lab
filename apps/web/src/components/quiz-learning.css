@@ -79,3 +79,102 @@
   max-width: 100%;
   white-space: normal;
 }
+
+.quiz-editor {
+  margin-block: 20px;
+  padding-block: 16px;
+  border-block: 1px solid var(--paper-line, #d5e2eb);
+  grid-template-columns: minmax(0, 1fr);
+}
+.quiz-editor h3,
+.quiz-editor p {
+  margin: 0;
+}
+.quiz-editor summary {
+  min-height: 42px;
+  padding-block: 10px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+.quiz-editor details[open] > summary {
+  color: #086d9a;
+}
+.quiz-editor button {
+  min-height: 44px;
+  padding: 7px 12px;
+  margin: 0;
+  cursor: pointer;
+  color: #145474;
+  background: white;
+  border: 1px solid #bed3e0;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.quiz-editor button:not(:disabled):hover {
+  color: #084768;
+  background: #e8f6ff;
+}
+.quiz-editor button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.quiz-editor .quiz-add-question {
+  background: #0877ab;
+  color: white;
+  border-color: #0877ab;
+}
+.quiz-editor .quiz-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.quiz-editor .quiz-author-option {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+.quiz-editor .quiz-author-option label:last-child {
+  flex: 1 1 auto;
+}
+.quiz-editor .quiz-author-key {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  flex: 0 0 40px;
+  cursor: pointer;
+}
+.quiz-editor .quiz-author-key input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: #0877ab;
+}
+.quiz-editor .quiz-choice-help {
+  font-size: 13px;
+  color: #496579;
+  line-height: 1.45;
+  margin: 6px 0;
+}
+.quiz-editor :is(textarea, select, input:not([type='checkbox'], [type='radio'])) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  background: #fff;
+  border: 1px solid #bed3e0;
+  border-radius: 8px;
+  padding: 9px;
+  color: #143449;
+  font: inherit;
+}
+
+.quiz-editor textarea {
+  min-height: 90px;
+}
+.quiz-editor .quiz-author-option > label:not(.quiz-author-key) {
+  min-width: 0;
+}

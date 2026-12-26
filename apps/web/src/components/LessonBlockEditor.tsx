@@ -269,11 +269,13 @@ function blockLabel(block: LessonBlock): string {
 }
 
 export function LessonBlockEditor({
+  lessonTitle,
   blocks,
   onChange,
   legacyAssignments,
   onRegisterNestedLeaveGuard,
 }: {
+  readonly lessonTitle?: string;
   readonly legacyAssignments?: readonly LibraryAssignment[] | undefined;
   readonly blocks: readonly LessonBlock[];
   readonly onRegisterNestedLeaveGuard?: (id: string, guard: (() => boolean) | null) => void;
@@ -453,89 +455,6 @@ export function LessonBlockEditor({
         <span>
           {blocks.length}/{MAX_LESSON_BLOCKS}
         </span>
-      </div>
-
-      <div className="lesson-quick-add">
-        <div className="lesson-quick-actions" role="group" aria-label="Новый блок">
-          <button
-            type="button"
-            disabled={limit}
-            aria-expanded={panel === 'material'}
-            onClick={() => setPanel(panel === 'material' ? null : 'material')}
-          >
-            + Материал
-          </button>
-          <button type="button" disabled={limit} onClick={() => openPicker('activity', 'create')}>
-            + Задание
-          </button>
-          <button
-            type="button"
-            disabled={limit}
-            aria-expanded={panel === 'library'}
-            onClick={() => setPanel(panel === 'library' ? null : 'library')}
-          >
-            Из библиотеки
-          </button>
-        </div>
-        {panel === 'library' && !limit ? (
-          <div className="lesson-quick-options" role="group" aria-label="Из библиотеки">
-            <button type="button" onClick={() => openPicker('manual-material', 'select')}>
-              Выбрать материалы
-            </button>
-            <button type="button" onClick={() => openPicker('activity', 'select')}>
-              Выбрать задания
-            </button>
-          </div>
-        ) : null}
-        {panel === 'material' && !limit ? (
-          <div className="lesson-quick-options" role="group" aria-label="Новый материал">
-            <button type="button" onClick={() => add(createLessonBlock('paragraph'))}>
-              Текст
-            </button>
-            <button type="button" onClick={() => attachment.current?.click()}>
-              Загрузить вложение
-            </button>
-            <button type="button" onClick={() => video.current?.click()}>
-              Загрузить видео
-            </button>
-            <button type="button" onClick={addVideo}>
-              Видео по ссылке
-            </button>
-            <button type="button" onClick={() => add(createLessonBlock('file'))}>
-              Ссылка
-            </button>
-            <button type="button" onClick={() => openPicker('manual-material', 'create')}>
-              Создать материал в библиотеке
-            </button>
-            <small>
-              Изображения до 20 МБ, PDF до 25 МБ, видео MP4 (H.264), аудио и документы до 50 МБ. Для
-              внешних видео подойдут ссылки RUTUBE и VK Видео.
-            </small>
-          </div>
-        ) : null}
-        <input
-          hidden
-          ref={attachment}
-          type="file"
-          aria-label="Файл материала"
-          accept=".png,.jpg,.jpeg,.webp,.mp4,.wav,.mp3,.pdf,.docx,.pptx,.xlsx,.txt,.csv,.sb3,.stl,.ino,.zip"
-          onChange={(event) => {
-            addAttachment(event.target.files);
-            event.target.value = '';
-          }}
-        />
-        <input
-          hidden
-          ref={video}
-          type="file"
-          aria-label="Видео MP4"
-          accept=".mp4,video/mp4"
-          onChange={(event) => {
-            addAttachment(event.target.files, null, true);
-            event.target.value = '';
-          }}
-        />
-        {issue ? <p role="alert">{issue}</p> : null}
       </div>
 
       <div className="lesson-block-list" data-testid="lesson-block-list">
@@ -896,6 +815,7 @@ export function LessonBlockEditor({
             {block.type === 'activity' ? (
               <div data-course-field="learningActivityVersionId">
                 <CanonicalPracticePicker
+                  lessonTitle={lessonTitle}
                   allowResponses
                   {...(legacyAssignments ? { legacyAssignments } : {})}
                   autoOpen={opening?.id === block.id ? opening.mode : undefined}
@@ -909,6 +829,7 @@ export function LessonBlockEditor({
             {block.type === 'manual-material' ? (
               <div data-course-field="learningActivityVersionId">
                 <CanonicalPracticePicker
+                  lessonTitle={lessonTitle}
                   materialOnly
                   autoOpen={
                     opening?.id === block.id && opening.mode === 'create' ? 'create' : undefined
@@ -1034,6 +955,89 @@ export function LessonBlockEditor({
             ) : null}
           </article>
         ))}
+      </div>
+
+      <div className="lesson-quick-add">
+        <div className="lesson-quick-actions" role="group" aria-label="Новый блок">
+          <button
+            type="button"
+            disabled={limit}
+            aria-expanded={panel === 'material'}
+            onClick={() => setPanel(panel === 'material' ? null : 'material')}
+          >
+            + Материал
+          </button>
+          <button type="button" disabled={limit} onClick={() => openPicker('activity', 'create')}>
+            + Задание
+          </button>
+          <button
+            type="button"
+            disabled={limit}
+            aria-expanded={panel === 'library'}
+            onClick={() => setPanel(panel === 'library' ? null : 'library')}
+          >
+            Из библиотеки
+          </button>
+        </div>
+        {panel === 'library' && !limit ? (
+          <div className="lesson-quick-options" role="group" aria-label="Из библиотеки">
+            <button type="button" onClick={() => openPicker('manual-material', 'select')}>
+              Выбрать материалы
+            </button>
+            <button type="button" onClick={() => openPicker('activity', 'select')}>
+              Выбрать задания
+            </button>
+          </div>
+        ) : null}
+        {panel === 'material' && !limit ? (
+          <div className="lesson-quick-options" role="group" aria-label="Новый материал">
+            <button type="button" onClick={() => add(createLessonBlock('paragraph'))}>
+              Текст
+            </button>
+            <button type="button" onClick={() => attachment.current?.click()}>
+              Загрузить вложение
+            </button>
+            <button type="button" onClick={() => video.current?.click()}>
+              Загрузить видео
+            </button>
+            <button type="button" onClick={addVideo}>
+              Видео по ссылке
+            </button>
+            <button type="button" onClick={() => add(createLessonBlock('file'))}>
+              Ссылка
+            </button>
+            <button type="button" onClick={() => openPicker('manual-material', 'create')}>
+              Создать материал в библиотеке
+            </button>
+            <small>
+              Изображения до 20 МБ, PDF до 25 МБ, видео MP4 (H.264), аудио и документы до 50 МБ. Для
+              внешних видео подойдут ссылки RUTUBE и VK Видео.
+            </small>
+          </div>
+        ) : null}
+        <input
+          hidden
+          ref={attachment}
+          type="file"
+          aria-label="Файл материала"
+          accept=".png,.jpg,.jpeg,.webp,.mp4,.wav,.mp3,.pdf,.docx,.pptx,.xlsx,.txt,.csv,.sb3,.stl,.ino,.zip"
+          onChange={(event) => {
+            addAttachment(event.target.files);
+            event.target.value = '';
+          }}
+        />
+        <input
+          hidden
+          ref={video}
+          type="file"
+          aria-label="Видео MP4"
+          accept=".mp4,video/mp4"
+          onChange={(event) => {
+            addAttachment(event.target.files, null, true);
+            event.target.value = '';
+          }}
+        />
+        {issue ? <p role="alert">{issue}</p> : null}
       </div>
 
       <Dropdown

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { classId, fixture, origin, seat } from './fixtures/classroom-owner';
 
 const activity = '41000000-0000-4000-8000-000000000001';
@@ -21,13 +21,14 @@ async function workspace(page: Page, withAudio = false) {
   const state = await fixture(page, 15);
   const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
   let courses = false;
+  let created = false;
   let catalogue: 'empty' | 'error' | 'ready' = 'empty';
   let items = [row];
   const lessons: Record<string, unknown>[] = [];
   const outline = () => [
     { id: section, title: 'Первые шаги', position: 0, hidden: false, lessons },
   ];
-  const revision = () => 4 + lessons.length;
+  const revision = () => (created ? 1 : 4) + lessons.length;
   await page.route('**/api/**', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -80,6 +81,12 @@ async function workspace(page: Page, withAudio = false) {
         joinRequests: [],
         classrooms: [],
       });
+    if (path === '/api/courses' && req.method() === 'POST') {
+      expect(req.postDataJSON().title).toBe(courseTitle);
+      created = true;
+      courses = true;
+      return reply({ id: course, draftRevision: revision() }, 201);
+    }
     if (path === '/api/courses')
       return reply({
         items: courses
@@ -87,14 +94,14 @@ async function workspace(page: Page, withAudio = false) {
               {
                 id: course,
                 title: courseTitle,
-                summary: 'Практикум для 7 класса',
+                summary: created ? null : 'Практикум для 7 класса',
                 sectionCount: 1,
                 lessonCount: lessons.length,
                 visibility: 'private',
                 draftRevision: revision(),
                 archivedAt: null,
-                publishedVersion: 2,
-                publicationState: 'changed',
+                publishedVersion: created ? null : 2,
+                publicationState: created ? 'draft' : 'changed',
               },
             ]
           : [],
@@ -103,13 +110,15 @@ async function workspace(page: Page, withAudio = false) {
       return reply({ sections: outline(), draftRevision: revision() });
     if (path === `/api/courses/${course}/versions`)
       return reply({
-        items: [
-          {
-            id: 'course-v2',
-            versionNumber: 2,
-            outline: { course: { title: courseTitle }, sections: [] },
-          },
-        ],
+        items: created
+          ? []
+          : [
+              {
+                id: 'course-v2',
+                versionNumber: 2,
+                outline: { course: { title: courseTitle }, sections: [] },
+              },
+            ],
       });
     if (path === '/api/catalogue') {
       if (catalogue === 'error')
@@ -235,7 +244,7 @@ test('from an assignment to an editable, pinned lesson and from a published cour
   await expect(page.getByLabel('Название урока')).toHaveValue(published);
   expect(flow.writes).toHaveLength(0);
   await shot(page, '05-lesson');
-  await button(page, 'Добавить урок').click();
+  await button(page, 'Сохранить урок').click();
   await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
   expect(flow.writes[0]?.body).toMatchObject({
     expectedRevision: 4,
@@ -274,9 +283,12 @@ test('from an assignment to an editable, pinned lesson and from a published cour
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
   await button(page, 'Курсы').click();
-  await expect(button(page, 'Назначить классу')).toBeVisible();
+  await expect(button(page, 'Выдать курс')).toBeVisible();
   await shot(page, '06-courses');
-  await button(page, 'Назначить классу').click();
+  // The list action offers publication of the changed draft. Choose v2 explicitly.
+  await button(page, 'Открыть').click();
+  await button(page, 'Действия курса').click();
+  await button(page, 'Назначить курс').click();
   const dialog = page.getByRole('dialog', { name: 'Назначить курс' });
   await dialog.getByLabel('Класс для курса').selectOption(classId);
   await dialog.getByRole('button', { name: 'Назначить', exact: true }).click();
@@ -303,12 +315,14 @@ test('divider keeps its own name while reordering a lesson by its grip', async (
   const cards = editor.locator('.lesson-block-card');
   await expect(cards).toHaveCount(2);
   await expect(cards.last().getByText('Разделитель', { exact: true })).toBeVisible();
+  // Keep the drop target clear of the sticky header during the native drag.
+  await cards.first().evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await cards
     .last()
     .locator('.lesson-block-grip')
     .dragTo(cards.first().locator('.lesson-block-grip'));
   await expect(cards.first().getByText('Разделитель', { exact: true })).toBeVisible();
-  await button(page, 'Добавить урок').click();
+  await button(page, 'Сохранить урок').click();
   await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
   await expect(cards.first().getByText('Разделитель', { exact: true })).toBeVisible();
   expect(flow.writes[0]?.body).toMatchObject({
@@ -380,7 +394,7 @@ test('pinned recording can play in preview without starting a learner attempt', 
   await page.goto(origin + '/#/challenges');
   await button(page, 'Добавить в курс').click();
   await button(page, 'Добавить урок').click();
-  await button(page, 'Добавить урок').click();
+  await button(page, 'Сохранить урок').click();
   await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
   await button(page, 'Предпросмотр').click();
   await button(page, 'Пройти как ученик').click();
@@ -416,6 +430,7 @@ test('empty courses and catalogue give a real next action at desktop and mobile 
   }
   await button(page, 'Создать задание').click();
   await expect(page.getByLabel('Название задания', { exact: true })).toBeVisible();
+  await button(page, '← Задания').click();
   await button(page, 'Библиотека').click();
   await button(page, 'Создать курс').click();
   await expect(page.getByRole('dialog', { name: 'Новый курс' })).toBeVisible();
@@ -827,4 +842,185 @@ test('a lost response can be retried from the list without assigning successful 
   expect(calls).toHaveLength(2);
   expect(calls[0]).toEqual(calls[1]);
   expect(flow.state.errors).toEqual([]);
+});
+
+const authorViewports = [
+  [1440, 900],
+  [1366, 768],
+  [1280, 720],
+  [1024, 768],
+  [768, 1024],
+  [390, 844],
+  [320, 640],
+] as const;
+
+async function expectInView(control: Locator) {
+  await expect(control).toBeInViewport({ ratio: 0.99 });
+  await expect
+    .poll(() =>
+      control.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const target = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        return !!target && (el.contains(target) || target.contains(el));
+      }),
+    )
+    .toBe(true);
+}
+
+for (const [width, height] of authorViewports) {
+  test(`author at ${width}×${height}: choose a response, fix validation, write a quiz`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await workspace(page);
+    await page.goto(origin + '/#/challenges');
+    await button(page, 'Создать задание').click();
+    const title = page.getByLabel('Название задания', { exact: true });
+    await page.evaluate(() => document.fonts.ready);
+    const formats = page.getByRole('group', { name: 'Тип задания', exact: true });
+    for (const name of ['Письменный ответ', 'Файл', 'Тест', 'Проект']) {
+      await expectInView(formats.getByRole('button', { name, exact: true }));
+    }
+    await shot(page, 'new-task-' + width);
+    const publish = button(page, 'Опубликовать');
+    const error = page.getByRole('alert');
+    const description = page.getByLabel('Содержание', { exact: true });
+    for (const [command, field] of [
+      [publish, title],
+      [button(page, 'Выбрать класс'), description],
+    ] as const) {
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await command.click();
+      await expect(field).toBeFocused();
+      await expect(field).toHaveAttribute('aria-invalid', 'true');
+      await expectInView(field);
+      await expectInView(error);
+      await field.fill('Опыт с датчиком света');
+      await expect(error).toHaveCount(0);
+    }
+    await formats.getByRole('button', { name: 'Файл', exact: true }).click();
+    await expect(description).toHaveValue('Опыт с датчиком света');
+    await button(page, 'Тест').click();
+    const add = button(page, 'Добавить вопрос');
+    await expect(add).toBeFocused();
+    await expectInView(add);
+    await add.click();
+    const question = page.getByLabel('Текст вопроса 1', { exact: true });
+    await expect(question).toBeFocused();
+    await expectInView(question);
+    await question.fill('Какой датчик измеряет освещённость?');
+    await page.getByLabel('Вариант 1.1', { exact: true }).fill('Фоторезистор');
+    await page.getByLabel('Вариант 1.2', { exact: true }).fill('Термометр');
+    const correct = page.getByRole('radio', { name: 'Верный ответ 1.1' });
+    await correct.check();
+    await expect(correct).toBeChecked();
+    await shot(page, 'quiz-options-' + width);
+    await add.click();
+    await expect(page.getByLabel('Текст вопроса 2', { exact: true })).toBeFocused();
+    await page.getByLabel('Тип вопроса 2', { exact: true }).selectOption('multiple_choice');
+    for (const option of ['2.1', '2.2']) {
+      await page.getByRole('checkbox', { name: 'Верный ответ ' + option }).check();
+    }
+    await expect(page.locator('.quiz-author-key input[type=checkbox]:checked')).toHaveCount(2);
+  });
+
+  test(`author at ${width}×${height}: course, lesson and embedded project`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await workspace(page);
+    await page.route('**/api/modules', (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              moduleKey: 'electronics',
+              displayName: 'Электроника',
+              creatable: true,
+              learningCapabilities: { assignable: true },
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto(origin + '/#/challenges');
+    await button(page, 'Создать курс').click();
+    const modal = page.getByRole('dialog', { name: 'Новый курс' });
+    const name = modal.getByLabel('Название', { exact: true });
+    await expect(name).toBeFocused();
+    await name.fill(courseTitle);
+    const create = modal.getByRole('button', { name: 'Создать курс' });
+    await name.press('Shift+Tab');
+    await expect(create).toBeFocused();
+    await create.press('Tab');
+    await expect(name).toBeFocused();
+    await create.click();
+    const lesson = page.getByLabel('Название урока', { exact: true });
+    const body = page.getByLabel('Текст блока', { exact: true }).first();
+    await expectInView(lesson);
+    await expectInView(body);
+    await shot(page, 'first-lesson-' + width);
+    await lesson.fill('Первый эксперимент');
+    await body.fill('Измерьте освещённость');
+    await button(page, '+ Задание').click();
+    const dialog = page.getByRole('dialog', { name: 'Новое задание для урока' });
+    await expect(dialog.getByRole('button', { name: 'Вернуться к уроку' })).toContainText(
+      'Первый эксперимент',
+    );
+    await dialog.getByLabel('Название задания', { exact: true }).fill('Схема');
+    await dialog.getByLabel('Содержание', { exact: true }).fill('Соберите схему');
+    const attach = dialog.getByRole('button', { name: 'Добавить в урок' });
+    await expect(attach).toBeDisabled();
+    await expectInView(dialog.getByText('Выберите среду для проекта', { exact: false }));
+    const environment = dialog.getByLabel('Среда задания', { exact: true });
+    await expectInView(environment);
+    await environment.selectOption('electronics');
+    await expect(attach).toBeEnabled();
+    await expect(dialog.getByText('Выберите среду для проекта', { exact: false })).toHaveCount(0);
+    await dialog.getByLabel('Тип задания', { exact: true }).selectOption('essay');
+    await expect(environment).toHaveCount(0);
+    await expect(attach).toBeEnabled();
+    await expect(dialog.getByLabel('Содержание', { exact: true })).toHaveValue('Соберите схему');
+    await shot(page, 'lesson-assignment-' + width);
+  });
+}
+
+test('project explanation fits the dialog without available environments', async ({ page }) => {
+  const flow = await workspace(page);
+  flow.showCourses();
+  await page.route('**/api/modules', (route) => route.fulfill({ json: { items: [] } }));
+  await page.goto(origin + '/#/challenges');
+  await button(page, 'Добавить в курс').click();
+  await button(page, 'Добавить урок').click();
+  await button(page, '+ Задание').click();
+  const dialog = page.getByRole('dialog', { name: 'Новое задание для урока' });
+  const message = dialog.getByText(/Нет доступных сред/);
+  await expect(message).toBeVisible();
+  for (const [width, height] of authorViewports) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(() => dialog.evaluate((el) => el.scrollWidth - el.clientWidth))
+      .toBeLessThanOrEqual(1);
+    await message.scrollIntoViewIfNeeded();
+    await expectInView(message);
+  }
+});
+
+test('ready assignments open the publication picker and require a class before delivery', async ({
+  page,
+}) => {
+  const flow = await workspace(page);
+  await page.goto(origin + '/#/challenges');
+  await button(page, 'Выдать готовое').click();
+  const dialog = page.getByRole('dialog', { name: 'Выдать задание' });
+  const send = dialog.getByRole('button', { name: 'Назначить', exact: true });
+  await expect(send).toBeDisabled();
+  await expect(dialog.getByLabel('Название', { exact: true })).toHaveCount(0);
+  await dialog.getByRole('combobox', { name: 'Задание', exact: true }).selectOption(version);
+  await expect(dialog.getByText('Посмотреть задание')).toBeVisible();
+  await expect(send).toBeDisabled();
+  await dialog.getByRole('checkbox', { name: /7А/ }).check();
+  await expect(send).toBeEnabled();
+  expect(flow.writes).toEqual([]);
+  await send.click();
+  await expect.poll(() => flow.writes.length).toBe(1);
+  expect(flow.writes[0]?.body).toMatchObject({ activityVersionId: version });
 });
