@@ -91,7 +91,7 @@ function lessonGraph(project: RoboticsProject, strict = false) {
     }
   }
   const text = d.mode === 'cpp' ? d.cppSource : d.source;
-  if (text && extendedStudioText(text)) {
+  if (text && (extendedStudioText(text) || (d.mode === 'cpp' && /^\s*wait\s*\(/.test(text)))) {
     try {
       return parseStudioText(text, d.mode === 'cpp');
     } catch (e) {
@@ -246,6 +246,7 @@ export function createMechanicalSession(
   project: RoboticsProject,
   input: LessonInput = { keys: new Set() },
   print?: (message: string, newline?: boolean) => void,
+  onStep?: (id: string | undefined) => void,
 ) {
   const { studioDrive, studioAssembly: assembly, world } = project;
   const dynamics = projectDrive(project);
@@ -325,6 +326,8 @@ export function createMechanicalSession(
       servoTarget = servoAngle;
     const servoEnabled = hasUpperServo(project) && !!runtime.sweepUpperServo;
     const machine = createLessonMachine(ws, {
+      onStep,
+      chassis: world.robot,
       drive: () => state.drive,
       rover: model === 'user' || model === 'round',
       ping: usesStudioPing(project),
@@ -541,6 +544,7 @@ export function useMechanicalPlayback(
   source: RoboticsProject,
 ) {
   const [active, setActive] = useState(false);
+  const [stepId, setStepId] = useState<string>();
   const [pose, setPose] = useState<StudioAssemblyDocument>();
   const run = useRef<ReturnType<typeof createMechanicalSession>>();
   const input = useRef({
@@ -620,6 +624,7 @@ export function useMechanicalPlayback(
     cancelAnimationFrame(frame.current);
     run.current = undefined;
     lock(false);
+    setStepId(undefined);
     setActive(false);
   }, [lock]);
   const reset = useCallback(() => {
@@ -651,11 +656,19 @@ export function useMechanicalPlayback(
     reset();
     setOutput('');
     let messages = '';
+    let lastStep: string | undefined;
     run.current = push
       ? createPusherSession(project)
-      : createMechanicalSession(project, input.current, (line, newline = true) => {
-          messages = (messages + line + (newline ? '\n' : '')).slice(-4096);
-        });
+      : createMechanicalSession(
+          project,
+          input.current,
+          (line, newline = true) => {
+            messages = (messages + line + (newline ? '\n' : '')).slice(-4096);
+          },
+          (id) => {
+            lastStep = id;
+          },
+        );
     launched.current = original;
     pacing.request(rate);
     lock(true);
@@ -677,6 +690,7 @@ export function useMechanicalPlayback(
         );
         try {
           const next = run.current(Math.floor(time));
+          setStepId(lastStep);
           if (messages) {
             const batch = messages;
             messages = '';
@@ -706,5 +720,5 @@ export function useMechanicalPlayback(
     input.current.serial.push(...bytes);
     return true;
   }
-  return { active, start, stop, reset, pose, output, send };
+  return { active, start, stop, reset, pose, output, send, stepId };
 }

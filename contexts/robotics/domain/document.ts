@@ -44,6 +44,7 @@ export {
   type StudioAssemblyDocument,
 } from './studio-assembly.js';
 
+export { studioSteps, isStudioStep } from './studio-steps.js';
 export { createLessonMachine, type LessonInput } from './studio-lesson-runtime.js';
 export { createInitialRoboticsProject, createStudioRoboticsProject } from './default-project.js';
 export {
@@ -52,6 +53,8 @@ export {
   type StudioDriveExample,
 } from './studio-examples.js';
 export {
+  generateStudioSimple,
+  studioFieldOptions,
   lessonKeys,
   lessonVariables,
   hasLessonBlocks,

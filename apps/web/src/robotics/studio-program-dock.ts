@@ -1,7 +1,6 @@
 import {
   createStudioBlockWorkspace,
-  generateStudioBlockPython,
-  generateStudioBlockCpp,
+  generateStudioSimple,
   type StudioAssemblyDocument,
   type StudioDriveProgram,
   type StudioBlockWorkspace,
@@ -20,7 +19,7 @@ export function armEditor(assembly?: StudioAssemblyDocument, drive?: StudioDrive
   const drafts = drive.armText?.[id];
   const generate = (cpp: boolean) => {
     try {
-      return cpp ? generateStudioBlockCpp(graph) : generateStudioBlockPython(graph);
+      return generateStudioSimple(graph, cpp);
     } catch {
       return '';
     }

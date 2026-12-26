@@ -1,5 +1,7 @@
 import { STUDIO_RANGE_PORTS } from '@asa-lab/robotics/world-document';
 import {
+  isStudioStep,
+  studioSteps,
   createStudioBlockWorkspace,
   parseStudioBlockWorkspace,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
@@ -131,6 +133,63 @@ const enumValue = (t: string) => t.replace(/^.*::/, '').replace(/^["']|["']$/g, 
 const binary = (op: string, a: Block, b: Block) =>
   block('lesson_' + operators.get(op)![1], { A: a, B: b });
 
+const readings = new Map(
+  Object.entries({
+    dist: 'sensors.distance_cm',
+    color: 'sensors.color',
+    mark: 'sensors.mark',
+    key: 'keyboard.pressed',
+    touch: 'pointer.available',
+    x: 'pointer.x',
+    y: 'pointer.y',
+    ready: 'Serial.available',
+    read: 'Serial.read',
+    rand: 'random_int',
+    limit: 'constrain',
+    push_pos: 'robotServo.read',
+    height: 'motors.lift_angle',
+    load: 'motors.lift_load',
+    stuck: 'motors.lift_blocked',
+    watts: 'motors.power',
+    rpm: 'motors.rpm',
+    turns: 'motors.turns',
+    angle: 'motors.angle',
+    torque: 'motors.torque',
+    slip: 'motors.slip',
+  }),
+);
+const actions = new Map(
+  Object.entries({
+    show: 'Serial.println',
+    say: 'Serial.print',
+    push: 'robot.servo',
+    joint: 'robot.joint',
+    open: 'robot.gripper',
+    lift: 'motors.lift',
+  }),
+);
+const quickCalls = new Set([
+  ...Object.keys(studioSteps).map((k) => k.slice(7)),
+  ...readings.keys(),
+  ...actions.keys(),
+  'line',
+  'light',
+  'stop',
+  'drive',
+  'spin',
+  'on',
+  'off',
+  'pen',
+  'claw',
+  'suction',
+  'repeat',
+  'map',
+]);
+function motor(value: string) {
+  if (value === '1') return 'LEFT';
+  if (value === '2') return 'RIGHT';
+  return value.toUpperCase();
+}
 function expression(tokens: string[], line: number, cpp: boolean): Block {
   let pos = 0;
   const requireToken = (t: string) => {
@@ -138,7 +197,8 @@ function expression(tokens: string[], line: number, cpp: boolean): Block {
   };
   function parse(min: number, depth: number): Block {
     if (depth > 32) fail(line, 'Разделите длинное выражение.');
-    const t = tokens[pos++] ?? '';
+    const token = tokens[pos++] ?? '';
+    const t = tokens[pos] === '(' ? (readings.get(token) ?? token) : token;
     const inner = (prec = 1) => parse(prec, depth + 1);
     let left: Block;
     if (cpp && (t === '++' || t === '--')) {
@@ -158,7 +218,11 @@ function expression(tokens: string[], line: number, cpp: boolean): Block {
       left = block('lesson_logic_not', { VALUE: inner(t === '!' ? 6 : 3) });
     else if (t === '-' || t === '+') {
       left = inner(6);
-      if (t === '-') left = binary('-', literal(0), left);
+      if (t === '-')
+        left =
+          left.type === 'asa_number'
+            ? literal(-Number(left.fields?.VALUE))
+            : binary('-', literal(0), left);
     } else if (t && Number.isFinite(Number(t))) left = literal(Number(t));
     else if (['True', 'False', 'true', 'false'].includes(t))
       left = block('lesson_boolean', {}, { VALUE: t.toUpperCase() });
@@ -286,6 +350,17 @@ function expression(tokens: string[], line: number, cpp: boolean): Block {
           }
           break;
         }
+        case 'line':
+        case 'light': {
+          const index = tokens[pos] === ')' ? '1' : field();
+          if (!/^[1-5]$/.test(index)) fail(line, 'Выберите датчик линии от 1 до 5.');
+          left = block(
+            t === 'line' ? 'lesson_line' : 'lesson_reflectance',
+            {},
+            { INDEX: String(Number(index) - 1) },
+          );
+          break;
+        }
         case 'sensors.reflection':
         case 'sensors.reflectance':
         case 'sensors.line': {
@@ -339,7 +414,7 @@ function expression(tokens: string[], line: number, cpp: boolean): Block {
         case 'motors.torque':
         case 'motors.slip':
         case 'motors.power':
-          left = block('lesson_motor_' + t.slice(7), {}, { MOTOR: field().toUpperCase() });
+          left = block('lesson_motor_' + t.slice(7), {}, { MOTOR: motor(field()) });
           break;
         case 'keyboard.pressed':
         case 'input.key_pressed':
@@ -478,6 +553,7 @@ export function parseStudioText(source: string, cpp: boolean) {
     methods.set(name, row);
   }
   let count = 0;
+  let sequenceId = 0;
   function sequence(
     rows: Row[],
     loops = 0,
@@ -485,7 +561,9 @@ export function parseStudioText(source: string, cpp: boolean) {
     inSwitch = false,
   ): Block | undefined {
     let first: Block | undefined, last: Block | undefined;
+    let lineNumber = 0;
     function add(b: Block) {
+      b.id = 'source:' + lineNumber + ':' + ++sequenceId;
       if (last) last.next = { block: b };
       else first = b;
       last = b;
@@ -494,11 +572,20 @@ export function parseStudioText(source: string, cpp: boolean) {
       const row = rows[k]!,
         { line, tokens: t, children } = row;
       if (++count > 256 || calls.length > 8) fail(line, 'Слишком много команд.');
-      const name = t[0]!,
+      lineNumber = line;
+      const raw = t[0]!;
+      const custom = methods.has(raw) && quickCalls.has(raw);
+      const name = custom ? 'user_call' : t[1] === '(' ? (actions.get(raw) ?? raw) : raw,
         value = (part: string[]) => expression(part, line, cpp);
       if (children) {
         const body = (isLoop = false) =>
           sequence(children, loops + Number(isLoop), calls, inSwitch);
+        if (name === 'repeat') {
+          const args = argumentsOf(row);
+          if (args.length !== 1) fail(line);
+          add(block('asa_repeat', { COUNT: value(args[0]!), DO: body(true) }));
+          continue;
+        }
         if (cpp && name === 'do') {
           const test = rows[++k];
           if (t.length !== 1 || !test || test.children || test.tokens[0] !== 'while')
@@ -679,7 +766,52 @@ export function parseStudioText(source: string, cpp: boolean) {
       const n = (length: number) => {
         if (args.length !== length) fail(line);
       };
+      const step = 'lesson_' + name;
+      if (isStudioStep(step)) {
+        const empty = studioSteps[step].initial === null;
+        n(empty ? 0 : 1);
+        add(block(step, empty ? {} : { VALUE: arg(0) }));
+        continue;
+      }
       switch (name) {
+        case 'pen':
+        case 'claw':
+        case 'suction':
+          n(0);
+          add(block('lesson_tool', {}, { TOOL: name === 'claw' ? 'gripper' : name }));
+          break;
+        case 'on':
+        case 'off':
+          n(0);
+          add(block('lesson_tool_active', {}, { ACTIVE: name === 'on' ? 'ON' : 'OFF' }));
+          break;
+        case 'stop':
+          if (args.length > 1) fail(line);
+          add(
+            args.length
+              ? block('robot_motor_stop', {}, { MOTOR: motor(choice(0)) })
+              : block('robot_stop'),
+          );
+          break;
+        case 'drive':
+        case 'spin': {
+          const both = args.length === 1;
+          n(name === 'spin' || both ? 1 : 2);
+          const speed = arg(both ? 0 : 1);
+          // Signed power is evaluated once, including expressions and sensor readings.
+          if (name === 'spin') add(block('robot_turn', { SPEED: speed }, { DIRECTION: 'RIGHT' }));
+          else
+            add(
+              both
+                ? block('robot_motors', { SPEED: speed }, { DIRECTION: 'FORWARD' })
+                : block(
+                    'robot_motor',
+                    { SPEED: speed },
+                    { DIRECTION: 'FORWARD', MOTOR: motor(choice(0)) },
+                  ),
+            );
+          break;
+        }
         case 'randomSeed':
           n(1);
           add(block('lesson_random_seed', { VALUE: arg(0) }));
@@ -820,8 +952,8 @@ export function parseStudioText(source: string, cpp: boolean) {
           break;
         }
         default: {
-          const fn = methods.get(name);
-          if (!fn || ['setup', 'loop'].includes(name) || calls.includes(name))
+          const fn = methods.get(raw);
+          if (!fn || ['setup', 'loop'].includes(name) || calls.includes(raw))
             fail(line, 'Проверьте имя команды «' + name + '».');
           const parameter = fn.tokens.at(-2)!;
           n(parameter === '(' ? 0 : 1);
@@ -830,7 +962,7 @@ export function parseStudioText(source: string, cpp: boolean) {
               'lesson_call',
               {
                 VALUE: args.length ? arg(0) : undefined,
-                DO: sequence(fn.children!, 0, [...calls, name]),
+                DO: sequence(fn.children!, 0, [...calls, raw]),
               },
               args.length ? { NAME: parameter } : undefined,
             ),
@@ -856,6 +988,8 @@ export function extendedStudioText(source: string) {
   source = source.replace(/"[^"\n]*"|'[^'\n]*'|\/\/[^\n]*|#[^\n]*/g, (token) =>
     quoted.test(token) ? '""' : '',
   );
+  for (const [, call] of source.matchAll(/(?:^|[^.\w])([a-zA-Z_]\w*)\s*\(/g))
+    if (quickCalls.has(call!)) return true;
   if (/\b(?:do\s*\{|(?:const|unsigned|byte|boolean)\s+\w+)|(?:\+\+|--)/.test(source)) return true;
   if (
     /\b(?:randomSeed|random|switch|servoRead|servoWrite|robotServo\.(?:read|write)|pinMode|analogWrite|analogRead|digitalWrite|digitalRead|pulseIn|range|for)\s*\(|\b_vars\s*\[/.test(

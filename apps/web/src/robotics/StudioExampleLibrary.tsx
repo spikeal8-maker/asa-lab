@@ -1,8 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   type StudioAssemblyDocument,
-  generateStudioBlockCpp,
-  generateStudioBlockPython,
+  generateStudioSimple,
   type StudioBlockWorkspace,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
@@ -34,8 +33,8 @@ export function StudioExampleLibrary({ running, mode, onApply, model = 'user' }:
   const lastChoice = useRef('');
   const title = useId();
   const graph = useMemo(() => selected && exampleWorkspace(selected, model), [selected, model]);
-  const source = useMemo(() => (graph ? generateStudioBlockPython(graph) : ''), [graph]);
-  const cpp = useMemo(() => (graph ? generateStudioBlockCpp(graph) : ''), [graph]);
+  const source = useMemo(() => (graph ? generateStudioSimple(graph, false) : ''), [graph]);
+  const cpp = useMemo(() => (graph ? generateStudioSimple(graph, true) : ''), [graph]);
   function close() {
     dialog.current?.close();
     setOpen(false);
@@ -87,6 +86,7 @@ export function StudioExampleLibrary({ running, mode, onApply, model = 'user' }:
       }}
     >
       <StudioIcon name="examples" />
+      <span>Примеры</span>
     </button>
   );
   return (

@@ -118,6 +118,7 @@ export function parseArmText(source: string, cpp: boolean, original?: StudioBloc
     }
   }
   if (
+    (cpp && /^\s*wait\s*\(/.test(source)) ||
     extendedStudioText(source.replace(/robot\.|sensors\.distance\(\)/g, '')) ||
     /\bfor\b|\/\/|^\s*#|\{\s*\}/m.test(source)
   )

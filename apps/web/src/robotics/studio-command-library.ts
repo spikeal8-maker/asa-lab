@@ -174,8 +174,8 @@ export function studioCompletions(
     return;
   const prefix = inline ? inline[2]! : current.trimStart();
   if (
-    !/^[\w.]*$/.test(prefix) ||
-    (!manual && prefix.length < 2) ||
+    !/^[\w.А-Яа-яЁё]*$/.test(prefix) ||
+    (!manual && !prefix.length) ||
     /^[\w.(]/.test(source.slice(caret))
   )
     return;
@@ -183,12 +183,18 @@ export function studioCompletions(
   const suggestions = new Map<string, string>();
   const match = prefix.toLowerCase();
   for (const [code, help] of commands) {
-    if (!inline && code.toLowerCase().startsWith(match)) suggestions.set(code, help);
+    if (
+      !inline &&
+      (code.toLowerCase().startsWith(match) ||
+        (/^[а-яё]/i.test(prefix) && help.toLowerCase().startsWith(match)))
+    )
+      suggestions.set(code, help);
     // Extract the actual expression from assignments or monitor examples.
     // In an expression slot never insert a semicolon, a declaration or a print.
-    const expr = /^(?:[\w ]+ = |(?:print|Serial\.println)\()([\w.]+\([^()\n]*\))\)?;?$/.exec(
-      code,
-    )?.[1];
+    const expr =
+      /^(?:[\w ]+ = |(?:print|show|say|Serial\.println)\()([\w.]+\([^()\n]*\))\)?;?$/.exec(
+        code,
+      )?.[1];
     if (expr && expr.toLowerCase().startsWith(match) && (inline || prefix.length >= 2))
       suggestions.set(expr, help);
   }

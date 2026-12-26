@@ -1,7 +1,18 @@
+import {
+  availableCommands,
+  blockTemplate,
+  choices,
+  isAssignment,
+  isValue,
+  slotLabels,
+  type Command,
+  type Category,
+} from './studio-actions';
 import { STUDIO_RANGE_PORTS } from '@asa-lab/robotics/world-document';
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import * as Scratch from 'scratch-blocks';
 import {
+  studioSteps,
   lessonKeys,
   lessonVariables,
   parseStudioBlockWorkspace,
@@ -14,94 +25,6 @@ import { migrateLegacyArduinoWorkspaceState } from '../electronics/arduino-block
 import { StudioIcon } from './StudioIcon';
 import './studio-drive-blocks.css';
 
-// The robot_* types, field names and DO inputs are Studio's simple drive vocabulary.
-const choices = [
-  ['lesson_joint_set', 'Угол оси', 'Движение'],
-  ['lesson_gripper', 'Захват', 'Движение'],
-  ['lesson_tool', 'Инструмент', 'Движение'],
-  ['lesson_tool_active', 'Включение инструмента', 'Движение'],
-  ['robot_motors', 'Оба мотора', 'Движение'],
-  ['robot_motor', 'Один мотор', 'Движение'],
-  ['robot_turn', 'Разворот', 'Движение'],
-  ['robot_wheels', 'Скорость колёс', 'Движение'],
-  ['robot_motor_stop', 'Остановка', 'Движение'],
-  ['lesson_servo', 'Верхний толкатель TT', 'Движение'],
-  ['lesson_lift', 'Подъёмник EV3', 'Движение'],
-  ['studio_if_distance', 'Если расстояние', 'Датчики'],
-  ['studio_if_mark', 'Если S3 над разметкой', 'Датчики'],
-  ['asa_serial_print', 'Вывести на монитор', 'Датчики'],
-  ['asa_wait', 'Ожидание', 'Управление'],
-  ['lesson_if', 'Если', 'Управление'],
-  ['lesson_stride', 'Счётчик с шагом', 'Управление'],
-  ['lesson_for', 'Цикл со счётчиком', 'Управление'],
-  ['lesson_forever', 'Бесконечный цикл', 'Управление'],
-  ['lesson_random', 'Случайное целое', 'Операторы'],
-  ['lesson_boolean', 'Истина или ложь', 'Операторы'],
-  ['asa_number', 'Число', 'Операторы'],
-  ['asa_text', 'Текст', 'Операторы'],
-  ['lesson_available', 'Байтов в очереди', 'Датчики'],
-  ['lesson_read', 'Считать байт', 'Датчики'],
-  ['lesson_write', 'Вывести текст', 'Датчики'],
-  ['asa_repeat', 'Повторить', 'Управление'],
-  ['studio_math', 'Вычисление', 'Операторы'],
-  ['studio_get', 'Значение переменной', 'Переменные'],
-  ['studio_set', 'Задать переменную', 'Переменные'],
-  ['studio_change', 'Изменить переменную', 'Переменные'],
-  ['asa_comment', 'Замечание', 'Комментарии'],
-  ['lesson_color', 'Канал цвета', 'Датчики'],
-  ['lesson_distance', 'Расстояние', 'Датчики'],
-  ['lesson_range', 'Дальномер по разъёму', 'Датчики'],
-  ['lesson_reflectance', 'Отражение', 'Датчики'],
-  ['lesson_servo_read', 'Угол толкателя', 'Датчики'],
-  ['lesson_pulse', 'Длительность эха', 'Датчики'],
-  ['lesson_pin_read', 'Прочитать вывод', 'Датчики'],
-  ['lesson_pin_mode', 'Настроить вывод', 'Движение'],
-  ['lesson_pin_write', 'Записать на вывод', 'Движение'],
-  ['lesson_line', 'Линия', 'Датчики'],
-  ['lesson_lift_angle', 'Угол подъёмника', 'Датчики'],
-  ['lesson_lift_load', 'Груз на вилке', 'Датчики'],
-  ['lesson_lift_blocked', 'Перегрузка подъёмника', 'Датчики'],
-  ['lesson_motor_angle', 'Угол мотора', 'Датчики'],
-  ['lesson_motor_power', 'Мощность на валу', 'Датчики'],
-  ['lesson_motor_slip', 'Пробуксовка колеса', 'Датчики'],
-  ['lesson_motor_torque', 'Момент на валу', 'Датчики'],
-  ['lesson_motor_rpm', 'Скорость колеса', 'Датчики'],
-  ['lesson_serial_print', 'Вывести число', 'Датчики'],
-  ['lesson_motor_turns', 'Обороты', 'Датчики'],
-  ['lesson_key_pressed', 'Клавиша нажата', 'Датчики'],
-  ['lesson_pointer_available', 'Указатель на поле', 'Датчики'],
-  ['lesson_pointer_x', 'Координата X', 'Датчики'],
-  ['lesson_pointer_y', 'Координата Y', 'Датчики'],
-  ['lesson_micros', 'Микросекунды', 'Датчики'],
-  ['lesson_int', 'Целая часть', 'Операторы'],
-  ['lesson_break', 'Выйти из цикла', 'Управление'],
-  ['lesson_continue', 'Следующий шаг цикла', 'Управление'],
-  ['lesson_return', 'Завершить команду', 'Управление'],
-  ['lesson_millis', 'Время', 'Датчики'],
-  ['lesson_if_else', 'Если, иначе', 'Управление'],
-  ['lesson_while', 'Пока', 'Управление'],
-  ['lesson_compare_le', 'Не больше', 'Операторы'],
-  ['lesson_compare_ge', 'Не меньше', 'Операторы'],
-  ['lesson_compare_ne', 'Не равно', 'Операторы'],
-  ['lesson_math_min', 'Минимум', 'Операторы'],
-  ['lesson_math_max', 'Максимум', 'Операторы'],
-  ['lesson_compare_lt', 'Меньше', 'Операторы'],
-  ['lesson_compare_gt', 'Больше', 'Операторы'],
-  ['lesson_compare_eq', 'Равно', 'Операторы'],
-  ['lesson_logic_or', 'Или', 'Операторы'],
-  ['lesson_floor_div', 'Деление вниз', 'Операторы'],
-  ['lesson_math_mod', 'Остаток от деления', 'Операторы'],
-  ['lesson_abs', 'Модуль', 'Операторы'],
-  ['lesson_map', 'Перевести диапазон', 'Операторы'],
-  ['lesson_logic_and', 'И', 'Операторы'],
-  ['lesson_logic_not', 'Не', 'Операторы'],
-  ['lesson_constrain', 'Ограничить', 'Операторы'],
-  ['lesson_var_set', 'Задать переменную задания', 'Переменные'],
-  ['lesson_var_change', 'Изменить переменную задания', 'Переменные'],
-  ['lesson_var_get', 'Переменная задания', 'Переменные'],
-] as const;
-type Command = (typeof choices)[number][0];
-type Category = (typeof choices)[number][2];
 const symbols = {
   Движение: 'rotate',
   Датчики: 'gauge',
@@ -183,6 +106,15 @@ function registerDriveBlocks() {
   const operator = (type: string, sign: string) =>
     reporter(type, '%1 ' + sign + ' %2', [numberSlot('A'), numberSlot('B')], 'operators');
   Scratch.defineBlocksWithJsonArray([
+    ...Object.entries(studioSteps).map(([name, spec]) =>
+      motion(
+        name,
+        spec.label + (spec.initial === null ? '' : ' %1 ' + spec.unit.replace('%', '%%')),
+        spec.initial === null ? [] : [numberSlot('VALUE')],
+      ),
+    ),
+    reporter('mark', 'над разметкой?'),
+    reporter('ev3_color', 'цвет EV3'),
     reporter('color', 'цвет · %1', [
       dropdown('CHANNEL', [
         ['красный', 'R'],
@@ -492,225 +424,6 @@ function registerDriveBlocks() {
     assignment('studio_change', 'изменить %1 на %2'),
   ]);
 }
-function blockTemplate(type: Command, ping = false): Scratch.serialization.blocks.State {
-  const shadow = (value: number) => ({ shadow: { type: 'asa_number', fields: { VALUE: value } } });
-  switch (type) {
-    case 'asa_number':
-      return { type, fields: { VALUE: 0 } };
-    case 'asa_text':
-      return { type, fields: { VALUE: 'текст' } };
-    case 'lesson_boolean':
-      return { type, fields: { VALUE: 'TRUE' } };
-    case 'lesson_random':
-      return { type, inputs: { MIN: shadow(1), MAX: shadow(10) } };
-    case 'lesson_servo_read':
-      return { type };
-    case 'lesson_pulse':
-      return {
-        type,
-        inputs: { PIN: shadow(ping ? 9 : 10), LEVEL: shadow(1), TIME: shadow(30000) },
-      };
-    case 'lesson_pin_read':
-      return { type, fields: { MODE: 'ANALOG' }, inputs: { PIN: shadow(0) } };
-    case 'lesson_pin_mode':
-      return { type, fields: { MODE: 'OUTPUT' }, inputs: { PIN: shadow(4) } };
-    case 'lesson_pin_write':
-      return { type, fields: { MODE: 'ANALOG' }, inputs: { PIN: shadow(5), VALUE: shadow(128) } };
-    case 'lesson_stride':
-      return {
-        type,
-        fields: { NAME: 'i', DIRECTION: 'UP' },
-        inputs: { FROM: shadow(0), TO: shadow(10), STEP: shadow(2) },
-      };
-    case 'lesson_for':
-      return {
-        type,
-        fields: { NAME: 'i', DIRECTION: 'UP' },
-        inputs: { FROM: shadow(1), TO: shadow(10) },
-      };
-    case 'lesson_read':
-    case 'lesson_available':
-    case 'lesson_forever':
-      return { type };
-    case 'lesson_servo':
-      return { type, inputs: { ANGLE: shadow(110) } };
-    case 'lesson_lift':
-      return { type, inputs: { ANGLE: shadow(0) } };
-    case 'lesson_lift_angle':
-    case 'lesson_lift_load':
-    case 'lesson_lift_blocked':
-      return { type };
-    case 'lesson_serial_print':
-      return { type, inputs: { TEXT: shadow(0) } };
-    case 'lesson_map':
-      return {
-        type,
-        inputs: {
-          VALUE: shadow(0),
-          MIN: shadow(0),
-          MAX: shadow(1023),
-          LOW: shadow(0),
-          HIGH: shadow(100),
-        },
-      };
-    case 'lesson_joint_set':
-      return { type, fields: { JOINT: '1' }, inputs: { ANGLE: shadow(30) } };
-    case 'lesson_gripper':
-      return { type, inputs: { GRIPPER: shadow(50) } };
-    case 'lesson_tool':
-      return { type, fields: { TOOL: 'gripper' } };
-    case 'lesson_tool_active':
-      return { type, fields: { ACTIVE: 'ON' } };
-    case 'lesson_line':
-    case 'lesson_reflectance':
-      return { type, fields: { INDEX: '0' } };
-    case 'lesson_motor_power':
-    case 'lesson_motor_slip':
-    case 'lesson_motor_torque':
-    case 'lesson_motor_rpm':
-    case 'lesson_motor_angle':
-    case 'lesson_motor_turns':
-      return { type, fields: { MOTOR: 'LEFT' } };
-    case 'lesson_key_pressed':
-      return { type, fields: { KEY: 'ArrowUp' } };
-    case 'lesson_color':
-      return { type, fields: { CHANNEL: 'R' } };
-    case 'lesson_range':
-      return { type, fields: { PORT: '1' } };
-    case 'lesson_distance':
-    case 'lesson_break':
-    case 'lesson_continue':
-    case 'lesson_return':
-    case 'lesson_micros':
-    case 'lesson_millis':
-    case 'lesson_pointer_available':
-    case 'lesson_pointer_x':
-    case 'lesson_pointer_y':
-      return { type };
-    case 'lesson_if':
-    case 'lesson_while':
-    case 'lesson_if_else':
-      return { type, inputs: { CONDITION: shadow(0) } };
-    case 'lesson_floor_div':
-    case 'lesson_math_mod':
-    case 'lesson_compare_eq':
-    case 'lesson_logic_or':
-    case 'lesson_logic_and':
-    case 'lesson_compare_le':
-    case 'lesson_compare_ge':
-    case 'lesson_compare_ne':
-    case 'lesson_math_min':
-    case 'lesson_math_max':
-    case 'lesson_compare_lt':
-    case 'lesson_compare_gt':
-      return { type, inputs: { A: shadow(0), B: shadow(1) } };
-    case 'lesson_int':
-    case 'lesson_abs':
-    case 'lesson_logic_not':
-      return { type, inputs: { VALUE: shadow(0) } };
-    case 'lesson_constrain':
-      return { type, inputs: { VALUE: shadow(0), MIN: shadow(-100), MAX: shadow(100) } };
-    case 'lesson_var_set':
-    case 'lesson_var_change':
-      return { type, fields: { NAME: 'power' }, inputs: { VALUE: shadow(1) } };
-    case 'lesson_var_get':
-      return { type, fields: { NAME: 'power' } };
-    case 'studio_if_distance':
-      return { type, fields: { OP: 'LT' }, inputs: { CM: shadow(30) } };
-    case 'studio_if_mark':
-      return { type };
-    case 'studio_set':
-    case 'studio_change':
-      return {
-        type,
-        fields: { NAME: 'SPEED' },
-        inputs: { VALUE: shadow(type === 'studio_set' ? 40 : 5) },
-      };
-    case 'studio_get':
-      return { type, fields: { NAME: 'SPEED' } };
-    case 'studio_math':
-      return { type, fields: { OP: 'ADD' }, inputs: { A: shadow(20), B: shadow(20) } };
-    case 'asa_wait':
-      return { type, fields: { UNIT: 'SECONDS' }, inputs: { TIME: shadow(0.55) } };
-    case 'asa_repeat':
-      return { type, inputs: { COUNT: shadow(4) } };
-    case 'lesson_write':
-    case 'asa_serial_print':
-      return {
-        type,
-        fields: { ENDING: 'LINE' },
-        inputs: { TEXT: { shadow: { type: 'asa_text', fields: { VALUE: '' } } } },
-      };
-    case 'asa_comment':
-      return { type };
-    case 'robot_wheels':
-      return { type, inputs: { LEFT: shadow(40), RIGHT: shadow(40) } };
-    case 'robot_motor_stop':
-      return { type };
-    default:
-      return { type, inputs: { SPEED: shadow(40) } };
-  }
-}
-function isValue(command: Command) {
-  if (command.startsWith('lesson_'))
-    return ![
-      'lesson_break',
-      'lesson_continue',
-      'lesson_return',
-      'lesson_for',
-      'lesson_stride',
-      'lesson_pin_write',
-      'lesson_pin_mode',
-      'lesson_forever',
-      'lesson_if',
-      'lesson_write',
-      'lesson_servo',
-      'lesson_lift',
-      'lesson_serial_print',
-      'lesson_joint_set',
-      'lesson_gripper',
-      'lesson_tool',
-      'lesson_tool_active',
-      'lesson_while',
-      'lesson_if_else',
-      'lesson_var_set',
-      'lesson_var_change',
-    ].includes(command);
-  return (
-    command === 'asa_number' ||
-    command === 'asa_text' ||
-    command === 'studio_get' ||
-    command === 'studio_math'
-  );
-}
-function isAssignment(command: Command) {
-  return command === 'studio_set' || command === 'studio_change';
-}
-
-const slotLabels: Record<string, string> = {
-  ANGLE: 'угол',
-  GRIPPER: 'раскрытие',
-  FROM: 'начало счёта',
-  TO: 'конец счёта',
-  TEXT: 'значение',
-  MIN: 'от',
-  MAX: 'до',
-  LOW: 'начало',
-  HIGH: 'конец',
-  CONDITION: 'условие',
-  CM: 'расстояние',
-  VALUE: 'значение',
-  SPEED: 'скорость',
-  LEFT: 'левое колесо',
-  RIGHT: 'правое колесо',
-  TIME: 'время',
-  COUNT: 'повторы',
-  A: 'слева',
-  B: 'справа',
-  DO: 'внутри',
-  ELSE: 'иначе',
-};
-
 /** Navigation by keyboard or touch never replaces a connected expression. */
 function destinations(board: Scratch.WorkspaceSvg, type: Command) {
   const numeric = isValue(type);
@@ -835,6 +548,7 @@ export const StudioDriveBlocks = forwardRef<
   StudioBlocksHandle,
   {
     readonly value: StudioBlockWorkspace;
+    readonly stepId?: string | undefined;
     readonly arm?: boolean;
     readonly axes?: number;
     readonly lineCount?: number;
@@ -854,6 +568,7 @@ export const StudioDriveBlocks = forwardRef<
 >(function StudioDriveBlocks(
   {
     value,
+    stepId,
     arm = false,
     axes = 5,
     lineCount = 2,
@@ -899,43 +614,18 @@ export const StudioDriveBlocks = forwardRef<
   const [selected, setSelected] = useState<Category>('Движение');
   const palette = (paletteOpen ?? localOpen) && !menuOpen ? selected : null;
   const [notice, setNotice] = useState('');
-  const available = choices.filter(
-    ([type]) =>
-      (lineCount + rear > 0 || !['lesson_line', 'lesson_reflectance'].includes(type)) &&
-      (type !== 'lesson_color' || (arm && colorSensor)) &&
-      (type !== 'lesson_distance' || !arm || distanceSensor) &&
-      (type !== 'lesson_range' || (!arm && !ev3)) &&
-      (!type.startsWith('lesson_servo') || tt) &&
-      (!(type.startsWith('lesson_pin_') || type === 'lesson_pulse') || (!arm && !ev3)) &&
-      (!type.startsWith('lesson_lift') || ev3) &&
-      (type !== 'studio_if_mark' || ev3) &&
-      (type !== 'asa_serial_print' || (hasSerial && tt)) &&
-      (type !== 'lesson_write' || !tt) &&
-      (!arm ||
-        ![
-          'lesson_available',
-          'lesson_read',
-          'lesson_write',
-          'lesson_serial_print',
-          'asa_text',
-        ].includes(type)) &&
-      (arm
-        ? !type.startsWith('robot_') &&
-          ![
-            'lesson_reflectance',
-            'lesson_line',
-            'lesson_motor_power',
-            'lesson_motor_slip',
-            'lesson_motor_torque',
-            'lesson_motor_rpm',
-            'lesson_motor_angle',
-            'lesson_motor_turns',
-            'studio_if_distance',
-          ].includes(type)
-        : !['lesson_joint_set', 'lesson_gripper', 'lesson_tool', 'lesson_tool_active'].includes(
-            type,
-          )),
-  );
+  const available = availableCommands({
+    arm,
+    ev3,
+    tt,
+    ping,
+    lineCount,
+    rear,
+    distanceSensor,
+    colorSensor,
+    hasSerial,
+    axes,
+  });
   const numeric = isValue(command);
   const options = menuOpen && workspace.current ? destinations(workspace.current, command) : [];
 
@@ -1110,6 +800,15 @@ export const StudioDriveBlocks = forwardRef<
     };
   }, []);
 
+  useLayoutEffect(() => {
+    const board = workspace.current;
+    const node = readOnly && stepId ? board?.getBlockById(stepId)?.getSvgRoot() : undefined;
+    node?.classList.add('studio-active-step');
+    return () => {
+      node?.classList.remove('studio-active-step');
+    };
+  }, [stepId, readOnly, value]);
+
   // Keep the native board and its undo/redo stacks across runs. Only replacing
   // the graph in restore() invalidates the block IDs referenced by history.
   useLayoutEffect(() => {
@@ -1147,15 +846,9 @@ export const StudioDriveBlocks = forwardRef<
   }, [value]);
 
   useLayoutEffect(() => {
-    if (
-      (!tt && command.startsWith('lesson_servo')) ||
-      ((arm || ev3) && (command.startsWith('lesson_pin_') || command === 'lesson_pulse')) ||
-      (!ev3 && (command === 'studio_if_mark' || command.startsWith('lesson_lift'))) ||
-      ((!hasSerial || !tt) && command === 'asa_serial_print') ||
-      (tt && command === 'lesson_write')
-    )
-      setCommand('studio_if_distance');
-  }, [command, ev3, hasSerial, tt, arm]);
+    if (!available.some(([type]) => type === command))
+      setCommand(arm ? 'lesson_joint_set' : 'lesson_go');
+  }, [command, available, arm]);
 
   useLayoutEffect(() => {
     if (menuOpen && numeric)

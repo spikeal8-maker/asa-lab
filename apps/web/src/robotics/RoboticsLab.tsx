@@ -53,10 +53,9 @@ import {
 import { createRoboticsRuntime, type RoboticsRuntime } from '@asa-lab/robotics/runtime';
 import {
   createStudioBlockWorkspace,
-  generateStudioBlockCpp,
+  generateStudioSimple,
   pingRangeError,
   studioRangeReading,
-  generateStudioBlockPython,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
 import { useLocalRoboticsProject } from './use-local-robotics-project';
@@ -1435,14 +1434,14 @@ export function RoboticsWorkspace({
     let cppSource = saved?.cppSource;
     if (!saved || (mode === 'python' && saved.pythonEdited === false)) {
       try {
-        source = generateStudioBlockPython(workspace);
+        source = generateStudioSimple(workspace, false);
       } catch {
         return;
       }
     }
     if (mode === 'cpp' && (cppSource === undefined || saved?.cppEdited === false)) {
       try {
-        cppSource = generateStudioBlockCpp(workspace);
+        cppSource = generateStudioSimple(workspace, true);
       } catch (error) {
         controller.setNotice(error instanceof Error ? error.message : 'Проверьте блоки программы.');
         return;
@@ -1728,8 +1727,8 @@ export function RoboticsWorkspace({
             }}
           >
             <option value="blocks">Блоки</option>
-            <option value="python">Python</option>
             <option value="cpp">C++</option>
+            <option value="python">Python</option>
             <option value="poses">Позы</option>
           </select>
         ) : (
@@ -1746,8 +1745,8 @@ export function RoboticsWorkspace({
           >
             <optgroup label="Управление роботом">
               <option value="blocks">Блоки</option>
-              <option value="python">Python</option>
               <option value="cpp">C++</option>
+              <option value="python">Python</option>
             </optgroup>
             <optgroup label="Программа платы">
               <option value="arduino" disabled={mechanical && selected !== 'user'}>
@@ -2433,6 +2432,7 @@ export function RoboticsWorkspace({
                   !!arm || !mechanical || !isBlocks || usesStudioLesson(local.robotProject)
                 }
                 sendLesson={mechanicalRun.send}
+                stepId={mechanicalRun.stepId}
                 lessonOutput={mechanical ? mechanicalRun.output : undefined}
                 toolsHost={section === 'program' ? toolsHost : null}
                 serial={controller.arduinoSerialByBoard[displayedProject.world.bindings.boardId]}
