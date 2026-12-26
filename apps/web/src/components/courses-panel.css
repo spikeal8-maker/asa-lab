@@ -2067,6 +2067,7 @@
 }
 
 .lesson-block-add > summary {
+  scroll-margin-block-end: 12px;
   display: inline-flex;
   align-items: center;
   padding: 8px 14px;
@@ -2606,6 +2607,10 @@ dialog.course-assign-dialog::backdrop {
 }
 .course-document-editor .course-compact-header {
   padding: 10px 12px;
+}
+.course-document-editor .course-compact-header[data-tall] {
+  position: static;
+  top: auto;
 }
 .course-document-editor .course-builder[data-compact='true'] {
   padding: 12px;

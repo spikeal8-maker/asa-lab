@@ -273,6 +273,7 @@ it('carries a whole HTML page from the class through the actual editor and confi
     await enter('input[type=datetime-local]', audience.dueAt);
     await click(button('Создать материал'));
     await enter('[aria-label="Название материала"]', page.title);
+    await click(button('+ Добавить содержимое'));
     await click(button('HTML'));
     const html = '<h2>Работа с платой</h2>';
     await enter('textarea[aria-label="HTML-код блока 1"]', html);

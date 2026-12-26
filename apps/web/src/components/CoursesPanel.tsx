@@ -1047,9 +1047,12 @@ function CourseEditor({
       });
     };
     const updateOffset = () => {
+      // Zoom or a wrapped title can leave too little room to edit under the toolbar.
+      const height = header.getBoundingClientRect().height;
+      header.toggleAttribute('data-tall', height > window.innerHeight * 0.4);
       editor.style.setProperty(
         '--course-compact-header-height',
-        `${Math.ceil(header.getBoundingClientRect().height)}px`,
+        getComputedStyle(header).position === 'sticky' ? `${Math.ceil(height)}px` : '0px',
       );
       revealFocusedCourseControl();
       // The viewport resize event may precede responsive grid reflow. Recheck
@@ -1089,6 +1092,7 @@ function CourseEditor({
       window.removeEventListener('blur', settleBlockPointer);
       window.removeEventListener('resize', updateOffset);
       window.visualViewport?.removeEventListener('resize', updateOffset);
+      header.removeAttribute('data-tall');
       editor.style.removeProperty('--course-compact-header-height');
     };
   }, []);
