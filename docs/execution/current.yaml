@@ -25283,6 +25283,12 @@ parallel_lanes:
           pinned npm bytes and exclusive temporary output. Report actual results for each
           external check, preserve missing inputs and prior physical failures explicitly,
           and fail on new skips, missing tests, broken inputs or incomplete required runs.
+        verified_contact_repair: >-
+          Under the existing #1408 contact repair authorization, include the confirmed
+          Studio sphere inertia defect found by the repeatable 5, 10 and 15 degree tests.
+          Measured downhill acceleration is 16 percent below the solid-sphere prediction
+          with a box approximation. Use the actual sphere inertia in the Studio 3D solver
+          and verify linear and angular acceleration, slip, ball contacts and reset.
         planned_paths:
           - .github/workflows/robotics-studio-workspace.yml
           - tools/robotics/check-studio-skips.py
@@ -25291,10 +25297,11 @@ parallel_lanes:
           - tools/robotics/physics-inputs.json
           - tests/robotics/studio-physics-regressions.spec.ts
           - docs/product/robotics/STUDIO_PHYSICS_CHECKS.md
+          - contexts/robotics/domain/world-physics-spatial.ts
         constraints: >-
           Retain all frozen source, fixture and evidence identities. No revival of consumed
           one-shot experiments, substitute archives, changed tolerances, edited native
-          guards, new engine builds, committed binaries, product changes or changes to the
+          guards, new engine builds, committed binaries, other product changes or changes to the
           separate ramp selection. Preserve ROBOTICS-FIELD-CORE-D01-D02. No independent
           qualification claim, deployment, server or database actions.
       reference_sha: 9d5fdcbb93c1c218506fce6fa7d40175994a6fd5
