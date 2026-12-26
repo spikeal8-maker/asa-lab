@@ -1513,7 +1513,37 @@ export function useElectronicsWorkbenchHost(
   const suppressTerminalClickRef = useRef(false);
   const wireAssistAxisRef = useRef<WireAssistAxis | null>(null);
   const vertexAssistTargetRef = useRef<WireVertexAssistTarget | null>(null);
-  const actuatorPressRef = useRef<ActuatorPress | null>(null);
+  const actuatorPressRef = useRef(new Map<number, ActuatorPress>());
+  useLayoutEffect(() => {
+    const buttons = actuatorPressRef.current;
+    const stage = stageRef.current;
+    return () => {
+      for (const id of buttons.keys())
+        if (stage?.hasPointerCapture(id)) stage.releasePointerCapture(id);
+      // A suspended editor can lose capture while the simulation survives.
+      const held = new Set([...buttons.values()].map((press) => press.componentId));
+      buttons.clear();
+      if (held.size)
+        setRuntimeOverrides((current) => {
+          const next = { ...current };
+          for (const id of held)
+            if (current[id]?.state) next[id] = { ...current[id], state: false };
+          return next;
+        });
+    };
+  }, [projectId, simulationRunning]);
+
+  function releaseButton(pointerId: number): boolean {
+    const buttons = actuatorPressRef.current;
+    const press = buttons.get(pointerId);
+    if (!press) return false;
+    buttons.delete(pointerId);
+    // Two contacts on the same cap still close only one physical switch.
+    if (![...buttons.values()].some((p) => p.componentId === press.componentId))
+      setComponentState(press.componentId, false, 'Кнопка отпущена.');
+    return true;
+  }
+
   const [knob] = useState(() => new PotentiometerGesture());
   const cancelKnob = knob.cancel;
   useLayoutEffect(() => cancelKnob, [cancelKnob, projectId, simulationRunning]);
@@ -1533,7 +1563,7 @@ export function useElectronicsWorkbenchHost(
     }
   }
 
-  function cancelInteraction(): void {
+  function cancelInteraction(keepButtons = false): void {
     clearDragPreview();
     spacePressedRef.current = false;
     const stage = stageRef.current;
@@ -1544,6 +1574,7 @@ export function useElectronicsWorkbenchHost(
       segmentDragRef.current?.pointerId,
       panDragRef.current?.pointerId,
       ...touchPointsRef.current.keys(),
+      ...(keepButtons ? [] : actuatorPressRef.current.keys()),
     ];
     componentDragRef.current = null;
     vertexDragRef.current = null;
@@ -1567,9 +1598,7 @@ export function useElectronicsWorkbenchHost(
     for (const id of pointerIds) {
       if (id !== undefined && stage?.hasPointerCapture(id)) stage.releasePointerCapture(id);
     }
-    const press = actuatorPressRef.current;
-    actuatorPressRef.current = null;
-    if (press) setComponentState(press.componentId, false, 'Кнопка отпущена.');
+    if (!keepButtons) for (const id of actuatorPressRef.current.keys()) releaseButton(id);
   }
 
   function componentDragDelta(drag: ComponentDrag, client: Point): Point {
@@ -2806,11 +2835,14 @@ export function useElectronicsWorkbenchHost(
       return;
     }
     if (simulationRunning && component.kind === 'button') {
-      actuatorPressRef.current = {
+      // The stage registered this touch during capture. Once the button
+      // owns it, the next finger can operate a second control independently.
+      touchPointsRef.current.delete(event.pointerId);
+      actuatorPressRef.current.set(event.pointerId, {
         componentId: component.id,
         pointerId: event.pointerId,
         kind: 'button',
-      };
+      });
       stageRef.current?.setPointerCapture(event.pointerId);
       setSelection({ kind: 'component', id: component.id, ids: [component.id] });
       setComponentState(component.id, true, 'Кнопка нажата.');
@@ -2972,7 +3004,7 @@ export function useElectronicsWorkbenchHost(
         const b = points[1];
         if (!a || !b) return;
         const startViewport = panViewportRef.current ?? viewport;
-        cancelInteraction();
+        cancelInteraction(true);
         for (const [id, point] of points) {
           touchPointsRef.current.set(id, point);
           event.currentTarget.setPointerCapture(id);
@@ -3228,7 +3260,16 @@ export function useElectronicsWorkbenchHost(
     }
   }
 
+  function finishButtonPointer(event: PointerEvent<SVGSVGElement>): boolean {
+    if (!releaseButton(event.pointerId)) return false;
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    return true;
+  }
+
   function finishPointer(event: PointerEvent<SVGSVGElement>): void {
+    // A held button may be released during another pair's zoom gesture.
+    if (finishButtonPointer(event)) return;
     touchPointsRef.current.delete(event.pointerId);
     if (pinchRef.current && !pinchRef.current.ids.includes(event.pointerId)) return;
     if (pinchRef.current) {
@@ -3303,11 +3344,6 @@ export function useElectronicsWorkbenchHost(
       }
     }
     knob.finish(event, panViewportRef.current ?? viewport);
-    const actuatorPress = actuatorPressRef.current;
-    if (actuatorPress?.pointerId === event.pointerId) {
-      actuatorPressRef.current = null;
-      setComponentState(actuatorPress.componentId, false, 'Кнопка отпущена.');
-    }
     const vertexDrag = vertexDragRef.current;
     if (vertexDrag?.pointerId === event.pointerId) {
       vertexDragRef.current = null;
@@ -3438,7 +3474,8 @@ export function useElectronicsWorkbenchHost(
   }
 
   function cancelPointer(event: PointerEvent<SVGSVGElement>): void {
-    cancelInteraction();
+    if (finishButtonPointer(event)) return;
+    cancelInteraction(true);
     setPendingTerminal(null);
     setWireDraftVertices([]);
     setWirePreviewVertices([]);
