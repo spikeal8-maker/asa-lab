@@ -609,6 +609,12 @@
   }
 }
 
+.workbench-header .editor-persistence-expanded {
+  display: contents;
+}
+.workbench-header .editor-persistence-detail {
+  display: none;
+}
 .workbench-project-toggle,
 .workbench-shell .workbench-edit-toggle .workbench-pencil {
   display: none;
@@ -676,14 +682,27 @@
     margin-left: 44px;
     font-size: 12px;
   }
+  .workbench-shell .workbench-header .editor-persistence-expanded {
+    display: block;
+    min-width: 0;
+    padding: 3px 6px;
+    font-size: 12px;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .workbench-shell .workbench-header .editor-persistence-detail {
+    display: block;
+    color: var(--ink-muted);
+  }
   .workbench-shell .workbench-header[data-menu-open='true'] .workbench-save-state {
     display: block;
     margin: 0;
-    padding: 3px 6px;
+    padding: 0;
     height: auto;
+    font-weight: 600;
+    line-height: inherit;
     white-space: normal;
-    line-height: 1.35;
-    overflow-wrap: anywhere;
   }
   .workbench-shell .workbench-header .workbench-title-input {
     margin-bottom: 0;
