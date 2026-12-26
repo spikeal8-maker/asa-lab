@@ -28382,7 +28382,10 @@ integration:
   integration_dependencies:
     - id: SHARED-DEPENDENCY-ROBOTICS-1502
       issue: 1408
-      status: selected
+      status: completed
+      repair_pr: 1504
+      merged_sha: 192a9f674851dae506977be2c28a642ddfae8c84
+      verification_run: 51964805728
       classification: C
       owner_area: shared-dependency-security
       blocked_pr: 1502
@@ -28406,8 +28409,17 @@ integration:
           advisory: GHSA-wp8c-jm64-5g84
         - package: axios
           from: 1.20.0
-          to: 1.21.0
+          to: 1.22.0
           advisory: GHSA-6746-99mh-37fc
+          additional_advisory: GHSA-26pv-57r2-4g6r
+      verification: >-
+        Protected merge #1504 followed a frozen install, 83 focused tests, web
+        type checking, an uncached 20-task build, license checks and the unchanged
+        dependency gate (zero high or critical findings, three moderate findings
+        in minimatch and semver). Both required checks passed on
+        4557b8629348421a7f100811f50b12fd100db622. Separate electronics clock
+        diagnostics in run 51964805721 reported timing failures in long10000 and
+        short20. These are outside this repair and remain with electronics.
       acceptance: >-
         Verify the fixed direct and transitive versions with a frozen install,
         check HTML parsing, jsdom and Nx, run the unchanged dependency and license
