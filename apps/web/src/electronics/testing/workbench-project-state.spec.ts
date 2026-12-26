@@ -937,6 +937,7 @@ describe('Electronics project autosave in the mounted editor hook', () => {
     expect(state().saveStatus).toBe('saved');
     expect(state().serverRevision).toBe(2);
     expect(state().document).toEqual(local);
+    expect(state().notice).toBe('Сервер подтвердил текущую версию проекта.');
     await advance(180_000);
     await act(async () => window.dispatchEvent(new Event('pagehide')));
     expect(save).toHaveBeenCalledTimes(2);
@@ -1177,10 +1178,12 @@ describe('Electronics project autosave in the mounted editor hook', () => {
         identify(otherUser);
         await act(async () => second().saveNow());
         expect(second().saveStatus).toBe('dirty');
+        expect(second().saveIssue).toBe('merge-pending');
         expect(second().document?.components.map((item) => item.id)).toEqual(['a', 'b']);
         expect(first().document?.components.map((item) => item.id)).toEqual(['a']);
         await advance(60_000);
         expect(second().saveStatus).toBe('saved');
+        expect(second().saveIssue).toBeNull();
         expect(server.document.components.map((item) => item.id)).toEqual(['a', 'b']);
         await act(async () => window.dispatchEvent(new Event('focus')));
         const change = (editor: ReturnType<typeof useWorkbenchProjectState>, value: number) =>

@@ -796,7 +796,11 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
                 } else {
                   storeLocal(mergedDocument);
                 }
-                setNotice('Параллельные независимые изменения автоматически совмещены.');
+                setNotice(
+                  reconciled
+                    ? 'Сервер подтвердил текущую версию проекта.'
+                    : 'Изменения объединены. Ждём сохранения на сервере.',
+                );
                 return null;
               }
             }
@@ -1202,7 +1206,8 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
     status: loadedScopeRef.current === scope ? status : 'loading',
     saveStatus,
     saveError,
-    saveIssue,
+    saveIssue:
+      saveStatus === 'dirty' && scope.conflictRebases > 0 ? ('merge-pending' as const) : saveIssue,
     localCopySaved:
       document !== null && localDocument === document && loadedScopeRef.current === scope,
     exportEmergencyCopy: () => {

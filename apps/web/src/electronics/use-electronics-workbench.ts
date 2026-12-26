@@ -61,6 +61,7 @@ import {
   type WireAssistAxis,
   type WireVertexAssistTarget,
 } from './workbench-geometry';
+import { useWorkbenchButtonPresses } from './use-workbench-button-presses';
 import { useWorkbenchProjectState } from './use-workbench-project-state';
 import { LedTemporalPresentation, classroomRequestedHorizon } from './led-temporal-presentation';
 import type { LedAssetPreparation, LedAssetReadiness } from './ProductionComponentVisual';
@@ -108,7 +109,6 @@ import {
   MIN_ZOOM,
   STAGE_HEIGHT,
   STAGE_WIDTH,
-  type ActuatorPress,
   type CatalogPlacement,
   type ComponentDrag,
   type EndpointDrag,
@@ -1023,7 +1023,10 @@ export function useElectronicsWorkbenchHost(
       if (!session?.active) return;
       try {
         const wallMicroseconds = Math.round(window.performance.now() * 1000);
-        const frame = ledPresentation.prepareFrame(wallMicroseconds);
+        const frame = ledPresentation.prepareFrame(
+          wallMicroseconds,
+          controller?.confirmedIdleUntilMicroseconds,
+        );
         observeReanchor();
         if (!frame && ledPresentation.displayedFrame === null) {
           // Quality/nonfatal source loss or missing coverage can reset the
@@ -1510,7 +1513,14 @@ export function useElectronicsWorkbenchHost(
   const suppressTerminalClickRef = useRef(false);
   const wireAssistAxisRef = useRef<WireAssistAxis | null>(null);
   const vertexAssistTargetRef = useRef<WireVertexAssistTarget | null>(null);
-  const actuatorPressRef = useRef<ActuatorPress | null>(null);
+  const { actuatorPressRef, releaseButton, finishButtonPointer, pressButton } =
+    useWorkbenchButtonPresses(
+      projectId,
+      simulationRunning,
+      stageRef,
+      setRuntimeOverrides,
+      setComponentState,
+    );
   const [knob] = useState(() => new PotentiometerGesture());
   const cancelKnob = knob.cancel;
   useLayoutEffect(() => cancelKnob, [cancelKnob, projectId, simulationRunning]);
@@ -1530,7 +1540,7 @@ export function useElectronicsWorkbenchHost(
     }
   }
 
-  function cancelInteraction(): void {
+  function cancelInteraction(keepButtons = false): void {
     clearDragPreview();
     spacePressedRef.current = false;
     const stage = stageRef.current;
@@ -1541,6 +1551,7 @@ export function useElectronicsWorkbenchHost(
       segmentDragRef.current?.pointerId,
       panDragRef.current?.pointerId,
       ...touchPointsRef.current.keys(),
+      ...(keepButtons ? [] : actuatorPressRef.current.keys()),
     ];
     componentDragRef.current = null;
     vertexDragRef.current = null;
@@ -1564,9 +1575,7 @@ export function useElectronicsWorkbenchHost(
     for (const id of pointerIds) {
       if (id !== undefined && stage?.hasPointerCapture(id)) stage.releasePointerCapture(id);
     }
-    const press = actuatorPressRef.current;
-    actuatorPressRef.current = null;
-    if (press) setComponentState(press.componentId, false, 'Кнопка отпущена.');
+    if (!keepButtons) for (const id of actuatorPressRef.current.keys()) releaseButton(id);
   }
 
   function componentDragDelta(drag: ComponentDrag, client: Point): Point {
@@ -2803,14 +2812,10 @@ export function useElectronicsWorkbenchHost(
       return;
     }
     if (simulationRunning && component.kind === 'button') {
-      actuatorPressRef.current = {
-        componentId: component.id,
-        pointerId: event.pointerId,
-        kind: 'button',
-      };
-      stageRef.current?.setPointerCapture(event.pointerId);
-      setSelection({ kind: 'component', id: component.id, ids: [component.id] });
-      setComponentState(component.id, true, 'Кнопка нажата.');
+      // The stage registered this touch during capture. Once the button
+      // owns it, the next finger can operate a second control independently.
+      touchPointsRef.current.delete(event.pointerId);
+      pressButton(event.pointerId, component.id);
       event.stopPropagation();
       event.preventDefault();
       return;
@@ -2969,7 +2974,7 @@ export function useElectronicsWorkbenchHost(
         const b = points[1];
         if (!a || !b) return;
         const startViewport = panViewportRef.current ?? viewport;
-        cancelInteraction();
+        cancelInteraction(true);
         for (const [id, point] of points) {
           touchPointsRef.current.set(id, point);
           event.currentTarget.setPointerCapture(id);
@@ -3226,6 +3231,8 @@ export function useElectronicsWorkbenchHost(
   }
 
   function finishPointer(event: PointerEvent<SVGSVGElement>): void {
+    // A held button may be released during another pair's zoom gesture.
+    if (finishButtonPointer(event)) return;
     touchPointsRef.current.delete(event.pointerId);
     if (pinchRef.current && !pinchRef.current.ids.includes(event.pointerId)) return;
     if (pinchRef.current) {
@@ -3300,11 +3307,6 @@ export function useElectronicsWorkbenchHost(
       }
     }
     knob.finish(event, panViewportRef.current ?? viewport);
-    const actuatorPress = actuatorPressRef.current;
-    if (actuatorPress?.pointerId === event.pointerId) {
-      actuatorPressRef.current = null;
-      setComponentState(actuatorPress.componentId, false, 'Кнопка отпущена.');
-    }
     const vertexDrag = vertexDragRef.current;
     if (vertexDrag?.pointerId === event.pointerId) {
       vertexDragRef.current = null;
@@ -3435,7 +3437,8 @@ export function useElectronicsWorkbenchHost(
   }
 
   function cancelPointer(event: PointerEvent<SVGSVGElement>): void {
-    cancelInteraction();
+    if (finishButtonPointer(event)) return;
+    cancelInteraction(true);
     setPendingTerminal(null);
     setWireDraftVertices([]);
     setWirePreviewVertices([]);

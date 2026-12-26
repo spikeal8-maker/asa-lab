@@ -368,6 +368,7 @@ function LocalHostProbe({
     reportSimulationDiagnostics: false,
     ...(keyboardShortcutsEnabled === undefined ? {} : { keyboardShortcutsEnabled }),
   });
+  if (suspendRender) throw suspendRender;
   return null;
 }
 function deferredController() {
@@ -1994,6 +1995,100 @@ describe('mounted workbench host demand clock', () => {
     await tick(10);
     expect(worker().update.mock.calls.at(-1)![1]).toBe(110_000);
     expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('holds separate motor buttons on touch without turning the second press into a pinch', async () => {
+    const host = localProjectHost();
+    const document: SchematicDocument = {
+      ...initial,
+      components: ['a', 'b'].map((id, i) => ({
+        id,
+        kind: 'button',
+        state: false,
+        value: 0,
+        position: { x: 100, y: i * 100 },
+      })),
+    };
+    const projectState = { ...host, document, getCurrentDocument: () => document };
+    const scene = () =>
+      createElement(
+        Suspense,
+        { fallback: 'pending' },
+        createElement(LocalHostProbe, { projectState }),
+      );
+    await act(async () => root.render(scene()));
+    const stage = {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    };
+    const pointer = (pointerId: number) =>
+      ({
+        pointerId,
+        pointerType: 'touch',
+        button: 0,
+        clientX: 100,
+        clientY: pointerId * 100,
+        currentTarget: stage,
+        stopPropagation: vi.fn(),
+        preventDefault: vi.fn(),
+      }) as unknown as Parameters<typeof workbench.beginStagePointer>[0];
+    const press = async (id: number, button?: number) => {
+      const e = pointer(id);
+      await act(async () => {
+        workbench.beginStagePointer(e);
+        if (button !== undefined && !vi.mocked(e.stopPropagation).mock.calls.length)
+          workbench.startComponentDrag(e, document.components[button]!);
+      });
+    };
+    const levels = () => workbench.document!.components.map((c) => c.state);
+    await press(1, 0);
+    await press(2, 1);
+    expect(levels()).toEqual([true, true]);
+    expect(workbench.panning).toBe(false);
+    await press(8);
+    await act(async () => workbench.cancelPointer(pointer(8)));
+    expect(levels()).toEqual([true, true]);
+    await act(async () => workbench.finishPointer(pointer(1)));
+    expect(levels()).toEqual([false, true]);
+    await press(3, 0);
+    await act(async () => workbench.cancelPointer(pointer(2)));
+    expect(levels()).toEqual([true, false]);
+    await press(4, 0);
+    await act(async () => workbench.finishPointer(pointer(3)));
+    expect(levels()).toEqual([true, false]);
+    await press(5, 1);
+    await act(async () => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    expect(levels()).toEqual([false, false]);
+    await press(9, 0);
+    await press(10, 1);
+    expect(levels()).toEqual([true, true]);
+    let resume!: () => void;
+    await act(async () => {
+      suspendRender = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      root.render(scene());
+    });
+    await act(async () => {
+      suspendRender = null;
+      resume();
+    });
+    expect(levels()).toEqual([false, false]);
+    await press(11, 0);
+    await press(6);
+    await press(7);
+    expect(levels()).toEqual([true, false]);
+    await act(async () => workbench.finishPointer(pointer(11)));
+    expect(levels()).toEqual([false, false]);
+    expect(stage.releasePointerCapture).toHaveBeenCalledWith(11);
+    expect(workbench.panning).toBe(true);
+    expect(stage.setPointerCapture).toHaveBeenCalledWith(6);
+    expect(stage.setPointerCapture).toHaveBeenCalledWith(7);
+    expect(projectState.commitDocument).not.toHaveBeenCalled();
+    expect(document.components.map((c) => c.state)).toEqual([false, false]);
   });
 
   it('delivers fresh source and live controls while pending, and timestamps Serial from current demand', async () => {
