@@ -699,6 +699,20 @@ describe('Arduino wake reservation', () => {
     };
   }
 
+  it('offers the confirmed idle interval to the display only for an unchanged running board', async () => {
+    const { controller, tick } = await start(true, withSketch(quietSource), false);
+    expect(controller.confirmedIdleUntilMicroseconds).toBe(60_004);
+    tick(20_001);
+    expect(controller.confirmedIdleUntilMicroseconds).toBe(60_004);
+    controller.setPaused(true);
+    expect(controller.confirmedIdleUntilMicroseconds).toBeUndefined();
+    controller.setPaused(false);
+    controller.update(withSketch(shortSource), 20_001);
+    expect(controller.confirmedIdleUntilMicroseconds).toBeUndefined();
+    controller.dispose();
+    expect(controller.confirmedIdleUntilMicroseconds).toBeUndefined();
+  });
+
   it('overlaps the initial optical mount with private preparation, without advancing past time zero', async () => {
     const executor = Object.assign(new FakeExecutor(), {
       prepareAdvance: vi.fn(() => 'initial-led'),

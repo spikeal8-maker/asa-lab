@@ -1023,7 +1023,10 @@ export function useElectronicsWorkbenchHost(
       if (!session?.active) return;
       try {
         const wallMicroseconds = Math.round(window.performance.now() * 1000);
-        const frame = ledPresentation.prepareFrame(wallMicroseconds);
+        const frame = ledPresentation.prepareFrame(
+          wallMicroseconds,
+          controller?.confirmedIdleUntilMicroseconds,
+        );
         observeReanchor();
         if (!frame && ledPresentation.displayedFrame === null) {
           // Quality/nonfatal source loss or missing coverage can reset the

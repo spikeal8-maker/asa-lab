@@ -78,6 +78,13 @@ beforeAll(() => {
 });
 
 describe('raw display optical admission and joint native cursor', () => {
+  it('does not rescan four displays to prefetch a nonexistent discrete LED image', () => {
+    const p = create();
+    expect(p.nextNativeAssetFrameAt(30000)).toBeNull();
+    expect(p.presentedMicroseconds).toBe(0);
+    expect(p.prepareFrame(30000)?.sevenSegmentBrightness?.size).toBe(4);
+  });
+
   it('projects all four physical glyphs at measured duty without altering electrical results', () => {
     const bytes = JSON.stringify(result);
     const p = create();
