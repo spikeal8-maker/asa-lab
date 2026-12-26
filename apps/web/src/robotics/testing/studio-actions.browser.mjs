@@ -27,7 +27,7 @@ try {
   for (const width of [1440, 390, 320]) {
     const phone = width < 900;
     const page = await browser.newPage({
-      viewport: { width, height: phone ? 800 : 900 },
+      viewport: { width, height: width === 320 ? 568 : phone ? 844 : 900 },
       hasTouch: phone,
       isMobile: phone,
     });
@@ -62,6 +62,13 @@ try {
       bounds.overflow === 0 && bounds.page <= 1 && bounds.end <= width,
       JSON.stringify(bounds),
     );
+    if (phone) await click('Ещё инструменты кода');
+    await click('Примеры программ');
+    const examples = page.locator('dialog.studio-example-dialog[open]');
+    await press(examples.getByRole('button', { name: /Плавный разгон и остановка/ }));
+    await press(examples.getByRole('button', { name: 'C++', exact: true }));
+    assert.match(await examples.locator('.studio-example-source').innerText(), /drive\(15\);/);
+    await press(examples.getByRole('button', { name: 'Закрыть', exact: true }));
     await click('Блоки + код');
     const preview = page.getByRole('textbox', { name: 'C++ из блоков', exact: true });
     await preview.waitFor();
