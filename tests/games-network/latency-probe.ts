@@ -120,6 +120,30 @@ export function latencyProbe(fixture: Fixture, getPool: () => pg.Pool, concurren
       pupils.map((p) => p.id),
       f.classroomId,
     );
+    // Mixed autovacuum statistics are enough to change a plan. The seat-only
+    // case must not evaluate teacher access for unrelated principals/classes.
+    const readAccess = async () => {
+      const start = performance.now();
+      const { rows } = await f.admin.query('SELECT games.access($1) AS snapshot', [pupils[0]!.id]);
+      return { snapshot: rows[0]!['snapshot'], ms: Math.round(performance.now() - start) };
+    };
+    const before = await readAccess();
+    for (const table of [
+      'public.classroom_student_seats',
+      'public.learner_identity_links',
+      'public.learner_identities',
+      'games.player_sources',
+      'games.players',
+      'public.principals',
+    ])
+      await f.admin.query('ANALYZE ' + table);
+    const after = await readAccess();
+    expect(before.snapshot).toMatchObject({ allowed: true });
+    expect(after.snapshot).toEqual(before.snapshot);
+    console.log(
+      'games-access',
+      JSON.stringify({ beforeAnalyzeMs: before.ms, mixedStatsMs: after.ms }),
+    );
     for (const users of concurrent ? [30, 60] : [6]) {
       const traces: GameObservation[] = [];
       const group = pupils.slice(0, users).map((p) => ({
