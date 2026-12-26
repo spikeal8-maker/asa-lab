@@ -1,8 +1,8 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   type StudioAssemblyDocument,
-  generateStudioBlockCpp,
-  generateStudioBlockPython,
+  generateStudioSimple,
   type StudioBlockWorkspace,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
@@ -34,13 +34,16 @@ export function StudioExampleLibrary({ running, mode, onApply, model = 'user' }:
   const lastChoice = useRef('');
   const title = useId();
   const graph = useMemo(() => selected && exampleWorkspace(selected, model), [selected, model]);
-  const source = useMemo(() => (graph ? generateStudioBlockPython(graph) : ''), [graph]);
-  const cpp = useMemo(() => (graph ? generateStudioBlockCpp(graph) : ''), [graph]);
+  const source = useMemo(() => (graph ? generateStudioSimple(graph, false) : ''), [graph]);
+  const cpp = useMemo(() => (graph ? generateStudioSimple(graph, true) : ''), [graph]);
   function close() {
     dialog.current?.close();
     setOpen(false);
     setSelected(null);
-    trigger.current?.focus();
+    const triggerElement = trigger.current;
+    if (triggerElement?.offsetWidth) triggerElement.focus();
+    else
+      triggerElement?.closest('.sa-extra')?.querySelector<HTMLButtonElement>('.sa-more')?.focus();
   }
   useEffect(() => {
     if (!open) return;
@@ -87,177 +90,184 @@ export function StudioExampleLibrary({ running, mode, onApply, model = 'user' }:
       }}
     >
       <StudioIcon name="examples" />
+      <span>Примеры</span>
     </button>
   );
   return (
     <>
       {button}
-      {open && (
-        <dialog
-          ref={dialog}
-          className={
-            'studio-example-dialog ' + (selected ? 'studio-example-detail' : 'studio-example-list')
-          }
-          aria-labelledby={title}
-          onCancel={(event) => {
-            event.preventDefault();
-            close();
-          }}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) {
-              const box = event.currentTarget.getBoundingClientRect();
-              if (
-                event.clientX < box.left ||
-                event.clientX > box.right ||
-                event.clientY < box.top ||
-                event.clientY > box.bottom
-              )
-                close();
+      {open &&
+        createPortal(
+          <dialog
+            ref={dialog}
+            className={
+              'studio-example-dialog ' +
+              (selected ? 'studio-example-detail' : 'studio-example-list')
             }
-          }}
-        >
-          <header>
-            <strong id={title}>{selected?.title ?? 'Примеры программ'}</strong>
-            <button type="button" aria-label="Закрыть" title="Закрыть" onClick={close}>
-              ×
-            </button>
-          </header>
-          {selected && graph ? (
-            <>
-              <div className="studio-example-content">
-                <dl>
-                  {[
-                    ['Цель', selected.goal],
-                    ['Сложность', selected.difficulty],
-                    ['Старт и подготовка', selected.preparation],
-                    ['Совместимые поля', selected.compatibleFields.map((f) => f.label).join(', ')],
-                    ['Сборка', selected.assembly],
-                    ['Датчики и ввод', selected.sensors],
-                    ['Алгоритм', selected.algorithm],
-                    ['Результат', selected.result],
-                    ['Остановка', selected.stopping],
-                  ].map(([label, value]) => (
-                    <div key={label}>
-                      <dt>{label}</dt>
-                      <dd>{value}</dd>
+            aria-labelledby={title}
+            onCancel={(event) => {
+              event.preventDefault();
+              close();
+            }}
+            onClick={(event) => {
+              if (event.target === event.currentTarget) {
+                const box = event.currentTarget.getBoundingClientRect();
+                if (
+                  event.clientX < box.left ||
+                  event.clientX > box.right ||
+                  event.clientY < box.top ||
+                  event.clientY > box.bottom
+                )
+                  close();
+              }
+            }}
+          >
+            <header>
+              <strong id={title}>{selected?.title ?? 'Примеры программ'}</strong>
+              <button type="button" aria-label="Закрыть" title="Закрыть" onClick={close}>
+                ×
+              </button>
+            </header>
+            {selected && graph ? (
+              <>
+                <div className="studio-example-content">
+                  <dl>
+                    {[
+                      ['Цель', selected.goal],
+                      ['Сложность', selected.difficulty],
+                      ['Старт и подготовка', selected.preparation],
+                      [
+                        'Совместимые поля',
+                        selected.compatibleFields.map((f) => f.label).join(', '),
+                      ],
+                      ['Сборка', selected.assembly],
+                      ['Датчики и ввод', selected.sensors],
+                      ['Алгоритм', selected.algorithm],
+                      ['Результат', selected.result],
+                      ['Остановка', selected.stopping],
+                    ].map(([label, value]) => (
+                      <div key={label}>
+                        <dt>{label}</dt>
+                        <dd>{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <div
+                    className="studio-example-tabs"
+                    role="group"
+                    aria-label="Предпросмотр программы"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={view === 'blocks'}
+                      onClick={() => setView('blocks')}
+                    >
+                      Блоки
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={view === 'cpp'}
+                      onClick={() => setView('cpp')}
+                    >
+                      C++
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={view === 'python'}
+                      onClick={() => setView('python')}
+                    >
+                      Python
+                    </button>
+                  </div>
+                  {view === 'blocks' ? (
+                    <div className="studio-example-graph">
+                      <StudioProgramMonitor workspace={graph} arduinoWorkspace="" source={source} />
                     </div>
-                  ))}
-                </dl>
-                <div
-                  className="studio-example-tabs"
-                  role="group"
-                  aria-label="Предпросмотр программы"
-                >
-                  <button
-                    type="button"
-                    aria-pressed={view === 'blocks'}
-                    onClick={() => setView('blocks')}
-                  >
-                    Блоки
+                  ) : (
+                    <pre
+                      className="studio-example-source"
+                      aria-label={view === 'cpp' ? 'C++ примера' : 'Python примера'}
+                    >
+                      {view === 'cpp' ? cpp : source}
+                    </pre>
+                  )}
+                </div>
+                <footer>
+                  <button type="button" onClick={() => setSelected(null)}>
+                    К примерам
                   </button>
                   <button
                     type="button"
-                    aria-pressed={view === 'cpp'}
-                    onClick={() => setView('cpp')}
+                    className="studio-example-apply"
+                    disabled={running}
+                    onClick={() => {
+                      if (onApply(graph, mode === 'cpp' ? cpp : source)) close();
+                    }}
                   >
-                    C++
+                    Открыть программу
+                  </button>
+                </footer>
+              </>
+            ) : (
+              <div ref={library} className="studio-example-content">
+                <div className="studio-example-library-actions">
+                  <span>{examples.length} примеров</span>
+                  <button
+                    type="button"
+                    aria-label="Раскрыть все папки"
+                    title="Раскрыть все папки"
+                    onClick={() =>
+                      library.current?.querySelectorAll('details').forEach((folder) => {
+                        folder.open = true;
+                      })
+                    }
+                  >
+                    ＋
                   </button>
                   <button
                     type="button"
-                    aria-pressed={view === 'python'}
-                    onClick={() => setView('python')}
+                    aria-label="Свернуть все папки"
+                    title="Свернуть все папки"
+                    onClick={() =>
+                      library.current?.querySelectorAll('details').forEach((folder) => {
+                        folder.open = false;
+                      })
+                    }
                   >
-                    Python
+                    −
                   </button>
                 </div>
-                {view === 'blocks' ? (
-                  <div className="studio-example-graph">
-                    <StudioProgramMonitor workspace={graph} arduinoWorkspace="" source={source} />
-                  </div>
-                ) : (
-                  <pre
-                    className="studio-example-source"
-                    aria-label={view === 'cpp' ? 'C++ примера' : 'Python примера'}
-                  >
-                    {view === 'cpp' ? cpp : source}
-                  </pre>
-                )}
+                {folders.map((folder) => {
+                  const group = examples.filter((e) => e.folder[0] === folder);
+                  return (
+                    <details key={folder} open>
+                      <summary>{folder}</summary>
+                      {[...new Set(group.map((e) => e.folder[1]))].map((category) => (
+                        <details key={category} open>
+                          <summary>{category}</summary>
+                          {group
+                            .filter((e) => e.folder[1] === category)
+                            .map((example) => (
+                              <button
+                                type="button"
+                                key={example.id}
+                                data-example={example.id}
+                                title={example.goal}
+                                onClick={() => choose(example)}
+                              >
+                                {example.title}
+                              </button>
+                            ))}
+                        </details>
+                      ))}
+                    </details>
+                  );
+                })}
               </div>
-              <footer>
-                <button type="button" onClick={() => setSelected(null)}>
-                  К примерам
-                </button>
-                <button
-                  type="button"
-                  className="studio-example-apply"
-                  disabled={running}
-                  onClick={() => {
-                    if (onApply(graph, mode === 'cpp' ? cpp : source)) close();
-                  }}
-                >
-                  Открыть программу
-                </button>
-              </footer>
-            </>
-          ) : (
-            <div ref={library} className="studio-example-content">
-              <div className="studio-example-library-actions">
-                <span>{examples.length} примеров</span>
-                <button
-                  type="button"
-                  aria-label="Раскрыть все папки"
-                  title="Раскрыть все папки"
-                  onClick={() =>
-                    library.current?.querySelectorAll('details').forEach((folder) => {
-                      folder.open = true;
-                    })
-                  }
-                >
-                  ＋
-                </button>
-                <button
-                  type="button"
-                  aria-label="Свернуть все папки"
-                  title="Свернуть все папки"
-                  onClick={() =>
-                    library.current?.querySelectorAll('details').forEach((folder) => {
-                      folder.open = false;
-                    })
-                  }
-                >
-                  −
-                </button>
-              </div>
-              {folders.map((folder) => {
-                const group = examples.filter((e) => e.folder[0] === folder);
-                return (
-                  <details key={folder} open>
-                    <summary>{folder}</summary>
-                    {[...new Set(group.map((e) => e.folder[1]))].map((category) => (
-                      <details key={category} open>
-                        <summary>{category}</summary>
-                        {group
-                          .filter((e) => e.folder[1] === category)
-                          .map((example) => (
-                            <button
-                              type="button"
-                              key={example.id}
-                              data-example={example.id}
-                              title={example.goal}
-                              onClick={() => choose(example)}
-                            >
-                              {example.title}
-                            </button>
-                          ))}
-                      </details>
-                    ))}
-                  </details>
-                );
-              })}
-            </div>
-          )}
-        </dialog>
-      )}
+            )}
+          </dialog>,
+          trigger.current?.closest('.studio-v29') ?? document.body,
+        )}
     </>
   );
 }

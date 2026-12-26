@@ -1,3 +1,5 @@
+import { StudioCommandBuilder } from './StudioCommandBuilder';
+import { shortCommands } from './studio-actions';
 import { armCommands } from './studio-arm-text';
 import type { ArmConfig, ArmPresetId } from './studio-arm-model.js';
 import {
@@ -12,8 +14,7 @@ import {
 import { createPortal } from 'react-dom';
 import {
   createStudioBlockWorkspace,
-  generateStudioBlockCpp,
-  generateStudioBlockPython,
+  generateStudioSimple,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
   STUDIO_EV3_MARK_EXAMPLE,
   STUDIO_SONAR_DRIVE_EXAMPLE,
@@ -49,11 +50,11 @@ const blockCommands = [
   ['Управление', 'Повторите действия заданное число раз или добавьте ожидание.'],
   [
     'Операторы',
-    'Вставьте вычисление вместо числа. Можно сравнить числа, взять модуль или остаток и перевести значение в другой диапазон.',
+    'В сборщике нажмите ƒx рядом с числом и выберите вычисление. Можно сравнить числа, взять модуль или остаток и перевести значение в другой диапазон.',
   ],
   [
     'Переменные',
-    'Задайте скорость, мощность, время или счётчик в начале программы, вне условий и циклов. При переводе в код редактор подставит вычисленное число.',
+    'Задайте скорость, мощность, время или счётчик в начале программы, вне условий и циклов. В коде появятся имена переменных и выражения.',
   ],
   ['Комментарии', 'Подпишите замысел программы. Комментарии не влияют на движение.'],
 ] as const;
@@ -79,6 +80,7 @@ export const StudioDrivePanel = forwardRef<
     readonly model?: 'user' | 'round' | 'ev3' | ArmPresetId | undefined;
     readonly arm?: ArmConfig | undefined;
     readonly sendLesson?: (text: string) => boolean;
+    readonly stepId?: string | undefined;
     readonly lessonOutput?: string | undefined;
     readonly hasSerial?: boolean;
     readonly running: boolean;
@@ -101,6 +103,7 @@ export const StudioDrivePanel = forwardRef<
     rear = 0,
     ev3,
     hasSerial = true,
+    stepId,
     lessonOutput,
     sendLesson,
     running,
@@ -125,6 +128,30 @@ export const StudioDrivePanel = forwardRef<
   const blocks = useRef<StudioBlocksHandle>(null);
   const mode = program.mode ?? 'python';
   const showS3 = ev3 && mode === 'python';
+  const hardware = {
+    arm: !!arm,
+    axes: arm?.angles.length ?? 5,
+    colorSensor: arm?.sensors.color,
+    distanceSensor: arm?.sensors.distance,
+    lineCount,
+    rear,
+    ping,
+    ev3,
+    tt: model === 'user',
+    hasSerial,
+  };
+  const quick = shortCommands(hardware, mode === 'cpp');
+  const [expanded, setExpanded] = useState(false);
+  const [more, setMore] = useState(false);
+  const extras = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!more) return;
+    function outside(e: PointerEvent) {
+      if (!extras.current?.contains(e.target as Node)) setMore(false);
+    }
+    document.addEventListener('pointerdown', outside, true);
+    return () => document.removeEventListener('pointerdown', outside, true);
+  }, [more]);
   const baseReference = arm
     ? armCommands(arm.angles.length, mode === 'cpp', arm.sensors)
     : mode === 'blocks'
@@ -142,6 +169,7 @@ export const StudioDrivePanel = forwardRef<
     mode === 'blocks'
       ? baseReference
       : [
+          ...quick,
           ...baseReference,
           ...studioTemplates(
             mode === 'cpp',
@@ -205,17 +233,30 @@ export const StudioDrivePanel = forwardRef<
         : { pythonEdited: true, source: next }),
     });
     target.focus();
-    requestAnimationFrame(() => target.setSelectionRange(to, to));
+    selectArgument(target, next, to, snippet);
+  }
+  function selectArgument(target: HTMLTextAreaElement, next: string, caret: number, code: string) {
+    const start = next.lastIndexOf(code, caret);
+    const argument = quick.some(([s]) => s === code) ? /\b\d+(?:\.\d+)?\b/.exec(code) : null;
+    const at = argument && start >= 0 ? start + argument.index : caret;
+    const end = at + (argument && start >= 0 ? argument[0].length : 0);
+    target.dataset['studioArgument'] = at + ':' + end;
+    target.dataset['studioAfter'] = String(caret);
+    requestAnimationFrame(() => target.setSelectionRange(at, end));
   }
   function insertCommand(code: string, dropLine?: number) {
     const target = editor.current;
     if (!target || running || mode === 'blocks') return;
+    const selected = target.value.slice(target.selectionStart, target.selectionEnd);
+    const priorArgument = target.dataset['studioArgument'];
+    const replaceArgument =
+      priorArgument === target.selectionStart + ':' + target.selectionEnd && selected !== '';
     const { text: next, caret } = insertStudioCommand(
       source,
       mode === 'cpp',
       code,
-      target.selectionStart,
-      target.selectionEnd,
+      replaceArgument ? Number(target.dataset['studioAfter']) : target.selectionStart,
+      replaceArgument ? Number(target.dataset['studioAfter']) : target.selectionEnd,
       dropLine,
     );
     if (next.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH) return;
@@ -225,8 +266,8 @@ export const StudioDrivePanel = forwardRef<
         ? { cppEdited: true, cppSource: next }
         : { pythonEdited: true, source: next }),
     });
-    target.focus();
-    requestAnimationFrame(() => target.setSelectionRange(caret, caret));
+    if (!window.matchMedia?.('(pointer:coarse)').matches) target.focus();
+    selectArgument(target, next, caret, code);
   }
   const [query, setQuery] = useState('');
   const dockId = useId();
@@ -277,6 +318,8 @@ export const StudioDrivePanel = forwardRef<
   const codeStyle = { fontSize, fontFamily: family, lineHeight: 1.5 };
   useLayoutEffect(() => {
     setCompletion(undefined);
+    setMore(false);
+    setExpanded(false);
     setQuery('');
     setFontOpen(false);
   }, [mode]);
@@ -285,6 +328,7 @@ export const StudioDrivePanel = forwardRef<
       mode === 'blocks' ||
       entry.join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
   );
+  const compactList = mode !== 'blocks' && !expanded && !query.trim();
   const currentTool =
     (tool === 'preview' && mode !== 'blocks') || (tool === 'serial' && !hasSerial)
       ? null
@@ -323,23 +367,80 @@ export const StudioDrivePanel = forwardRef<
         }}
       >
         <StudioIcon name={icon} />
+        <span className="sa-caption">{label}</span>
       </button>
     );
   }
-  function dockTitle(label: string) {
+  function dockTitle(label: string, hide = closeTool) {
     return (
       <header className="studio-dock-title">
         <strong>{label}</strong>
-        <button type="button" aria-label="Закрыть панель кода" onClick={closeTool}>
+        <button type="button" aria-label="Закрыть панель кода" onClick={hide}>
           ×
         </button>
       </header>
     );
   }
   const source = mode === 'cpp' ? (program.cppSource ?? '') : program.source;
-  const [preview, setPreview] = useState<'python' | 'cpp'>('python');
+  const [preview, setPreview] = useState<'python' | 'cpp'>(() => {
+    try {
+      return localStorage.getItem('asa-lab:studio:preview-language') === 'python'
+        ? 'python'
+        : 'cpp';
+    } catch {
+      return 'cpp';
+    }
+  });
+  const [combined, setCombined] = useState(false);
+  const [building, setBuilding] = useState<StudioBlockWorkspace>();
+  const showPreview = mode === 'blocks' && combined && (!currentTool || currentTool === 'preview');
+  const [manual, setManual] = useState(false);
+  function startBuilding() {
+    setManual(false);
+    if (running) return;
+    const current = blocks.current?.flush() ?? graph;
+    if (mode === 'blocks') {
+      setBuilding(current);
+      return;
+    }
+    const stored = mode === 'cpp' ? program.cppBlocks : program.pythonBlocks;
+    for (const ws of [stored, current]) {
+      if (!ws) continue;
+      try {
+        if (generateStudioSimple(ws, mode === 'cpp').trim() === source.trim()) {
+          setBuilding(ws);
+          return;
+        }
+      } catch {
+        continue;
+      }
+    }
+    setManual(!!source.trim());
+    setBuilding(createStudioBlockWorkspace());
+  }
+  function applyBuild(ws: StudioBlockWorkspace, code: string) {
+    if (running) return;
+    if (mode === 'blocks') {
+      onChange({ ...program, workspace: ws });
+      onCommandsOpen(false);
+      setTool(null);
+    } else {
+      if (manual && !window.confirm('Заменить написанный вручную код собранной программой?'))
+        return;
+      onChange({
+        ...program,
+        ...(mode === 'cpp'
+          ? { cppEdited: true, cppSource: code, cppBlocks: ws }
+          : { pythonEdited: true, source: code, pythonBlocks: ws }),
+      });
+    }
+    setBuilding(undefined);
+  }
   const previewLabel = preview === 'cpp' ? 'C++' : 'Python';
-  const generate = preview === 'cpp' ? generateStudioBlockCpp : generateStudioBlockPython;
+  const generate = useMemo(
+    () => (ws: StudioBlockWorkspace) => generateStudioSimple(ws, preview === 'cpp'),
+    [preview],
+  );
   const initial = useMemo(createStudioBlockWorkspace, []);
   const graph = program.workspace ?? initial;
   const generated = useMemo(() => {
@@ -413,59 +514,140 @@ export const StudioDrivePanel = forwardRef<
     setTool(null);
     return true;
   }
-  const lines = source
-    .split('\n')
-    .map((_, i) => i + 1)
-    .join('\n');
+  const currentLine = Number(stepId?.match(/^source:(\d+):/)?.[1]);
+  const lines = source.split('\n').map((_, i) =>
+    i + 1 === currentLine ? (
+      <mark key={i}>
+        {i + 1}
+        {'\n'}
+      </mark>
+    ) : (
+      String(i + 1) + '\n'
+    ),
+  );
 
   const toolbar = (
     <div className="studio-code-tools">
-      {mode === 'blocks' && dockButton('preview', 'Код из блоков', 'preview')}
       <button
         type="button"
-        className="studio-code-tool"
-        aria-label="Настройки шрифта кода"
-        title="Настройки шрифта кода"
-        aria-expanded={fontOpen}
-        onClick={() => {
-          setFontOpen(!fontOpen);
-          if (mode === 'blocks') setTool('preview');
+        className="sa-build"
+        aria-label="Собрать программу"
+        title="Собрать программу без клавиатуры"
+        disabled={running}
+        onClick={startBuilding}
+      >
+        <StudioIcon name="code" />
+        <span>Собрать</span>
+      </button>
+      {mode === 'blocks' && (
+        <div className="sa-views" role="group" aria-label="Вид программы">
+          <button
+            type="button"
+            aria-label="Только блоки"
+            title="Только блоки"
+            aria-pressed={!showPreview}
+            onClick={() => {
+              setCombined(false);
+              setTool(null);
+            }}
+          >
+            <span>Блоки</span>
+            <i>
+              <StudioIcon name="split" />
+            </i>
+          </button>
+          <button
+            type="button"
+            aria-label="Блоки + код"
+            title="Блоки + код"
+            aria-pressed={showPreview}
+            aria-expanded={showPreview}
+            aria-controls={dockId + '-preview'}
+            onClick={() => {
+              setCombined(true);
+              setTool(null);
+            }}
+          >
+            <span>Блоки + код</span>
+            <i>
+              <StudioIcon name="code" />
+            </i>
+          </button>
+        </div>
+      )}
+      <div
+        className="sa-extra"
+        ref={extras}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            setMore(false);
+            extras.current?.querySelector('button')?.focus();
+          }
         }}
       >
-        <StudioIcon name="fontSize" />
-      </button>
-      <StudioExampleLibrary
-        model={model}
-        mode={mode}
-        running={running}
-        onApply={(example, text) => {
-          if (running) return false;
-          if (mode === 'blocks') return applyBlocks(example);
-          const latest = blocks.current?.flush() ?? graph;
-          if (
-            (mode === 'cpp' ? program.cppEdited : program.pythonEdited) !== false &&
-            source.trim() &&
-            source !== text &&
-            !window.confirm(
-              'Заменить ваш черновик ' +
-                (mode === 'cpp' ? 'C++' : 'Python') +
-                ' программой примера?',
-            )
-          )
-            return false;
-          onChange({
-            ...program,
-            ...(mode === 'cpp'
-              ? { cppSource: text, cppEdited: true }
-              : { source: text, pythonEdited: true }),
-            ...(mode === 'cpp' ? { cppBlocks: example } : { pythonBlocks: example }),
-            workspace: latest,
-          });
-          return true;
-        }}
-      />
-      {hasSerial && dockButton('serial', 'Последовательный монитор', 'terminal')}
-      {dockButton('reference', 'Справочник команд', 'help')}
+        <button
+          className="sa-more studio-code-tool"
+          type="button"
+          aria-expanded={more}
+          aria-label="Ещё инструменты кода"
+          onClick={() => setMore(!more)}
+        >
+          •••
+        </button>
+        <div
+          className="sa-menu"
+          data-open={more}
+          onClick={(e) => {
+            if ((e.target as Element).closest('button')) setMore(false);
+          }}
+        >
+          <button
+            type="button"
+            className="studio-code-tool"
+            aria-label="Настройки шрифта кода"
+            title="Настройки шрифта кода"
+            aria-expanded={fontOpen}
+            onClick={() => {
+              setFontOpen(!fontOpen);
+            }}
+          >
+            <StudioIcon name="fontSize" />
+            <span className="sa-caption">Шрифт и размер</span>
+          </button>
+          <StudioExampleLibrary
+            model={model}
+            mode={mode}
+            running={running}
+            onApply={(example, text) => {
+              if (running) return false;
+              if (mode === 'blocks') return applyBlocks(example);
+              const latest = blocks.current?.flush() ?? graph;
+              if (
+                (mode === 'cpp' ? program.cppEdited : program.pythonEdited) !== false &&
+                source.trim() &&
+                source !== text &&
+                !window.confirm(
+                  'Заменить ваш черновик ' +
+                    (mode === 'cpp' ? 'C++' : 'Python') +
+                    ' программой примера?',
+                )
+              )
+                return false;
+              onChange({
+                ...program,
+                ...(mode === 'cpp'
+                  ? { cppSource: text, cppEdited: true }
+                  : { source: text, pythonEdited: true }),
+                ...(mode === 'cpp' ? { cppBlocks: example } : { pythonBlocks: example }),
+                workspace: latest,
+              });
+              return true;
+            }}
+          />
+          {hasSerial && dockButton('serial', 'Последовательный монитор', 'terminal')}
+          {dockButton('reference', 'Справочник команд', 'help')}
+        </div>
+      </div>
     </div>
   );
   return (
@@ -479,10 +661,12 @@ export const StudioDrivePanel = forwardRef<
         }
         if (
           event.key === 'Escape' &&
-          currentTool &&
+          (currentTool || showPreview) &&
           (event.target as Element).closest('.studio-code-dock')
-        )
-          closeTool();
+        ) {
+          if (showPreview) setCombined(false);
+          else closeTool();
+        }
       }}
     >
       {toolsHost ? createPortal(toolbar, toolsHost) : toolbar}
@@ -518,9 +702,25 @@ export const StudioDrivePanel = forwardRef<
           </button>
         </div>
       )}
+      {building && (
+        <StudioCommandBuilder
+          manual={manual}
+          fromBlocks={
+            mode !== 'blocks' && graph.blocks.blocks.some((b) => b.inputs?.DO?.block)
+              ? graph
+              : undefined
+          }
+          initial={building}
+          mode={mode}
+          hardware={hardware}
+          onCancel={() => setBuilding(undefined)}
+          onApply={applyBuild}
+        />
+      )}
       {mode === 'blocks' ? (
         <>
           <StudioDriveBlocks
+            stepId={stepId}
             arm={!!arm}
             axes={arm?.angles.length ?? 5}
             distanceSensor={arm?.sensors.distance ?? false}
@@ -543,20 +743,28 @@ export const StudioDrivePanel = forwardRef<
             onChange={(workspace) => onChange({ ...program, workspace })}
           />
           <section
-            hidden={currentTool !== 'preview'}
+            hidden={!showPreview}
             id={dockId + '-preview'}
             className="studio-code-dock robotics-studio-python-preview"
           >
-            {dockTitle('Код из блоков')}
+            {dockTitle('Код из блоков', () => setCombined(false))}
             <header>
               <label htmlFor={inputId}>{previewLabel} из блоков</label>
               <select
                 aria-label="Язык кода рядом с блоками"
                 value={preview}
-                onChange={(event) => setPreview(event.target.value === 'cpp' ? 'cpp' : 'python')}
+                onChange={(event) => {
+                  const language = event.target.value === 'cpp' ? 'cpp' : 'python';
+                  setPreview(language);
+                  try {
+                    localStorage.setItem('asa-lab:studio:preview-language', language);
+                  } catch {
+                    /* The session still remembers the choice. */
+                  }
+                }}
               >
-                <option value="python">Python</option>
                 <option value="cpp">C++</option>
+                <option value="python">Python</option>
               </select>
               <button type="button" disabled={running || !generated} onClick={editCopy}>
                 Редактировать копию
@@ -654,6 +862,7 @@ export const StudioDrivePanel = forwardRef<
               }}
               onChange={(event) => {
                 const field = event.currentTarget;
+                delete field.dataset['studioArgument'];
                 setCompletion(studioCompletions(field.value, field.selectionStart, reference));
                 onChange({
                   ...program,
@@ -751,6 +960,11 @@ export const StudioDrivePanel = forwardRef<
             onChange={(event) => setQuery(event.currentTarget.value)}
           />
         )}
+        {mode !== 'blocks' && !query.trim() && (
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? 'Только короткие команды' : 'Все команды и шаблоны'}
+          </button>
+        )}
         <dl>
           {!matches.length && (
             <div>
@@ -758,8 +972,8 @@ export const StudioDrivePanel = forwardRef<
               <dd>Попробуйте название мотора, датчика или действия.</dd>
             </div>
           )}
-          {matches.map(([code, description]) => (
-            <div key={code}>
+          {matches.map(([code, description], index) => (
+            <div key={code + index} hidden={compactList && index >= quick.length}>
               <dt>
                 {mode === 'blocks' ? (
                   <code>{code}</code>

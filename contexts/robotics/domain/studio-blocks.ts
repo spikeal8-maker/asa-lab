@@ -1,9 +1,16 @@
+import { isStudioStep, studioSteps } from './studio-steps.js';
 import { STUDIO_RANGE_PORTS } from './world-document.js';
 import { lessonSource } from './studio-lesson-runtime.js';
 // Workspace shape and block/field names follow Studio's program-simple-v16 and
 // program-scratch-adapter-v15. The domain can read native Scratch JSON on the
 // server without loading a browser renderer.
 const slots: Record<string, readonly string[]> = {
+  ...Object.fromEntries(
+    Object.entries(studioSteps).map(([name, spec]) => [
+      name,
+      spec.initial === null ? [] : ['VALUE'],
+    ]),
+  ),
   lesson_if: ['CONDITION', 'DO'],
   lesson_for: ['FROM', 'TO', 'DO'],
   lesson_stride: ['FROM', 'TO', 'STEP', 'DO'],
@@ -271,10 +278,14 @@ function object(value: unknown, keys: readonly string[]): Record<string, unknown
     throw invalid();
   return value as Record<string, unknown>;
 }
+export function studioFieldOptions(type: string) {
+  return choices[type] ?? {};
+}
 function isHat(type: string) {
   return type === 'robot_start' || type === 'robot_forever';
 }
 function isNumber(type: string) {
+  if (isStudioStep(type)) return false;
   if (type.startsWith('lesson_'))
     return ![
       'lesson_break',
@@ -691,6 +702,12 @@ export function hasLessonBlocks(workspace: StudioBlockWorkspace) {
     );
   }
   return workspace.blocks.blocks.some(check);
+}
+export function generateStudioSimple(workspace: StudioBlockWorkspace, cpp: boolean) {
+  const checked = parseStudioBlockWorkspace(workspace);
+  // Keep the original bounds checks for basic motor programs.
+  if (!hasLessonBlocks(checked)) generateText(checked, cpp ? 'cpp' : 'python');
+  return lessonSource(checked, cpp, undefined, true);
 }
 export function generateStudioBlockPython(workspace: StudioBlockWorkspace): string {
   return hasLessonBlocks(workspace)

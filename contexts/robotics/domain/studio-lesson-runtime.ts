@@ -1,3 +1,4 @@
+import { isStudioStep, studioSteps, travel, type ChassisDimensions } from './studio-steps.js';
 import { studioPins, counter } from './studio-expressions.js';
 import type { StudioBlock as Block, StudioBlockWorkspace } from './studio-blocks.js';
 import type { StudioArmSettings } from './studio-assembly.js';
@@ -54,14 +55,93 @@ export function lessonSource(
   ws: StudioBlockWorkspace,
   cpp: boolean,
   literal?: (block: Block, key: string, formatted: string) => string,
+  short = false,
 ) {
   function parameter(b: Block, key: string, formatted: string) {
     return literal ? literal(b, key, formatted) : formatted;
   }
   const names = new Set<string>();
+  const declared = new Set<string>();
+  const once = short && !hat(ws, 'robot_forever') && !!hat(ws, 'robot_start');
+  const negate = (s: string) => (s.startsWith('-') ? s.slice(1) : '-' + s);
   const quote = (s: string) => JSON.stringify(s);
   function value(b: Block): string {
     const v = (key: string): string => value(requireInput(b, key));
+    if (short) {
+      switch (b.type) {
+        case 'lesson_pin_read':
+          return (field(b, 'MODE') === 'ANALOG' ? 'adc' : 'bit') + '(' + v('PIN') + ')';
+        case 'lesson_pulse':
+          return 'echo(' + [v('PIN'), v('LEVEL'), v('TIME')].join(', ') + ')';
+        case 'lesson_floor_div':
+          if (cpp) return 'div(' + v('A') + ', ' + v('B') + ')';
+          break;
+        case 'lesson_servo_read':
+          return 'push_pos()';
+        case 'lesson_available':
+          return 'ready()';
+        case 'lesson_read':
+          return 'read()';
+        case 'lesson_random':
+          return 'rand(' + v('MIN') + ', ' + v('MAX') + ')';
+        case 'lesson_ev3_color':
+          return 'color()';
+        case 'lesson_color':
+          return 'color(' + quote(field(b, 'CHANNEL')) + ')';
+        case 'lesson_mark':
+          return 'mark()';
+        case 'lesson_range':
+          return 'dist(' + field(b, 'PORT') + ')';
+        case 'lesson_distance':
+          return 'dist()';
+        case 'lesson_map':
+          return 'map(' + ['VALUE', 'MIN', 'MAX', 'LOW', 'HIGH'].map(v).join(', ') + ')';
+        case 'lesson_lift_load':
+          return 'load()';
+        case 'lesson_lift_blocked':
+          return 'stuck()';
+        case 'lesson_lift_angle':
+          return 'height()';
+        case 'lesson_motor_angle':
+        case 'lesson_motor_torque':
+        case 'lesson_motor_slip':
+        case 'lesson_motor_rpm':
+        case 'lesson_motor_turns':
+        case 'lesson_motor_power':
+          return (
+            (b.type === 'lesson_motor_power' ? 'watts' : b.type.slice(13)) +
+            '(' +
+            (field(b, 'MOTOR') === 'LEFT' ? 1 : 2) +
+            ')'
+          );
+        case 'lesson_line':
+        case 'lesson_reflectance':
+          return (
+            (b.type === 'lesson_line' ? 'line' : 'light') +
+            '(' +
+            (field(b, 'INDEX') === '0' ? '' : Number(field(b, 'INDEX')) + 1) +
+            ')'
+          );
+        case 'lesson_key_pressed':
+          return (
+            'key(' +
+            quote(
+              field(b, 'KEY')
+                .replace(/^(Arrow|Key|Digit)/, '')
+                .toLowerCase(),
+            ) +
+            ')'
+          );
+        case 'lesson_pointer_available':
+          return 'touch()';
+        case 'lesson_pointer_x':
+          return 'x()';
+        case 'lesson_pointer_y':
+          return 'y()';
+        case 'lesson_constrain':
+          return 'limit(' + [v('VALUE'), v('MIN'), v('MAX')].join(', ') + ')';
+      }
+    }
     const symbol = op(b);
     if (symbol)
       return (
@@ -91,8 +171,11 @@ export function lessonSource(
       case 'lesson_pulse':
         return 'pulseIn(' + v('PIN') + ', ' + v('LEVEL') + ', ' + v('TIME') + ')';
       case 'lesson_var_get':
-      case 'studio_get':
-        return field(b, 'NAME');
+      case 'studio_get': {
+        const name = field(b, 'NAME');
+        if (once && !declared.has(name)) names.add(name);
+        return name;
+      }
       case 'lesson_available':
         return 'Serial.available()';
       case 'lesson_read':
@@ -107,8 +190,10 @@ export function lessonSource(
         return 'sensors.color()';
       case 'lesson_mark':
         return 'sensors.on_mark()';
+      case 'lesson_byte':
+      case 'lesson_bool':
       case 'lesson_int':
-        return 'int(' + v('VALUE') + ')';
+        return b.type.slice(7) + '(' + v('VALUE') + ')';
       case 'lesson_millis':
         return 'millis()';
       case 'lesson_color':
@@ -173,13 +258,102 @@ export function lessonSource(
         continue;
       }
       statements++;
+      if (isStudioStep(kind)) {
+        write(kind.slice(7) + '(' + (studioSteps[kind].initial === null ? '' : v('VALUE')) + ')');
+        continue;
+      }
+      if (short) {
+        switch (kind) {
+          case 'lesson_random_seed':
+            write('seed(' + v('VALUE') + ')');
+            continue;
+          case 'lesson_pin_mode': {
+            const mode = field(b, 'MODE');
+            write(
+              'pin(' +
+                v('PIN') +
+                ', ' +
+                quote(mode === 'OUTPUT' ? 'out' : mode === 'INPUT' ? 'in' : 'pull') +
+                ')',
+            );
+            continue;
+          }
+          case 'lesson_pin_write':
+            write(
+              (field(b, 'MODE') === 'ANALOG' ? 'pwm' : 'write') +
+                '(' +
+                v('PIN') +
+                ', ' +
+                v('VALUE') +
+                ')',
+            );
+            continue;
+          case 'asa_wait':
+            write(
+              (unit(b) === 1 ? 'wait' : unit(b) === 1000 ? 'ms' : 'us') + '(' + v('TIME') + ')',
+            );
+            continue;
+          case 'robot_stop':
+          case 'robot_motor_stop':
+            write(
+              'stop(' +
+                (kind === 'robot_stop' || field(b, 'MOTOR') === 'ALL'
+                  ? ''
+                  : field(b, 'MOTOR') === 'LEFT'
+                    ? 1
+                    : 2) +
+                ')',
+            );
+            continue;
+          case 'robot_motors':
+          case 'robot_motor':
+            write(
+              'drive(' +
+                (kind === 'robot_motor' ? (field(b, 'MOTOR') === 'LEFT' ? '1, ' : '2, ') : '') +
+                (field(b, 'DIRECTION') === 'FORWARD' ? v('SPEED') : negate(v('SPEED'))) +
+                ')',
+            );
+            continue;
+          case 'robot_turn':
+            write(
+              'spin(' + (field(b, 'DIRECTION') === 'LEFT' ? negate(v('SPEED')) : v('SPEED')) + ')',
+            );
+            continue;
+          case 'robot_wheels':
+            write('wheels(' + v('LEFT') + ', ' + v('RIGHT') + ')');
+            continue;
+          case 'lesson_write':
+          case 'asa_serial_print':
+          case 'lesson_serial_print':
+            write((b.fields?.ENDING === 'NONE' ? 'say' : 'show') + '(' + v('TEXT') + ')');
+            continue;
+          case 'lesson_servo':
+            write('push(' + v('ANGLE') + ')');
+            continue;
+          case 'lesson_lift':
+            write('lift(' + v('ANGLE') + ')');
+            continue;
+          case 'lesson_joint_set':
+            write('joint(' + field(b, 'JOINT') + ', ' + v('ANGLE') + ')');
+            continue;
+          case 'lesson_gripper':
+            write('open(' + v('GRIPPER') + ')');
+            continue;
+          case 'lesson_tool':
+            write((field(b, 'TOOL') === 'gripper' ? 'claw' : field(b, 'TOOL')) + '()');
+            continue;
+          case 'lesson_tool_active':
+            write(field(b, 'ACTIVE') === 'ON' ? 'on()' : 'off()');
+            continue;
+        }
+      }
       if (kind === 'lesson_stride') {
         const variable = field(b, 'NAME'),
           up = field(b, 'DIRECTION') === 'UP';
         const start = v('FROM'),
           end = v('TO'),
           step = v('STEP');
-        names.add(variable);
+        if (!declared.has(variable)) names.add(variable);
         const head = cpp
           ? 'for (' +
             variable +
@@ -227,7 +401,7 @@ export function lessonSource(
               up = field(b, 'DIRECTION') === 'UP',
               start = v('FROM'),
               end = v('TO');
-            names.add(variable);
+            if (!declared.has(variable)) names.add(variable);
             control = cpp
               ? 'for (' +
                 variable +
@@ -256,9 +430,11 @@ export function lessonSource(
         }
         const test =
           kind === 'studio_if_mark'
-            ? 'sensors.mark()'
+            ? short
+              ? 'mark()'
+              : 'sensors.mark()'
             : kind === 'studio_if_distance'
-              ? 'sensors.distance() ' +
+              ? (short ? 'dist() ' : 'sensors.distance() ') +
                 { LT: '<', GT: '>', LE: '<=', GE: '>=', EQ: '==' }[field(b, 'OP')] +
                 ' ' +
                 v('CM')
@@ -268,9 +444,14 @@ export function lessonSource(
         const header =
           kind === 'asa_repeat'
             ? cpp
-              ? 'for (int ' + i + ' = 0; ' + i + ' < ' + test + '; ++' + i + ')'
+              ? short
+                ? 'repeat(' + test + ')'
+                : 'for (int ' + i + ' = 0; ' + i + ' < ' + test + '; ++' + i + ')'
               : 'for ' + i + ' in range(' + test + ')'
-            : (loop ? 'while ' : 'if ') + (cpp ? '(' + test + ')' : test);
+            : (loop ? 'while ' : 'if ') +
+              (cpp && !(short && test.startsWith('(') && test.endsWith(')'))
+                ? '(' + test + ')'
+                : test);
         lines.push(pad + header + (cpp ? ' {' : ':'), ...body(pick(b, 'DO'), depth + 1));
         if (pick(b, 'ELSE'))
           lines.push(pad + (cpp ? '} else {' : 'else:'), ...body(pick(b, 'ELSE'), depth + 1));
@@ -286,10 +467,18 @@ export function lessonSource(
         case 'lesson_var_set':
         case 'lesson_var_change':
         case 'studio_set':
-        case 'studio_change':
-          names.add(field(b, 'NAME'));
-          write(field(b, 'NAME') + (kind.endsWith('change') ? ' += ' : ' = ') + v('VALUE'));
+        case 'studio_change': {
+          const key = field(b, 'NAME');
+          const rhs = v('VALUE');
+          const change = kind.endsWith('change');
+          // One-shot programs can declare a variable at its first unconditional assignment.
+          // Preserve the model's zero for reads before assignment and conditional writes.
+          const inline = once && depth === 0 && !change && !names.has(key) && !declared.has(key);
+          if (inline) declared.add(key);
+          else if (!declared.has(key)) names.add(key);
+          write((cpp && inline ? 'double ' : '') + key + (change ? ' += ' : ' = ') + rhs);
           break;
+        }
         case 'robot_motors':
         case 'robot_motor':
           write(
@@ -371,6 +560,14 @@ export function lessonSource(
     if (!cpp && !statements) lines.push(pad + 'pass');
     return lines;
   }
+  if (once) {
+    const program = body(hat(ws, 'robot_start'), 0);
+    const defaults = Array.from(
+      names,
+      (n) => (cpp ? 'double ' : '') + n + ' = 0' + (cpp ? ';' : ''),
+    );
+    return [...defaults, ...program].join('\n') + '\n';
+  }
   const setup = body(hat(ws, 'robot_start'), 1),
     loop = body(hat(ws, 'robot_forever'), 1);
   const globals = names.size && !cpp ? ['    global ' + [...names].join(', ')] : [];
@@ -389,6 +586,8 @@ export function lessonSource(
 }
 
 interface Observations {
+  onStep?: ((id: string | undefined) => void) | undefined;
+  chassis?: ChassisDimensions;
   ev3Color?: () => string;
   color?: (channel: string) => number;
   distance: (port?: number) => number;
@@ -422,6 +621,12 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
   let arm = obs.arm;
   const target = arm?.angles.slice() ?? [];
   let grip = arm?.gripper ?? 0;
+  let power = 35;
+  const feedback = () =>
+    obs.drive?.() ?? {
+      left: { turns: leftTurns, rpm: left },
+      right: { turns: rightTurns, rpm: right },
+    };
   let plan:
     { from: readonly number[]; goal: number[]; elapsed: number; duration: number } | undefined;
   function finite(n: number) {
@@ -607,6 +812,29 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
     for (const b of chain(first)) {
       const v = (key: string) => read(b, key);
       const type = b.type;
+      obs.onStep?.(b.id);
+      if (isStudioStep(type)) {
+        if (type === 'lesson_grip' || type === 'lesson_release') {
+          if (!arm || arm.tool !== 'gripper')
+            throw Error('Для этой команды выберите захват на манипуляторе.');
+          grip = type === 'lesson_grip' ? 0 : 1;
+          while (arm.gripper !== grip) yield 0;
+        } else {
+          if (arm) throw Error('Для этой программы нужен колёсный робот.');
+          const amount = v('VALUE');
+          if (type === 'lesson_power') {
+            if (amount < 1 || amount > 100) throw Error('Задайте мощность от 1 до 100 %.');
+            power = amount;
+          } else {
+            for (const pair of travel(type, amount, rpm(power), obs.chassis, feedback, () => now)) {
+              [left, right] = pair;
+              yield 0;
+            }
+            left = right = 0;
+          }
+        }
+        continue;
+      }
       if (type.startsWith('robot_') && arm) throw Error('Для этой программы нужен колёсный робот.');
       switch (type) {
         case 'asa_comment':
