@@ -28380,6 +28380,39 @@ parallel_lanes:
 integration:
   owner_lane: visual-programming
   integration_dependencies:
+    - id: SHARED-DEPENDENCY-ROBOTICS-1502
+      issue: 1408
+      status: selected
+      classification: C
+      owner_area: shared-dependency-security
+      blocked_pr: 1502
+      evidence_run: 51946690163
+      evidence_job: 160610041313
+      base_sha: 7cb9759d1d6fad55a08be7bd5f3fe545cd362335
+      owner_authorization: >-
+        On 2026-12-26 the owner explicitly approved recording and repairing both
+        shared dependencies separately, running checks and merging the repair
+        and robotics PR #1502 into main. The existing Studio task remains selected.
+        No changes to audit rules, CI, application logic, deployments or live data.
+      selected_scope:
+        - docs/execution/current.yaml
+        - package.json
+        - apps/web/package.json
+        - pnpm-lock.yaml
+      resolutions:
+        - package: parse5
+          from: 7.3.0
+          to: 8.1.1
+          advisory: GHSA-wp8c-jm64-5g84
+        - package: axios
+          from: 1.20.0
+          to: 1.21.0
+          advisory: GHSA-6746-99mh-37fc
+      acceptance: >-
+        Verify the fixed direct and transitive versions with a frozen install,
+        check HTML parsing, jsdom and Nx, run the unchanged dependency and license
+        checks and require protected integration for each PR. Keep this record
+        separate from the manifests and lockfile as required by the trusted validator.
     - id: SHARED-DEPENDENCY-VITE-1464
       status: completed
       merged_sha: 33657d604843299ffdc522b95c703e3058b365ee
