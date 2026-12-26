@@ -1,4 +1,4 @@
-import { changed, readOnChange, readInbox } from './game-change';
+import { changed, readOnChange, readInbox, observeGame } from './game-change';
 import {
   Body,
   Controller,
@@ -75,13 +75,17 @@ export class CheckersNetworkController {
       if (!token || !(await this.seats.resolve(token)))
         reject(401, 'UNAUTHORIZED', 'Войдите в класс заново.');
       noteAuthoritativeMutationSession(request, 'seat-legacy', token);
-      return { kind: 'student_seat', sessionHash: hashSessionToken(token) };
+      return {
+        kind: 'student_seat',
+        sessionHash: hashSessionToken(token),
+        observe: observeGame(request),
+      };
     }
     const token = request.cookies[SESSION_COOKIE];
     if (!token || !(await this.accounts.resolve(token)))
       reject(401, 'UNAUTHORIZED', 'Войдите в ASA.');
     noteAuthoritativeMutationSession(request, 'account', token);
-    return { kind: 'account', sessionHash: hashSessionToken(token) };
+    return { kind: 'account', sessionHash: hashSessionToken(token), observe: observeGame(request) };
   }
   private async run<T>(operation: () => Promise<T>): Promise<T> {
     try {

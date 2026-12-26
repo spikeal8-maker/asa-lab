@@ -508,10 +508,20 @@ export function CasualNetworkLobby({
     operation: () => Promise<ApiResult<NetworkCommandResult>>,
     joining = false,
   ): Promise<void> {
-    if (commandPending.current) return;
+    if (commandPending.current) {
+      setNotice('Предыдущее действие ещё выполняется.');
+      return;
+    }
     navigation.current++;
     commandPending.current = true;
     setBusy(true);
+    setNotice(
+      joining
+        ? 'Принимаем приглашение…'
+        : matchId
+          ? 'Ждём подтверждения сервера…'
+          : 'Отправляем запрос…',
+    );
     try {
       const result = await operation();
       if (!mounted.current) return;
@@ -543,9 +553,23 @@ export function CasualNetworkLobby({
             ? 'Код не найден или срок приглашения истёк.'
             : result.error.message,
         );
+        // A rejected input did not change state. Avoid another full network deadline.
+        if ([400, 422, 429].includes(result.status)) return;
         if (matchId) {
+          setNotice(result.error.message + ' Сверяем позицию…');
           const current = await api.match(matchId);
-          if (mounted.current && current.ok) adopt(current.data.match);
+          if (!mounted.current || activeMatch.current !== matchId) return;
+          if (current.ok) {
+            adopt(current.data.match);
+            setConnected(true);
+            setNotice(
+              current.data.match.version > (match?.version ?? 0)
+                ? 'Позиция обновлена с сервера.'
+                : result.error.message,
+            );
+          } else if (currentMatch.current?.version === match?.version) {
+            setConnected(false);
+          }
         } else {
           // Only a lost acceptance can navigate from the lobby to a recovered match.
           await refreshHistory(undefined, joining && (!result.status || result.status >= 500));
@@ -564,9 +588,18 @@ export function CasualNetworkLobby({
       !canMove ||
       !match ||
       currentMatch.current?.id !== match.id ||
-      currentMatch.current.status !== 'active'
-    )
+      currentMatch.current.status !== 'active' ||
+      currentMatch.current.version !== match.version
+    ) {
+      setNotice(
+        !access?.allowed
+          ? 'Сетевая игра недоступна.'
+          : busy
+            ? 'Дождитесь подтверждения хода.'
+            : 'Позиция изменилась. Проверьте очередь хода.',
+      );
       return;
+    }
     await command(() => api.action(match.id, match.version, 'move', move));
   }
   function control(action: ChessNetworkAction): void {
@@ -685,7 +718,13 @@ export function CasualNetworkLobby({
               }
             >
               <strong>{outcome?.title}</strong>
-              <span>{outcome?.detail}</span>
+              <span>
+                {busy
+                  ? notice
+                  : match.status === 'active' && !access?.allowed
+                    ? 'Сетевая игра недоступна.'
+                    : outcome?.detail}
+              </span>
               {match.status === 'finished' && match.result !== '*' && (
                 <span>Результат сохранён.</span>
               )}
@@ -769,7 +808,9 @@ export function CasualNetworkLobby({
             </div>
             <p className="asa-network-notice" role="status">
               {connected
-                ? notice
+                ? busy
+                  ? ''
+                  : notice
                 : 'Нет связи с сервером. Подключение восстановится автоматически.'}
             </p>
           </aside>

@@ -774,6 +774,21 @@ const upgradeArtifacts = [
     '0379_cad_project_metrics.sql',
     'fae80a2d7ca8c598990a7806d2739ff48139511b18d67d86bfab26a2fcfe2c6a',
   ],
+  [
+    '0380',
+    '0380_games_ranking_history.sql',
+    '7d4b70ac148ddeef1bb94c176653d27db5409f37166ffb0ba4dcbc44834c5145',
+  ],
+  [
+    '0381',
+    '0381_games_empty_inbox.sql',
+    'd9e0fa7919ba7378431263c2161d9c168ca45ca3c0c0557918e9ebb7b32a9b0d',
+  ],
+  [
+    '0382',
+    '0382_games_teacher_scope.sql',
+    '0d6b8a1883be908a725cf8e93d79bc6a6bfb9a9f0bc83fb024471fa601150bc1',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

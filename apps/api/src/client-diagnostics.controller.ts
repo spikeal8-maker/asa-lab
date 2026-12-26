@@ -108,6 +108,14 @@ export class ClientDiagnosticsController {
           'game_invitations',
           'game_lobby',
           'game_access',
+          'game_command',
+          'game_state',
+          'game_accept',
+          'game_invite',
+          'game_awards',
+          'game_standings',
+          'game_schulte_round',
+
           'other_api',
         ].includes(value['operation'] as string)) ||
       (value['method'] !== undefined &&

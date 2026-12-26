@@ -1,3 +1,4 @@
+import { timeFirstMove } from './game-action-timing';
 import { mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
@@ -263,9 +264,11 @@ test('real two-pupil Checkers, teacher controls, reconnect/history and all oppon
       contentType: 'text/plain',
     });
     await a.page.locator('[data-square="a3"]').click();
+    const reportMove = await timeFirstMove(a.page, b.page, 'checkers');
     const moveStarted = Date.now();
     await a.page.locator('[data-square="b4"]').click();
     await expect(b.page.locator('[data-piece-square="b4"]')).toBeVisible();
+    await reportMove();
     await test.info().attach('Checkers move to peer ms', {
       body: String(Date.now() - moveStarted),
       contentType: 'text/plain',

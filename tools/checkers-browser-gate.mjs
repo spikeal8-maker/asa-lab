@@ -1,3 +1,4 @@
+import console from 'node:console';
 import { spawnSync } from 'node:child_process';
 import process from 'node:process';
 
@@ -8,6 +9,17 @@ const steps = [
   [
     'Checkers lessons and local play',
     ['e2e:checkers', '--output', 'reports/playwright-checkers-module'],
+  ],
+  [
+    'Game hub and Schulte',
+    [
+      'exec',
+      'playwright',
+      'test',
+      'e2e/game-hub.spec.ts',
+      '--output',
+      'reports/playwright-game-hub',
+    ],
   ],
   ['Checkers real PostgreSQL', ['test:checkers-network:pg']],
   [

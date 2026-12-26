@@ -161,6 +161,10 @@ describe('notification hook lifecycle', () => {
       }
       expect(request).toHaveBeenCalledTimes(4);
       expect(request.mock.calls[2]![1].headers).toHaveProperty('x-game-cards', 'wait');
+      expect(request.mock.calls.slice(2).map(([, init]) => init.priority)).toEqual([
+        'auto',
+        'auto',
+      ]);
     } finally {
       history.replaceState(null, '', old);
     }

@@ -21,59 +21,79 @@ export class GameReadBudget {
   }
 }
 
-function busy() {
-  return new ChessNetworkError('UNAVAILABLE', 'Игровой сервер занят. Повторите чуть позже.', 503);
+export function busy(reason: 'queue_full' | 'slot_timeout' | 'statement_timeout' | 'lock_timeout') {
+  return Object.assign(
+    new ChessNetworkError('UNAVAILABLE', 'Игровой сервер занят. Повторите чуть позже.', 503),
+    { reason },
+  );
 }
 
-// Queue outside PostgreSQL. Authentication locks a game source until COMMIT.
-// Do not park a second connection on the same session while other users wait.
+type Waiter = { session: string | undefined; background: boolean; grant: () => void };
+
+// Reserve both admission and queue space. A session is still exclusive across
+// games, so a command can pass queued work but cannot overtake an open transaction.
 export class GameSlots {
   private active = 0;
+  private backgroundActive = 0;
   private sessions = new Set<string>();
-  private waiting = new Map<() => void, string | undefined>();
+  private waiting = new Set<Waiter>();
   constructor(
     private readonly max: number,
     private readonly queueLimit = 32,
     private readonly waitMs = 1200,
   ) {}
-  private async enter(session?: string) {
-    if (this.active < this.max && (session === undefined || !this.sessions.has(session))) {
-      this.active++;
-      if (session !== undefined) this.sessions.add(session);
-      return;
-    }
-    if (this.waiting.size >= this.queueLimit) throw busy();
+  private eligible(session: string | undefined, background: boolean) {
+    return (
+      this.active < this.max &&
+      (!background || this.backgroundActive < Math.max(1, this.max - 1)) &&
+      (session === undefined || !this.sessions.has(session))
+    );
+  }
+  private claim(session: string | undefined, background: boolean) {
+    this.active++;
+    if (background) this.backgroundActive++;
+    if (session !== undefined) this.sessions.add(session);
+  }
+  private async enter(session: string | undefined, background: boolean) {
+    if (this.eligible(session, background)) return this.claim(session, background);
+    const reserve = background ? Math.min(6, Math.floor(this.queueLimit / 4)) : 0;
+    if (this.waiting.size >= this.queueLimit - reserve) throw busy('queue_full');
     await new Promise<void>((resolve, reject) => {
-      const grant = () => {
-        clearTimeout(timer);
-        if (session !== undefined) this.sessions.add(session);
-        resolve();
+      const waiter: Waiter = {
+        session,
+        background,
+        grant: () => {
+          clearTimeout(timer);
+          this.claim(session, background);
+          resolve();
+        },
       };
       const timer = setTimeout(() => {
-        this.waiting.delete(grant);
-        reject(busy());
+        this.waiting.delete(waiter);
+        reject(busy('slot_timeout'));
       }, this.waitMs);
-      this.waiting.set(grant, session);
+      this.waiting.add(waiter);
     });
   }
-  async run<T>(operation: () => Promise<T>, session?: string): Promise<T> {
-    await this.enter(session);
+  async run<T>(operation: () => Promise<T>, session?: string, background = false): Promise<T> {
+    await this.enter(session, background);
     try {
       return await operation();
     } finally {
       if (session !== undefined) this.sessions.delete(session);
-      this.release();
+      this.active--;
+      if (background) this.backgroundActive--;
+      // Releasing one session can unblock both its waiting command and a
+      // background job on a previously idle slot. Never awaken a waiter twice.
+      for (const low of [false, true]) {
+        for (const next of this.waiting) {
+          if (this.active >= this.max) break;
+          if (next.background !== low || !this.eligible(next.session, low)) continue;
+          this.waiting.delete(next);
+          next.grant();
+        }
+      }
     }
-  }
-  private release() {
-    // FIFO among eligible requests. Reserve the key before waking the waiter.
-    for (const [grant, session] of this.waiting) {
-      if (session !== undefined && this.sessions.has(session)) continue;
-      this.waiting.delete(grant);
-      grant();
-      return;
-    }
-    this.active--;
   }
 }
 const pools = new WeakMap<object, { all: GameSlots; ranking: GameSlots }>();
