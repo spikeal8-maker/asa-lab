@@ -696,65 +696,111 @@ describe('one early elapsed optical phase', () => {
     }
   });
 
-  it.each([0, 80])('balances short pulses with unequal SVG costs from level %i', (initial) => {
-    // Refresh start and visibility in 0.1 ms from a Chromium short20 trace.
-    // A repeated refresh has no new acknowledged electrical transition yet.
-    const slots = [
-      [206, 292],
-      [322, 326],
-      [511, 515],
-      [646, 654],
-      [810, 818],
-      [918, 1014],
-      [1156, 1190],
-      [1251, 1261],
-      [1417, 1490],
-      [1632, 1640],
-      [1750, 1812],
-      [1986, 1996],
-      [2084, 2095],
-      [2251, 2313],
-      [2417, 2479],
-      [2584, 2671],
-      [2852, 2855],
-      [2919, 3006],
-      [3150, 3154],
-      [3250, 3253],
-      [3417, 3473],
-      [3654, 3665],
-      [3751, 3838],
-      [3985, 3989],
-      [4084, 4088],
-      [4250, 4341],
-    ] as const;
-    const presenter = new LedTemporalPresentation();
-    const start = accepted(0, 0, [point(0, initial)]);
-    presenter.accept(solved(start), start, 0);
-    drawFrame(presenter, 0);
-    let from = 0,
-      level = initial,
-      index = 0;
-    const shown: number[] = [];
-    for (const [slot, [raf, ready]] of slots.entries()) {
-      if (![1, 7, 12, 19, 24].includes(slot)) {
-        const edge = 2 + index * 20_000 + Math.floor(index / 2) * 5 + (index % 2) * 2;
-        const next = accepted(from, edge, [point(from, level), point(edge, 80 - level)]);
-        presenter.accept(solved(next), next, edge);
-        from = edge;
-        level = 80 - level;
-        index++;
+  // Refresh start and visibility in 0.1 ms from two Chromium short20 traces.
+  // A repeated refresh has no new acknowledged electrical transition yet.
+  const layoutSlots = [
+    [206, 292],
+    [322, 326],
+    [511, 515],
+    [646, 654],
+    [810, 818],
+    [918, 1014],
+    [1156, 1190],
+    [1251, 1261],
+    [1417, 1490],
+    [1632, 1640],
+    [1750, 1812],
+    [1986, 1996],
+    [2084, 2095],
+    [2251, 2313],
+    [2417, 2479],
+    [2584, 2671],
+    [2852, 2855],
+    [2919, 3006],
+    [3150, 3154],
+    [3250, 3253],
+    [3417, 3473],
+    [3654, 3665],
+    [3751, 3838],
+    [3985, 3989],
+    [4084, 4088],
+    [4250, 4341],
+  ] as const;
+  // Run 52013427346. A quick mount between expensive renders used to
+  // consume the only spare refresh on the wrong level.
+  const receiptSlots = [
+    [120, 236],
+    [268, 272],
+    [486, 493],
+    [632, 640],
+    [823, 826],
+    [907, 1003],
+    [1154, 1162],
+    [1240, 1244],
+    [1490, 1502],
+    [1667, 1671],
+    [1741, 1815],
+    [1960, 1967],
+    [2074, 2085],
+    [2240, 2311],
+    [2408, 2474],
+    [2574, 2636],
+    [2817, 2821],
+    [2907, 3019],
+    [3141, 3144],
+    [3254, 3257],
+    [3406, 3468],
+    [3651, 3662],
+    [3740, 3844],
+    [3982, 3992],
+    [4073, 4082],
+    [4240, 4319],
+  ] as const;
+  it.each(
+    [layoutSlots, receiptSlots].flatMap((slots, trace) =>
+      [0, 80].map((initial) => ({ slots, trace, initial })),
+    ),
+  )(
+    'balances short pulses with unequal SVG costs from level $initial on trace $trace',
+    ({ slots, initial }) => {
+      const presenter = new LedTemporalPresentation();
+      const start = accepted(0, 0, [point(0, initial)]);
+      presenter.accept(solved(start), start, 0);
+      drawFrame(presenter, 0);
+      let from = 0,
+        level = initial,
+        index = 0;
+      const shown: number[] = [];
+      for (const [slot, [raf, ready]] of slots.entries()) {
+        if (![1, 7, 12, 19, 24].includes(slot)) {
+          const edge = 2 + index * 20_000 + Math.floor(index / 2) * 5 + (index % 2) * 2;
+          const next = accepted(from, edge, [point(from, level), point(edge, 80 - level)]);
+          presenter.accept(solved(next), next, edge);
+          from = edge;
+          level = 80 - level;
+          index++;
+        }
+        const before = presenter.sample().get('led');
+        const frame = presenter.prepareFrame(raf * 100);
+        if (frame) expect(presenter.acknowledgeFrame(frame, ready * 100)).toBe(true);
+        const value = presenter.sample().get('led')!;
+        expect(presenter.arduinoLStates().get('uno')).toBe(value > 0);
+        if (before !== value) shown.push(ready);
       }
-      const before = presenter.sample().get('led');
-      const frame = presenter.prepareFrame(raf * 100);
-      if (frame) expect(presenter.acknowledgeFrame(frame, ready * 100)).toBe(true);
-      const value = presenter.sample().get('led')!;
-      expect(presenter.arduinoLStates().get('uno')).toBe(value > 0);
-      if (before !== value) shown.push(ready);
-    }
-    expect(shown).toHaveLength(21);
-    const active = shown.reduce((sum, at, i) => (i % 2 ? sum + at - shown[i - 1]! : sum), 0);
-    expect(Math.abs(active / (shown[20]! - shown[0]!) - 0.5)).toBeLessThan(0.05);
-  });
+      expect(shown).toHaveLength(21);
+      const lateness = shown.map(
+        (at, i) => at * 100 - (2 + i * 20_000 + Math.floor(i / 2) * 5 + (i % 2) * 2),
+      );
+      for (const [i, late] of lateness.entries()) {
+        expect(late).toBeGreaterThanOrEqual(0);
+        expect(late).toBeLessThanOrEqual(2 * 16_667 + 2_000);
+        if (i > 0) expect(Math.abs(late - lateness[i - 1]!)).toBeLessThanOrEqual(16_667 + 2_000);
+        if (i > 1) expect(Math.abs(late - lateness[i - 2]!)).toBeLessThanOrEqual(16_667 + 2_000);
+      }
+      const active = shown.reduce((sum, at, i) => (i % 2 ? sum + at - shown[i - 1]! : sum), 0);
+      expect(Math.abs(active / (shown[20]! - shown[0]!) - 0.5)).toBeLessThan(0.05);
+    },
+  );
 
   it('keeps a late 20 ms edge after a slow synchronous SVG commit', () => {
     const presenter = withDarkFrame();
@@ -830,6 +876,32 @@ describe('one early elapsed optical phase', () => {
       expect(presenter.reanchorCount).toBe(0);
     },
   );
+
+  it('reserves time to mount the next SVG before deferring the first long D13 edge', () => {
+    const presenter = withDarkFrame();
+    const high = accepted(0, 1_000, [point(0, 0), point(2, 80), point(1_000, 80)]);
+    presenter.accept(solved(high), high, 11_800);
+    const frame = presenter.prepareFrame(30_300)!;
+    expect(presenter.acknowledgeFrame(frame, 33_700, true)).toBe(true);
+    drawFrame(presenter, 41_300);
+    const held = accepted(1_000, 4_976_000, [point(1_000, 80), point(4_976_000, 80)]);
+    presenter.accept(solved(held), held, 4_979_300);
+    drawFrame(presenter, 4_991_100);
+    const low = accepted(4_976_000, 5_001_000, [
+      point(4_976_000, 80),
+      point(5_000_004, 0),
+      point(5_001_000, 0),
+    ]);
+    presenter.accept(solved(low), low, 5_004_500);
+    // The following refresh starts at 5,024.4 ms. Its 12.1 ms SVG layout
+    // would put the first LOW more than two display intervals behind.
+    const next = presenter.prepareFrame(5_007_600, 10_000_007);
+    expect(next?.brightness.get('led')).toBe(0);
+    expect(next?.arduinoLStates.get('uno')).toBe(false);
+    expect(presenter.acknowledgeFrame(next!, 5_019_700, true)).toBe(true);
+    expect(presenter.presentedMicroseconds).toBe(5_001_000);
+    expect(presenter.reanchorCount).toBe(0);
+  });
 
   it('avoids shortening a steady five-second phase by two refreshes after a late commit', () => {
     const presenter = withDarkFrame();

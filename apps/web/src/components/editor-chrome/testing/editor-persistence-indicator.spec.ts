@@ -80,9 +80,16 @@ describe('shared editor persistence presentation', () => {
     }
     expect(show('saved')).toContain('Сервер подтвердил');
     expect(show('dirty', true)).toContain('сохранены в этом браузере');
+    const label = () => container.querySelector('.test-status')!;
+    expect(label().textContent).toBe('Ждёт отправки');
+    expect(container.querySelector('[role="status"]')!.textContent).toContain(
+      label().getAttribute('title'),
+    );
     expect(show('saving', true)).toContain('Ждём подтверждения');
     expect(show('error', true)).toContain('Конфликт версий');
     expect(show('error', true)).toContain('сохранены в браузере');
+    expect(label().textContent).toBe('Конфликт версий');
+    expect(label().getAttribute('title')).toMatch(/другую версию.*отправка остановлена/);
     expect(show('error')).toContain('только в открытом редакторе');
     expect(show('error')).not.toContain('сохранены в браузере');
     expect(show('saved')).toContain('Сервер подтвердил');
