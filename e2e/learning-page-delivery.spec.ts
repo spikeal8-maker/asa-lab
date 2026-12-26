@@ -106,9 +106,11 @@ type Delivery = {
 
 async function compose(page: Page, { mode, title, body, classroom }: Delivery) {
   const reading = mode === 'reading';
-  const action = reading ? 'Выдать материал' : 'Создать задание';
   await openPortalSection(page, 'Курсы и задания');
-  const entry = page.getByRole('button', { name: action, exact: true });
+  const entry = page.getByRole('button', {
+    name: reading ? 'Выдать материал' : 'Создать задание',
+    exact: true,
+  });
   await checkLayout(
     page,
     mode + '-00-start',
@@ -190,9 +192,13 @@ async function compose(page: Page, { mode, title, body, classroom }: Delivery) {
   await choose.click();
 
   const dialog = page.getByRole('dialog', { name: title });
+  const issue = dialog.getByRole('button', {
+    name: reading ? 'Выдать материал' : 'Выдать задание',
+    exact: true,
+  });
+  await expect(issue).toBeDisabled();
   await dialog.getByRole('checkbox', { name: classroom }).check();
   const recipients = dialog.getByRole('group', { name: 'Получатели в классе ' + classroom });
-  const issue = dialog.getByRole('button', { name: action, exact: true });
   await expect(recipients.getByRole('radio', { name: 'Весь класс' })).toBeChecked();
   if (!reading) {
     await recipients.getByRole('radio', { name: 'Выбранные ученики' }).check();

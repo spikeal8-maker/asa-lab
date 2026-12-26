@@ -2534,7 +2534,7 @@ dialog.course-assign-dialog::backdrop {
   align-items: center;
 }
 .course-document-editor .course-lesson-editor .lesson-block-card textarea.course-growing-textarea {
-  min-height: 84px;
+  min-height: 68px;
 }
 .course-form-dialog[aria-labelledby='course-form-title'] .modal-actions {
   flex-wrap: wrap;
@@ -2566,7 +2566,7 @@ dialog.course-assign-dialog::backdrop {
   }
   .course-document-editor .course-header-actions .course-save-state {
     font-size: 12px;
-    flex: 1 1 128px;
+    flex: 1 1 160px;
   }
   .course-document-editor .course-header-actions button {
     min-height: 44px;

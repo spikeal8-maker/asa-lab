@@ -971,6 +971,9 @@ for (const [width, height] of authorViewports) {
     await shot(page, 'first-lesson-' + width);
     await lesson.fill('Первый эксперимент');
     await body.fill('Измерьте освещённость');
+    await expect.poll(async () => (await body.boundingBox())?.height).toBeLessThan(76);
+    const status = page.getByTestId('course-save-state');
+    await expect.poll(async () => (await status.boundingBox())?.width).toBeGreaterThanOrEqual(160);
     await button(page, '+ Задание').click();
     const dialog = page.getByRole('dialog', { name: 'Новое задание для урока' });
     await expect(dialog.getByRole('button', { name: 'Вернуться к уроку' })).toContainText(
