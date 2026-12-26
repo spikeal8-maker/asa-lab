@@ -219,6 +219,14 @@ export function createSpatialPhysics(
       angularDamping: 0.012,
     });
     body.addShape(shape, vector(), !box && !ball ? pitch : undefined);
+    // Body.updateMassProperties approximates every shape by its bounding box.
+    // Use the sphere's own I = 2mr²/5 for rolling and tangential impulses.
+    if (shape instanceof Sphere && body.mass > 0) {
+      shape.calculateLocalInertia(body.mass, body.inertia);
+      const inverse = 1 / body.inertia.x;
+      body.invInertia.set(inverse, inverse, inverse);
+      body.updateInertiaWorld(true);
+    }
     engine.addBody(body);
     objects.set(item.id, body);
   }
