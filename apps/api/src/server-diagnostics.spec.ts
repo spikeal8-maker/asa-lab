@@ -68,6 +68,13 @@ describe('structured server error evidence', () => {
     expect(
       safeLogPath('/api/classroom-teacher-invitations/private-capability/accept?secret=x'),
     ).toBe('/api/classroom-teacher-invitations/[redacted]');
+    expect(safeLogPath('/api/games/chess/invites/1234/accept?private=x')).toBe(
+      '/api/games/chess/invites/:id/accept',
+    );
+    expect(safeLogPath('/api/games/checkers/matches/private/commands')).toBe(
+      '/api/games/checkers/matches/:id/commands',
+    );
+    expect(safeLogPath('/api/games/unknown/private')).toBe('/api/games/other');
     expect(safeLogPath('/api/projects/fixture?secret=x')).toBe('/api/projects/fixture');
   });
   it.each([

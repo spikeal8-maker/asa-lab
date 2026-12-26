@@ -615,9 +615,37 @@ test('real two-pupil Chess, teacher controls, reconnect/history and all opponent
       body: String(Date.now() - moveStarted),
       contentType: 'text/plain',
     });
+    // Lose a real, committed reply. The preview must not require a second move.
+    let send!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      send = resolve;
+    });
+    const failed = b.page.waitForEvent('requestfailed', (r) => r.url().endsWith('/commands'));
+    await b.page.route(
+      '**/api/games/chess/matches/*/commands',
+      async (route) => {
+        await ready;
+        const response = await route.fetch();
+        expect(response.ok()).toBe(true);
+        await route.abort('failed');
+      },
+      { times: 1 },
+    );
     await b.page.locator('[data-square="e7"]').click();
     await b.page.locator('[data-square="e5"]').click();
+    try {
+      await expect(b.page.locator('[data-square="e5"]')).toHaveAttribute(
+        'data-piece',
+        'black-pawn',
+      );
+      await expect(b.page.getByText('Ждём подтверждения сервера…', { exact: true })).toBeVisible();
+    } finally {
+      send();
+    }
+    await failed;
     await expect(a.page.getByLabel('Ходы сетевой партии')).toContainText('e5');
+    await expect(b.page.getByLabel('Ходы сетевой партии')).toContainText('e5');
+    await expect(b.page.getByRole('button', { name: 'Сдаться', exact: true })).toBeEnabled();
     await b.page.reload();
     await expect(b.page.getByLabel('Ходы сетевой партии')).toContainText('e5');
     // Four geometries, all actual DOM consumers; no fake fetch/data interception.

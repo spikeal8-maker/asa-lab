@@ -1,3 +1,19 @@
+import type { ChessNetworkSource } from '@asa-lab/games';
+
+type GameMetric = Parameters<NonNullable<ChessNetworkSource['observe']>>[0];
+export const gameDatabase = new WeakMap<object, GameMetric[]>();
+export function observeGame(request: object): NonNullable<ChessNetworkSource['observe']> {
+  const measurements: GameMetric[] = [];
+  gameDatabase.set(request, measurements);
+  return (event) => {
+    if (measurements.length < 2) measurements.push(event);
+  };
+}
+
+// The player's key becomes known only after the authorized read. Keep bounded
+// sequence numbers for signals crossing that read, never invitations or sessions.
+let serial = 0;
+const signals = new Map<string, number>();
 // Process-local hints only. PostgreSQL remains authoritative, including after
 // a restart, a missed signal or when players land on different API replicas.
 type Listener = () => void;
@@ -8,9 +24,11 @@ export async function readInbox<T extends { playerId: string; incoming: unknown[
   game: string,
   read: () => Promise<T>,
 ) {
+  const started = serial;
   const inbox = await read();
   if (inbox.incoming.length || !inbox.playerId || inboxCount >= 256) return inbox;
   const key = game + ':player:' + inbox.playerId;
+  if ((signals.get(key) ?? 0) > started || serial - started > 512) return read();
   const listeners = waiting.get(key) ?? new Set<Listener>();
   if (listeners.size >= 3) return inbox;
   let wake!: Listener;
@@ -33,6 +51,11 @@ export async function readInbox<T extends { playerId: string; incoming: unknown[
   }
 }
 export function changed(key: string) {
+  if (key.startsWith('chess:player:') || key.startsWith('checkers:player:')) {
+    signals.delete(key);
+    signals.set(key, ++serial);
+    if (signals.size > 512) signals.delete(signals.keys().next().value!);
+  }
   for (const notify of waiting.get(key) ?? []) notify();
 }
 

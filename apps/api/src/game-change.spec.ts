@@ -76,3 +76,17 @@ it('wakes the creator on PIN acceptance and drops unused PIN aliases', async () 
   expect(read).toHaveBeenCalledTimes(3);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it('rechecks the authorized inbox on a signal during its initial read, even with no waiter yet', async () => {
+  vi.useFakeTimers();
+  const read = vi
+    .fn()
+    .mockImplementationOnce(async () => {
+      changed('checkers:player:one');
+      return { playerId: 'one', incoming: [] };
+    })
+    .mockRejectedValueOnce(new Error('revoked'));
+  await expect(readInbox('checkers', read)).rejects.toThrow('revoked');
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});

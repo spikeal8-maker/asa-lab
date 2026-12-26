@@ -1,3 +1,4 @@
+import type { GameObservation } from '../../contexts/games/infrastructure/game-observation';
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import type pg from 'pg';
@@ -44,6 +45,11 @@ async function history(admin: NetworkSql, ids: string[], room: string) {
       values,
     );
   }
+  // The fixture represents previously committed rounds, including on an upgraded DB.
+  await admin.query(
+    'UPDATE games.schulte_times SET recorded_at=played_at WHERE player_id=ANY($1::uuid[])',
+    [ids],
+  );
   const plans: Record<string, string[]> = {};
   for (const [table, query] of Object.entries({
     chess_matches:
@@ -62,6 +68,21 @@ async function history(admin: NetworkSql, ids: string[], room: string) {
     );
     const node = (plan.rows[0]!['QUERY PLAN'] as { Plan: Record<string, string> }[])[0]!.Plan;
     plans[table] = [node['Node Type']!, node['Index Name'] ?? '-', String(node['Actual Rows'])];
+    if (table === 'bot_wins' || table === 'schulte_times') {
+      const recent =
+        table === 'bot_wins'
+          ? 'played_at'
+          : "circle='classroom' AND coalesce(recorded_at,played_at)";
+      const explain = await admin.query(
+        `EXPLAIN (ANALYZE,FORMAT JSON) SELECT * FROM games.${table} WHERE ${recent}>=now()-interval '30 seconds'`,
+      );
+      const delta = (explain.rows[0]!['QUERY PLAN'] as { Plan: Record<string, string> }[])[0]!.Plan;
+      plans[table + '-delta'] = [
+        delta['Node Type']!,
+        delta['Index Name'] ?? '-',
+        String(delta['Actual Rows']),
+      ];
+    }
   }
   const stats = (
     await admin.query(
@@ -100,7 +121,13 @@ export function latencyProbe(fixture: Fixture, getPool: () => pg.Pool, concurren
       f.classroomId,
     );
     for (const users of concurrent ? [30, 60] : [6]) {
-      const group = pupils.slice(0, users);
+      const traces: GameObservation[] = [];
+      const group = pupils
+        .slice(0, users)
+        .map((p) => ({
+          ...p,
+          source: { ...p.source, observe: (event: GameObservation) => traces.push(event) },
+        }));
       const samples: Sample[] = [];
       let peakWait = 0;
       // Use one pool identity for both games, including the production scheduler.
@@ -195,6 +222,29 @@ export function latencyProbe(fixture: Fixture, getPool: () => pg.Pool, concurren
           }),
         );
       }
+      for (const operation of new Set(traces.map((t) => t.operation))) {
+        const row = traces.filter((t) => t.operation === operation && !t.shared);
+        console.log(
+          'games-phases',
+          JSON.stringify({
+            users,
+            operation,
+            n: row.length,
+            times: Object.fromEntries(
+              (['ranking', 'slot', 'pool', 'auth', 'sql'] as const).map((key) => [
+                key,
+                distribution(row.map((t) => t.times[key] ?? 0)),
+              ]),
+            ),
+            queries: row.reduce((n, t) => n + t.queries, 0),
+          }),
+        );
+      }
+      expect(
+        samples
+          .filter((s) => s.operation === 'move' || s.operation === 'schulte-start')
+          .every((s) => s.outcome === 'ok'),
+      ).toBe(true);
       expect(samples.some((s) => s.outcome === 'ok')).toBe(true);
     }
   }, 120000);

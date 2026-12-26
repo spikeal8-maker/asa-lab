@@ -75,7 +75,7 @@ export class CheckersNetworkService {
     this.readBudget.consume(actor, this.now());
   }
   async access(source: ChessNetworkSource): Promise<ChessNetworkAccess> {
-    return this.repository.transaction(source, async (tx) => {
+    return this.repository.perform(source, 'access', async (tx) => {
       this.consumeRead(tx.actorId);
       const value = await tx.query<{
         player: ChessNetworkAccess['player'];
@@ -109,7 +109,7 @@ export class CheckersNetworkService {
     source: ChessNetworkSource,
     withCards = false,
   ): Promise<{ playerId: string; incoming: { id: string; expiresAt: number }[] }> {
-    return this.repository.transaction(source, async (tx) => {
+    return this.repository.inbox(source, 'checkers', async (tx) => {
       this.consumeRead(tx.actorId);
       return tx.query(
         withCards
@@ -121,7 +121,7 @@ export class CheckersNetworkService {
   async lobby(source: ChessNetworkSource, scope: ChessNetworkScope): Promise<ChessNetworkLobby> {
     if (!['classroom', 'school', 'platform'].includes(scope))
       throw new ChessNetworkError('INVALID_COMMAND', 'Некорректный круг соперников.', 400);
-    return this.repository.transaction(source, async (tx) => {
+    return this.repository.perform(source, 'lobby', async (tx) => {
       this.consumeRead(tx.actorId);
       const snapshot = await tx.query<ChessNetworkLobby>('SELECT games.checkers_lobby($1) data', [
         scope,
@@ -148,7 +148,7 @@ export class CheckersNetworkService {
     networkId(target);
     if (!['classroom', 'school', 'platform'].includes(scope))
       throw new ChessNetworkError('INVALID_COMMAND', 'Некорректный круг соперников.', 400);
-    return this.repository.transaction(source, async (tx) => {
+    return this.repository.perform(source, 'avatar', async (tx) => {
       this.consumeRead(tx.actorId);
       const value = await tx.query<{
         dataUrl: string | null;
@@ -179,7 +179,7 @@ export class CheckersNetworkService {
   ) {
     networkId(target);
     createNetworkCheckers(input.initialMs, input.incrementMs, this.now());
-    return this.repository.transaction(source, async (tx) => {
+    return this.repository.perform(source, 'invite', async (tx) => {
       this.consumeRead(tx.actorId);
       return this.result(
         tx,
@@ -202,7 +202,7 @@ export class CheckersNetworkService {
   }
   async decline(source: ChessNetworkSource, command: string, id: string, version: number) {
     networkId(id);
-    return this.repository.transaction(source, async (tx) => {
+    return this.repository.perform(source, 'invite', async (tx) => {
       this.consumeRead(tx.actorId);
       const result = await tx.query<{ replayed?: boolean }>(
         'SELECT games.checkers_challenge_decline($1,$2,$3,$4) data',
@@ -245,7 +245,7 @@ export class CheckersNetworkService {
   }
   async getMatch(source: ChessNetworkSource, id: string) {
     networkId(id);
-    return this.repository.transaction(source, async (tx) => {
+    return this.repository.perform(source, 'state', async (tx) => {
       this.consumeRead(tx.actorId);
       return { match: await this.match(tx, id) };
     });
@@ -253,7 +253,7 @@ export class CheckersNetworkService {
   async getInvite(source: ChessNetworkSource, code: string) {
     if (!/^[A-F0-9]{24}$/.test(code))
       throw new ChessNetworkError('INVALID_COMMAND', 'Некорректный код приглашения.', 400);
-    return this.repository.transaction(source, async (tx) => {
+    return this.repository.perform(source, 'state', async (tx) => {
       this.consumeRead(tx.actorId);
       return tx.query<{ invite: ChessNetworkInvite }>(
         "SELECT games.checkers_read('invite',$1) data",
@@ -276,7 +276,7 @@ export class CheckersNetworkService {
         throw new ChessNetworkError('INVALID_COMMAND', 'Некорректная страница истории.', 400);
       }
     }
-    return this.repository.transaction(source, async (tx) => {
+    return this.repository.perform(source, 'history', async (tx) => {
       this.consumeRead(tx.actorId);
       const result = await tx.query<{
         matches: NetworkCheckersRecord[];
@@ -313,7 +313,7 @@ export class CheckersNetworkService {
   }
   async create(source: ChessNetworkSource, command: string, input: NetworkInviteInput) {
     createNetworkCheckers(input.initialMs, input.incrementMs, this.now());
-    return this.repository.transaction(source, async (tx) =>
+    return this.repository.perform(source, 'invite', async (tx) =>
       this.result(
         tx,
         await tx.query<RefResult>(
@@ -334,7 +334,7 @@ export class CheckersNetworkService {
   }
   async cancel(source: ChessNetworkSource, command: string, id: string, version: number) {
     networkId(id);
-    return this.repository.transaction(source, async (tx) =>
+    return this.repository.perform(source, 'invite', async (tx) =>
       this.result(
         tx,
         await tx.query<RefResult>('SELECT games.checkers_cancel($1,$2,$3,$4) data', [
@@ -350,7 +350,7 @@ export class CheckersNetworkService {
     const byPin = /^\d{4}$/.test(code);
     if (!byPin && !/^[A-F0-9]{24}$/.test(code))
       throw new ChessNetworkError('INVALID_COMMAND', 'Некорректный код приглашения.', 400);
-    return this.repository.transaction(source, async (tx) => {
+    return this.repository.perform(source, 'accept', async (tx) => {
       const hash = fingerprint('accept', code, null, {});
       const replay = await tx.query<RefResult | null>('SELECT games.command_replay($1,$2) data', [
         command,
@@ -392,7 +392,7 @@ export class CheckersNetworkService {
     path?: readonly string[],
   ) {
     networkId(id);
-    return this.repository.transaction(source, async (tx) => {
+    return this.repository.perform(source, 'command', async (tx) => {
       const hash = fingerprint(action, id, version, { path: path ?? null });
       const replay = await tx.query<RefResult | null>('SELECT games.command_replay($1,$2) data', [
         command,

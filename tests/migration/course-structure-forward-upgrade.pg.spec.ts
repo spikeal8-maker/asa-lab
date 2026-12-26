@@ -249,6 +249,7 @@ describe('Course Builder structure forward upgrade', () => {
         '0377', // 0377_cad_legacy_copies.sql
         '0378', // 0378_cad_document_access.sql
         '0379', // 0379_cad_project_metrics.sql
+        '0380', // 0380_games_ranking_history.sql
       ];
       const pre153 = plan.filter((item) => Number(item.version) <= 152);
       const upgradePlan = plan.filter((item) => Number(item.version) > 152);
@@ -657,6 +658,7 @@ describe('Course Builder structure forward upgrade', () => {
           '0377', // 0377_cad_legacy_copies.sql
           '0378', // 0378_cad_document_access.sql
           '0379', // 0379_cad_project_metrics.sql
+          '0380', // 0380_games_ranking_history.sql
         ]);
         expect(
           await applyIsolatedTestPlan(

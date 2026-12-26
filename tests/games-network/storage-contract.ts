@@ -547,12 +547,61 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     });
   }, 60000);
 
+  it('reuses historical totals, merges a fresh finish once and rechecks access on warm reads', async () => {
+    const f = await fixture();
+    const a = await f.seat('Rank A');
+    const b = await f.seat('Rank B');
+    await f.service.policy(
+      f.source,
+      f.classroomId,
+      { enabled: true, scope: 'classroom', expectedVersion: 0 },
+      randomUUID(),
+    );
+    const player = (await f.service.access(a.source)).player.playerId;
+    const insert = (seconds: number, elapsed: number) =>
+      f.admin.query(
+        `INSERT INTO games.schulte_times(player_id,size,elapsed,circle,affiliations,played_at,recorded_at)
+      VALUES($1,5,$3,'classroom',jsonb_build_array(jsonb_build_object('classroomId',$2::uuid)),now()-interval '2 hours',now()-$4::int*interval '1 second')`,
+        [player, f.classroomId, elapsed, seconds],
+      );
+    await insert(3600, 18000);
+    const board = () => f.service.champions(b.source, 'schulte', 'classroom');
+    const stamp = async () =>
+      (
+        await f.admin.query(
+          'SELECT computed_at::text stamp,jsonb_array_length(totals) n FROM games.ranking_history WHERE bucket=$1',
+          ['classroom:' + f.classroomId + ':30'],
+        )
+      ).rows;
+    expect(await board()).toMatchObject({ leaders: [{ games: 1, score: 18000 }] });
+    const first = await stamp();
+    expect(first).toMatchObject([{ n: 1 }]);
+    await insert(0, 14000);
+    expect(await board()).toMatchObject({ leaders: [{ games: 2, score: 14000 }] });
+    expect(await stamp()).toEqual(first);
+    await f.admin.query(
+      "UPDATE games.ranking_history SET computed_at=now()-interval '2 minutes' WHERE bucket=$1",
+      ['classroom:' + f.classroomId + ':30'],
+    );
+    expect(await board()).toMatchObject({ leaders: [{ games: 2, score: 14000 }] });
+    expect(await stamp()).not.toEqual(first);
+    await f.service.policy(
+      f.source,
+      f.classroomId,
+      { enabled: false, scope: 'classroom', expectedVersion: 1 },
+      randomUUID(),
+    );
+    await expect(board()).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  }, 30000);
   it('runtime cannot read lobby tables or call unguarded avatar and legacy accept helpers', async () => {
     const client = await clients().pool.connect();
     try {
       for (const query of [
         'SELECT * FROM games.friend_pins',
         'SELECT * FROM games.award_snapshots',
+        'SELECT * FROM games.ranking_history',
+        "SELECT * FROM games.ranking_totals('platform',30,NULL)",
+        "SELECT * FROM games.ranking_window('platform',NULL,now(),NULL,now())",
         'SELECT games.cached_awards(NULL,NULL)',
         "SELECT games.rank_for_circle('chess','platform',5,30,true,NULL)",
         'SELECT * FROM games.chess_presence',

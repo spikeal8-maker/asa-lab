@@ -1,6 +1,6 @@
 import { latencyProbe } from './latency-probe';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
 import { planMigrations } from '../../tools/migrate.mjs';
 import { applyIsolatedTestPlan } from '../migration/isolated-postgres-plan';
@@ -98,6 +98,26 @@ describe.skipIf(!enabled)(
       await read();
       expect((await snapshots()).rows).toEqual(first.rows);
     }, 60000);
+    it('identifies an actual source lock timeout during authentication and recovers after rollback', async () => {
+      const f = await fixture();
+      const lock = await admin.connect();
+      const observe = vi.fn();
+      try {
+        await lock.query('BEGIN');
+        await lock.query('SELECT games.authenticate($1,$2)', [f.source.kind, f.source.sessionHash]);
+        await expect(f.service.notifications({ ...f.source, observe })).rejects.toMatchObject({
+          status: 503,
+          reason: 'lock_timeout',
+        });
+        expect(observe).toHaveBeenCalledWith(
+          expect.objectContaining({ reason: 'lock_timeout', phase: 'auth' }),
+        );
+      } finally {
+        await lock.query('ROLLBACK');
+        lock.release();
+      }
+      expect(await f.service.notifications(f.source)).toHaveProperty('incoming');
+    }, 15000);
     it('concurrent directed accepts admit only one live duel for the recipient', async () => {
       const f = await fixture();
       const a = await f.seat('Direct A');
