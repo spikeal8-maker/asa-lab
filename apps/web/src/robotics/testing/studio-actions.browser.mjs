@@ -62,6 +62,25 @@ try {
       bounds.overflow === 0 && bounds.page <= 1 && bounds.end <= width,
       JSON.stringify(bounds),
     );
+    if (width === 320) {
+      // Model wider fallback fonts used by the Linux portal worker.
+      const font = await page.addStyleTag({
+        content: '.studio-code-tools button { letter-spacing: 1px }',
+      });
+      const visible = await lang.evaluate(
+        (element) =>
+          new Promise((resolve) => {
+            const observer = new window.IntersectionObserver(([entry]) => {
+              observer.disconnect();
+              resolve(entry.intersectionRatio);
+            });
+            observer.observe(element);
+          }),
+      );
+      assert.equal(visible, 1);
+      assert.equal((await measure()).overflow, 0);
+      await font.evaluate((el) => el.remove());
+    }
     if (phone) await click('Ещё инструменты кода');
     await click('Примеры программ');
     const examples = page.locator('dialog.studio-example-dialog[open]');

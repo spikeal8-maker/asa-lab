@@ -243,6 +243,12 @@ function registerDriveBlocks() {
       numberSlot('VALUE'),
     ]),
     reporter('micros', 'время, мкс'),
+    {
+      ...motion('lesson_random_seed', 'начало случайной серии %1', [numberSlot('VALUE')]),
+      style: 'operators',
+    },
+    reporter('byte', 'байт %1', [numberSlot('VALUE')], 'operators'),
+    reporter('bool', 'истина? %1', [numberSlot('VALUE')], 'operators'),
     reporter('int', 'целая часть %1', [numberSlot('VALUE')], 'operators'),
     ...[
       ['break', 'выйти из цикла'],

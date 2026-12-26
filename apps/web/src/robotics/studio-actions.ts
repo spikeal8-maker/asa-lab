@@ -32,6 +32,9 @@ export const choices = [
   ['lesson_for', 'Цикл со счётчиком', 'Управление'],
   ['lesson_forever', 'Бесконечный цикл', 'Управление'],
   ['lesson_random', 'Случайное целое', 'Операторы'],
+  ['lesson_random_seed', 'Начало случайной серии', 'Операторы'],
+  ['lesson_byte', 'Оставить один байт', 'Операторы'],
+  ['lesson_bool', 'Проверить на истину', 'Операторы'],
   ['lesson_boolean', 'Истина или ложь', 'Операторы'],
   ['asa_number', 'Число', 'Операторы'],
   ['asa_text', 'Текст', 'Операторы'],
@@ -114,6 +117,8 @@ export function blockTemplate(type: Command, ping = false): Scratch.serializatio
       return { type, fields: { VALUE: 'текст' } };
     case 'lesson_boolean':
       return { type, fields: { VALUE: 'TRUE' } };
+    case 'lesson_random_seed':
+      return { type, inputs: { VALUE: shadow(1) } };
     case 'lesson_random':
       return { type, inputs: { MIN: shadow(1), MAX: shadow(10) } };
     case 'lesson_servo_read':
@@ -217,6 +222,8 @@ export function blockTemplate(type: Command, ping = false): Scratch.serializatio
     case 'lesson_compare_lt':
     case 'lesson_compare_gt':
       return { type, inputs: { A: shadow(0), B: shadow(1) } };
+    case 'lesson_byte':
+    case 'lesson_bool':
     case 'lesson_int':
     case 'lesson_abs':
     case 'lesson_logic_not':
@@ -278,6 +285,7 @@ export function isValue(command: Command) {
   if (isStudioStep(command)) return false;
   if (command.startsWith('lesson_'))
     return ![
+      'lesson_random_seed',
       'lesson_break',
       'lesson_continue',
       'lesson_return',
@@ -312,6 +320,9 @@ export function isAssignment(command: Command) {
 }
 
 export const slotLabels: Record<string, string> = {
+  PIN: 'вывод',
+  LEVEL: 'сигнал',
+  STEP: 'шаг',
   ANGLE: 'угол',
   GRIPPER: 'раскрытие',
   FROM: 'начало счёта',
@@ -370,7 +381,7 @@ export function availableCommands({
       (!type.startsWith('lesson_lift') || ev3) &&
       (type !== 'studio_if_mark' || ev3) &&
       (type !== 'asa_serial_print' || (hasSerial && tt)) &&
-      (type !== 'lesson_write' || !tt) &&
+      (type !== 'lesson_write' || !tt || !hasSerial) &&
       (!arm || !['lesson_available', 'lesson_read'].includes(type)) &&
       (arm
         ? !type.startsWith('robot_') &&
@@ -404,6 +415,7 @@ export function shortCommands(h: Hardware, cpp: boolean) {
   }
   if (!h.arm) {
     add('stop()', 'Остановить оба мотора');
+    add('stop(1)', 'Остановить один мотор · 1 левый, 2 правый');
     add('drive(40)', 'Ехать до остановки · %');
     add('drive(1, 40)', 'Мощность мотора · 1 левый, 2 правый');
     add('wheels(40, 30)', 'Левое и правое колесо · %');
@@ -496,5 +508,20 @@ export function shortCommands(h: Hardware, cpp: boolean) {
     'Повторять, пока нажата стрелка вверх',
   ]);
   read('limit(5, 0, 10)', 'Ограничить число');
+  read('map(50, 0, 100, 0, 255)', 'Перевести проценты в диапазон 0…255');
+  read('bool(1)', 'Проверить на истину');
+  read('byte(260)', 'Оставить один байт · 0…255');
+  read(cpp ? 'div(7, 2)' : '7 // 2', 'Деление с округлением вниз');
+  add('seed(1)', 'Начать случайную серию с заданного числа');
+  add('ms(100)', 'Ждать · мс');
+  add('us(500)', 'Ждать · мкс');
+  if (!h.arm && !h.ev3) {
+    add('pin(4, "out")', 'Настроить вывод · out выход, in вход, pull с подтяжкой');
+    add('write(4, 1)', 'Цифровой выход · 1 или 0 после настройки');
+    add('pwm(5, 128)', 'ШИМ · значение от 0 до 255');
+    read('adc(0)', 'Аналоговый вход A0…A5');
+    read('bit(4)', 'Цифровой вход D4');
+    read('echo(' + (h.ping ? 9 : 10) + ', 1, 30000)', 'Эхо дальномера · мкс');
+  }
   return list;
 }

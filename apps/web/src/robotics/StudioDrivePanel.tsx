@@ -552,7 +552,9 @@ export const StudioDrivePanel = forwardRef<
             }}
           >
             <span>Блоки</span>
-            <i>▤</i>
+            <i>
+              <StudioIcon name="split" />
+            </i>
           </button>
           <button
             type="button"
@@ -567,7 +569,9 @@ export const StudioDrivePanel = forwardRef<
             }}
           >
             <span>Блоки + код</span>
-            <i>+&lt;/&gt;</i>
+            <i>
+              <StudioIcon name="code" />
+            </i>
           </button>
         </div>
       )}

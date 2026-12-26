@@ -61,12 +61,21 @@ export function lessonSource(
     return literal ? literal(b, key, formatted) : formatted;
   }
   const names = new Set<string>();
+  const declared = new Set<string>();
+  const once = short && !hat(ws, 'robot_forever') && !!hat(ws, 'robot_start');
   const negate = (s: string) => (s.startsWith('-') ? s.slice(1) : '-' + s);
   const quote = (s: string) => JSON.stringify(s);
   function value(b: Block): string {
     const v = (key: string): string => value(requireInput(b, key));
     if (short) {
       switch (b.type) {
+        case 'lesson_pin_read':
+          return (field(b, 'MODE') === 'ANALOG' ? 'adc' : 'bit') + '(' + v('PIN') + ')';
+        case 'lesson_pulse':
+          return 'echo(' + [v('PIN'), v('LEVEL'), v('TIME')].join(', ') + ')';
+        case 'lesson_floor_div':
+          if (cpp) return 'div(' + v('A') + ', ' + v('B') + ')';
+          break;
         case 'lesson_servo_read':
           return 'push_pos()';
         case 'lesson_available':
@@ -162,8 +171,11 @@ export function lessonSource(
       case 'lesson_pulse':
         return 'pulseIn(' + v('PIN') + ', ' + v('LEVEL') + ', ' + v('TIME') + ')';
       case 'lesson_var_get':
-      case 'studio_get':
-        return field(b, 'NAME');
+      case 'studio_get': {
+        const name = field(b, 'NAME');
+        if (once && !declared.has(name)) names.add(name);
+        return name;
+      }
       case 'lesson_available':
         return 'Serial.available()';
       case 'lesson_read':
@@ -178,8 +190,10 @@ export function lessonSource(
         return 'sensors.color()';
       case 'lesson_mark':
         return 'sensors.on_mark()';
+      case 'lesson_byte':
+      case 'lesson_bool':
       case 'lesson_int':
-        return 'int(' + v('VALUE') + ')';
+        return b.type.slice(7) + '(' + v('VALUE') + ')';
       case 'lesson_millis':
         return 'millis()';
       case 'lesson_color':
@@ -250,6 +264,35 @@ export function lessonSource(
       }
       if (short) {
         switch (kind) {
+          case 'lesson_random_seed':
+            write('seed(' + v('VALUE') + ')');
+            continue;
+          case 'lesson_pin_mode': {
+            const mode = field(b, 'MODE');
+            write(
+              'pin(' +
+                v('PIN') +
+                ', ' +
+                quote(mode === 'OUTPUT' ? 'out' : mode === 'INPUT' ? 'in' : 'pull') +
+                ')',
+            );
+            continue;
+          }
+          case 'lesson_pin_write':
+            write(
+              (field(b, 'MODE') === 'ANALOG' ? 'pwm' : 'write') +
+                '(' +
+                v('PIN') +
+                ', ' +
+                v('VALUE') +
+                ')',
+            );
+            continue;
+          case 'asa_wait':
+            write(
+              (unit(b) === 1 ? 'wait' : unit(b) === 1000 ? 'ms' : 'us') + '(' + v('TIME') + ')',
+            );
+            continue;
           case 'robot_stop':
           case 'robot_motor_stop':
             write(
@@ -310,7 +353,7 @@ export function lessonSource(
         const start = v('FROM'),
           end = v('TO'),
           step = v('STEP');
-        names.add(variable);
+        if (!declared.has(variable)) names.add(variable);
         const head = cpp
           ? 'for (' +
             variable +
@@ -358,7 +401,7 @@ export function lessonSource(
               up = field(b, 'DIRECTION') === 'UP',
               start = v('FROM'),
               end = v('TO');
-            names.add(variable);
+            if (!declared.has(variable)) names.add(variable);
             control = cpp
               ? 'for (' +
                 variable +
@@ -424,10 +467,18 @@ export function lessonSource(
         case 'lesson_var_set':
         case 'lesson_var_change':
         case 'studio_set':
-        case 'studio_change':
-          names.add(field(b, 'NAME'));
-          write(field(b, 'NAME') + (kind.endsWith('change') ? ' += ' : ' = ') + v('VALUE'));
+        case 'studio_change': {
+          const key = field(b, 'NAME');
+          const rhs = v('VALUE');
+          const change = kind.endsWith('change');
+          // One-shot programs can declare a variable at its first unconditional assignment.
+          // Preserve the model's zero for reads before assignment and conditional writes.
+          const inline = once && depth === 0 && !change && !names.has(key) && !declared.has(key);
+          if (inline) declared.add(key);
+          else if (!declared.has(key)) names.add(key);
+          write((cpp && inline ? 'double ' : '') + key + (change ? ' += ' : ' = ') + rhs);
           break;
+        }
         case 'robot_motors':
         case 'robot_motor':
           write(
@@ -509,11 +560,14 @@ export function lessonSource(
     if (!cpp && !statements) lines.push(pad + 'pass');
     return lines;
   }
-  if (short && !hat(ws, 'robot_forever') && hat(ws, 'robot_start')) {
+  if (once) {
     const program = body(hat(ws, 'robot_start'), 0);
-    if (!names.size) return program.join('\n') + '\n';
+    const defaults = Array.from(
+      names,
+      (n) => (cpp ? 'double ' : '') + n + ' = 0' + (cpp ? ';' : ''),
+    );
+    return [...defaults, ...program].join('\n') + '\n';
   }
-  count = 0;
   const setup = body(hat(ws, 'robot_start'), 1),
     loop = body(hat(ws, 'robot_forever'), 1);
   const globals = names.size && !cpp ? ['    global ' + [...names].join(', ')] : [];

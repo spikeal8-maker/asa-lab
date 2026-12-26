@@ -135,6 +135,10 @@ const binary = (op: string, a: Block, b: Block) =>
 
 const readings = new Map(
   Object.entries({
+    bit: 'digitalRead',
+    adc: 'analogRead',
+    div: 'floor_div',
+    echo: 'pulseIn',
     dist: 'sensors.distance_cm',
     color: 'sensors.color',
     mark: 'sensors.mark',
@@ -160,6 +164,11 @@ const readings = new Map(
 );
 const actions = new Map(
   Object.entries({
+    seed: 'randomSeed',
+    pwm: 'analogWrite',
+    write: 'digitalWrite',
+    ms: 'delay',
+    us: 'delayMicroseconds',
     show: 'Serial.println',
     say: 'Serial.print',
     push: 'robot.servo',
@@ -173,6 +182,9 @@ const quickCalls = new Set([
   ...readings.keys(),
   ...actions.keys(),
   'line',
+  'pin',
+  'bool',
+  'byte',
   'light',
   'stop',
   'drive',
@@ -816,6 +828,19 @@ export function parseStudioText(source: string, cpp: boolean) {
           n(1);
           add(block('lesson_random_seed', { VALUE: arg(0) }));
           break;
+        case 'pin': {
+          n(2);
+          const mode = choice(1);
+          if (!['IN', 'OUT', 'PULL'].includes(mode)) fail(line, 'Выберите режим in, out или pull.');
+          add(
+            block(
+              'lesson_pin_mode',
+              { PIN: arg(0) },
+              { MODE: mode === 'IN' ? 'INPUT' : mode === 'OUT' ? 'OUTPUT' : 'INPUT_PULLUP' },
+            ),
+          );
+          break;
+        }
         case 'pinMode': {
           n(2);
           add(block('lesson_pin_mode', { PIN: arg(0) }, { MODE: choice(1) }));

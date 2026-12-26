@@ -337,7 +337,9 @@
     display: none;
   }
   .studio-v29 .studio-code-tools .sa-views i {
-    display: inline;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     font-style: normal;
   }
 }
@@ -351,6 +353,18 @@
 }
 .studio-v29 .studio-code-dock.robotics-studio-commands dl > div[hidden] {
   display: none;
+}
+/* The glyphs in the system font and Linux fallback fonts have different advances.
+   Bound the view change by the icon, leaving room for the language selector. */
+@media (max-width: 365px) {
+  .studio-v29.robotics-lab
+    .robotics-unified-header
+    .studio-context-toolbar
+    .studio-code-tools
+    .sa-build {
+    font-size: 11px;
+    padding-inline: 3px;
+  }
 }
 @media (max-width: 560px) {
   .studio-v29 .studio-code-tools .sa-extra .sa-more {

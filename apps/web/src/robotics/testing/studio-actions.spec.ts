@@ -89,6 +89,73 @@ describe('Studio simple palette', () => {
         ).not.toThrow();
       }
     });
+    it('keeps one-shot variables short and preserves conditional initialization ' + cpp, () => {
+      const first = parseStudioText(
+        cpp ? 'double a = 2; a += 3; show(a);' : 'a = 2\na += 3\nshow(a)',
+        cpp,
+      );
+      // The blocks use a direct update, so the first declaration stays on a single line.
+      first.blocks.blocks[0]!.inputs!.DO!.block!.next!.block = {
+        ...(blockTemplate('lesson_var_change') as Block),
+        fields: { NAME: 'a' },
+        next: first.blocks.blocks[0]!.inputs!.DO!.block!.next!.block!.next!,
+      };
+      const short = generateStudioSimple(first, cpp);
+      expect(short.trim()).toBe(
+        cpp ? 'double a = 2;\na += 1;\nshow(a);' : 'a = 2\na += 1\nshow(a)',
+      );
+      const conditional = parseStudioText(
+        cpp ? 'if(false){a = 1;} show(a);' : 'if False:\n    a = 1\nshow(a)',
+        cpp,
+      );
+      const safe = generateStudioSimple(conditional, cpp);
+      expect(safe).not.toMatch(/setup|loop|global/);
+      expect(safe).toMatch(/^((double )?a = 0)/);
+      const log: string[] = [];
+      for (const source of [short, safe]) {
+        const run = createLessonMachine(parseStudioText(source, cpp), {
+          ...sensors,
+          print: (s) => log.push(s),
+        });
+        expect(run.step(0).finished).toBe(true);
+      }
+      expect(log).toEqual(['3', '0']);
+    });
+    it('runs pin, timer, bit and random commands through short names ' + cpp, () => {
+      const calls = [
+        'pin(4, "out")',
+        'write(4, 1)',
+        'pwm(5, 128)',
+        'show(bit(4))',
+        'show(adc(0))',
+        'show(echo(10, 1, 30000))',
+        'ms(10)',
+        'us(500)',
+        'seed(1)',
+        'show(byte(260))',
+        'show(bool(0))',
+        'show(rand(1, 9))',
+        'seed(1)',
+        'show(rand(1, 9))',
+      ];
+      const src = calls.map((s) => s + (cpp ? ';' : '')).join('\n');
+      expect(extendedStudioText(src)).toBe(true);
+      const blocks = parseStudioText(src, cpp);
+      expect(generateStudioSimple(blocks, cpp).trim()).toBe(src);
+      const log: string[] = [];
+      const run = createLessonMachine(blocks, {
+        ...sensors,
+        rover: true,
+        print: (s) => log.push(s),
+      });
+      expect(run.step(0).finished).toBe(false);
+      expect(log).toEqual(['1', String(1023 - sensors.reflection(0)), '580']);
+      expect(run.step(0.01).finished).toBe(false);
+      expect(run.step(0.001).finished).toBe(true);
+      expect(log.slice(3, 5)).toEqual(['4', '0']);
+      expect(log).toHaveLength(7);
+      expect(log[5]).toBe(log[6]);
+    });
     it('mixes nested readings, variables, input, logic and output ' + cpp, () => {
       const source = cpp
         ? 'int a = 2;\nrepeat(2){ if (line(2) && key("up")) { show(dist(2) + a); a += 1; } else {stop();} }\nshow(x()+y());'

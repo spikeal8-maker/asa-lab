@@ -25,6 +25,11 @@ type Block = StudioBlockWorkspace['blocks']['blocks'][number];
 type Place = { parent: Block; key: string; label: string };
 type Pad = { node: Block; key: string; text: boolean; value: string };
 const names: Record<string, string> = {
+  ANALOG: 'аналоговый',
+  DIGITAL: 'цифровой',
+  INPUT: 'вход',
+  OUTPUT: 'выход',
+  INPUT_PULLUP: 'вход с подтяжкой',
   FORWARD: 'вперёд',
   BACKWARD: 'назад',
   LEFT: 'левый',
@@ -87,6 +92,7 @@ const branch = (type: string) =>
   loop.includes(type) || split.includes(type) || type === 'lesson_if';
 function options(node: Block, key: string, h: Hardware) {
   return studioFieldOptions(node.type)[key]?.filter((v) => {
+    if (key === 'DIRECTION' && v === 'RANGE') return false;
     if (key === 'JOINT') return Number(v) <= h.axes;
     if (key === 'INDEX')
       return Number(v) < h.lineCount || (Number(v) >= 3 && Number(v) < 3 + h.rear);
@@ -359,15 +365,18 @@ export function StudioCommandBuilder({
     const child = input?.block ?? input?.shadow;
     const label = slotLabels[key] ?? key;
     const text = ['lesson_write', 'asa_serial_print'].includes(b.type);
-    const unit = isStudioStep(b.type)
-      ? studioSteps[b.type].unit
-      : key === 'ANGLE'
-        ? '°'
-        : key === 'CM'
-          ? 'см'
-          : key === 'SPEED' || key === 'GRIPPER'
-            ? '%'
-            : '';
+    const unit =
+      b.type === 'lesson_pulse' && key === 'TIME'
+        ? 'мкс'
+        : isStudioStep(b.type)
+          ? studioSteps[b.type].unit
+          : key === 'ANGLE'
+            ? '°'
+            : key === 'CM'
+              ? 'см'
+              : key === 'SPEED' || key === 'GRIPPER'
+                ? '%'
+                : '';
     const numeric = child?.type === 'asa_number' || child?.type === 'asa_text';
     return (
       <span className="sa-input" key={key}>
@@ -432,7 +441,11 @@ export function StudioCommandBuilder({
             >
               {[...new Set([current, ...list])].map((v) => (
                 <option key={v} value={v}>
-                  {k === 'INDEX' ? '№ ' + (Number(v) + 1) : (names[v] ?? v)}
+                  {k === 'INDEX'
+                    ? '№ ' + (Number(v) + 1)
+                    : k === 'MODE' && v === 'ANALOG' && b.type === 'lesson_pin_write'
+                      ? 'ШИМ'
+                      : (names[v] ?? v)}
                 </option>
               ))}
             </select>
