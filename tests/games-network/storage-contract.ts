@@ -129,7 +129,13 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     const bid = (await f.service.access(b.source)).player.playerId;
     const cid = (await f.service.access(c.source)).player.playerId;
     await f.service.lobby(a.source, 'classroom');
-    await f.service.notifications(b.source);
+    expect((await f.service.notifications(b.source, true)).incoming).toEqual([]);
+    // An empty poll must renew the same lease used by directed invitations.
+    await f.admin.query(
+      "UPDATE games.chess_presence SET seen_at=now()-interval '1 minute' WHERE player_id=$1",
+      [bid],
+    );
+    expect((await f.service.notifications(b.source)).incoming).toEqual([]);
     await f.service.lobby(c.source, 'classroom');
     await f.service.lobby(d.source, 'classroom');
     await foreign.service.lobby(outsider.source, 'classroom');

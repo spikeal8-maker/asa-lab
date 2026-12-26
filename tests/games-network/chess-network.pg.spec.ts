@@ -105,10 +105,28 @@ describe.skipIf(!enabled)(
       try {
         await lock.query('BEGIN');
         await lock.query('SELECT games.authenticate($1,$2)', [f.source.kind, f.source.sessionHash]);
-        await expect(f.service.notifications({ ...f.source, observe })).rejects.toMatchObject({
+        const timeout = expect(
+          f.service.notifications({ ...f.source, observe }),
+        ).rejects.toMatchObject({
           status: 503,
           reason: 'lock_timeout',
         });
+        // Only in the isolated database. Observe the actual lock wait separately
+        // from the duration of the entire authentication query. Never log PIDs.
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        const { rows } = await lock.query(`
+          SELECT max(extract(epoch FROM (clock_timestamp()-l.waitstart))*1000)::int AS ms
+          FROM pg_locks l
+          WHERE NOT l.granted AND pg_backend_pid()=ANY(pg_blocking_pids(l.pid))
+        `);
+        await timeout;
+        console.log(
+          'games-lock',
+          JSON.stringify({
+            observedWaitMs: rows[0]?.ms,
+            authMs: observe.mock.calls[0]?.[0].times.auth,
+          }),
+        );
         expect(observe).toHaveBeenCalledWith(
           expect.objectContaining({ reason: 'lock_timeout', phase: 'auth' }),
         );

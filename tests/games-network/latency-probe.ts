@@ -122,12 +122,10 @@ export function latencyProbe(fixture: Fixture, getPool: () => pg.Pool, concurren
     );
     for (const users of concurrent ? [30, 60] : [6]) {
       const traces: GameObservation[] = [];
-      const group = pupils
-        .slice(0, users)
-        .map((p) => ({
-          ...p,
-          source: { ...p.source, observe: (event: GameObservation) => traces.push(event) },
-        }));
+      const group = pupils.slice(0, users).map((p) => ({
+        ...p,
+        source: { ...p.source, observe: (event: GameObservation) => traces.push(event) },
+      }));
       const samples: Sample[] = [];
       let peakWait = 0;
       // Use one pool identity for both games, including the production scheduler.

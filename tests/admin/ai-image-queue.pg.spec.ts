@@ -112,6 +112,7 @@ const schoolPendingFiles = [
   '0378_cad_document_access.sql',
   '0379_cad_project_metrics.sql',
   '0380_games_ranking_history.sql',
+  '0381_games_empty_inbox.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.
