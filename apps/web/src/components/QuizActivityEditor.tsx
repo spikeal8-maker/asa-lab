@@ -335,7 +335,7 @@ export function QuizActivityEditor({
   return (
     <section className="quiz-editor" aria-label="Вопросы теста">
       <h3>Вопросы теста</h3>
-      <details>
+      <details className="quiz-shuffle">
         <summary>Порядок вопросов и вариантов</summary>
         <label>
           <input

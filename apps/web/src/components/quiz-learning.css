@@ -147,6 +147,15 @@
   flex: 0 0 40px;
   cursor: pointer;
 }
+.quiz-editor .quiz-shuffle > label {
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0;
+  cursor: pointer;
+}
+.quiz-editor .quiz-shuffle input,
 .quiz-editor .quiz-author-key input {
   width: 20px;
   height: 20px;

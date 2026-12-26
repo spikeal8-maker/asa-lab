@@ -904,6 +904,17 @@ for (const [width, height] of authorViewports) {
     const add = button(page, 'Добавить вопрос');
     await expect(add).toBeFocused();
     await expectInView(add);
+    const order = page.getByText('Порядок вопросов и вариантов', { exact: true });
+    await order.click();
+    for (const name of ['Перемешивать вопросы', 'Перемешивать варианты ответа']) {
+      const shuffle = page.getByRole('checkbox', { name, exact: true });
+      await shuffle.check();
+      await expect(shuffle).toBeChecked();
+      const bounds = await shuffle.boundingBox();
+      expect(bounds?.width).toBe(20);
+      expect(bounds?.height).toBe(20);
+    }
+    await order.click();
     await add.click();
     const question = page.getByLabel('Текст вопроса 1', { exact: true });
     await expect(question).toBeFocused();
