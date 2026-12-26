@@ -485,7 +485,7 @@ test('draft from historical Course and Activity versions uses the author UI, pro
     .click();
   await editor.getByLabel('Название урока').fill('Lesson V1');
   await editor.getByLabel('Текст блока', { exact: true }).fill('Exact historical lesson V1');
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
   await editor.getByRole('button', { name: 'Опубликовать', exact: true }).click();
   await expect(page.getByText('Курс опубликован: версия 1.', { exact: true })).toBeVisible();
@@ -888,7 +888,7 @@ test('content-first image and PDF keep the new draft selectable as a project pra
     .click();
   await page.getByRole('button', { name: 'Подключить авторство', exact: true }).click();
   await page.goto('/#/challenges');
-  await page.getByRole('button', { name: /Новое задание/ }).click();
+  await page.getByRole('button', { name: /^(Создать задание|\+ Новое задание)$/ }).click();
   await page
     .getByRole('group', { name: 'Тип задания' })
     .getByRole('button', { name: 'Проект', exact: true })
@@ -1644,7 +1644,7 @@ test('Course publication lost response replays the exact V1 after V2 and reload 
       response.request().method() === 'POST' &&
       new URL(response.url()).pathname === '/api/courses/' + courseId + '/lessons',
   );
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   const saved = await saving;
   expect(saved.status()).toBe(201);
   const lesson = (await saved.json()) as { id: string; draftRevision: number };
@@ -2219,7 +2219,7 @@ test('document Course Builder preserves the lesson, real save acknowledgements a
       response.request().method() === 'POST' &&
       new URL(response.url()).pathname === coursePath + '/lessons',
   );
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   const firstResponse = await firstSave;
   expect(firstResponse.status()).toBe(201);
   const firstLesson = (await firstResponse.json()) as Receipt;
@@ -2239,7 +2239,7 @@ test('document Course Builder preserves the lesson, real save acknowledgements a
       response.request().method() === 'POST' &&
       new URL(response.url()).pathname === coursePath + '/lessons',
   );
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   const secondResponse = await secondSave;
   expect(secondResponse.status()).toBe(201);
   const secondLesson = (await secondResponse.json()) as Receipt;
@@ -2546,7 +2546,7 @@ test('document Course Builder preserves the lesson, real save acknowledgements a
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       ),
     ).toBeLessThanOrEqual(0);
-    if (width <= 390) {
+    if ((await editor.boundingBox())!.width < 860) {
       await expect(editor.locator('.course-outline')).not.toBeVisible();
       await openCourseStructure(page);
       const structure = editor.getByRole('dialog', { name: 'Структура курса', exact: true });

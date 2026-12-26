@@ -176,6 +176,7 @@ type MediaRole = 'image' | 'file';
 type Upload = (file: File, replaceAt?: number) => void;
 
 interface EditorProps {
+  readonly invalidBlock?: { index: number; message: string; id: string } | undefined;
   readonly blocks: SafeTaskBlock[] | undefined;
   readonly instructions: string | null;
   readonly disabled: boolean;
@@ -201,6 +202,7 @@ function toolOf(block: SafeTaskBlock): Tool {
 }
 
 export function AuthoredTaskBlocksEditor({
+  invalidBlock,
   blocks,
   instructions,
   disabled,
@@ -390,6 +392,9 @@ export function AuthoredTaskBlocksEditor({
                   : '')
               }
               data-testid="authored-task-block"
+              data-invalid-block={invalidBlock?.index === index ? '' : undefined}
+              aria-invalid={invalidBlock?.index === index || undefined}
+              aria-describedby={invalidBlock?.index === index ? invalidBlock.id : undefined}
               tabIndex={-1}
               aria-label={`${number}. ${labels[kind]}`}
               onDragOver={(event) => {
@@ -406,6 +411,11 @@ export function AuthoredTaskBlocksEditor({
                 setTarget(null);
               }}
             >
+              {invalidBlock?.index === index && (
+                <p id={invalidBlock.id} role="alert" className="compose-field-error">
+                  {invalidBlock.message}
+                </p>
+              )}
               <div className="atp-bar">
                 {!picking && items.length > 1 && (
                   <span
@@ -669,9 +679,10 @@ export function AuthoredTaskBlocksEditor({
         ))}
       </div>
       <div className="atp-tools" role="group" aria-label="Добавить блок">
-        <div className="atp-primary">{tools.slice(0, 6).map((type) => toolsRow(type))}</div>
+        <div className="atp-primary">
+          {(['paragraph', 'image', 'video', 'file'] as const).map((type) => toolsRow(type))}
+        </div>
         <div className="atp-more">
-          {tools.slice(6).map((type) => toolsRow(type))}
           <button
             type="button"
             className="atp-tool"

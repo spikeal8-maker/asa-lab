@@ -11,6 +11,7 @@ import {
   type DragEvent,
   type JSX,
 } from 'react';
+import { useDialogFocus } from './settings-navigation';
 import { createPortal } from 'react-dom';
 import {
   api,
@@ -261,6 +262,8 @@ function CourseFormDialog({
     onWorkChange,
   });
   const { title, summary, setTitle, setSummary, saving, dirty } = form;
+  const dialogRef = useRef<HTMLFormElement>(null);
+  useDialogFocus(true, dialogRef);
   function close(): void {
     if (!saving && (!dirty || window.confirm('Отменить несохранённые настройки курса?'))) onClose();
   }
@@ -272,6 +275,14 @@ function CourseFormDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="course-form-title"
+        ref={dialogRef}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+          }
+        }}
         onSubmit={(event) => void form.submit(event)}
       >
         <h2 id="course-form-title">{form.existing ? 'Настройки курса' : 'Новый курс'}</h2>
@@ -286,7 +297,6 @@ function CourseFormDialog({
           <input
             value={title}
             maxLength={160}
-            autoFocus
             onChange={(event) => setTitle(event.target.value)}
             placeholder="Например, Основы 3D-моделирования"
           />
@@ -673,21 +683,7 @@ function LessonEditor({
             setTitle(event.target.value);
             onDirty();
           }}
-          placeholder="Короткое и понятное название"
-        />
-      </label>
-
-      <label className="course-field">
-        <span>Что будет в уроке</span>
-        <GrowingTextarea
-          aria-label="Что будет в уроке"
-          value={summary}
-          maxLength={600}
-          onChange={(event) => {
-            setSummary(event.target.value);
-            onDirty();
-          }}
-          placeholder="Что ученик узнает и сделает"
+          placeholder="Например, Датчики света"
         />
       </label>
 
@@ -706,6 +702,7 @@ function LessonEditor({
             </p>
           ) : null}
           <CanonicalPracticePicker
+            lessonTitle={title}
             legacyAssignments={assignments}
             {...(assignmentId && !assignmentId.startsWith('lav:')
               ? { autoOpen: 'select' as const }
@@ -722,6 +719,7 @@ function LessonEditor({
       ) : null}
 
       <LessonBlockEditor
+        lessonTitle={title}
         legacyAssignments={assignments}
         onRegisterNestedLeaveGuard={onRegisterNestedLeaveGuard}
         blocks={blocks}
@@ -732,11 +730,25 @@ function LessonEditor({
         }}
       />
 
+      <label className="course-field">
+        <span>Что будет в уроке</span>
+        <GrowingTextarea
+          aria-label="Что будет в уроке"
+          value={summary}
+          maxLength={600}
+          onChange={(event) => {
+            setSummary(event.target.value);
+            onDirty();
+          }}
+          placeholder="Что ученик узнает и сделает"
+        />
+      </label>
+
       {saveBlockedMessage ? <p role="status">{saveBlockedMessage}</p> : null}
       {saveTarget
         ? createPortal(
             <button type="submit" form={formId} className="btn-primary" disabled={!valid}>
-              {saving ? 'Сохраняем…' : lesson ? 'Сохранить урок' : 'Добавить урок'}
+              {saving ? 'Сохраняем…' : 'Сохранить урок'}
             </button>,
             saveTarget,
           )
@@ -1080,17 +1092,25 @@ function CourseEditor({
       editor.style.removeProperty('--course-compact-header-height');
     };
   }, []);
-  const [wideLayout, setWideLayout] = useState(
-    () => window.matchMedia('(min-width: 761px)').matches,
-  );
-  useEffect(() => {
-    const media = window.matchMedia('(min-width: 761px)');
-    const update = () => {
-      setWideLayout(media.matches);
-      setOutlineOpen(false);
+  // Account for the portal sidebar and split windows, not only the viewport.
+  const [wideLayout, setWideLayout] = useState(false);
+  useLayoutEffect(() => {
+    const editor = compactHeaderRef.current?.closest('.course-document-editor');
+    if (!editor) return;
+    const measure = () => {
+      const width = editor.getBoundingClientRect().width;
+      const wide = width ? width >= 860 : window.matchMedia('(min-width: 861px)').matches;
+      setWideLayout(wide);
+      if (wide) setOutlineOpen(false);
     };
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(editor);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
   }, []);
   useEffect(() => {
     const editor = compactHeaderRef.current?.closest('.course-document-editor');
@@ -2072,7 +2092,10 @@ function CourseEditor({
                 </>
               )}
             </Dropdown>
-            <div className="course-header-actions">
+            <div
+              className="course-header-actions"
+              data-first={!lessonCount && !!newLessonSectionId}
+            >
               <div className="course-save-slot" ref={setSaveTarget} />
               <span
                 className="course-save-state"
@@ -2093,36 +2116,41 @@ function CourseEditor({
                           : 'Изменения сохранены'}
                 <small>Черновик · редакция {draftRevision}</small>
               </span>
-              <button
-                ref={previewTrigger}
-                type="button"
-                className="btn-secondary"
-                onClick={() =>
-                  withSavedDraft(() => {
-                    setPublishedPreview(null);
-                    setStudentView(false);
-                    setPreview(true);
-                  })
-                }
-              >
-                Предпросмотр
-              </button>
-              <button
-                ref={studentTrigger}
-                type="button"
-                className="btn-secondary course-student-trigger"
-                disabled={deliveryBusy || (!lessonCount && !localDirty)}
-                onClick={() =>
-                  withSavedDraft(() => {
-                    setPublishedPreview(null);
-                    setStudentView(true);
-                    setPreview(true);
-                  })
-                }
-              >
-                Как ученик
-              </button>
-              {course.publicationState !== 'published' ? (
+              {(lessonCount > 0 || !newLessonSectionId || localDirty) && (
+                <>
+                  <button
+                    ref={previewTrigger}
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() =>
+                      withSavedDraft(() => {
+                        setPublishedPreview(null);
+                        setStudentView(false);
+                        setPreview(true);
+                      })
+                    }
+                  >
+                    Предпросмотр
+                  </button>
+                  <button
+                    ref={studentTrigger}
+                    type="button"
+                    className="btn-secondary course-student-trigger"
+                    disabled={deliveryBusy || (!lessonCount && !localDirty)}
+                    onClick={() =>
+                      withSavedDraft(() => {
+                        setPublishedPreview(null);
+                        setStudentView(true);
+                        setPreview(true);
+                      })
+                    }
+                  >
+                    Как ученик
+                  </button>
+                </>
+              )}
+              {(!newLessonSectionId || lessonCount > 0) &&
+              course.publicationState !== 'published' ? (
                 <button
                   type="button"
                   className="btn-secondary course-publish-button"
@@ -2143,7 +2171,7 @@ function CourseEditor({
                       : 'Опубликовать'}
                 </button>
               ) : null}
-              {canTeach ? (
+              {canTeach && (lessonCount > 0 || localDirty || publishedNumber !== null) ? (
                 <button
                   type="button"
                   className="portal-create-button course-deliver-button"
@@ -2297,7 +2325,7 @@ function CourseEditor({
           {sections === null ? (
             <p role="status">Загружаем содержание…</p>
           ) : (
-            <div className="course-builder">
+            <div className="course-builder" data-compact={!wideLayout}>
               <button
                 type="button"
                 className="btn-secondary course-structure-button"

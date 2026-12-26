@@ -106,9 +106,11 @@ type Delivery = {
 
 async function compose(page: Page, { mode, title, body, classroom }: Delivery) {
   const reading = mode === 'reading';
-  const action = reading ? 'Выдать материал' : 'Выдать задание';
   await openPortalSection(page, 'Курсы и задания');
-  const entry = page.getByRole('button', { name: action, exact: true });
+  const entry = page.getByRole('button', {
+    name: reading ? 'Выдать материал' : 'Создать задание',
+    exact: true,
+  });
   await checkLayout(
     page,
     mode + '-00-start',
@@ -132,7 +134,8 @@ async function compose(page: Page, { mode, title, body, classroom }: Delivery) {
   await checkLayout(page, mode + '-01-new', heading, instructions, tools, choose);
   await heading.fill(title);
   await instructions.fill(body);
-  await tools.getByRole('button', { name: 'HTML', exact: true }).click();
+  await tools.getByRole('button', { name: '+ Добавить содержимое', exact: true }).click();
+  await tools.getByRole('menuitem', { name: 'HTML', exact: true }).click();
   const source = page.getByLabel('HTML-код блока 1');
   if (reading) {
     await page.getByLabel('Импорт HTML блока 1').setInputFiles({
@@ -189,9 +192,13 @@ async function compose(page: Page, { mode, title, body, classroom }: Delivery) {
   await choose.click();
 
   const dialog = page.getByRole('dialog', { name: title });
+  const issue = dialog.getByRole('button', {
+    name: reading ? 'Выдать материал' : 'Выдать задание',
+    exact: true,
+  });
+  await expect(issue).toBeDisabled();
   await dialog.getByRole('checkbox', { name: classroom }).check();
   const recipients = dialog.getByRole('group', { name: 'Получатели в классе ' + classroom });
-  const issue = dialog.getByRole('button', { name: action, exact: true });
   await expect(recipients.getByRole('radio', { name: 'Весь класс' })).toBeChecked();
   if (!reading) {
     await recipients.getByRole('radio', { name: 'Выбранные ученики' }).check();
