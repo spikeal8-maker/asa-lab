@@ -377,6 +377,9 @@ export class LedTemporalPresentation {
   /** Resource demand can follow wall time without preparing or acknowledging a frame. */
   nextNativeAssetFrameAt(wallMicroseconds?: number): LedNativeAssetFrame | null {
     if (this.d === null || this.a === null) return null;
+    // Multiplexed digits draw their own segments. Without a discrete LED
+    // there is no image to prefetch between the actual joint display frames.
+    if (!this.l && !this.b.size && this.displays.size) return null;
     const due =
       wallMicroseconds === undefined || this.e === null
         ? this.d
@@ -755,7 +758,7 @@ export class LedTemporalPresentation {
    * asset or React commit freezes this exact frame. The monotonic wall origin
    * remains unchanged; after ACK only complete accepted history can catch up.
    */
-  prepareFrame(wallMicroseconds: number): LedPresentationFrame | null {
+  prepareFrame(wallMicroseconds: number, confirmedIdleUntil?: number): LedPresentationFrame | null {
     this.h++;
     this.rafStarted = wallMicroseconds;
     if (this.j && this.firstRafAfterCommit === null) this.firstRafAfterCommit = wallMicroseconds;
@@ -793,7 +796,13 @@ export class LedTemporalPresentation {
       // Do not queue stale frames or suppress a recovered intermediate phase.
       if (
         !this.paintDeferred &&
-        this.opticalTransitions === 2 &&
+        // Never sacrifice the only refresh of an unknown short successor.
+        // For the first phase require the controller's accepted idle interval
+        // to cover the next refresh. It supplies no display values or time.
+        (this.opticalTransitions === 2 ||
+          (this.opticalTransitions === 1 &&
+            confirmedIdleUntil !== undefined &&
+            confirmedIdleUntil > due + FAST_PHASE_MICROSECONDS)) &&
         this.c.size === 1 &&
         frame.atMicroseconds === target &&
         this.waitForPaint(target, wallMicroseconds, 'raf')
@@ -1003,20 +1012,22 @@ export class LedTemporalPresentation {
     // refresh was missed, protect the visible part of a long phase once.
     // The next sample still uses the original wall epoch and solved history.
     const transitionWall = this.e.w + (to - this.e.m);
-    // A long, steady phase can alternate between a late commit and an
-    // early refresh just past the following edge. If that would cut off
-    // more than one refresh, use the next slot once. Never extend a cold
-    // start, a short successor or a phase already late by a full slot.
+    // A delayed mount can shorten even the first long phase. Count an
+    // out-of-RAF mount from its reserved refresh, and only defer once if
+    // the next slot fits within one refresh of the intended duration.
+    const first = this.opticalTransitions === 1;
+    const mounted = first ? elapsed : sinceCommit;
     if (
       path === 'raf' &&
       established &&
       this.h > this.i + 1 &&
       to - from > 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
-      sinceCommit + FAST_PHASE_MICROSECONDS < to - from &&
-      sinceCommit + 2 * FAST_PHASE_MICROSECONDS >= to - from &&
-      wall - transitionWall < FAST_PHASE_MICROSECONDS / 3
+      mounted + FAST_PHASE_MICROSECONDS < to - from &&
+      mounted + 2 * FAST_PHASE_MICROSECONDS >= to - from &&
+      wall - transitionWall < FAST_PHASE_MICROSECONDS / (first ? 2 : 3)
     )
       return true;
+    if (path === 'raf' && first) return false;
     // Two full observation intervals leave room for a missed refresh.
     // Shorter pulses need every opportunity, even before the next edge is known.
     if (

@@ -676,6 +676,15 @@
     margin-left: 44px;
     font-size: 12px;
   }
+  .workbench-shell .workbench-header[data-menu-open='true'] .workbench-save-state {
+    display: block;
+    margin: 0;
+    padding: 3px 6px;
+    height: auto;
+    white-space: normal;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
   .workbench-shell .workbench-header .workbench-title-input {
     margin-bottom: 0;
   }

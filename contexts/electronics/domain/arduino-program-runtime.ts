@@ -2248,12 +2248,18 @@ function compileStatements(
     } else if (statement) {
       const call = /^([A-Za-z_]\w*)\s*\(([\s\S]*)\)$/.exec(statement);
       if (call && functions?.has(call[1]!)) {
-        record({
-          kind: 'user-call',
-          name: call[1]!,
-          args: call[2]!.trim() ? splitArduinoSerialArguments(call[2]!) : [],
-          line,
-        });
+        // A partially typed argument belongs to the sketch, not the caller of the compiler.
+        let args: readonly string[];
+        try {
+          args = splitArduinoSerialArguments(call[2]!);
+        } catch (caught) {
+          if (!(caught instanceof SyntaxError)) throw caught;
+          error(
+            `Проверьте аргументы функции ${call[1]}(). Укажите значение после каждой запятой и закройте скобки и кавычки.`,
+          );
+          break;
+        }
+        record({ kind: 'user-call', name: call[1]!, args, line });
       } else record({ kind: 'simple', statement, line });
     }
     index = end + 1;

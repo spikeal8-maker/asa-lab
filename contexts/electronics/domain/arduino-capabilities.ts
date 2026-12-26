@@ -293,11 +293,8 @@ export function analyseArduinoSourceSupport(
     diagnostics.push({ code, status, start, length, message, ...sourcePosition(source, start) });
   };
 
-  const helperNames = new Set(
-    syntaxDiagnostics.length
-      ? []
-      : parseArduinoVoidFunctions(source).functions.map((fn) => fn.name),
-  );
+  // A syntax error in a call does not turn its declaration into an unknown API.
+  const helperNames = new Set(parseArduinoVoidFunctions(source).functions.map((fn) => fn.name));
   for (const syntaxDiagnostic of syntaxDiagnostics) {
     add(
       'syntax-error',

@@ -4,6 +4,8 @@ import type { FastifyRequest } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { ProjectsController } from './projects.controller.js';
 import { SESSION_COOKIE } from './tokens.js';
+import { STUDENT_SESSION_COOKIE } from './seat-context.js';
+import * as applicationLog from './application-log-store.js';
 import {
   ELECTRONICS_MODULE,
   EMPTY_DOCUMENT,
@@ -69,7 +71,15 @@ describe('Electronics parser, provider, Project Core and API validation reasons'
       activeContext: { resolve: async () => ({ tenantId: 't1', principalId: 'u1', userId: 'u1' }) },
       saveUseCase: save,
       openUseCase: { execute: async () => ({ ok: true, value: loaded() }) },
-      analyse: () => null,
+      seatContext: {
+        resolve: async () => ({
+          tenantId: 't1',
+          principalId: 'learner',
+          seatId: 'seat1',
+          classroomId: 'room1',
+        }),
+      },
+      moduleRegistry: { get: () => ELECTRONICS_MODULE },
     });
     const request = {
       id: randomUUID(),
@@ -114,6 +124,107 @@ describe('Electronics parser, provider, Project Core and API validation reasons'
       expect(document).toEqual(before);
     },
   );
+  const board = (args: string) => ({
+    schemaVersion: 4,
+    components: [
+      {
+        id: 'uno',
+        kind: 'visual',
+        value: 5,
+        position: { x: 0, y: 0 },
+        componentTypeId: 'arduino-uno',
+        pinIds: ['d13', 'power-3v3', 'power-5v', 'power-gnd-1'],
+        stateProperties: {
+          arduinoSource:
+            'void drive(int a){digitalWrite(13,a);}\nvoid setup(){pinMode(13,OUTPUT);}\nvoid loop(){drive(' +
+            args +
+            ');}',
+        },
+      },
+    ],
+    connections: [],
+  });
+  it.each(['account', 'seat'])(
+    'acknowledges, reopens and repairs an unfinished %s sketch with the real analyser',
+    async (actor) => {
+      const f = fixture();
+      if (actor === 'seat') f.request.cookies[STUDENT_SESSION_COOKIE] = 'learner';
+      const document = board('1,');
+      const expected = {
+        draft: { revision: 2, document },
+        result: {
+          status: 'invalid',
+          diagnostics: expect.arrayContaining([
+            expect.objectContaining({
+              code: 'arduino_program_compile_error',
+              message: expect.stringMatching(/строке 3\. .*аргумент.*drive/i),
+            }),
+          ]),
+        },
+      };
+      const response = await f.controller.saveDraft(f.request, 'p1', {
+        document,
+        baseRevision: 1,
+        mutationId: randomUUID(),
+      });
+      expect(response).toMatchObject(expected);
+      const read = { ...f.request, id: randomUUID(), method: 'GET' } as FastifyRequest;
+      expect(await f.controller.open(read, 'p1')).toMatchObject(expected);
+      expect(await f.controller.savedPreview(read, 'p1')).toMatchObject({ revision: 2, document });
+      expect(f.write).toHaveBeenCalledTimes(1);
+      expect(f.write.mock.calls[0]?.[0].actor.principalId).toBe(
+        actor === 'seat' ? 'learner' : 'u1',
+      );
+      const corrected = board('1');
+      await expect(
+        f.controller.saveDraft(f.request, 'p1', {
+          document: corrected,
+          baseRevision: 2,
+          mutationId: randomUUID(),
+        }),
+      ).resolves.toMatchObject({
+        draft: { revision: 3, document: corrected },
+        result: { status: 'solved' },
+      });
+      expect(await f.controller.open(read, 'p1')).toMatchObject({
+        draft: { revision: 3, document: corrected },
+        result: { status: 'solved' },
+      });
+    },
+  );
+  it('preserves the receipt and can read an existing draft even after a separate analysis failure', async () => {
+    const f = fixture();
+    const document = board('1');
+    const failure = vi.fn(() => {
+      throw new Error('private-student-data');
+    });
+    const log = vi.spyOn(applicationLog, 'emitApplicationLog').mockReturnValue(true);
+    Object.assign(f.controller, {
+      moduleRegistry: {
+        get: () => ({ provider: { ...ELECTRONICS_MODULE.provider, analyse: failure } }),
+      },
+    });
+    try {
+      const expected = { draft: { revision: 2, document }, result: null };
+      await expect(
+        f.controller.saveDraft(f.request, 'p1', {
+          document,
+          baseRevision: 1,
+          mutationId: randomUUID(),
+        }),
+      ).resolves.toMatchObject(expected);
+      await expect(f.controller.open(f.request, 'p1')).resolves.toMatchObject(expected);
+      expect(f.write).toHaveBeenCalledTimes(1);
+      expect(failure).toHaveBeenCalledTimes(2);
+      expect(log).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(log.mock.calls)).toContain('electronics_analysis_failed');
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(
+        /private-student-data|arduinoSource|digitalWrite/,
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
   it('saves and reopens a valid circuit after deleted-board bindings are cleared', async () => {
     const f = fixture();
     const document = {

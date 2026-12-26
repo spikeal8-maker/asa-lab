@@ -180,6 +180,7 @@ export function WorkbenchHeader({
           status={c.saveStatus}
           issue={c.saveIssue}
           localCopySaved={c.localCopySaved}
+          expanded={projectOpen && c.status === 'ready'}
         />
         {/* Named tabs rather than bare icons. Three unlabelled squares gave no way
             to tell the breadboard from the schematic without clicking one. */}

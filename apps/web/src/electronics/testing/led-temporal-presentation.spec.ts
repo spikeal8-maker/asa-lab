@@ -781,6 +781,56 @@ describe('one early elapsed optical phase', () => {
     }
   });
 
+  it.each(
+    [false, true].flatMap((between) =>
+      [undefined, 5_015_004, 10_000_007].map((wake) => ({ between, wake })),
+    ),
+  )(
+    'preserves the first long D13 pulse without losing a short successor (between paints $between, wake $wake)',
+    ({ between, wake }) => {
+      const presenter = withDarkFrame();
+      const high = accepted(0, 1_000, [point(0, 0), point(2, 80), point(1_000, 80)]);
+      presenter.accept(solved(high), high, 13_100);
+      const first = between
+        ? presenter.prepareElapsedFrame(18_000)
+        : presenter.prepareFrame(30_900);
+      expect(presenter.acknowledgeFrame(first!, between ? 18_000 : 34_900, true)).toBe(true);
+      if (between) expect(presenter.prepareFrame(30_900)).toBeNull();
+      drawFrame(presenter, 38_600);
+      const hold = accepted(1_000, 4_976_000, [point(1_000, 80), point(4_976_000, 80)]);
+      presenter.accept(solved(hold), hold, 4_979_000);
+      drawFrame(presenter, 4_988_200);
+      const low = accepted(4_976_000, 5_001_000, [
+        point(4_976_000, 80),
+        point(5_000_004, 0),
+        point(5_001_000, 0),
+      ]);
+      presenter.accept(solved(low), low, 5_004_900);
+      expect(presenter.prepareElapsedFrame(5_004_900)).toBeNull();
+      const frame = presenter.prepareFrame(5_006_200, wake);
+      if (wake !== 10_000_007) {
+        expect(frame?.brightness.get('led')).toBe(0);
+        expect(presenter.acknowledgeFrame(frame!, 5_006_200)).toBe(true);
+        expect(presenter.arduinoLStates().get('uno')).toBe(false);
+        const short = accepted(5_001_000, 5_016_000, [
+          point(5_001_000, 0),
+          point(5_015_004, 80),
+          point(5_016_000, 80),
+        ]);
+        presenter.accept(solved(short), short, 5_017_000);
+        expect(drawFrame(presenter, 5_022_000).get('led')).toBe(80);
+        expect(presenter.arduinoLStates().get('uno')).toBe(true);
+        return;
+      }
+      expect(frame).toBeNull();
+      expect(presenter.arduinoLStates().get('uno')).toBe(true);
+      expect(drawFrame(presenter, 5_022_000).get('led')).toBe(0);
+      expect(presenter.arduinoLStates().get('uno')).toBe(false);
+      expect(presenter.presentedMicroseconds).toBe(5_001_000);
+      expect(presenter.reanchorCount).toBe(0);
+    },
+  );
+
   it('avoids shortening a steady five-second phase by two refreshes after a late commit', () => {
     const presenter = withDarkFrame();
     const change = (from: number, at: number, level: number) => {
@@ -2538,6 +2588,7 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       const source = Object.freeze({ identity: 'closure-source' });
       state.nativePreparationSource = source;
       state.nativePreparationSourceRef = { current: source };
+      state.controller = null;
       state.latestCommittedHorizon = 0;
       state.setCommittedHorizonMicroseconds = () => {};
       state.publishElapsedFrame = () => {};

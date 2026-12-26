@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
 export type EditorPersistenceStatus = 'saved' | 'dirty' | 'saving' | 'error';
-export type EditorPersistenceIssue = 'conflict' | 'offline' | 'auth' | 'server' | 'local-only';
+export type EditorPersistenceIssue =
+  'conflict' | 'offline' | 'auth' | 'server' | 'local-only' | 'merge-pending';
 
 export interface EditorPersistencePresentation {
   readonly label: string;
@@ -19,6 +20,14 @@ export function editorPersistencePresentation(
   localCopySaved = false,
 ): EditorPersistencePresentation {
   if (status === 'dirty') {
+    if (issue === 'merge-pending') {
+      return {
+        label: 'Ждёт отправки',
+        detail: localCopySaved
+          ? 'Изменения объединены в браузере. Сервер ещё не подтвердил общую версию.'
+          : 'Изменения объединены только в открытом редакторе. Не закрывайте его до сохранения.',
+      };
+    }
     return {
       label: 'Ждёт отправки',
       detail: localCopySaved
@@ -27,10 +36,15 @@ export function editorPersistencePresentation(
     };
   }
   if (status === 'saving') {
-    return { label: 'Сохраняем…', detail: 'Изменения проекта отправляются на сервер.' };
+    return {
+      label: 'Сохраняем…',
+      detail: localCopySaved
+        ? 'Копия сохранена в браузере. Ждём подтверждения сервера.'
+        : 'Ждём подтверждения сервера. Не закрывайте редактор.',
+    };
   }
   if (status === 'saved') {
-    return { label: 'Сохранено', detail: 'Изменения проекта сохранены.' };
+    return { label: 'Сохранено', detail: 'Сервер подтвердил текущую версию проекта.' };
   }
   if (issue === 'offline') {
     return {
@@ -50,10 +64,10 @@ export function editorPersistencePresentation(
   }
   if (issue === 'conflict') {
     return {
-      label: 'Не удалось сохранить',
+      label: 'Конфликт версий',
       detail: localCopySaved
-        ? 'Последние изменения сохранены в браузере. Сервер содержит другую версию; автоматическая отправка остановлена.'
-        : 'Сервер содержит другую версию. Последние изменения только в открытом редакторе; получите аварийную копию.',
+        ? 'Последние изменения сохранены в браузере. На сервере другая версия. Автоматическая отправка остановлена.'
+        : 'На сервере другая версия. Последние изменения только в открытом редакторе. Не закрывайте его без копии.',
     };
   }
   return {
@@ -69,11 +83,13 @@ export function EditorPersistenceIndicator({
   issue,
   className,
   localCopySaved = false,
+  expanded = false,
 }: {
   readonly status: EditorPersistenceStatus;
   readonly issue: EditorPersistenceIssue | null;
   readonly className: string;
   readonly localCopySaved?: boolean;
+  readonly expanded?: boolean;
 }): JSX.Element {
   const [visibleStatus, setVisibleStatus] = useState<EditorPersistenceStatus | null>(
     status === 'error' ? 'error' : null,
@@ -107,7 +123,7 @@ export function EditorPersistenceIndicator({
   }, [status]);
 
   // Never retain a success or in-flight message for a different current state.
-  const displayedStatus = visibleStatus === status ? visibleStatus : null;
+  const displayedStatus = expanded || visibleStatus === status ? status : null;
   const presentation = displayedStatus
     ? editorPersistencePresentation(displayedStatus, issue, localCopySaved)
     : null;
@@ -127,6 +143,7 @@ export function EditorPersistenceIndicator({
         </span>
       ) : null}
       {presentation?.label ?? ''}
+      {expanded && presentation && <span> · {presentation.detail}</span>}
     </span>
   );
 }
