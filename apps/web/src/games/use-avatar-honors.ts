@@ -5,6 +5,7 @@ import {
   subscribePortalSession,
 } from '../portal-requests';
 import { call } from '../api-call';
+import { telemetryContext } from '../telemetry-context';
 import { onSessionLoggedOut } from '../session-fetch';
 import type { Award } from './HonorRings';
 
@@ -48,6 +49,18 @@ function personal(actor: string) {
   cached = { actor, until: Date.now() + 300000, pending };
   return pending;
 }
+// The old header can remain mounted while the app retires a session. An epoch
+// change alone must not start another read under the next (or absent) identity.
+// This is a UI lifetime check only. Games verifies the session and class in SQL.
+function liveAvatar(actor: string, epoch: number, classroom?: string) {
+  const { ready, actor: active } = telemetryContext();
+  if (!ready || !active || personalReadsPaused() || epoch !== portalSessionEpoch()) return false;
+  if (classroom) return actor === 'teacher' && active.kind === 'account';
+  const expected =
+    active.kind === 'account' ? 'account:' + active.accountId : 'seat:' + active.seatId;
+  return actor.toLowerCase() === expected.toLowerCase();
+}
+
 export function useAvatarHonors(actor: string, classroom?: string) {
   const [state, setState] = useState<{ key: string; data: AvatarAwards | undefined }>();
   const epoch = useSyncExternalStore(
@@ -57,7 +70,7 @@ export function useAvatarHonors(actor: string, classroom?: string) {
   );
   const key = JSON.stringify([epoch, actor, classroom]);
   useEffect(() => {
-    if (!actor || personalReadsPaused()) return;
+    if (!actor || !liveAvatar(actor, epoch, classroom)) return;
     let current = true;
     const clear = () => {
       current = false;
@@ -74,7 +87,7 @@ export function useAvatarHonors(actor: string, classroom?: string) {
           if (
             current &&
             attempt === revision &&
-            epoch === portalSessionEpoch() &&
+            liveAvatar(actor, epoch, classroom) &&
             (data || classroom)
           )
             setState({ key, data });
@@ -89,7 +102,7 @@ export function useAvatarHonors(actor: string, classroom?: string) {
       cached = undefined;
       // Coalesce listeners on the menu and the active profile before requesting.
       queueMicrotask(() => {
-        if (current) read();
+        if (current && liveAvatar(actor, epoch, classroom)) read();
       });
     };
     read();
