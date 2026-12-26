@@ -269,5 +269,38 @@ export function latencyProbe(fixture: Fixture, getPool: () => pg.Pool, concurren
       ).toBe(true);
       expect(samples.some((s) => s.outcome === 'ok')).toBe(true);
     }
+    // A portal account must not recheck teacher rights in every unrelated
+    // classroom. Exercise the real teacher path, independently of seat timing.
+    const teacher = (await f.service.access(f.source)).player.playerId;
+    const checkTeacher = async () => {
+      const start = performance.now();
+      const { rows } = await f.admin.query('SELECT games.access($1) AS snapshot', [teacher]);
+      return { snapshot: rows[0]!['snapshot'], ms: Math.round(performance.now() - start) };
+    };
+    const prior = await checkTeacher();
+    await f.admin.query(
+      `INSERT INTO public.classrooms(id,tenant_id,school_id,academic_period_id,title,created_by)
+       SELECT gen_random_uuid(),tenant_id,school_id,academic_period_id,'Other room '||i,created_by
+       FROM public.classrooms CROSS JOIN generate_series(1,240) i WHERE id=$1`,
+      [f.classroomId],
+    );
+    const expanded = await checkTeacher();
+    expect(prior.snapshot).toMatchObject({
+      allowed: true,
+      affiliations: [{ classroomId: f.classroomId }],
+    });
+    expect(expanded.snapshot).toEqual(prior.snapshot);
+    const start = performance.now();
+    const roster = await f.service.avatarHonors(f.source, f.classroomId);
+    expect(roster.seats).toBeDefined();
+    console.log(
+      'games-teacher',
+      JSON.stringify({
+        beforeMs: prior.ms,
+        extraClasses: 240,
+        afterMs: expanded.ms,
+        honorsMs: Math.round(performance.now() - start),
+      }),
+    );
   }, 120000);
 }

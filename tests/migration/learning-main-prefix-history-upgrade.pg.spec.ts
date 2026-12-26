@@ -789,6 +789,11 @@ const upgradeArtifacts = [
     '0382_games_teacher_scope.sql',
     '0d6b8a1883be908a725cf8e93d79bc6a6bfb9a9f0bc83fb024471fa601150bc1',
   ],
+  [
+    '0383',
+    '0383_games_teacher_classes.sql',
+    'aeef9ae5ed352f002ff93d47b1e1fd374d99e5642e3d670787b5aa0a0493404f',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;
