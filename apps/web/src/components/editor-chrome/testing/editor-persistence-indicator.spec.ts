@@ -25,13 +25,20 @@ describe('shared editor persistence presentation', () => {
   it('uses compact labels and explains data safety without protocol language', () => {
     expect(editorPersistencePresentation('saved', null)).toEqual({
       label: 'Сохранено',
-      detail: 'Изменения проекта сохранены.',
+      detail: 'Сервер подтвердил текущую версию проекта.',
     });
     expect(editorPersistencePresentation('error', 'conflict')).toEqual({
-      label: 'Не удалось сохранить',
+      label: 'Конфликт версий',
       detail:
-        'Сервер содержит другую версию. Последние изменения только в открытом редакторе; получите аварийную копию.',
+        'На сервере другая версия. Последние изменения только в открытом редакторе. Не закрывайте его без копии.',
     });
+    expect(editorPersistencePresentation('dirty', 'merge-pending', true)).toEqual({
+      label: 'Ждёт отправки',
+      detail: 'Изменения объединены в браузере. Сервер ещё не подтвердил общую версию.',
+    });
+    expect(editorPersistencePresentation('dirty', 'merge-pending', false).detail).toContain(
+      'только в открытом редакторе',
+    );
     expect(editorPersistencePresentation('error', 'offline').label).toBe('Нет связи');
     expect(editorPersistencePresentation('error', 'auth').label).toBe('Нужно войти');
   });
@@ -53,6 +60,35 @@ describe('shared editor persistence presentation', () => {
     );
   });
 
+  it('explains the current draft on touch without hover or dependence on a status timer', () => {
+    vi.useFakeTimers();
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    function show(status: 'saved' | 'dirty' | 'saving' | 'error', localCopySaved = false) {
+      act(() =>
+        root.render(
+          createElement(EditorPersistenceIndicator, {
+            status,
+            issue: status === 'error' ? 'conflict' : null,
+            localCopySaved,
+            className: 'test-status',
+            expanded: true,
+          }),
+        ),
+      );
+      return container.querySelector('[role="status"]')!.textContent;
+    }
+    expect(show('saved')).toContain('Сервер подтвердил');
+    expect(show('dirty', true)).toContain('сохранены в этом браузере');
+    expect(show('saving', true)).toContain('Ждём подтверждения');
+    expect(show('error', true)).toContain('Конфликт версий');
+    expect(show('error', true)).toContain('сохранены в браузере');
+    expect(show('error')).toContain('только в открытом редакторе');
+    expect(show('error')).not.toContain('сохранены в браузере');
+    expect(show('saved')).toContain('Сервер подтвердил');
+    act(() => root.unmount());
+  });
+
   it('suppresses fast save churn and keeps success feedback brief', () => {
     expect(EDITOR_PERSISTENCE_TIMING.pendingDelayMs).toBeGreaterThanOrEqual(800);
     expect(EDITOR_PERSISTENCE_TIMING.savedVisibilityMs).toBeLessThanOrEqual(1_500);
@@ -68,7 +104,7 @@ describe('shared editor persistence presentation', () => {
     );
     expect(editorPersistencePresentation('dirty', null, false).detail).not.toContain('сохранены');
     expect(editorPersistencePresentation('saving', null).detail).toBe(
-      'Изменения проекта отправляются на сервер.',
+      'Ждём подтверждения сервера. Не закрывайте редактор.',
     );
   });
 
@@ -107,7 +143,7 @@ describe('shared editor persistence presentation', () => {
     render('dirty'); // A new edit is not acknowledged by the pending request.
     expect(indicator().textContent).toBe('Ждёт отправки');
     render('error', true, 'conflict');
-    expect(indicator().textContent).toBe('Не удалось сохранить');
+    expect(indicator().textContent).toBe('Конфликт версий');
     expect(indicator().getAttribute('title')).toContain('отправка остановлена');
     render('dirty');
     expect(indicator().textContent).toBe('');

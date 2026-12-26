@@ -675,6 +675,70 @@ describe('workbench draft and immutable versions', () => {
     expect(stored.rows[0]).toMatchObject({ revision: 2, last_mutation_id: mutationId });
   });
 
+  it('acknowledges a partial Arduino call once, survives a replay and reopens the stored sketch', async () => {
+    const teacher = await seedTeacher(admin, 'electronics-partial-call');
+    const token = await login(teacher);
+    const created = await createProject(token, { scope: 'personal', title: 'Незавершённый вызов' });
+    const projectId = created.body.project.id;
+    const url = '/api/projects/' + projectId;
+    const cookies = { asa_session: token };
+    const source =
+      'void drive(int a){digitalWrite(13,a);}\nvoid setup(){pinMode(13,OUTPUT);}\nvoid loop(){drive(1,);}';
+    const document = {
+      schemaVersion: 4,
+      connections: [],
+      components: [
+        {
+          id: 'uno',
+          kind: 'visual',
+          value: 5,
+          position: { x: 0, y: 0 },
+          componentTypeId: 'arduino-uno',
+          pinIds: ['d13', 'power-3v3', 'power-5v', 'power-gnd-1'],
+          stateProperties: { arduinoSource: source },
+        },
+      ],
+    };
+    const mutationId = crypto.randomUUID();
+    const write = (value: unknown) =>
+      inject(app, {
+        method: 'PUT',
+        url: url + '/draft',
+        cookies,
+        payload: { document: value, baseRevision: 1, mutationId },
+      });
+    const expected = {
+      draft: { revision: 2, document },
+      result: {
+        status: 'invalid',
+        diagnostics: expect.arrayContaining([
+          expect.objectContaining({ code: 'arduino_program_compile_error' }),
+        ]),
+      },
+    };
+    for (let send = 0; send < 2; send++) {
+      const response = await write(document);
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject(expected);
+    }
+    const stale = await write(seriesDocument());
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error.code).toBe('project_revision_conflict');
+    const read = await inject(app, { method: 'GET', url, cookies });
+    expect(read.statusCode).toBe(200);
+    expect(read.json()).toMatchObject(expected);
+    const preview = await inject(app, { method: 'GET', url: url + '/preview', cookies });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json()).toMatchObject({ revision: 2, document });
+    const stored = await admin.query(
+      'SELECT revision, last_mutation_id, document_json FROM project_drafts WHERE project_id=$1',
+      [projectId],
+    );
+    expect(stored.rows).toMatchObject([
+      { revision: 2, last_mutation_id: mutationId, document_json: document },
+    ]);
+  });
+
   it('normalises a historical schema v1 draft additively when it is next saved', async () => {
     const teacher = await seedTeacher(admin, 'workbench-v1-normalize');
     const token = await login(teacher);
