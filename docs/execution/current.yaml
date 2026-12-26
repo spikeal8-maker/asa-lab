@@ -25267,6 +25267,36 @@ parallel_lanes:
         contacts against the Lab core and correct confirmed faults within this scope.
         Keep Lab project and physics authority. No spatial qualification claim,
         deployment, database action or changes to the earlier ramp assignment.
+      studio_physics_checks:
+        parent_issue: 1071
+        status: selected
+        baseline: 21b7abc25198219989d85054714f430ce08853e7
+        evidence_run: 51978798167
+        owner_authorization: >-
+          On 2026-12-26 the owner explicitly requested investigation and repair of all
+          30 skipped physics checks in Studio, with verification and publication in main.
+          Continue the existing #1408 Studio regression work in D:/ASA-Robotics-1212.
+        scope: >-
+          Audit each identity and its real prerequisites. Exercise recoverable checks with
+          verified original inputs. Add repeatable regressions for Studio physics, including
+          the existing stock MuJoCo TT free/stop test as a fresh isolated regression with
+          pinned npm bytes and exclusive temporary output. Report actual results for each
+          external check, preserve missing inputs and prior physical failures explicitly,
+          and fail on new skips, missing tests, broken inputs or incomplete required runs.
+        planned_paths:
+          - .github/workflows/robotics-studio-workspace.yml
+          - tools/robotics/check-studio-skips.py
+          - tools/robotics/physics-qualification.py
+          - tools/robotics/test_physics_qualification.py
+          - tools/robotics/physics-inputs.json
+          - tests/robotics/studio-physics-regressions.spec.ts
+          - docs/product/robotics/STUDIO_PHYSICS_CHECKS.md
+        constraints: >-
+          Retain all frozen source, fixture and evidence identities. No revival of consumed
+          one-shot experiments, substitute archives, changed tolerances, edited native
+          guards, new engine builds, committed binaries, product changes or changes to the
+          separate ramp selection. Preserve ROBOTICS-FIELD-CORE-D01-D02. No independent
+          qualification claim, deployment, server or database actions.
       reference_sha: 9d5fdcbb93c1c218506fce6fa7d40175994a6fd5
       planned_paths:
         - apps/web/src/robotics/RoboticsLab.tsx
