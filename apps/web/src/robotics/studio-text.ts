@@ -1009,10 +1009,13 @@ export function parseStudioText(source: string, cpp: boolean) {
 }
 
 // This dispatch runs only inside a Studio program. The circuit editor has its own compiler.
-export function extendedStudioText(source: string) {
+export function extendedStudioText(source: string, cpp = false) {
   source = source.replace(/"[^"\n]*"|'[^'\n]*'|\/\/[^\n]*|#[^\n]*/g, (token) =>
     quoted.test(token) ? '""' : '',
   );
+  // A standalone C++ wait has no setup/loop wrapper. Check the first statement
+  // after removing comments, without rerouting wrapped or legacy Python programs.
+  if (cpp && /^\s*wait\s*\(/.test(source)) return true;
   for (const [, call] of source.matchAll(/(?:^|[^.\w])([a-zA-Z_]\w*)\s*\(/g))
     if (quickCalls.has(call!)) return true;
   if (/\b(?:do\s*\{|(?:const|unsigned|byte|boolean)\s+\w+)|(?:\+\+|--)/.test(source)) return true;

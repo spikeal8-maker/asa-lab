@@ -106,6 +106,18 @@ try {
     await command('lesson_distance');
     await add('lesson_right', null, 'Тогда');
     await add('lesson_back', null, 'Иначе');
+    if (!phone) {
+      // Both parameters are VALUE fields and can be anonymous shadows.
+      const param = (type) => dialog.locator('[data-action="' + type + '"] .sa-value').first();
+      await press(param('lesson_go'));
+      await select('7');
+      const value = dialog.locator('output[aria-label="Новое значение"]');
+      assert.equal(await value.innerText(), '7');
+      await press(param('lesson_right'));
+      assert.equal(await value.innerText(), '90');
+      assert.equal(await value.getAttribute('data-fresh'), 'true');
+      await select('Готово');
+    }
     assert(
       await dialog.evaluate(
         (el) =>

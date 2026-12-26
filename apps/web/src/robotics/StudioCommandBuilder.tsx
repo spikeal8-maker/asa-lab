@@ -282,7 +282,15 @@ export function StudioCommandBuilder({
   const [undo, setUndo] = useState<StudioBlockWorkspace[]>([]);
   const [place, setPlace] = useState<Place>();
   const [category, setCategory] = useState<Category>('Движение');
-  const [pad, setPad] = useState<Pad>();
+  const [pad, setPad] = useState<Pad & { session: number }>();
+  function openPad(next: Pad) {
+    // Fields can share both the key and the value. Shadow blocks need not have an id.
+    setPad((current) =>
+      current?.node === next.node && current.key === next.key
+        ? current
+        : { ...next, session: (current?.session ?? 0) + 1 },
+    );
+  }
   const [problem, setProblem] = useState('');
   const [code, setCode] = useState(false);
   const [picker, setPicker] = useState(false);
@@ -387,7 +395,7 @@ export function StudioCommandBuilder({
             className="sa-value"
             aria-label={title(b.type) + ' · ' + label}
             onClick={() =>
-              setPad({ node: child, key: 'VALUE', value: String(child.fields?.VALUE ?? ''), text })
+              openPad({ node: child, key: 'VALUE', value: String(child.fields?.VALUE ?? ''), text })
             }
           >
             {String(child.fields?.VALUE ?? '') || 'Текст'} {unit}
@@ -423,7 +431,7 @@ export function StudioCommandBuilder({
               <button
                 type="button"
                 key={k}
-                onClick={() => setPad({ node: b, key: k, value: current, text: true })}
+                onClick={() => openPad({ node: b, key: k, value: current, text: true })}
               >
                 {current || 'Текст'}
               </button>
@@ -607,7 +615,7 @@ export function StudioCommandBuilder({
         <aside>
           {pad ? (
             <ValuePad
-              key={pad.key}
+              key={pad.session}
               pad={pad}
               onCancel={() => setPad(undefined)}
               onSet={(v) =>

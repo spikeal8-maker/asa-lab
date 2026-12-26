@@ -213,6 +213,36 @@ describe('Studio simple palette', () => {
     ])
       expect(() => parseStudioText(s, false), s).toThrow();
   });
+  it('routes standalone C++ waits without matching comments, literals or a wrapped sketch', () => {
+    expect(extendedStudioText('  // Старт\r\n// Ещё строка\r\n wait (1);', true)).toBe(true);
+    expect(extendedStudioText('// wait(1);\n"wait(2)"', true)).toBe(false);
+    expect(extendedStudioText('void setup() { wait(1); }', true)).toBe(false);
+    expect(extendedStudioText('# Заметка\nwait(1)', false)).toBe(false);
+  });
+  it('runs a short C++ wait after a builder comment without a stored lesson', () => {
+    const ws = createStudioBlockWorkspace();
+    ws.blocks.blocks[0]!.inputs = {
+      DO: {
+        block: {
+          ...(blockTemplate('asa_comment') as Block),
+          next: { block: blockTemplate('asa_wait') as Block },
+        },
+      },
+    };
+    const cppSource = generateStudioSimple(ws, true);
+    expect(cppSource.trim()).toBe('// Заметка\nwait(0.55);');
+    const base = toRoboticsWebProject(createStudioRoboticsProject(createStudioEmptyField()));
+    const run = createMechanicalSession({
+      ...base,
+      studioAssembly: { version: 1, selected: 'user', arms: {} },
+      studioDrive: { mode: 'cpp', active: true, source: '', cppSource },
+    });
+    expect(run(300_000).finished).toBe(false);
+    expect(run(650_000).finished).toBe(true);
+    expect(parseArmText(cppSource, true).blocks.blocks[0]!.inputs?.DO?.block?.type).toBe(
+      'asa_wait',
+    );
+  });
   it.each(['user', 'round', 'ev3'] as const)(
     'drives the same physical route in all three modes on %s',
     (selected) => {

@@ -91,7 +91,7 @@ function lessonGraph(project: RoboticsProject, strict = false) {
     }
   }
   const text = d.mode === 'cpp' ? d.cppSource : d.source;
-  if (text && (extendedStudioText(text) || (d.mode === 'cpp' && /^\s*wait\s*\(/.test(text)))) {
+  if (text && extendedStudioText(text, d.mode === 'cpp')) {
     try {
       return parseStudioText(text, d.mode === 'cpp');
     } catch (e) {
