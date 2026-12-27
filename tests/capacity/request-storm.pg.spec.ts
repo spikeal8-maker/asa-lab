@@ -25,6 +25,7 @@ import {
   summarizeStorm,
 } from '../../tools/capacity/request-storm-contracts.mjs';
 import { edit } from './documents';
+import type { RelayTiming, BrowserTiming } from './request-storm-timings';
 import type { storm } from './request-storm-client';
 
 declare global {
@@ -44,6 +45,8 @@ type Observation = {
   injected: boolean;
   completed: boolean;
   inbox?: Data;
+  relay?: RelayTiming;
+  browser?: BrowserTiming;
 };
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const execute = promisify(execFile);
@@ -249,7 +252,19 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         });
         // Join the proxy duration to the exact API request in this disposable
         // process. Never copy cookies, session IDs, learner IDs or raw URLs.
-        const pending = new Map<string, Observation>();
+        const pending = new Map<string, { row: Observation; elapsed: () => number }>();
+        const measuredRows = new Map<string, Observation>();
+        const collectTimings = async (group: Page[]) => {
+          const batches = await Promise.all(
+            group.map((page) => page.evaluate(() => window.__asaStorm.timings())),
+          );
+          for (const batch of batches)
+            for (const { id, timing } of batch) {
+              const row = measuredRows.get(id);
+              if (!row || row.browser) throw Error('Unmatched or duplicate browser timing');
+              row.browser = timing;
+            }
+        };
         let sequence = 0;
         if (fixture.variant === 'candidate') {
           const { gameDatabase } = api(
@@ -258,13 +273,20 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           app
             .getHttpAdapter()
             .getInstance()
+            .addHook('onRequest', async (req: { headers: Record<string, unknown> }) => {
+              const key = req.headers['x-storm-probe'];
+              const probe = typeof key === 'string' ? pending.get(key) : undefined;
+              if (probe?.row.relay) probe.row.relay.apiStart = probe.elapsed();
+            })
             .addHook(
               'onResponse',
               async (req: { headers: Record<string, unknown> }, reply: { elapsedTime: number }) => {
                 const key = req.headers['x-storm-probe'];
                 if (typeof key !== 'string') return;
-                const row = pending.get(key);
-                if (!row) return;
+                const probe = pending.get(key);
+                if (!probe) return;
+                const { row } = probe;
+                if (row.relay) row.relay.apiEnd = probe.elapsed();
                 row.inbox = {
                   apiMs: Math.round(reply.elapsedTime),
                   reads: gameDatabase
@@ -373,8 +395,12 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           const forward = () => {
             if (response.destroyed) return;
             const tag = notification && fixture.variant === 'candidate' ? String(++sequence) : '';
+            const elapsed = () => Math.round((performance.now() - began) * 10) / 10;
+            const relay: RelayTiming = { active: activeHttp };
             if (tag) {
-              pending.set(tag, record);
+              record.relay = relay;
+              measuredRows.set(tag, record);
+              pending.set(tag, { row: record, elapsed });
               response.once('close', () => pending.delete(tag));
             }
             const upstream = httpRequest(
@@ -384,10 +410,28 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
                 headers: tag ? { ...request.headers, 'x-storm-probe': tag } : request.headers,
               },
               (result) => {
+                if (tag) {
+                  relay.headers = elapsed();
+                  response.setHeader('Server-Timing', 'storm;desc="' + tag + '"');
+                }
                 response.writeHead(result.statusCode || 502, result.headers);
                 result.pipe(response);
               },
             );
+            if (tag) {
+              upstream.once('socket', (socket) => {
+                relay.socket = elapsed();
+                relay.reused = upstream.reusedSocket;
+                if (socket.connecting)
+                  socket.once('connect', () => {
+                    relay.connected = elapsed();
+                  });
+                else relay.connected = relay.socket;
+              });
+              upstream.once('finish', () => {
+                relay.written = elapsed();
+              });
+            }
             upstream.on('error', () => {
               if (!response.destroyed) {
                 response.writeHead(502);
@@ -543,6 +587,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         await Promise.all(pages.map((page) => page.evaluate(() => window.__asaStorm.failures())));
         await wait(3000);
         fault = 'none';
+        await collectTimings(pages);
         startPhase('simultaneous-reload');
         const reopened = await Promise.all(
           pages.map(async (page) => {
@@ -617,6 +662,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           );
         }
         await wait(12000);
+        await collectTimings(secondary);
         await Promise.all(secondary.map((page) => page.close()));
         startPhase('real-game-notification-and-match');
         for (const game of ['chess', 'checkers'] as const) {
@@ -669,6 +715,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         });
         await Promise.all(pages.map((page) => page.evaluate(() => window.__asaStorm.stop())));
         await wait(1500);
+        await collectTimings(pages);
         expect(javascriptErrors).toEqual([]);
         const measured = summarizeStorm(records, performance.now() - started, fixture.users);
         if (fixture.variant === 'candidate') {
@@ -680,6 +727,15 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
                 row.status === 200,
             );
             expect(successes.length).toBeGreaterThan(0);
+            expect(
+              successes.every(
+                (row) => row.relay?.apiStart !== undefined && row.relay.apiEnd !== undefined,
+              ),
+            ).toBe(true);
+            // Navigations and closed tabs may discard their final Resource Timing entries.
+            expect(successes.filter((row) => row.browser).length).toBeGreaterThan(
+              successes.length * 0.8,
+            );
             expect(
               successes.every(
                 ({ inbox }) => Array.isArray(inbox?.['reads']) && inbox['reads'].length > 0,

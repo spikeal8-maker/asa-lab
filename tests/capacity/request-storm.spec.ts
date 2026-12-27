@@ -1,3 +1,4 @@
+import { browserTiming } from './request-storm-timings';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -337,4 +338,27 @@ describe('request-storm workload boundaries and honest evidence', () => {
       '/api/games/chess/invites/:code/accept',
     );
   });
+});
+
+it('separates Chromium dispatch, time to first byte and body without exposing response metadata', () => {
+  const entry = {
+    startTime: 123.2,
+    requestStart: 141.2,
+    responseStart: 182.3,
+    responseEnd: 185.7,
+    serverTiming: [
+      { name: 'other', description: 'private', duration: 1 },
+      { name: 'storm', description: '42', duration: 0 },
+    ] as PerformanceServerTiming[],
+  };
+  expect(browserTiming(entry, 100)).toEqual({
+    id: '42',
+    timing: { sinceActivation: 23.2, beforeSend: 18, firstByte: 41.1, body: 3.4, total: 62.5 },
+  });
+  expect(browserTiming({ ...entry, requestStart: 0 }, 100)).toBeUndefined();
+  expect(browserTiming({ ...entry, serverTiming: [] }, 100)).toBeUndefined();
+  entry.serverTiming = [
+    { name: 'storm', description: 'private', duration: 0 },
+  ] as PerformanceServerTiming[];
+  expect(browserTiming(entry, 100)).toBeUndefined();
 });

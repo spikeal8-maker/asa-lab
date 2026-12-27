@@ -1,4 +1,5 @@
 // Browser fixture imports the real client mechanisms; it does not reimplement them.
+import { browserTiming } from './request-storm-timings';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, type ClassroomStudentSession } from '../../apps/web/src/api';
@@ -13,6 +14,10 @@ import {
 
 const params = new URLSearchParams(location.search);
 const client = Number(params.get('client'));
+// Get Resource Timing data in batches at lifecycle boundaries. No extra
+// requests, cookies, user data or Playwright events on the measured path.
+performance.setResourceTimingBufferSize(2000);
+let activatedAt = 0;
 const nativeFetch = window.fetch.bind(window);
 // Observation only: one synthetic integer. Cookies and user identifiers are never logged.
 window.fetch = (input, init) => {
@@ -35,6 +40,7 @@ let activity: ReturnType<typeof analyticsSessionTransport> | undefined;
 let activityId = '';
 
 function bind(value: ClassroomStudentSession) {
+  if (!seat) activatedAt = performance.now();
   seat = value;
   setTelemetryContext(telemetryActor({ kind: 'student', session: value }), true, 'projects');
   activate(`seat:${value.student.seatId}`);
@@ -65,6 +71,11 @@ function unwrap<T>(result: { ok: boolean; status: number; data?: T; error?: unkn
 
 export const storm = {
   ready: true,
+  timings: () =>
+    performance.getEntriesByType('resource').flatMap((resource) => {
+      const event = browserTiming(resource as PerformanceResourceTiming, activatedAt);
+      return event ? [event] : [];
+    }),
   login: async (code: string, studentCode: string) => {
     const started = performance.now();
     bind(unwrap(await api.signInClassroomSeat(code, studentCode)));
