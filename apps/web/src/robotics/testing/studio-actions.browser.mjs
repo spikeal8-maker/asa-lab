@@ -1,6 +1,6 @@
 /* global document,console,process,window */
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
 let server, browser;
@@ -24,7 +24,7 @@ try {
     url = server.resolvedUrls.local[0] + 'robotics-dev.html';
   }
   browser = await chromium.launch();
-  for (const width of [1440, 390, 320]) {
+  for (const width of [1440, 1024, 390, 320]) {
     const phone = width < 900;
     const page = await browser.newPage({
       viewport: { width, height: width === 320 ? 568 : phone ? 844 : 900 },
@@ -137,8 +137,10 @@ try {
     await press(palette('robot_motors'));
     await press(workspace.locator('.studio-place button[title^="Изменить"]').first());
     const pad = page.getByRole('dialog', { name: 'Значение блока' });
+    await expect(pad.getByRole('button', { name: 'Значение 180', exact: true })).toHaveCount(0);
+    await expect(pad.locator('.sa-limits')).toContainText('от 0 до 100');
     await press(pad.getByRole('button', { name: 'Значение 50', exact: true }));
-    await press(pad.getByRole('button', { name: 'Готово' }));
+    await press(pad.getByRole('button', { name: 'Готово', exact: true }));
     await add('Управление', 'asa_wait');
     await add('Движение', 'robot_motor_stop');
     await category('Датчики');
@@ -150,6 +152,10 @@ try {
     assert.match(await reading.innerText(), /Д1 · (\d|Нет эха)/);
     assert.equal(await button('Датчики').getAttribute('aria-expanded'), 'true');
     assert(await palette('lesson_range').isVisible());
+    await click('На монитор');
+    await expect(workspace.locator('svg.blocklySvg [data-studio-type="lesson_range"]')).toHaveCount(
+      1,
+    );
     await category('Переменные');
     assert.equal(await palette('lesson_var_get').count(), 0);
     await click('Создать переменную');
@@ -203,7 +209,10 @@ try {
     await press(terminal.locator('header button'));
     await click('Запустить');
     await page.locator('.studio-active-step').first().waitFor();
-    await click('Остановить');
+    await expect(terminal).toBeVisible();
+    await expect(terminal.getByRole('log')).toHaveText(/^\d/, { timeout: 10000 });
+    if (await button('Остановить').isVisible()) await click('Остановить');
+    await press(terminal.locator('header button'));
     await click('Только блоки');
     assert(await py.isHidden());
     for (const mode of ['cpp', 'python']) {
@@ -219,7 +228,7 @@ try {
       await press(page.getByRole('button', { name: /Изменить 40 в drive\(40\)/ }).first());
       const edit = page.getByRole('dialog', { name: 'Значение команды' });
       await press(edit.getByRole('button', { name: 'Значение 50', exact: true }));
-      await press(edit.getByRole('button', { name: 'Готово' }));
+      await press(edit.getByRole('button', { name: 'Готово', exact: true }));
       await press(list.filter({ hasText: 'drive(50)' }).first());
       assert.match(await editor.inputValue(), /drive\(50\)/);
       const motor = page.getByRole('combobox', { name: /Мотор в wheel\(1, 360\)/ });
@@ -234,11 +243,60 @@ try {
       await press(page.locator('.studio-command-group summary').filter({ hasText: 'Датчики' }));
       await press(list.filter({ hasText: 'show(dist(1))' }).first());
       assert.match(await editor.inputValue(), /show\(dist\(1\)\)/);
+      await press(page.getByRole('button', { name: /Изменить Старт в show/ }));
+      await press(edit.getByRole('button', { name: 'Вставить «Привет!»' }));
+      await press(edit.getByRole('button', { name: 'Готово', exact: true }));
+      await press(list.filter({ hasText: 'show("Привет!")' }).first());
+      await press(page.locator('.studio-command-group summary').filter({ hasText: 'Управление' }));
+      await page
+        .getByRole('combobox', { name: /Условие в if/ })
+        .selectOption({ label: 'Расстояние меньше, см' });
+      await press(list.filter({ hasText: 'dist(1) < 20' }).first());
+      assert.match(await editor.inputValue(), /dist\(1\) < 20/);
+      await press(page.locator('.studio-command-group summary').filter({ hasText: 'Операторы' }));
+      await page.getByRole('combobox', { name: /Оператор в show/ }).selectOption('*');
+      await press(list.filter({ hasText: 'show(2 * 3)' }).first());
+      assert.match(await editor.inputValue(), /show\(2 \* 3\)/);
       await click('Закрыть панель кода');
       await tool('Монитор программы');
       const er = await editor.boundingBox(),
         mr = await terminal.boundingBox();
       assert(er.y + er.height <= mr.y + 1 && er.height > 60, JSON.stringify({ er, mr }));
+      await press(terminal.locator('header button'));
+      await editor.fill(mode === 'cpp' ? 'show(123);' : 'show(123)');
+      await click('Запустить');
+      await expect(terminal.getByRole('log')).toHaveText('123');
+      await press(terminal.locator('header button'));
+    }
+    await editorKeys();
+    async function editorKeys() {
+      const editor = page.locator('.robotics-studio-source textarea');
+      await editor.fill('while True:\n    if key("a"):\n        show(7)\n    wait(0.1)');
+      await click('Запустить');
+      const key = page
+        .getByRole('group', { name: 'Клавиши программы' })
+        .getByRole('button', { name: 'A', exact: true });
+      await key.waitFor();
+      const bounds = await key.boundingBox();
+      const point = {
+        x: Math.floor(bounds.x + bounds.width / 2),
+        y: Math.floor(bounds.y + bounds.height / 2),
+      };
+      const touch = phone ? await page.context().newCDPSession(page) : null;
+      if (touch)
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      else {
+        await page.mouse.move(point.x, point.y);
+        await page.mouse.down();
+      }
+      await expect(terminal.getByRole('log')).toContainText('7');
+      if (touch) {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await touch.detach();
+      } else await page.mouse.up();
+      await expect(key).toHaveAttribute('aria-pressed', 'false');
+      await click('Остановить');
+      await expect(key).toHaveCount(0);
       await press(terminal.locator('header button'));
     }
     if (!phone) {

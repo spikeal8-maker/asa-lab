@@ -2438,6 +2438,7 @@ export function RoboticsWorkspace({
                 ev3={selected === 'ev3'}
                 hasSerial
                 sendLesson={mechanicalRun.send}
+                controls={mechanicalRun.active ? mechanicalRun.controls : undefined}
                 stepId={mechanicalRun.stepId}
                 lessonOutput={mechanical ? mechanicalRun.output : undefined}
                 toolsHost={section === 'program' ? toolsHost : null}

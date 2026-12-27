@@ -3,7 +3,7 @@ import { rangeSockets, socketReading } from '@asa-lab/robotics/document';
 import type { StudioInstruments } from './RobotAssemblyPanel';
 import { studioArmConfig } from './studio-arm-config';
 import { readArmSensor } from './studio-arm-sensors';
-import { lineInstrument } from './use-mechanical-playback';
+import { lineInstrument, hasStudioPusher } from './use-mechanical-playback';
 
 export type LiveInstruments = ComponentProps<typeof StudioInstruments>;
 export function connectedPorts({ world, assembly }: LiveInstruments) {
@@ -17,6 +17,9 @@ export function connectedPorts({ world, assembly }: LiveInstruments) {
   ];
 }
 
+export function pusherAvailable({ world, assembly }: LiveInstruments) {
+  return !!assembly && hasStudioPusher({ world, studioAssembly: assembly });
+}
 const number = (n: number) => Number(n.toFixed(1)).toLocaleString('ru');
 const yes = (b: boolean) => (b ? 'Да' : 'Нет');
 // Read only on request, from the same world snapshot and instruments as the side panel.
@@ -90,7 +93,9 @@ export function sampleInstrument(
     case 'lesson_motor_turns':
       return number(motor?.turns ?? 0) + ' об.';
     case 'lesson_servo_read':
-      return number(assembly?.rovers?.user?.servoAngle ?? 0) + '°';
+      return pusherAvailable({ world, assembly, state, distance })
+        ? number(assembly?.rovers?.user?.servoAngle ?? 0) + '°'
+        : 'Толкатель отключён';
     case 'lesson_lift_blocked':
       return yes(!!lift?.blocked);
     case 'lesson_lift_angle':

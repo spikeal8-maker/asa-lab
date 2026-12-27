@@ -2,6 +2,8 @@ import { ValuePad } from './StudioCommandBuilder';
 import { connectedPorts, sampleInstrument, type LiveInstruments } from './studio-simple';
 import {
   simplePalette,
+  numberRule,
+  type NumberRule,
   blockHints,
   blockTemplate,
   choices,
@@ -633,6 +635,8 @@ export const StudioDriveBlocks = forwardRef<
   value.blocks.blocks.forEach(collect);
   const names = [...vars],
     nameKey = names.join(',');
+  const [preferredName, preferName] = useState('');
+  const defaultName = names.includes(preferredName) ? preferredName : (names[0] ?? 'a');
   const hw = { axes, lineCount, ev3, rear, ports, names };
   const hardware = useRef(hw);
   hardware.current = hw;
@@ -692,7 +696,13 @@ export const StudioDriveBlocks = forwardRef<
   const [showTargets, setShowTargets] = useState(false);
   const [picking, setPicking] = useState<Command>();
   const [newName, setNewName] = useState<string>();
-  const [pad, setPad] = useState<{ id: string; key: string; text: boolean; value: string }>();
+  const [pad, setPad] = useState<{
+    id: string;
+    key: string;
+    text: boolean;
+    value: string;
+    rule?: NumberRule | undefined;
+  }>();
   const [tip, showTip] = useState<{ text: string; x: number; y: number }>();
   const timer = useRef<number>(undefined);
   useLayoutEffect(() => () => window.clearTimeout(timer.current), []);
@@ -747,7 +757,7 @@ export const StudioDriveBlocks = forwardRef<
     if (!/^[a-zA-Z][a-zA-Z_0-9]{0,31}$/.test(text))
       return 'Используйте латинские буквы и цифры. Начните с буквы.';
     if (
-      /^(?:and|or|not|None|in|pass|class|global|import|from|range|elif|lambda|switch|case|default|const|char|unsigned|long|short|auto|do|repeat|new|delete)$/.test(
+      /^(?:and|or|not|None|in|pass|class|global|import|from|range|elif|lambda|switch|case|default|const|char|unsigned|long|short|auto|do|repeat|new|delete|HIGH|LOW|A[0-5])$/.test(
         text,
       )
     )
@@ -773,11 +783,25 @@ export const StudioDriveBlocks = forwardRef<
   }, [pad]);
   function edit(b: Scratch.Block) {
     const key = b.type === 'asa_comment' ? 'TEXT' : 'VALUE';
-    setPad({ id: b.id, key, text: b.type !== 'asa_number', value: String(b.getFieldValue(key)) });
+    const owner = b.getParent();
+    const rule =
+      b.type === 'asa_number' && owner
+        ? numberRule(
+            owner.type,
+            String(owner.getFieldValue(owner.type === 'asa_wait' ? 'UNIT' : 'JOINT')),
+          )
+        : undefined;
+    setPad({
+      id: b.id,
+      key,
+      rule,
+      text: b.type !== 'asa_number',
+      value: String(b.getFieldValue(key)),
+    });
   }
   function template(type: Command, name?: string) {
     const base = blockTemplate(type, ping);
-    if (type.startsWith('lesson_var_')) base.fields = { NAME: name ?? names[0] ?? 'a' };
+    if (type.startsWith('lesson_var_')) base.fields = { NAME: name ?? defaultName };
     if (type === 'lesson_range') base.fields = { PORT: String(ports[0] ?? 1) };
     if (!lineCount && rear && (type === 'lesson_line' || type === 'lesson_reflectance'))
       base.fields = { INDEX: '3' };
@@ -856,12 +880,41 @@ export const StudioDriveBlocks = forwardRef<
     const board = workspace.current;
     if (!board) return;
     if (isValue(type)) {
-      const hasSlot = destinations(board, type).length > 0;
-      setPicking(hasSlot ? type : undefined);
-      if (block && !sampled && !hasSlot)
-        report(block, 'Перетащите блок на число или условие в программе.');
+      setPicking(type);
+      if (block && !sampled && !destinations(board, type).length)
+        report(block, 'Нажмите «На монитор», чтобы вывести результат.');
     } else {
       setPicking(undefined);
+      if (type === 'lesson_break' || type === 'lesson_continue') {
+        const inLoop = (place: typeof active) => {
+          let parent: Scratch.Block | null = place?.connection.getSourceBlock() ?? null;
+          while (parent) {
+            if (
+              [
+                'asa_repeat',
+                'lesson_forever',
+                'lesson_while',
+                'lesson_for',
+                'lesson_stride',
+                'lesson_do_while',
+              ].includes(parent.type)
+            )
+              return true;
+            parent = parent.getSurroundParent();
+          }
+          return false;
+        };
+        if (!inLoop(active)) {
+          const hasLoop = places.some(inLoop);
+          if (block)
+            report(
+              block,
+              hasLoop ? 'Сначала выберите цикл внизу.' : 'Сначала добавьте «Повторить» или «Пока».',
+            );
+          setShowTargets(hasLoop);
+          return;
+        }
+      }
       append(type);
     }
   };
@@ -1072,9 +1125,10 @@ export const StudioDriveBlocks = forwardRef<
     rear,
     portKey,
     nameKey,
+    defaultName,
   ]);
 
-  function append(type: Command, slot?: string, name?: string) {
+  function append(type: Command, slot?: string, name?: string, valueType?: Command) {
     const board = workspace.current;
     if (!board || readOnly) return;
     const output = isValue(type);
@@ -1091,13 +1145,16 @@ export const StudioDriveBlocks = forwardRef<
     try {
       // append() runs Scratch's neighbour displacement before the connection
       // is made. Stage the new block clear of every existing stack.
+      const state = template(type, name);
+      if (valueType)
+        state.inputs = { TEXT: { ...state.inputs?.['TEXT'], block: template(valueType) } };
       const block = Scratch.serialization.blocks.append(
-        { ...template(type, name), x: board.getBlocksBoundingBox().right + 64, y: 0 },
+        { ...state, x: board.getBlocksBoundingBox().right + 64, y: 0 },
         board,
         { recordUndo: true },
       );
       connection.connect(output ? block.outputConnection! : block.previousConnection!);
-      if (!output) setPicked(block.id);
+      setPicked(valueType ? (block.getInputTargetBlock('TEXT')?.id ?? block.id) : block.id);
       if (block instanceof Scratch.BlockSvg) {
         block.bringToFront();
         void Scratch.renderManagement.finishQueuedRenders().then(() => {
@@ -1117,7 +1174,7 @@ export const StudioDriveBlocks = forwardRef<
       Scratch.Events.setGroup(previous || false);
     }
     flush();
-    if (!output && window.innerWidth <= 600) changeOpen(false);
+    if (window.innerWidth <= 600) changeOpen(false);
     setPicking(undefined);
     setShowTargets(false);
   }
@@ -1217,6 +1274,7 @@ export const StudioDriveBlocks = forwardRef<
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!nameError(newName)) {
+                  preferName(newName);
                   append('lesson_var_set', 'robot_start', newName);
                   setNewName(undefined);
                 }
@@ -1244,9 +1302,22 @@ export const StudioDriveBlocks = forwardRef<
       <div ref={host} className="robotics-studio-workspace" />
       {!readOnly && (
         <div className="studio-place" role="group" aria-label="Куда добавить команду">
-          {picking && options.length ? (
+          {picking ? (
             <>
-              <span>Вместо числа</span>
+              <button
+                type="button"
+                onClick={() =>
+                  append(
+                    picking === 'asa_text' ? 'lesson_write' : 'lesson_serial_print',
+                    undefined,
+                    undefined,
+                    picking,
+                  )
+                }
+              >
+                На монитор
+              </button>
+              {options.length > 0 && <span>Вместо числа</span>}
               {options.map((o) => (
                 <button type="button" key={o.id} onClick={() => append(picking, o.id)}>
                   {o.label}

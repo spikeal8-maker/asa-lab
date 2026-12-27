@@ -250,3 +250,14 @@
 .studio-v29 .studio-code-tools .sa-views i {
   line-height: 1;
 }
+
+.studio-actions .sa-limits {
+  font-size: 13px;
+  margin: 0 0 10px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.studio-actions .sa-limits[data-error='true'] {
+  color: #a52e16;
+  font-weight: 600;
+}
