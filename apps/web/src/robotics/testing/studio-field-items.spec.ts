@@ -1,0 +1,145 @@
+import { describe, it, expect } from 'vitest';
+import { parseRoboticsWorldDocument } from '../world';
+import { createStudioEmptyField } from '@asa-lab/robotics/world-document';
+import { createRoboticsTileStamp, rotateRoboticsObject } from '@asa-lab/robotics/world-authoring';
+import { fieldCatalogCards } from '../field-catalog-view';
+import { editableDimensions, fieldMaterialMass } from '../studio-field-handles';
+import { sampleMass, slopeDegrees } from '../studio-field-items';
+import { editMarking, transformTile, positionStamp } from '../studio-marking';
+import { sampleEv3Floor } from '../studio-ev3-preview';
+import { buildCatalogBody } from '../field-object-presets';
+
+// Values from Studio v29 detail panels, in grams at their displayed precision.
+const expected = {
+  'ball-pool-50': ['plastic', false, 6.0],
+  'ball-pool-70': ['plastic', false, 9.0],
+  'ball-table-tennis': ['plastic', false, 2.7],
+  'ball-tennis': ['felt', false, 58.0],
+  'ball-basketball-7': ['rubber', false, 600.0],
+  'ball-football-5': ['rubber', false, 430.0],
+  'can-330-empty': ['aluminium', false, 13.0],
+  'can-330-full': ['aluminium', false, 343.0],
+  'can-500-empty': ['aluminium', false, 17.0],
+  'can-500-full': ['aluminium', false, 517.0],
+  'foam-20': ['foam', false, 0.28],
+  'foam-30': ['foam', false, 0.94],
+  'foam-50': ['foam', false, 4.38],
+  'block-wood': ['wood', true, 518.4],
+  'wall-board': ['wood', true, 388.8],
+  'cup-inverted': ['ceramic', false, 116.77],
+  'platform-30': ['pvc', true, 590.78],
+  'pedestal-10': ['paper', true, 58.73],
+  'ramp-30': ['pvc', true, 511.86],
+  'hill-30': ['pvc', true, 466.11],
+  'arch-garage': ['pvc', true, 598.89],
+  'book-a4': ['paper', false, 320.0],
+  'book-pocket': ['paper', false, 220.0],
+  'book-ozhegov': ['paper', false, 850.0],
+  'book-a5': ['paper', false, 350.0],
+  'brick-solid': ['clay', false, 3510.0],
+} as const;
+const cards = fieldCatalogCards('', '', true);
+describe('Studio v29 field catalogue', () => {
+  it('keeps object order and separates the Lab samples', () => {
+    expect(cards.map((c) => c.id)).toEqual(Object.keys(expected));
+  });
+  it.each(cards)('$id — finish, editable dimensions and calibrated mass', (item) => {
+    const [material, editable, grams] = expected[item.id as keyof typeof expected];
+    const spec = item.studio!;
+    expect(spec.appearance.material).toBe(material);
+    expect(editableDimensions(item.id)).toBe(editable);
+    expect(Math.abs(spec.massKg * 1000 - grams)).toBeLessThan(0.005001);
+    if (editable && 'widthMm' in spec) {
+      expect(
+        fieldMaterialMass(
+          spec.appearance,
+          spec.widthMm / 1000,
+          spec.depthMm / 1000,
+          spec.heightMm / 1000,
+        ),
+      ).toBeCloseTo(spec.massKg, 7);
+    }
+  });
+  it('keeps contents independent from can material and uses the reference sample', () => {
+    const sample = (id: string) => cards.find((c) => c.id === id)!;
+    expect(
+      sampleMass(sample('can-330-full'), 'pvc') - sampleMass(sample('can-330-empty'), 'pvc'),
+    ).toBeCloseTo(0.33, 9);
+    expect(sampleMass(sample('ball-tennis'), 'felt')).toBeCloseTo(0.058, 9);
+    expect(slopeDegrees('hill-30', 30, 1.5)).toEqual(slopeDegrees('ramp-30', 30, 3));
+    expect(slopeDegrees('platform-30', 30, 3)).toBeUndefined();
+  });
+  it('keeps orientation, height and ceramic contact calibration on placement', () => {
+    const body = buildCatalogBody(
+      'box',
+      'cup',
+      { xMeters: 0.6, yMeters: 1 },
+      {
+        ...cards.find((c) => c.id === 'cup-inverted')!,
+        headingRadians: 0.4,
+        tiltXRadians: 0.2,
+        tiltYRadians: -0.5,
+        baseHeightMeters: 0.1,
+      },
+    );
+    expect(body).toMatchObject({
+      headingRadians: 0.4,
+      tiltXRadians: 0.2,
+      tiltYRadians: -0.5,
+      baseHeightMeters: 0.1,
+      contactFrictionCoefficient: 0.4,
+      restitution: 0.08,
+    });
+  });
+});
+describe('Studio track tiles', () => {
+  it.each(['straight', 'turn', 'cross', 't-junction', 'edge-corner', 'diagonal'] as const)(
+    '%s keeps geometry, backing and angle across rotation, resizing and reload',
+    (kind) => {
+      const placed = createRoboticsTileStamp(kind, createStudioEmptyField(), {
+        xMeters: 0.3,
+        yMeters: 0.9,
+      });
+      const marks = placed.world.field.floorMarks;
+      const resized = transformTile(marks, 0.3, { width: 0.5, depth: 0.15, inverse: true });
+      const moved = positionStamp(resized, { xMeters: 0.6, yMeters: 1 }, 0.3);
+      const saved = editMarking(placed.world, { type: 'paint', marks: moved });
+      const turned = rotateRoboticsObject(saved, placed.keys[0]!, Math.PI / 2);
+      const parsed = parseRoboticsWorldDocument(JSON.parse(JSON.stringify(turned)));
+      if (!parsed.ok) throw Error(parsed.message);
+      const received = parsed.world.field.floorMarks;
+      expect(received.filter((m) => m.backingMeters)).toHaveLength(1);
+      expect(
+        received.every(
+          (m) => m.color === '#ffffff' && m.tileDepthMeters === 0.15 && m.tileWidthMeters === 0.5,
+        ),
+      ).toBe(true);
+      const restored = transformTile(received, 0.3, {
+        inverse: false,
+        heading: 0,
+        depth: 0.3,
+        width: 0.3,
+        center: marks[0]!.groupPivot!,
+      });
+      restored.forEach((m, i) => {
+        expect(m.backingMeters).toBeUndefined();
+        const before = marks[i]!;
+        if (m.kind === 'area' || before.kind === 'area') throw Error('wrong geometry');
+        for (const key of ['xMeters', 'yMeters'] as const) {
+          expect(m.start[key]).toBeCloseTo(before.start[key], 8);
+          expect(m.end[key]).toBeCloseTo(before.end[key], 8);
+          if (m.kind === 'curve' && before.kind === 'curve')
+            expect(m.control[key]).toBeCloseTo(before.control[key], 8);
+        }
+      });
+      if (kind === 'straight') {
+        expect(sampleEv3Floor(parsed.world.field, { xMeters: 0.64, yMeters: 1.21 }).color).toBe(
+          '#27323d',
+        );
+        expect(sampleEv3Floor(parsed.world.field, { xMeters: 0.81, yMeters: 1.04 }).color).not.toBe(
+          '#27323d',
+        );
+      }
+    },
+  );
+});

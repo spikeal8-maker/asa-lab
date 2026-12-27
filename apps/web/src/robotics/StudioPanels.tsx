@@ -12,7 +12,8 @@ import {
   ROBOTICS_OBJECT_MATERIALS,
   type RoboticsObjectAppearance,
 } from '@asa-lab/robotics/world-document';
-import type { FieldCatalogItem } from './field-object-presets';
+import { itemFamily, fieldItemNote, slopeDegrees, sampleMass } from './studio-field-items';
+import { FIELD_CATALOG, type FieldCatalogItem } from './field-object-presets';
 import type {
   RoboticsWorldDocument,
   RoboticsFieldDecoration,
@@ -390,6 +391,17 @@ export function StudioFieldOptions({
   const circle = field.table === 'circle' && field.widthMeters === field.heightMeters;
   const color = field.floorColor?.toLowerCase();
   const customColor = useRef<HTMLInputElement>(null);
+  const presetSteps = extended ? [0.1, 0.3, 0.5, 1] : [0.1, 0.3, 0.5];
+  const [lastStep, setLastStep] = useState<number>();
+  const customStep = presetSteps.includes(field.gridMeters) ? lastStep : field.gridMeters;
+  const chooseGridStep = (step: number) => {
+    const accepted = onEdit({ ...field, gridMeters: step });
+    if (accepted) {
+      if (!presetSteps.includes(step)) setLastStep(step);
+      else if (!presetSteps.includes(field.gridMeters)) setLastStep(field.gridMeters);
+    }
+    return accepted;
+  };
   return (
     <div className="studio-field-options">
       <fieldset className="studio-field-size" disabled={running}>
@@ -514,15 +526,18 @@ export function StudioFieldOptions({
             aria-label="Ячейка сетки"
             disabled={running}
             value={field.gridMeters}
-            onChange={(e) => onEdit({ ...field, gridMeters: Number(e.target.value) })}
+            onChange={(e) => chooseGridStep(Number(e.target.value))}
           >
-            {[...new Set([0.1, 0.3, 0.5, ...(extended ? [1] : []), field.gridMeters])]
-              .sort((a, b) => a - b)
-              .map((v) => (
-                <option key={v} value={v}>
-                  {Number((v * 100).toFixed(3))} × {Number((v * 100).toFixed(3))} см
-                </option>
-              ))}
+            {presetSteps.map((v) => (
+              <option key={v} value={v}>
+                {v === 1 ? '1 × 1 м' : `${v * 100} × ${v * 100} см`}
+              </option>
+            ))}
+            {customStep !== undefined && customStep <= (extended ? 1 : 0.5) && (
+              <option value={customStep}>
+                Свой шаг · {displayNumber.format(customStep * 100)} см
+              </option>
+            )}
           </select>
         </label>
         <RoboticsNumberField
@@ -532,7 +547,7 @@ export function StudioFieldOptions({
           min={2}
           max={extended ? 100 : 50}
           step={0.1}
-          onCommit={(value) => onEdit({ ...field, gridMeters: value / 100 })}
+          onCommit={(value) => chooseGridStep(value / 100)}
         />
         <div className="studio-snap-radius">
           <label title="Удерживайте Alt для свободного перемещения">
@@ -653,6 +668,11 @@ export function StudioFieldOptions({
             />
             Зоны по порядку
           </label>
+          {field.robotEditLocked && (
+            <button type="button" onClick={() => onEdit({ ...field, robotEditLocked: false })}>
+              <StudioIcon name="lock" /> Разблокировать старт
+            </button>
+          )}
           <div className="studio-field-metric">
             {(['xMeters', 'yMeters'] as const).map((axis) => (
               <RoboticsNumberField
@@ -661,11 +681,13 @@ export function StudioFieldOptions({
                 min={0}
                 step={1}
                 max={(axis === 'xMeters' ? field.widthMeters : field.heightMeters) * 100}
+                disabled={!!field.robotEditLocked}
                 value={start[axis] * 100}
                 onCommit={(value) => onStart({ ...start, [axis]: value / 100 })}
               />
             ))}
             <RoboticsNumberField
+              disabled={!!field.robotEditLocked}
               label="Курс старта, °"
               min={-180}
               max={180}
@@ -675,6 +697,7 @@ export function StudioFieldOptions({
             />
             <button
               type="button"
+              disabled={!!field.robotEditLocked}
               className="studio-place-start"
               onClick={onPlaceStart}
               title="Выбрать стартовую точку на поле"
@@ -968,7 +991,9 @@ type Centimeters = [number, number, number];
 
 const materialLabel = {
   aluminium: 'Алюминий',
-  plastic: 'Пластик',
+  plastic: 'Пластик / PLA',
+  pvc: 'ПВХ',
+  ceramic: 'Керамика',
   wood: 'Дерево',
   paper: 'Картон',
   clay: 'Керамический кирпич',
@@ -1221,6 +1246,9 @@ function FieldRotationDialog({
 
 export function StudioObjectCard({
   item,
+  field,
+  spatial,
+  floor,
   selected,
   onClose,
   onPlace,
@@ -1234,11 +1262,14 @@ export function StudioObjectCard({
   onRemove,
 }: {
   item: FieldCatalogItem;
+  field: RoboticsWorldDocument['field'];
+  spatial: boolean;
+  floor: number;
   selected?: RoboticsBall | RoboticsBody | RoboticsRectObstacle | undefined;
   onClose: () => void;
   onPlace: () => void;
   onSettings: () => void;
-  onRotate: (angle: number) => void;
+  onRotate: (angle: number) => boolean;
   onTilt?: ((axis: 'X' | 'Y', radians: number) => boolean) | undefined;
   onChange: (variant: FieldCatalogItem) => boolean;
   onPaste: (() => void) | undefined;
@@ -1251,6 +1282,7 @@ export function StudioObjectCard({
   const [error, setError] = useState('');
   const [precise, setPrecise] = useState(false);
   const [massOpen, setMassOpen] = useState(false);
+  const [axis, setAxis] = useState<'X' | 'Y' | 'Z'>('Z');
   const spec = item.studio;
   if (!spec) return null;
   const locked = Boolean(selected ? selected.editLocked : item.editLocked);
@@ -1271,12 +1303,12 @@ export function StudioObjectCard({
           : 'Закрепить предмет в опыте'
         : 'Подвижный предмет';
   const turnInPlane = (degrees: number) => {
-    if (locked || !Number.isFinite(degrees) || Math.abs(degrees) > 3600) return;
+    if (locked || !Number.isFinite(degrees) || Math.abs(degrees) > 3600) return false;
     const delta = (degrees * Math.PI) / 180;
-    if (selected) onRotate(delta);
+    if (selected) return onRotate(delta);
     else {
       const yaw = (item.headingRadians ?? 0) + delta;
-      onChange({ ...item, headingRadians: Math.atan2(Math.sin(yaw), Math.cos(yaw)) });
+      return onChange({ ...item, headingRadians: Math.atan2(Math.sin(yaw), Math.cos(yaw)) });
     }
   };
   const width = 'diameterMm' in spec ? spec.diameterMm : spec.widthMm;
@@ -1301,6 +1333,30 @@ export function StudioObjectCard({
   const finish = selected?.appearance ?? spec.appearance;
   const mass = selected?.massKg ?? spec.massKg;
   const editable = editableDimensions(item.id);
+  const slope = slopeDegrees(item.id, size[1], size[2]);
+  const family = itemFamily(item.id);
+  const variants = FIELD_CATALOG.filter((c) => c.studio && itemFamily(c.id) === family);
+  const reference = FIELD_CATALOG.find((c) => c.id === item.id) ?? item;
+  const wall =
+    selected && 'widthMeters' in selected && !('kind' in selected) ? selected : undefined;
+  const center = selected
+    ? {
+        xMeters: selected.xMeters + (wall?.widthMeters ?? 0) / 2,
+        yMeters: selected.yMeters + (wall?.heightMeters ?? 0) / 2,
+      }
+    : (item.center ?? { xMeters: field.widthMeters / 2, yMeters: field.heightMeters / 2 });
+  const tilt = selected && 'kind' in selected ? selected : item;
+  const heading =
+    selected && 'headingRadians' in selected ? selected.headingRadians : item.headingRadians;
+  const activeAxis = onTilt ? axis : 'Z';
+  const rotation =
+    (activeAxis === 'X' ? tilt.tiltXRadians : activeAxis === 'Y' ? tilt.tiltYRadians : heading) ??
+    0;
+  const apply = (value: FieldCatalogItem) => {
+    const ok = onChange(value);
+    setError(ok ? '' : 'Проверьте границы поля и соседние предметы.');
+    return ok;
+  };
   const canTip =
     item.id === 'block-wood' ||
     item.id === 'wall-board' ||
@@ -1328,7 +1384,7 @@ export function StudioObjectCard({
         ? {}
         : {
             color: finishes[material][0],
-            ...(editable && finish.massMode !== 'manual' ? { massMode: 'auto' as const } : {}),
+            massMode: 'auto' as const,
           }),
       ...settings,
     };
@@ -1340,8 +1396,8 @@ export function StudioObjectCard({
           ? appearance.massMode === 'auto' && !turning
             ? fieldMaterialMass(appearance, w / 100, d / 100, h / 100)
             : Number(((mass * w * d * h) / (size[0] * size[1] * size[2])).toFixed(9))
-          : settings.massMode === 'auto'
-            ? spec.massKg
+          : settings.massMode === 'auto' || material !== finish.material
+            ? Math.max(item.kind === 'ball' ? 0.001 : 0.0001, sampleMass(reference, material))
             : fallback;
     const min = item.kind === 'ball' ? 0.001 : ROBOTICS_BODY_LIMITS.massKg.min;
     const max = item.kind === 'wall' ? 30 : ROBOTICS_BODY_LIMITS.massKg.max;
@@ -1359,9 +1415,7 @@ export function StudioObjectCard({
         ? { widthMm: w * 10, depthMm: d * 10, heightMm: h * 10 }
         : {}),
     };
-    const accepted = onChange({ ...item, studio: next, editLocked: locked, fixed, ...flags });
-    setError(accepted ? '' : 'Проверьте границы поля и соседние предметы.');
-    return accepted;
+    return apply({ ...item, studio: next, editLocked: locked, fixed, ...flags });
   };
   const massMode = finish.massMode ?? 'auto';
   const configure = (patch: Partial<RoboticsObjectAppearance>, massKg?: number) =>
@@ -1383,6 +1437,7 @@ export function StudioObjectCard({
     <aside
       className="studio-object-card"
       aria-label={name}
+      data-object-id={item.id}
       data-expanded={expanded}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !event.defaultPrevented) {
@@ -1399,10 +1454,15 @@ export function StudioObjectCard({
           className="studio-mass-toggle"
           aria-label="Настроить массу и цвет"
           title="Настроить массу и цвет"
-          aria-expanded={massOpen}
-          onClick={() => setMassOpen(!massOpen)}
+          aria-expanded={expanded || massOpen}
+          onClick={() => {
+            if (expanded) {
+              setExpanded(false);
+              setMassOpen(false);
+            } else setMassOpen(!massOpen);
+          }}
         >
-          {massFormat.format(mass * 1000)} г ▾
+          {mass >= 1 ? massFormat.format(mass) + ' кг' : massFormat.format(mass * 1000) + ' г'} ▾
         </button>
         <button
           type="button"
@@ -1485,7 +1545,96 @@ export function StudioObjectCard({
           </StudioChoice>
         </div>
       </div>
-      {massOpen && (
+      {slope !== undefined && (
+        <output className="studio-field-slope">
+          Наклон поверхности <b>{massFormat.format(slope)}°</b>
+        </output>
+      )}
+      {expanded && (
+        <>
+          <div className="studio-card-coordinates">
+            {(['xMeters', 'yMeters'] as const).map((key, i) => (
+              <RoboticsNumberField
+                key={key}
+                label={i ? 'Y, см' : 'X, см'}
+                value={center[key] * 100}
+                min={0}
+                max={(i ? field.heightMeters : field.widthMeters) * 100}
+                step={0.1}
+                disabled={locked}
+                onCommit={(value) => apply({ ...item, center: { ...center, [key]: value / 100 } })}
+              />
+            ))}
+            <RoboticsNumberField
+              label="Z, см"
+              value={100 * (selected?.baseHeightMeters ?? item.baseHeightMeters ?? floor)}
+              min={0}
+              max={100}
+              step={0.1}
+              disabled={locked || !spatial}
+              onCommit={(value) => apply({ ...item, baseHeightMeters: value / 100 })}
+            />
+          </div>
+          <div className="studio-card-precise">
+            {item.kind !== 'ball' && (
+              <>
+                <label>
+                  Ось поворота
+                  <select
+                    aria-label="Ось точного поворота"
+                    value={activeAxis}
+                    disabled={locked || !onTilt}
+                    onChange={(e) => setAxis(e.currentTarget.value as typeof axis)}
+                  >
+                    {onTilt && (
+                      <>
+                        <option>X</option>
+                        <option>Y</option>
+                      </>
+                    )}
+                    <option>Z</option>
+                  </select>
+                </label>
+                <RoboticsNumberField
+                  key={activeAxis}
+                  label="Угол, °"
+                  min={-360}
+                  max={360}
+                  step={1}
+                  value={(rotation * 180) / Math.PI}
+                  disabled={locked}
+                  onCommit={(value) => {
+                    const delta = (value * Math.PI) / 180 - rotation;
+                    if (activeAxis !== 'Z' && onTilt) return onTilt(activeAxis, delta);
+                    return turnInPlane((delta * 180) / Math.PI);
+                  }}
+                />
+              </>
+            )}
+            {variants.length > 1 && (
+              <label className="studio-card-variant">
+                Вариант предмета
+                <select
+                  aria-label="Вариант предмета"
+                  disabled={locked}
+                  value={item.id}
+                  onChange={(event) => {
+                    const chosen = variants.find((c) => c.id === event.currentTarget.value);
+                    if (chosen) apply({ ...item, ...chosen, fixed });
+                  }}
+                >
+                  {variants.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+        </>
+      )}
+      {(massOpen || expanded) && (
         <div className="studio-mass-inputs">
           <label>
             Масса
@@ -1512,7 +1661,9 @@ export function StudioObjectCard({
           />
           {editable &&
             massMode === 'auto' &&
-            (finish.material === 'plastic' || finish.material === 'paper') && (
+            (finish.material === 'plastic' ||
+              finish.material === 'paper' ||
+              finish.material === 'pvc') && (
               <>
                 <RoboticsNumberField
                   label="Стенка, мм"
@@ -1520,7 +1671,7 @@ export function StudioObjectCard({
                   max={30}
                   step={0.5}
                   disabled={locked}
-                  value={finish.shellMm ?? (finish.material === 'paper' ? 3 : 2)}
+                  value={finish.shellMm ?? 2}
                   onCommit={(shellMm) => configure({ shellMm, massMode: 'auto' })}
                 />
                 {finish.material === 'plastic' && (
@@ -1558,7 +1709,7 @@ export function StudioObjectCard({
       {error && <p role="alert">{error}</p>}
       {info && (
         <p>
-          {item.label} · {size.map((n) => displayNumber.format(n * 10)).join(' × ')} мм ·{' '}
+          {fieldItemNote(item.id)} {size.map((n) => displayNumber.format(n * 10)).join(' × ')} мм ·{' '}
           {materialLabel[finish.material]}
         </p>
       )}

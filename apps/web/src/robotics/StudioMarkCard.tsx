@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { StudioIcon } from './StudioIcon';
 import { RoboticsNumberField } from './RoboticsNumberField';
-import type { FieldMarking } from './studio-marking';
+import { transformTile, type FieldMarking } from './studio-marking';
 import type { RoboticsFieldDecoration } from '@asa-lab/robotics/world-document';
 
 export function StudioMarkCard({
+  tileSize,
+  onPlace,
   marking,
   onChange,
   onClose,
@@ -16,34 +18,44 @@ export function StudioMarkCard({
   onRemove,
   onRotate,
 }: {
+  tileSize: number;
+  onPlace?: () => void;
   marking: FieldMarking;
   onChange: (value: FieldMarking) => boolean;
   onClose: () => void;
-  onMore: () => void;
-  onCopy: () => void;
-  onPaste: (() => void) | undefined;
-  onDuplicate: () => void;
-  onRemove: () => void;
-  onRotate: () => void;
+  onMore?: () => void;
+  onCopy?: () => void;
+  onPaste?: (() => void) | undefined;
+  onDuplicate?: () => void;
+  onRemove?: () => void;
+  onRotate?: () => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const [info, setInfo] = useState(false);
   const visual = marking.type === 'visual' ? marking.visual : undefined;
   const lines = marking.type === 'paint' ? marking.marks : [];
   const first = lines[0];
+  const tile = first && first.kind !== 'area' && first.groupId && first.label === 'Плитка трассы';
+  const locked = !!first?.editLocked;
+  const inverse = lines.some((m) => !!m.backingMeters);
+  const resize = (patch: Parameters<typeof transformTile>[2]) =>
+    onChange({ type: 'paint', marks: transformTile(lines, tileSize, patch) });
   const text = visual?.kind === 'text';
-  const title = text
-    ? 'Надпись'
-    : visual?.kind === 'circle'
-      ? 'Круг'
-      : visual
-        ? 'Прямоугольник'
-        : first?.kind === 'area'
-          ? 'Область'
-          : first?.kind === 'curve'
-            ? 'Плавный поворот'
-            : lines.length > 1
-              ? 'Фрагмент трассы'
-              : 'Нарисованная линия';
+  const title = tile
+    ? 'Плитка трассы'
+    : text
+      ? 'Надпись'
+      : visual?.kind === 'circle'
+        ? 'Круг'
+        : visual
+          ? 'Прямоугольник'
+          : first?.kind === 'area'
+            ? 'Область'
+            : first?.kind === 'curve'
+              ? 'Плавный поворот'
+              : lines.length > 1
+                ? 'Фрагмент трассы'
+                : 'Нарисованная линия';
   const patch = (values: Partial<RoboticsFieldDecoration>) =>
     !!visual && onChange({ type: 'visual', visual: { ...visual, ...values } });
   const color = visual?.strokeColor ?? first!.color;
@@ -56,6 +68,9 @@ export function StudioMarkCard({
     <aside
       className="studio-object-card studio-mark-card"
       aria-label={title}
+      data-tile={!!tile}
+      data-expanded={expanded}
+      data-stamp-draft={!!onPlace}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !event.defaultPrevented) {
           event.stopPropagation();
@@ -65,6 +80,30 @@ export function StudioMarkCard({
     >
       <header>
         <strong>{title}</strong>
+        {tile && (
+          <>
+            <button
+              type="button"
+              aria-label="Защитить положение плитки"
+              aria-pressed={locked}
+              onClick={() =>
+                onChange({
+                  type: 'paint',
+                  marks: lines.map((m) => ({ ...m, editLocked: !locked })),
+                })
+              }
+            >
+              <StudioIcon name={locked ? 'lock' : 'unlock'} />
+            </button>
+            <button
+              type="button"
+              aria-label={expanded ? 'Уменьшить карточку' : 'Увеличить карточку'}
+              onClick={() => setExpanded(!expanded)}
+            >
+              <StudioIcon name="expand" />
+            </button>
+          </>
+        )}
         <button
           type="button"
           aria-label="О разметке"
@@ -74,9 +113,11 @@ export function StudioMarkCard({
         >
           <StudioIcon name="info" />
         </button>
-        <button type="button" title="Свойства" aria-label="Свойства" onClick={onMore}>
-          <StudioIcon name="measure" />
-        </button>
+        {!onPlace && (
+          <button type="button" title="Свойства" aria-label="Свойства" onClick={onMore}>
+            <StudioIcon name="measure" />
+          </button>
+        )}
         <button type="button" aria-label="Закрыть карточку разметки" onClick={onClose}>
           ×
         </button>
@@ -143,7 +184,73 @@ export function StudioMarkCard({
             }}
           />
         )}
-        {first && first.kind !== 'area' && (
+        {tile && first.groupPivot && (
+          <>
+            <RoboticsNumberField
+              label="Шир., см"
+              min={10}
+              max={100}
+              step={1}
+              value={(first.tileWidthMeters ?? first.backingMeters ?? tileSize) * 100}
+              disabled={locked}
+              onCommit={(v) => resize({ width: v / 100 })}
+            />
+            <RoboticsNumberField
+              label="Длин., см"
+              min={10}
+              max={100}
+              step={1}
+              value={(first.tileDepthMeters ?? first.backingMeters ?? tileSize) * 100}
+              disabled={locked}
+              onCommit={(v) => resize({ depth: v / 100 })}
+            />
+            <label className="studio-tile-inverse">
+              <input
+                type="checkbox"
+                aria-label="Белая линия"
+                checked={inverse}
+                onChange={(e) => resize({ inverse: e.currentTarget.checked })}
+              />
+              Белая линия
+            </label>
+            {expanded && (
+              <>
+                <label>
+                  Вариант плитки
+                  <select
+                    value={inverse ? 'white' : 'black'}
+                    onChange={(e) => resize({ inverse: e.target.value === 'white' })}
+                  >
+                    <option value="black">Чёрная линия</option>
+                    <option value="white">Белая линия</option>
+                  </select>
+                </label>
+                {(['xMeters', 'yMeters'] as const).map((key, i) => (
+                  <RoboticsNumberField
+                    key={key}
+                    label={i ? 'Y, см' : 'X, см'}
+                    min={0}
+                    max={1200}
+                    step={0.1}
+                    disabled={locked}
+                    value={first.groupPivot![key] * 100}
+                    onCommit={(v) => resize({ center: { ...first.groupPivot!, [key]: v / 100 } })}
+                  />
+                ))}
+                <RoboticsNumberField
+                  label="Угол, °"
+                  min={-360}
+                  max={360}
+                  step={1}
+                  disabled={locked}
+                  value={((first.tileHeadingRadians ?? 0) * 180) / Math.PI}
+                  onCommit={(v) => resize({ heading: (v * Math.PI) / 180 })}
+                />
+              </>
+            )}
+          </>
+        )}
+        {(!tile || expanded) && first && first.kind !== 'area' && (
           <RoboticsNumberField
             label="Толщина, мм"
             min={lines.every((m) => m.kind === 'line' && m.groupId) ? 3 : 5}
@@ -163,7 +270,12 @@ export function StudioMarkCard({
         {first && first.kind !== 'area' && (
           <button
             type="button"
-            onClick={onRotate}
+            disabled={locked}
+            onClick={
+              tile
+                ? () => resize({ heading: (first.tileHeadingRadians ?? 0) + Math.PI / 2 })
+                : onRotate
+            }
             title="Повернуть в плоскости поля"
             aria-label="Повернуть разметку на 90°"
           >
@@ -172,36 +284,38 @@ export function StudioMarkCard({
           </button>
         )}
       </div>
-      <div className="studio-mark-ink" role="group" aria-label={colorLabel}>
-        <input
-          type="color"
-          aria-label={colorLabel}
-          title={colorLabel}
-          value={color}
-          onChange={(e) => paint(e.currentTarget.value)}
-        />
-        {(
-          [
-            ['#29343d', 'Графит'],
-            ['#ffffff', 'Белый'],
-            ['#2364d5', 'Синий'],
-            ['#d43649', 'Красный'],
-            ['#138458', 'Зелёный'],
-            ['#f5ba31', 'Жёлтый'],
-          ] as const
-        ).map(([v, name]) => (
-          <button
-            key={v}
-            title={name}
-            aria-label={name}
-            aria-pressed={color.toLowerCase() === v}
-            type="button"
-            onClick={() => paint(v)}
-          >
-            <span style={{ backgroundColor: v }} />
-          </button>
-        ))}
-      </div>
+      {(!tile || expanded) && (
+        <div className="studio-mark-ink" role="group" aria-label={colorLabel}>
+          <input
+            type="color"
+            aria-label={colorLabel}
+            title={colorLabel}
+            value={color}
+            onChange={(e) => paint(e.currentTarget.value)}
+          />
+          {(
+            [
+              ['#29343d', 'Графит'],
+              ['#ffffff', 'Белый'],
+              ['#2364d5', 'Синий'],
+              ['#d43649', 'Красный'],
+              ['#138458', 'Зелёный'],
+              ['#f5ba31', 'Жёлтый'],
+            ] as const
+          ).map(([v, name]) => (
+            <button
+              key={v}
+              title={name}
+              aria-label={name}
+              aria-pressed={color.toLowerCase() === v}
+              type="button"
+              onClick={() => paint(v)}
+            >
+              <span style={{ backgroundColor: v }} />
+            </button>
+          ))}
+        </div>
+      )}
       {info && (
         <p>
           {text
@@ -212,35 +326,45 @@ export function StudioMarkCard({
         </p>
       )}
       <footer>
-        <span>{lines.length > 1 ? lines.length + ' штр.' : visual ? 'За углы' : 'За линию'}</span>
-        <button
-          type="button"
-          title="Копировать (Ctrl+C)"
-          aria-label="Копировать разметку"
-          onClick={onCopy}
-        >
-          <StudioIcon name="copy" />
-        </button>
-        <button
-          type="button"
-          title="Вставить (Ctrl+V)"
-          aria-label="Вставить разметку"
-          disabled={!onPaste}
-          onClick={onPaste}
-        >
-          <StudioIcon name="paste" />
-        </button>
-        <button
-          type="button"
-          title="Дублировать (Ctrl+D)"
-          aria-label="Дублировать разметку"
-          onClick={onDuplicate}
-        >
-          <FieldPanelIcon name="duplicate" />
-        </button>
-        <button type="button" title="Удалить" aria-label="Удалить разметку" onClick={onRemove}>
-          <FieldPanelIcon name="remove" />
-        </button>
+        {onPlace ? (
+          <button type="button" className="studio-place-object" onClick={onPlace}>
+            ＋ Поставить на поле
+          </button>
+        ) : (
+          <>
+            <span>
+              {lines.length > 1 ? lines.length + ' штр.' : visual ? 'За углы' : 'За линию'}
+            </span>
+            <button
+              type="button"
+              title="Копировать (Ctrl+C)"
+              aria-label="Копировать разметку"
+              onClick={onCopy}
+            >
+              <StudioIcon name="copy" />
+            </button>
+            <button
+              type="button"
+              title="Вставить (Ctrl+V)"
+              aria-label="Вставить разметку"
+              disabled={!onPaste}
+              onClick={onPaste}
+            >
+              <StudioIcon name="paste" />
+            </button>
+            <button
+              type="button"
+              title="Дублировать (Ctrl+D)"
+              aria-label="Дублировать разметку"
+              onClick={onDuplicate}
+            >
+              <FieldPanelIcon name="duplicate" />
+            </button>
+            <button type="button" title="Удалить" aria-label="Удалить разметку" onClick={onRemove}>
+              <FieldPanelIcon name="remove" />
+            </button>
+          </>
+        )}
       </footer>
     </aside>
   );

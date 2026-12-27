@@ -165,6 +165,9 @@ export function rotateRoboticsObject(
           ? {
               ...transformMark(mark, (point) => rotated(point, pivot, deltaRadians)),
               ...(mark.groupPivot ? { groupPivot: { ...pivot } } : {}),
+              ...(mark.tileWidthMeters || mark.backingMeters || mark.label === 'Плитка трассы'
+                ? { tileHeadingRadians: angle((mark.tileHeadingRadians ?? 0) + deltaRadians) }
+                : {}),
             }
           : mark,
       ),
@@ -336,6 +339,9 @@ export function createRoboticsTileStamp(
     const common = {
       id: nextRoboticsObjectId(result, 'mark'),
       label: 'Плитка трассы',
+      tileWidthMeters: size,
+      tileDepthMeters: size,
+      tileHeadingRadians: angle((quarterTurns * Math.PI) / 2),
       ...(inverse && result === world ? { backingMeters: size } : {}),
       groupId,
       groupPivot: pivot,

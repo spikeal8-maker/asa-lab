@@ -1,0 +1,210 @@
+/* Shared compact and expanded v29 editor, including short landscape screens. */
+.studio-v29 .studio-object-card[data-object-id] > :is(header, footer) {
+  position: sticky;
+  z-index: 2;
+  background: white;
+}
+.studio-v29 .studio-object-card[data-object-id] > header {
+  top: 0;
+}
+.studio-v29 .studio-object-card[data-object-id] > footer {
+  bottom: 0;
+}
+.studio-v29 .studio-object-card[data-object-id] > :not(canvas) {
+  flex-shrink: 0;
+  min-width: 0;
+}
+.studio-v29 .studio-object-card[data-object-id][data-expanded='true'] > canvas {
+  height: 116px;
+  flex-shrink: 0;
+}
+.studio-card-coordinates,
+.studio-card-precise {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 6px;
+  padding: 4px 8px;
+}
+.studio-card-precise {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.studio-card-precise:empty {
+  display: none;
+}
+.studio-card-variant {
+  grid-column: 1/-1;
+}
+.studio-v29 :is(.studio-card-precise, .studio-card-coordinates) label {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  color: #516079;
+  font-size: 11px;
+  line-height: 1.3;
+  font-weight: 500;
+}
+.studio-v29 :is(.studio-card-precise, .studio-card-coordinates) :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  height: 29px;
+  font-size: 12px;
+  padding: 2px 6px;
+  border: 1px solid #dfe5f0;
+  border-radius: 6px;
+  color: #253451;
+  background: #f8faff;
+}
+.studio-v29 .studio-field-slope {
+  padding: 3px 8px;
+  color: #445775;
+}
+.studio-field-slope b {
+  float: right;
+}
+.studio-v29 .studio-track-upload,
+.studio-v29 .studio-track-upload button,
+.studio-v29 .studio-tile-inverse {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 4px 6px;
+}
+.studio-v29 .studio-track-upload {
+  justify-content: space-between;
+}
+.studio-v29 .studio-track-upload button {
+  border: 1px dashed #b6c4df;
+  background: white;
+  color: #314e85;
+  border-radius: 6px;
+  min-height: 34px;
+}
+.studio-v29 .studio-track-upload svg {
+  width: 18px;
+  height: 18px;
+}
+.studio-v29 .studio-track-paint svg {
+  width: 17px;
+  height: 17px;
+}
+.studio-v29 .studio-track-paint input[type='search'] {
+  flex: 1;
+}
+.studio-v29 .studio-track-paint input[type='color'] {
+  flex: 0 0 29px;
+}
+.studio-v29 .studio-drawing-settings .studio-draw-shape {
+  font-weight: 500;
+  font-size: 18px;
+}
+.studio-v29 .studio-drawing-settings {
+  overflow-x: auto;
+  max-width: calc(100% - 12px);
+}
+@media (max-width: 760px), (max-height: 520px) {
+  .studio-v29 .studio-object-card[data-object-id][data-expanded='true'] > canvas {
+    height: 80px;
+  }
+  .studio-v29 :is(.studio-card-precise, .studio-card-coordinates) :is(input, select) {
+    height: 34px;
+  }
+}
+
+.studio-v29 .studio-object-card:is([data-tile='true'], .studio-course-card) {
+  width: min(306px, calc(100% - 12px));
+}
+.studio-v29 .studio-object-card:is([data-tile='true'], .studio-course-card)[data-expanded='true'] {
+  width: min(344px, calc(100% - 12px));
+}
+.studio-v29 .studio-object-card[data-stamp-draft] > :is(header, footer) {
+  position: sticky;
+  z-index: 2;
+  background: white;
+}
+.studio-v29 .studio-object-card[data-stamp-draft] > header {
+  top: 0;
+}
+.studio-v29 .studio-object-card[data-stamp-draft] > footer {
+  bottom: 0;
+}
+.studio-v29 .studio-object-card[data-stamp-draft] > * {
+  flex-shrink: 0;
+}
+.studio-v29 .studio-object-card .studio-mark-inputs .studio-tile-inverse {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px;
+  min-height: 30px;
+}
+.studio-v29 .studio-object-card .studio-mark-inputs .studio-tile-inverse input {
+  width: 16px;
+  height: 16px;
+}
+.studio-v29 .studio-mark-inputs select {
+  font-size: 12px;
+  padding: 4px;
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid #dfe5f0;
+  color: #253451;
+  background: #f8faff;
+}
+
+.studio-v29 .studio-object-card[data-tile='true']:not([data-expanded='true']) .studio-mark-inputs {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr);
+}
+.studio-v29
+  .studio-object-card[data-tile='true']:not([data-expanded='true'])
+  .studio-mark-inputs
+  > button {
+  grid-column: 1/-1;
+  justify-self: end;
+}
+.studio-v29 .studio-object-card[data-tile='true']:not([data-expanded='true']) .studio-mark-inputs {
+  row-gap: 2px;
+  padding-block: 4px;
+}
+.studio-v29 .studio-object-card.studio-course-card .studio-zone-grid {
+  padding-block: 5px;
+}
+.studio-v29 .studio-object-card.studio-course-card :is(.studio-zone-grid, .studio-zone-row) label {
+  margin: 0;
+}
+.studio-v29 .studio-object-card.studio-course-card .studio-zone-row {
+  padding-block: 2px;
+}
+.studio-v29
+  .studio-object-card.studio-course-card
+  .studio-zone-row
+  label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+}
+.studio-v29 .studio-object-card.studio-course-card .studio-zone-row input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+}
+.studio-v29 .studio-track-paint:has(input[type='search']) input {
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .studio-v29[data-studio='true']
+    [data-mobile-dock]
+    .robotics-field-palette-grid[data-catalog='tracks']
+    .robotics-field-palette-card {
+    min-width: 0;
+    min-height: 148px;
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .studio-v29 .studio-object-card:is([data-object-id], [data-stamp-draft]) {
+    position: fixed;
+    right: 6px;
+    top: 82px;
+    max-height: calc(100dvh - 90px);
+  }
+}

@@ -1,3 +1,4 @@
+import { itemFamily, itemFamilies } from './studio-field-items';
 import {
   FIELD_CATALOG,
   fieldItemCategory,
@@ -7,12 +8,7 @@ import {
 
 // Keep the Studio display order separate from the authored presets and their calibrations.
 function paletteOrder(item: FieldCatalogItem) {
-  if (!item.studio) return 6;
-  if (item.kind === 'ball') return 0;
-  if (item.kind === 'can') return 1;
-  if (item.kind === 'wall') return 3;
-  if (fieldItemCategory(item) === 'books') return 4;
-  return item.id === 'brick-solid' ? 5 : 2;
+  return item.studio ? itemFamilies.indexOf(itemFamily(item.id)) : itemFamilies.length;
 }
 
 function searchable(text: string) {

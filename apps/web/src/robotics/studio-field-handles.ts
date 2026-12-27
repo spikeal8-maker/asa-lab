@@ -3,60 +3,12 @@ import {
   bodyRotation,
   ROBOTICS_BODY_LIMITS,
   type RoboticsFieldDecoration,
-  type RoboticsObjectMaterial,
-  type RoboticsObjectAppearance,
   type RoboticsObjectKey,
   type RoboticsWorldDocument,
 } from '@asa-lab/robotics/world-document';
 
-// Studio v29 material colours and solid densities (kg/m³). Contact
-// coefficients come from the same Lab builders as palette placement.
-export const finishes = {
-  plastic: ['#8eabc9', 1240],
-  felt: ['#91a56c', 220],
-  rubber: ['#63717d', 1100],
-  foam: ['#abd8cf', 35],
-  wood: ['#c9a474', 600],
-  aluminium: ['#b8c7d3', 2700],
-  clay: ['#b56f54', 1800],
-  paper: ['#d6c3a0', 700],
-} as const satisfies Record<RoboticsObjectMaterial, readonly [string, number]>;
-
-// Inputs are outside dimensions in metres. Infill occupies only the cavity.
-export function fieldMaterialMass(
-  appearance: RoboticsObjectAppearance,
-  w: number,
-  d: number,
-  h: number,
-) {
-  const { material, variantId } = appearance;
-  const t = Math.min(
-    (appearance.shellMm ?? (material === 'paper' ? 3 : 2)) / 1000,
-    w / 2,
-    d / 2,
-    h / 2,
-  );
-  const inside = (x: number, y: number, z: number) =>
-    Math.max(0, x - 2 * t) * Math.max(0, y - 2 * t) * Math.max(0, z - 2 * t);
-  let volume = w * d * h,
-    inner = inside(w, d, h);
-  if (variantId === 'arch-garage') {
-    const leg = Math.min(0.035, w * 0.2);
-    volume = 2 * leg * d * h * 0.78 + w * d * h * 0.22;
-    inner = 2 * inside(leg, d, h * 0.78) + inside(w, d, h * 0.22);
-  } else if (variantId === 'ramp-30' || variantId === 'hill-30') {
-    const perimeter =
-      variantId === 'hill-30' ? d + 2 * Math.hypot(h, d / 2) : d + h + Math.hypot(h, d);
-    volume /= 2;
-    inner =
-      ((Math.max(0, w - 2 * t) * d * h) / 2) * Math.max(0, 1 - (t * perimeter) / (d * h)) ** 2;
-  }
-  const fill =
-    material === 'plastic' ? (appearance.infillPercent ?? 20) / 100 : material === 'paper' ? 0 : 1;
-  return Number(
-    ((volume - Math.min(volume, inner) * (1 - fill)) * finishes[material][1]).toFixed(9),
-  );
-}
+import { fieldMaterialMass } from './studio-field-items';
+export { finishes, fieldMaterialMass } from './studio-field-items';
 
 export const fieldGrips = [
   { axis: 0, sign: -1, label: 'Ширина слева' },
@@ -93,9 +45,15 @@ export interface HandleLayer {
 }
 
 export function editableDimensions(id: string) {
-  return ['wall-board', 'block-wood', 'platform-30', 'ramp-30', 'hill-30', 'arch-garage'].includes(
-    id,
-  );
+  return [
+    'wall-board',
+    'block-wood',
+    'platform-30',
+    'pedestal-10',
+    'ramp-30',
+    'hill-30',
+    'arch-garage',
+  ].includes(id);
 }
 
 export function gripAxis(grip: FieldGrip, orientation: Quaternion) {
