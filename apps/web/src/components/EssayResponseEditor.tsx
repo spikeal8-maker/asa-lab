@@ -1,3 +1,4 @@
+import { useLessonResult } from './InteractiveLesson';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api, type EssayLearningResponse } from '../api';
 import { subscribeTelemetry, telemetryContext } from '../telemetry-context';
@@ -283,29 +284,28 @@ export function EssayResponseEditor({
     textRef.current = next;
     remember(next);
   }
-  useEffect(() => {
-    function insert(event: Event) {
-      const detail = (event as CustomEvent).detail;
+  useLessonResult(
+    activityRunId,
+    Boolean(response?.attempt && response.canEdit && !busy && !conflict && !tool),
+    (result) => {
       if (
-        detail?.answer !== activityRunId ||
-        typeof detail.result !== 'string' ||
-        !detail.result ||
-        detail.result.length > 4000 ||
         !active() ||
-        !response?.canEdit ||
+        !response?.attempt ||
+        !response.canEdit ||
+        operation.current ||
         busy ||
         conflict ||
-        tool
+        tool ||
+        !result ||
+        result.length > 4000
       )
-        return;
-      const next = [textRef.current, detail.result].filter(Boolean).join('\n');
-      if (next.length > 40000) return;
+        return false;
+      const next = [textRef.current, result].filter(Boolean).join('\n');
+      if (next.length > 40000) return false;
       changeText(next);
-      event.preventDefault();
-    }
-    window.addEventListener('asa-insert-lesson-answer', insert);
-    return () => window.removeEventListener('asa-insert-lesson-answer', insert);
-  });
+      return true;
+    },
+  );
   return (
     <section
       className="essay-response"

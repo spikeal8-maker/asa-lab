@@ -892,39 +892,35 @@ export function SeatCourses({
                           <small>{courseActivityStatus(occurrence)}</small>
                         </div>
                         <AssignmentGoal goal={occurrence.goal} />
-                        {occurrence.blocks ? (
-                          <LessonAnswer.Provider
-                            value={
-                              occurrence.activityKind === 'essay' ? occurrence.activityRunId : ''
-                            }
-                          >
-                            <TaskBlocks blocks={occurrence.blocks} />
-                          </LessonAnswer.Provider>
-                        ) : null}
-                        {occurrence.activityKind === 'quiz' ? (
-                          <QuizResponsePlayer
-                            key={occurrence.activityRunId}
-                            activityRunId={occurrence.activityRunId}
-                            renderedTaskBlocks={occurrence.blocks ?? null}
-                            onChanged={reload}
-                            onRegisterLeaveGuard={registerResponseGuard}
-                          />
-                        ) : occurrence.activityKind === 'file' ? (
-                          <FileResponseEditor
-                            activityRunId={occurrence.activityRunId}
-                            activityVersionId={occurrence.learningActivityVersionId}
-                            onChanged={reload}
-                            onRegisterLeaveGuard={registerResponseGuard}
-                          />
-                        ) : (
-                          <EssayResponseEditor
-                            key={occurrence.activityRunId}
-                            activityRunId={occurrence.activityRunId}
-                            activityVersionId={occurrence.learningActivityVersionId}
-                            onChanged={reload}
-                            onRegisterLeaveGuard={registerResponseGuard}
-                          />
-                        )}
+                        <LessonAnswer
+                          run={occurrence.activityKind === 'essay' ? occurrence.activityRunId : ''}
+                        >
+                          {occurrence.blocks ? <TaskBlocks blocks={occurrence.blocks} /> : null}
+                          {occurrence.activityKind === 'quiz' ? (
+                            <QuizResponsePlayer
+                              key={occurrence.activityRunId}
+                              activityRunId={occurrence.activityRunId}
+                              renderedTaskBlocks={occurrence.blocks ?? null}
+                              onChanged={reload}
+                              onRegisterLeaveGuard={registerResponseGuard}
+                            />
+                          ) : occurrence.activityKind === 'file' ? (
+                            <FileResponseEditor
+                              activityRunId={occurrence.activityRunId}
+                              activityVersionId={occurrence.learningActivityVersionId}
+                              onChanged={reload}
+                              onRegisterLeaveGuard={registerResponseGuard}
+                            />
+                          ) : (
+                            <EssayResponseEditor
+                              key={occurrence.activityRunId}
+                              activityRunId={occurrence.activityRunId}
+                              activityVersionId={occurrence.learningActivityVersionId}
+                              onChanged={reload}
+                              onRegisterLeaveGuard={registerResponseGuard}
+                            />
+                          )}
+                        </LessonAnswer>
                       </div>
                     );
                   }

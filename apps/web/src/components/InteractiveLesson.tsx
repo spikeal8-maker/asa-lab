@@ -1,10 +1,70 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { lessonDocument } from '../learning/interactive-document';
 import { unpackInteractive, maxPackage, packageSuffix } from '../learning/interactive-package';
 import './interactive-lesson.css';
 
 import { LessonActor } from '../learning/lesson-actor';
-export const LessonAnswer = createContext('');
+type DraftTarget = { append: (result: string) => boolean };
+const DraftContext = createContext<{
+  run: string;
+  target: DraftTarget | null;
+  register: (value: DraftTarget | null) => void;
+} | null>(null);
+// The activity owns both the exercise and the draft. A click cannot reach
+// another assignment, and the control waits for the editable attempt.
+export function LessonAnswer({ run, children }: { run: string; children?: ReactNode }) {
+  const [target, register] = useState<DraftTarget | null>(null);
+  return (
+    <DraftContext.Provider value={{ run, target, register }}>{children}</DraftContext.Provider>
+  );
+}
+export function useLessonResult(run: string, enabled: boolean, insert: (value: string) => boolean) {
+  const owner = useContext(DraftContext);
+  const register = owner?.run === run ? owner.register : null;
+  const current = useRef(insert);
+  useLayoutEffect(() => {
+    current.current = insert;
+  });
+  useLayoutEffect(() => {
+    if (!register || !enabled) return;
+    register({ append: (value) => current.current(value) });
+    return () => register(null);
+  }, [enabled, register, run]);
+}
+export function AddLessonResult({ result }: { result: string }) {
+  const owner = useContext(DraftContext);
+  const [notice, setNotice] = useState('');
+  if (!owner?.run) return null;
+  return (
+    <>
+      <button
+        type="button"
+        disabled={!owner.target}
+        onClick={() => {
+          const accepted = owner.target?.append(result);
+          setNotice(
+            accepted
+              ? 'Результат добавлен в черновик. Проверьте и отправьте ответ.'
+              : 'Не удалось добавить результат. Проверьте доступность и длину ответа.',
+          );
+        }}
+      >
+        Добавить к ответу
+      </button>
+      <small role="status">
+        {owner.target ? notice : 'Сначала откройте черновик письменного ответа.'}
+      </small>
+    </>
+  );
+}
 const prefix = 'asa:lesson:v1:';
 export function InteractiveLesson({
   file,
@@ -18,7 +78,7 @@ export function InteractiveLesson({
   id: string;
 }) {
   const actor = useContext(LessonActor);
-  const answer = useContext(LessonAnswer);
+  const answer = useContext(DraftContext)?.run ?? '';
   const key = actor && src ? prefix + JSON.stringify([actor, answer, src, id]) : '';
   const [page, setPage] = useState('');
   const [expanded, setExpanded] = useState(false);
@@ -34,6 +94,15 @@ export function InteractiveLesson({
       data == null ? '' : (typeof data === 'string' ? data : JSON.stringify(data)).slice(0, 4000),
     );
   }
+  useEffect(() => {
+    if (!key) return;
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved && saved.length <= 16384) showResult(JSON.parse(saved).result);
+    } catch {
+      /* Opening the lesson will explain when storage is unavailable. */
+    }
+  }, [key]);
   async function start() {
     setNotice('');
     setLoading(true);
@@ -163,26 +232,7 @@ export function InteractiveLesson({
         <div className="interactive-result">
           <strong>Результат упражнения</strong>
           <output>{result}</output>
-          {answer && (
-            <button
-              type="button"
-              onClick={() => {
-                const accepted = !window.dispatchEvent(
-                  new CustomEvent('asa-insert-lesson-answer', {
-                    cancelable: true,
-                    detail: { answer, result },
-                  }),
-                );
-                setNotice(
-                  accepted
-                    ? 'Результат добавлен в черновик. Проверьте и отправьте ответ.'
-                    : 'Откройте редактируемый письменный ответ.',
-                );
-              }}
-            >
-              Добавить к ответу
-            </button>
-          )}
+          <AddLessonResult key={result} result={result} />
         </div>
       )}
       {notice && <p role="status">{notice}</p>}

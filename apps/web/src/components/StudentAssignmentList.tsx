@@ -201,9 +201,7 @@ export function StudentAssignmentList({
               </header>
               {open && (
                 <div className="seat-assignment-full">
-                  <LessonAnswer.Provider
-                    value={type === 'essay' ? (assignment.activityRunId ?? '') : ''}
-                  >
+                  <LessonAnswer run={type === 'essay' ? (assignment.activityRunId ?? '') : ''}>
                     <AssignmentView
                       assignment={assignment}
                       aside={
@@ -231,37 +229,37 @@ export function StudentAssignmentList({
                         ) : null
                       }
                     />
-                  </LessonAnswer.Provider>
 
-                  {hasResponse && assignment.activityRunId && (
-                    <div ref={response} className="student-response" tabIndex={-1}>
-                      <h4>{type === 'quiz' ? 'Вопросы теста' : 'Ответ на задание'}</h4>
-                      {type === 'essay' && assignment.activityVersionId ? (
-                        <EssayResponseEditor
-                          key={assignment.activityRunId}
-                          activityRunId={assignment.activityRunId}
-                          activityVersionId={assignment.activityVersionId ?? null}
-                          onChanged={reload}
-                          onRegisterLeaveGuard={registerResponseGuard}
-                        />
-                      ) : type === 'file' ? (
-                        <FileResponseEditor
-                          activityRunId={assignment.activityRunId}
-                          activityVersionId={assignment.activityVersionId ?? null}
-                          onChanged={reload}
-                          onRegisterLeaveGuard={registerResponseGuard}
-                        />
-                      ) : type === 'quiz' ? (
-                        <QuizResponsePlayer
-                          key={assignment.activityRunId}
-                          activityRunId={assignment.activityRunId}
-                          renderedTaskBlocks={assignment.blocks ?? null}
-                          onChanged={reload}
-                          onRegisterLeaveGuard={registerResponseGuard}
-                        />
-                      ) : null}
-                    </div>
-                  )}
+                    {hasResponse && assignment.activityRunId && (
+                      <div ref={response} className="student-response" tabIndex={-1}>
+                        <h4>{type === 'quiz' ? 'Вопросы теста' : 'Ответ на задание'}</h4>
+                        {type === 'essay' && assignment.activityVersionId ? (
+                          <EssayResponseEditor
+                            key={assignment.activityRunId}
+                            activityRunId={assignment.activityRunId}
+                            activityVersionId={assignment.activityVersionId ?? null}
+                            onChanged={reload}
+                            onRegisterLeaveGuard={registerResponseGuard}
+                          />
+                        ) : type === 'file' ? (
+                          <FileResponseEditor
+                            activityRunId={assignment.activityRunId}
+                            activityVersionId={assignment.activityVersionId ?? null}
+                            onChanged={reload}
+                            onRegisterLeaveGuard={registerResponseGuard}
+                          />
+                        ) : type === 'quiz' ? (
+                          <QuizResponsePlayer
+                            key={assignment.activityRunId}
+                            activityRunId={assignment.activityRunId}
+                            renderedTaskBlocks={assignment.blocks ?? null}
+                            onChanged={reload}
+                            onRegisterLeaveGuard={registerResponseGuard}
+                          />
+                        ) : null}
+                      </div>
+                    )}
+                  </LessonAnswer>
                 </div>
               )}
               {!hasResponse && (
