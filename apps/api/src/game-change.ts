@@ -1,4 +1,44 @@
+import { hashSessionToken } from '@asa-lab/identity';
+import type { SeatContextUseCase } from './seat-context';
 import type { ChessNetworkSource } from '@asa-lab/games';
+
+type SeatResolver = Pick<SeatContextUseCase, 'resolve'>;
+type SeatCheck = { game: 'chess' | 'checkers'; valid: Promise<boolean> };
+const seatChecks = new WeakMap<SeatResolver, Map<string, SeatCheck>>();
+
+// Only simultaneous inbox requests for opposite games may share an unfinished
+// seat lookup. Never keep a token, a principal or a completed decision in the map.
+// The game transaction still authenticates the session and checks live policy.
+export async function resolveGameSeat(
+  seats: SeatResolver,
+  token: string,
+  inbox?: SeatCheck['game'],
+): Promise<string | null> {
+  const hash = hashSessionToken(token);
+  if (!inbox) return (await seats.resolve(token)) ? hash : null;
+  let checks = seatChecks.get(seats);
+  if (!checks) {
+    checks = new Map();
+    seatChecks.set(seats, checks);
+  }
+  const first = checks.get(hash);
+  if (first && first.game !== inbox) {
+    checks.delete(hash);
+    return (await first.valid) ? hash : null;
+  }
+  if (first || checks.size >= 256) return (await seats.resolve(token)) ? hash : null;
+  const check = {
+    game: inbox,
+    valid: seats
+      .resolve(token)
+      .then(Boolean)
+      .finally(() => {
+        if (checks.get(hash) === check) checks.delete(hash);
+      }),
+  };
+  checks.set(hash, check);
+  return (await check.valid) ? hash : null;
+}
 
 type GameMetric = Parameters<NonNullable<ChessNetworkSource['observe']>>[0];
 export const gameDatabase = new WeakMap<object, GameMetric[]>();

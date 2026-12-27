@@ -238,7 +238,7 @@ it.each([
   expect(JSON.stringify(observe.mock.calls)).not.toMatch(/hidden|sensitive|private/);
 });
 
-it('pairs only opposite queued inboxes for the same source, then forgets them before checkout', async () => {
+it('pairs only opposite queued inboxes for the same source, then forgets them', async () => {
   const connect = vi.fn(async () => ({
     query: vi.fn(async () => ({ rows: [{ data: { playerId: 'p', sourceId: 's' } }] })),
     release: vi.fn(),
@@ -259,3 +259,47 @@ it('pairs only opposite queued inboxes for the same source, then forgets them be
   await b.inbox(source, 'checkers', read('fresh'));
   expect(connect).toHaveBeenCalledTimes(4);
 });
+
+it.each(['setup', 'auth'] as const)(
+  'closes pairing before the live authorization query (%s)',
+  async (phase) => {
+    let resume!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let checks = 0;
+    const query = async (sql: string) => {
+      const auth = sql.includes('games.authenticate');
+      if ((phase === 'auth' && auth) || (phase === 'setup' && sql.startsWith('BEGIN'))) {
+        entered();
+        await gate;
+      }
+      // A session revoked after the first authentication is never reusable.
+      const data = auth && ++checks === 1 ? { playerId: 'p', sourceId: 's' } : null;
+      return { rows: [{ data }] };
+    };
+    const connect = vi.fn(async () => ({ query, release: vi.fn() }));
+    const pool = { connect, options: { max: 10 } } as unknown as pg.Pool;
+    const repo = new PgChessNetworkRepository(pool);
+    const source = { kind: 'student_seat' as const, sessionHash: 'one' };
+    const read = vi.fn(async () => ({ playerId: 'p', incoming: [] }));
+    const first = repo.inbox(source, 'chess', read);
+    await started;
+    const second = repo.inbox(source, 'checkers', read);
+    resume();
+    await first;
+    if (phase === 'setup') {
+      await expect(second).resolves.toMatchObject({ playerId: 'p' });
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(read).toHaveBeenCalledTimes(2);
+    } else {
+      await expect(second).rejects.toMatchObject({ status: 401 });
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenCalledTimes(1);
+    }
+  },
+);

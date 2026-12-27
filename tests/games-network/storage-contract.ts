@@ -1017,6 +1017,15 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
       incrementMs: 0,
       colorPreference: 'white' as const,
     };
+    const verifyPupilSeats = async (ids: string[]) => {
+      const result = await f.admin.query(
+        `SELECT ARRAY(SELECT games.pupil_seats($1) ORDER BY 1) seats,
+          has_function_privilege('asalab_app','games.pupil_seats(uuid)','EXECUTE') exposed`,
+        [personal.player.playerId],
+      );
+      expect(result.rows).toEqual([{ seats: ids, exposed: false }]);
+    };
+    await verifyPupilSeats([]);
     const beforeLink = await f.service.create(seat.source, createKey, inviteInput);
     const collisionKey = randomUUID();
     await f.service.create(seat.source, collisionKey, inviteInput);
@@ -1031,11 +1040,13 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
       seat.id,
       f.identity['account_id'],
     ]);
+    await verifyPupilSeats([seat.id]);
     await f.admin.query(
       "INSERT INTO learner_identity_links(id,tenant_id,school_id,learner_identity_id,link_kind,account_id) VALUES($1,$2,$3,$4,'account',$5)",
       [randomUUID(), f.teacher.tenantId, f.teacher.schoolId, learner, f.identity['account_id']],
     );
     const verifySeats = async () => {
+      await verifyPupilSeats([seat.id]);
       const result = await f.admin.query(
         "SELECT ARRAY(SELECT games.unique_seats_for_account($1)) seats, has_function_privilege('asalab_app','games.unique_seats_for_account(uuid)','EXECUTE') exposed",
         [f.identity['account_id']],
@@ -1048,8 +1059,35 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
       seat.id,
     ]);
     await verifySeats();
+    // No direct player source has been merged yet. Keep the required school
+    // evidence during the update, then isolate the verified-link path again.
+    for (const active of [false, true]) {
+      await f.admin.query('UPDATE classroom_student_seats SET account_id=$2 WHERE id=$1', [
+        seat.id,
+        f.identity['account_id'],
+      ]);
+      await f.admin.query(
+        `UPDATE learner_identity_links SET status=CASE WHEN $2 THEN 'active' ELSE 'inactive' END,
+         disabled_at=CASE WHEN $2 THEN NULL ELSE now() END
+         WHERE learner_identity_id=$1 AND link_kind='account'`,
+        [learner, active],
+      );
+      await f.admin.query('UPDATE classroom_student_seats SET account_id=NULL WHERE id=$1', [
+        seat.id,
+      ]);
+      await verifyPupilSeats(active ? [seat.id] : []);
+    }
+    // This first authenticated read merges the two previously distinct players.
     expect(await f.service.legacyAllowed(f.source)).toBe(false);
     const linked = await f.service.access(seat.source);
+    await verifyPupilSeats([seat.id]);
+    expect(
+      (
+        await f.admin.query('SELECT ARRAY(SELECT games.pupil_seats($1)) seats', [
+          standalone.player.playerId,
+        ])
+      ).rows,
+    ).toEqual([{ seats: [seat.id] }]);
     expect(linked.player.playerId).toBe(personal.player.playerId);
     expect((await f.service.access(f.source)).player.playerId).toBe(linked.player.playerId);
     await f.service.lobby(seat.source, 'platform');

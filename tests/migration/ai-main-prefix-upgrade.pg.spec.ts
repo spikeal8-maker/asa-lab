@@ -162,6 +162,7 @@ const expectedPending = [
   '0381', // 0381_games_empty_inbox.sql
   '0382', // 0382_games_teacher_scope.sql
   '0383', // 0383_games_teacher_classes.sql
+  '0384', // 0384_games_pupil_seats.sql
 ];
 
 interface Identity {

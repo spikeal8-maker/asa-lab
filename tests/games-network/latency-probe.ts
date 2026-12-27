@@ -103,7 +103,8 @@ export function latencyProbe(fixture: Fixture, getPool: () => pg.Pool, concurren
       randomUUID(),
     );
     const pupils: { source: Awaited<ReturnType<typeof f.seat>>['source']; id: string }[] = [];
-    for (let i = 0; i < (concurrent ? 60 : 6); i++) {
+    const playerCount = concurrent || process.env['ASA_GAME_PROBE_SEATS'] === '60' ? 60 : 6;
+    for (let i = 0; i < playerCount; i++) {
       const { source } = await f.seat('Player ' + (i + 1));
       pupils.push({ source, id: (await f.service.access(source)).player.playerId });
     }
@@ -144,7 +145,7 @@ export function latencyProbe(fixture: Fixture, getPool: () => pg.Pool, concurren
       'games-access',
       JSON.stringify({ beforeAnalyzeMs: before.ms, mixedStatsMs: after.ms }),
     );
-    for (const users of concurrent ? [30, 60] : [6]) {
+    for (const users of concurrent ? [30, 60] : [playerCount]) {
       const traces: GameObservation[] = [];
       const group = pupils.slice(0, users).map((p) => ({
         ...p,

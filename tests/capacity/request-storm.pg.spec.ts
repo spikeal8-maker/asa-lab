@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
 import { availableParallelism, cpus, freemem, totalmem } from 'node:os';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
@@ -71,9 +71,10 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
     it('runs independent browser identities through the real API and PostgreSQL', async () => {
       const fixture = assertStormEnvironment(process.env);
       const sourceRoot = resolve(process.env.ASA_STORM_SOURCE_ROOT || '.');
-      const sourceFactory = (await import(
-        /* @vite-ignore */ pathToFileURL(resolve(sourceRoot, 'apps/api/dist/app.factory.js')).href
-      )) as ApiFactory;
+      // Load the compiled CommonJS factory and its request-scoped WeakMaps
+      // from one Node module cache, including in the Vitest runner.
+      const api = createRequire(resolve(sourceRoot, 'apps/api/dist/app.factory.js'));
+      const sourceFactory = api('./app.factory.js') as ApiFactory;
       const runtime = new pg.Pool({
         connectionString: process.env.APP_TEST_DATABASE_URL,
         ...sourceFactory.poolSettings(),
@@ -251,14 +252,9 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         const pending = new Map<string, Observation>();
         let sequence = 0;
         if (fixture.variant === 'candidate') {
-          const moduleAt = (name: string) =>
-            pathToFileURL(resolve(sourceRoot, 'apps/api/dist', name + '.js')).href;
-          const { gameDatabase } = (await import(
-            /* @vite-ignore */ moduleAt('game-change')
-          )) as typeof import('../../apps/api/src/game-change');
-          const { sessionDatabaseDiagnostics } = (await import(
-            /* @vite-ignore */ moduleAt('session-database-diagnostics')
-          )) as typeof import('../../apps/api/src/session-database-diagnostics');
+          const { gameDatabase } = api(
+            './game-change.js',
+          ) as typeof import('../../apps/api/src/game-change');
           app
             .getHttpAdapter()
             .getInstance()
@@ -269,11 +265,8 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
                 if (typeof key !== 'string') return;
                 const row = pending.get(key);
                 if (!row) return;
-                const session = sessionDatabaseDiagnostics(req);
                 row.inbox = {
                   apiMs: Math.round(reply.elapsedTime),
-                  sessionPoolMs: session?.poolAcquireMs,
-                  sessionQueryMs: session?.queryRoundTripMs,
                   reads: gameDatabase
                     .get(req)
                     ?.map(({ times, shared, queries, reason, elapsedMs }) => ({
@@ -679,6 +672,20 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         expect(javascriptErrors).toEqual([]);
         const measured = summarizeStorm(records, performance.now() - started, fixture.users);
         if (fixture.variant === 'candidate') {
+          for (const game of ['chess', 'checkers']) {
+            const successes = records.filter(
+              (row) =>
+                row.client >= 0 &&
+                row.route.endsWith('/' + game + '/notifications') &&
+                row.status === 200,
+            );
+            expect(successes.length).toBeGreaterThan(0);
+            expect(
+              successes.every(
+                ({ inbox }) => Array.isArray(inbox?.['reads']) && inbox['reads'].length > 0,
+              ),
+            ).toBe(true);
+          }
           expect(measured.unexpected5xx).toBe(0);
           expect(measured.unexpected429).toBe(0);
           expect(peakNotificationsPerChannel).toBeLessThanOrEqual(1);

@@ -69,8 +69,9 @@ export class PgChessNetworkRepository {
   ) {
     return this.run(source, operation, 'transaction', ranking);
   }
-  // Pair at most one read from each game until checkout begins. Never reuse
-  // a result after admission, wait to collect a pair, or hold a slot during a poll.
+  // Pool acquisition and BEGIN may overlap the second request. Close the pair
+  // before issuing authentication. Never delay the first read to collect a pair
+  // or reuse a previous authorization, and release the slot before polling.
   async inbox(
     source: ChessNetworkSource,
     game: 'chess' | 'checkers',
@@ -139,17 +140,14 @@ export class PgChessNetworkRepository {
     operation: (tx: ChessNetworkTransaction) => Promise<T>,
     name: GameOperation,
     ranking: boolean,
-    onAdmit?: () => void,
+    beforeAuthenticate?: () => void,
   ) {
     const timer = new GameTimer(name, ranking);
     const background = ranking || ['inbox', 'lobby', 'avatar', 'history', 'access'].includes(name);
     const enter = () => {
       timer.enter('slot');
       return this.capacity.all.run(
-        () => {
-          onAdmit?.();
-          return this.execute(source, operation, ranking, timer);
-        },
+        () => this.execute(source, operation, ranking, timer, beforeAuthenticate),
         source.kind + ':' + source.sessionHash,
         background,
       );
@@ -168,6 +166,7 @@ export class PgChessNetworkRepository {
     operation: (tx: ChessNetworkTransaction) => Promise<T>,
     ranking: boolean,
     timer: GameTimer,
+    beforeAuthenticate?: () => void,
   ) {
     timer.enter('pool');
     const client = await this.pool.connect();
@@ -182,6 +181,7 @@ export class PgChessNetworkRepository {
           ? "BEGIN; SET LOCAL jit = off; SET LOCAL lock_timeout = '1000ms'; SET LOCAL statement_timeout = '1500ms'"
           : "BEGIN; SET LOCAL jit = off; SET LOCAL lock_timeout = '1000ms'; SET LOCAL statement_timeout = '5000ms'",
       );
+      beforeAuthenticate?.();
       timer.enter('auth');
       timer.queries++;
       const authenticated = await client.query<{

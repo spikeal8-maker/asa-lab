@@ -115,6 +115,7 @@ const schoolPendingFiles = [
   '0381_games_empty_inbox.sql',
   '0382_games_teacher_scope.sql',
   '0383_games_teacher_classes.sql',
+  '0384_games_pupil_seats.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.
