@@ -6,6 +6,7 @@ import sharp from 'sharp';
 import { encodeLessonVideo } from './learning-video.js';
 import {
   mediaRange,
+  prepareLegacyMaterial,
   mediaRef,
   mediaObject,
   resolveMedia,
@@ -80,8 +81,28 @@ describe('teacher material objects', () => {
       expect(await sharp(small.bytes).metadata()).toMatchObject({ width: size, format: 'webp' });
     }
     expect((await resolveMedia(ref)).bytes.equals(image)).toBe(true);
+    const legacy = Buffer.concat([ref, Buffer.alloc(16)]);
+    expect((await resolveMedia(legacy)).bytes.equals(image)).toBe(true);
+    const raw = Buffer.alloc(74, 7);
+    expect((await resolveMedia(raw)).bytes.equals(raw)).toBe(true);
     objects.set(mediaObject(ref)!.key + 'original', Buffer.alloc(image.length));
     await expect(resolveMedia(ref)).rejects.toThrow('integrity');
+  });
+  it('does not acknowledge stale input or an object with forged metadata and damaged bytes', async () => {
+    send.mockClear();
+    const raw = Buffer.from('Old document');
+    await expect(
+      prepareLegacyMaterial(tenant, raw, 'text/plain', hash(Buffer.from('other'))),
+    ).rejects.toThrow('hash mismatch');
+    expect(send).not.toHaveBeenCalled();
+    send.mockResolvedValueOnce({}).mockResolvedValueOnce({
+      Body: Readable.from([Buffer.alloc(raw.length)]),
+      ContentLength: raw.length,
+      Metadata: { sha256: hash(raw) },
+    });
+    await expect(prepareLegacyMaterial(tenant, raw, 'text/plain', hash(raw))).rejects.toThrow(
+      'integrity',
+    );
   });
   it('handles seek, suffix ranges, unsatisfied and multiple requests', () => {
     expect(mediaRange(undefined, 12)).toBeUndefined();

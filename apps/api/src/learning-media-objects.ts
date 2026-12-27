@@ -120,7 +120,8 @@ async function originalBytes(obj: Media) {
   return bytes;
 }
 export async function resolveMedia(data: Buffer, hash?: string, width?: 640 | 1280) {
-  const obj = mediaObject(data, hash);
+  // Legacy assignment images also retain their 16-byte outline cache key.
+  const obj = mediaObject(data.length === 74 && !hash ? data.subarray(0, 58) : data, hash);
   if (!obj) return { bytes: data, preview: false };
   if (width) {
     try {
@@ -285,4 +286,25 @@ export async function sendMaterial(
   const body = stream.Body;
   reply.raw.once('close', () => body.destroy());
   return reply.send(body);
+}
+
+// A legacy row is still the serving copy until its original has been read
+// back from MinIO. HEAD and user metadata alone cannot prove byte equality.
+export async function prepareLegacyMaterial(
+  tenant: string,
+  bytes: Buffer,
+  type: string,
+  sha: string,
+) {
+  if (digest(bytes).toString('hex') !== sha) throw new Error('Legacy media hash mismatch');
+  const ref = await storeMaterial(tenant, bytes, type);
+  const object = mediaObject(ref, sha)!;
+  await originalBytes(object);
+  if (type === 'video/mp4') {
+    // Share the upload queue's single encoder. Never acknowledge a queued or
+    // failed job: after a restart the next lease will look for its manifest.
+    if (jobs.has(object.key)) await lastJob;
+    if ((await videoInfo(object)).state !== 'ready') throw new Error('Pending video');
+  }
+  return ref;
 }

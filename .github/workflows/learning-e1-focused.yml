@@ -262,6 +262,13 @@ jobs:
           ASA_BLOCKS_UPSTREAM_ORIGIN: http://127.0.0.1:4613
         shell: bash
         run: |
+          if [[ "$LEARNING_E1_BATCH" == file ]]; then
+            if ! command -v ffmpeg >/dev/null; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends ffmpeg
+            fi
+            ASA_TEST_LEGACY_MEDIA=1 bash tools/testing/with-learning-store.sh pnpm exec vitest run tests/courses/learning-media-backfill.pg.spec.ts
+          fi
           bash tools/testing/with-learning-store.sh node tools/testing/learning-e1-browser.mjs
       - name: Record the complete exact-source browser partition
         env:
