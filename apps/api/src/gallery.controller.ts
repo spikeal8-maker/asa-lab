@@ -47,6 +47,8 @@ interface ReadingRow {
 
 interface KnowledgeRow extends CataloguePreviewRow, ReadingRow {
   author_name: string;
+  is_author: boolean;
+  enrollment_open: boolean;
   age_band: string | null;
   latest_id: string;
   latest_number: number;
@@ -177,9 +179,8 @@ export class GalleryController {
     const skip = offset && /^\d{1,6}$/.test(offset) ? Number(offset) : 0;
     const take = limit === '10' ? 10 : 24;
     const result = await this.requirePool().query(
-      `SELECT id, title, summary, author_name, created_at, item_count
-         FROM shared_catalogue($1, NULL, NULL)
-        WHERE kind = 'course' AND visibility = 'public' AND knowledge_visible(id, $1)
+      `SELECT id, title, summary, author_name, created_at, item_count, is_author, enrollment_open
+         FROM knowledge_catalogue($1, NULL)
         ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
       [viewer.principalId, take + 1, skip],
     );
@@ -190,6 +191,8 @@ export class GalleryController {
       author_name: string;
       created_at: Date | string;
       item_count: number | string;
+      is_author: boolean;
+      enrollment_open: boolean;
     }>;
     return {
       items: rows.slice(0, take).map((row) => ({
@@ -199,6 +202,8 @@ export class GalleryController {
         authorName: row.author_name,
         publishedAt: iso(row.created_at),
         lessonCount: Number(row.item_count),
+        isAuthor: row.is_author,
+        enrollmentOpen: row.enrollment_open,
       })),
       nextOffset: rows.length > take ? skip + take : null,
     };
@@ -212,10 +217,9 @@ export class GalleryController {
     // Visibility and published version are read in one SQL snapshot. Hiding a
     // course revokes this direct URL too; no preview is served from client cache.
     const result = await this.requirePool().query(
-      `SELECT entry.author_name, preview.*
-         FROM shared_catalogue($2, NULL, NULL) entry
-         CROSS JOIN LATERAL knowledge_course(entry.id, $2) preview
-        WHERE entry.id = $1 AND entry.kind = 'course' AND entry.visibility = 'public'`,
+      `SELECT entry.author_name,entry.is_author,entry.enrollment_open,preview.*
+         FROM knowledge_catalogue($2,$1) entry
+         CROSS JOIN LATERAL knowledge_course(entry.id,$2) preview`,
       [courseId, viewer.principalId],
     );
     const row = result.rows[0] as KnowledgeRow | undefined;
@@ -240,7 +244,13 @@ export class GalleryController {
       authorName: row.author_name,
       ageBand: row.age_band,
       study: {
-        canEnroll: !viewer.isSeat && !!viewer.accountId,
+        isAuthor: row.is_author,
+        enrollmentOpen: row.enrollment_open,
+        canEnroll:
+          !viewer.isSeat &&
+          !!viewer.accountId &&
+          !row.is_author &&
+          (row.enrollment_open || row.enrolled),
         latestId: row.latest_id,
         latestNumber: row.latest_number,
         readableIds: row.readable_ids,

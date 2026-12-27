@@ -240,3 +240,39 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+
+.admin-knowledge {
+  min-width: 0;
+  padding: 1rem;
+  background: #fff;
+  border: 1px solid #d5e3eb;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.admin-knowledge summary {
+  font-weight: 700;
+  cursor: pointer;
+}
+.admin-knowledge ul {
+  list-style: none;
+  padding: 0;
+}
+.admin-knowledge li {
+  padding: 0.75rem 0;
+  border-top: 1px solid #d5e3eb;
+  display: grid;
+  gap: 4px;
+}
+.admin-knowledge a {
+  font-weight: 650;
+  color: #07577d;
+}
+.admin-knowledge span {
+  font-size: 0.9rem;
+  color: #476377;
+}
+.admin-knowledge > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

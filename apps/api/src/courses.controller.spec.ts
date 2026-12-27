@@ -1333,3 +1333,34 @@ describe('course outline API', () => {
     ]);
   });
 });
+
+describe('course public enrollment settings', () => {
+  it.each([false, true])(
+    'sets publication and enrollment together for the owner (%s)',
+    async (open) => {
+      const { value, query } = controller([{ ok: true }]);
+      await value.setVisibility(request(), 'course', COURSE_ID, {
+        visibility: 'public',
+        enrollmentOpen: open,
+      });
+      expect(query).toHaveBeenCalledWith(expect.stringContaining('knowledge_publish_access'), [
+        'principal-id',
+        COURSE_ID,
+        open,
+      ]);
+    },
+  );
+  it('rejects invalid enrollment changes before sending queries', async () => {
+    const { value, query } = controller();
+    for (const [kind, visibility, enrollmentOpen] of [
+      ['assignment', 'public', true],
+      ['course', 'school', false],
+      ['course', 'public', 'false'],
+    ] as const) {
+      await expect(
+        value.setVisibility(request(), kind, COURSE_ID, { visibility, enrollmentOpen }),
+      ).rejects.toMatchObject({ status: 400 });
+    }
+    expect(query).not.toHaveBeenCalled();
+  });
+});

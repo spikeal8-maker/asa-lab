@@ -1874,7 +1874,20 @@ export class CoursesController {
   ) {
     const context = await this.requireEducator(request);
     this.requireUuid(subjectId, 'subject');
-    const shape = checkBodyShape(rawBody, ['visibility']);
+    const shape = checkBodyShape(
+      rawBody,
+      kind === 'course' ? ['visibility', 'enrollmentOpen'] : ['visibility'],
+    );
+    const open = shape.ok ? shape.body['enrollmentOpen'] : undefined;
+    if (
+      open !== undefined &&
+      (typeof open !== 'boolean' || !shape.ok || shape.body['visibility'] !== 'public')
+    ) {
+      throw new HttpException(
+        error('validation_error', 'Укажите режим записи для публичного курса.'),
+        400,
+      );
+    }
     const visibility = String(shape.ok ? (shape.body['visibility'] ?? '') : '');
     if (!VISIBILITY.has(visibility)) {
       throw new HttpException(error('validation_error', 'Неизвестный уровень доступа.'), 400);
@@ -1891,11 +1904,18 @@ export class CoursesController {
       return { ok: true as const };
     }
     if (kind === 'course') {
-      const result = await pool.query(`SELECT course_visibility_set($1, $2, $3) AS ok`, [
-        context.principalId,
-        subjectId,
-        visibility,
-      ]);
+      const result =
+        typeof open === 'boolean'
+          ? await pool.query('SELECT knowledge_publish_access($1, $2, $3) AS ok', [
+              context.principalId,
+              subjectId,
+              open,
+            ])
+          : await pool.query('SELECT course_visibility_set($1, $2, $3) AS ok', [
+              context.principalId,
+              subjectId,
+              visibility,
+            ]);
       if ((result.rows[0] as { ok: boolean } | undefined)?.ok !== true) {
         throw new HttpException(error('course_not_found', 'Курс не найден.'), 404);
       }
@@ -1916,7 +1936,17 @@ export class CoursesController {
       `SELECT account_id, email, display_name, created_at FROM content_share_list($1, $2, $3)`,
       [context.principalId, kind, subjectId],
     );
+    const access =
+      kind === 'course'
+        ? (
+            await this.requirePool().query<{ enrollment_open: boolean; published: boolean }>(
+              'SELECT * FROM knowledge_access($1,$2)',
+              [context.principalId, subjectId],
+            )
+          ).rows[0]
+        : undefined;
     return {
+      ...(access ? { enrollmentOpen: access.enrollment_open, published: access.published } : {}),
       items: (
         result.rows as Array<{
           account_id: string;

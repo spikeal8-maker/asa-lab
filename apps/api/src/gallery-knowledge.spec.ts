@@ -37,7 +37,7 @@ describe('public knowledge boundary', () => {
     expect(result.items).toHaveLength(10);
     expect(result.nextOffset).toBe(10);
     expect(query).toHaveBeenCalledWith(
-      expect.stringContaining("kind = 'course' AND visibility = 'public'"),
+      expect.stringContaining('FROM knowledge_catalogue($1, NULL)'),
       [ID, 11, 0],
     );
   });
@@ -49,11 +49,37 @@ describe('public knowledge boundary', () => {
   it('checks public visibility in the same query as the immutable outline', async () => {
     const { value, query } = setup();
     await expect(value.knowledgeCourse(request, ID)).rejects.toMatchObject({ status: 404 });
-    expect(query).toHaveBeenCalledWith(expect.stringContaining("entry.visibility = 'public'"), [
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('FROM knowledge_catalogue($2,$1)'), [
       ID,
       ID,
     ]);
   });
+  it.each([
+    [true, true, false, false],
+    [false, false, false, false],
+    [false, true, false, true],
+    [false, false, true, true],
+  ])(
+    'checks author=%s, open=%s and enrolled=%s',
+    async (is_author, enrollment_open, enrolled, canEnroll) => {
+      const { value } = setup([
+        {
+          title: 'Course',
+          version_number: 1,
+          published_at: '2026-09-06',
+          outline: { sections: [] },
+          is_author,
+          enrollment_open,
+          enrolled,
+        },
+      ]);
+      expect((await value.knowledgeCourse(request, ID)).study).toMatchObject({
+        isAuthor: is_author,
+        enrollmentOpen: enrollment_open,
+        canEnroll,
+      });
+    },
+  );
   it('rejects malformed direct IDs before querying', async () => {
     const { value, query } = setup();
     await expect(value.knowledgeCourse(request, '../private')).rejects.toMatchObject({

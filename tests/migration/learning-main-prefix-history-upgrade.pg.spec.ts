@@ -809,6 +809,11 @@ const upgradeArtifacts = [
     '0386_learning_media_backfill.sql',
     '798e128526a95461e5b6a57724e8dc9f7126d3cd0ccdbf2c678ac3ecc654ed74',
   ],
+  [
+    '0387',
+    '0387_knowledge_public_enrollment.sql',
+    '27d0bfc6f180ea84ed53d79cf27ab050f3bb2f3000e2e3c9190a045c70c33514',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;
@@ -949,6 +954,7 @@ async function preservedData(pool: pg.Pool) {
               ]
             : [];
     if (table === 'courses' || table === 'learning_activities') addedColumns.push('trashed_at');
+    if (table === 'courses') addedColumns.push('enrollment_open');
     result[table] = (
       await pool.query(
         `SELECT to_jsonb(snapshot_row) - $1::text[] AS value
@@ -1376,6 +1382,11 @@ describe('joint AI, Courses, Portal and Projects supported-prefix upgrade', () =
         })),
       );
       expect(await preservedData(pool)).toEqual(before);
+      // Public editions predating the enrollment switch retain free enrollment.
+      expect(
+        (await pool.query('SELECT id FROM courses WHERE enrollment_open IS DISTINCT FROM true'))
+          .rows,
+      ).toEqual([]);
       // The new trash marker must leave every historical item in its old state.
       expect(
         (
