@@ -338,7 +338,7 @@ test('named Library exact mixed v1 copy survives source v2 and lost response the
   await selectCoursePractice(authorPage, electronicsTitle);
   await addCourseBlock(authorPage, 'Практика');
   await selectCoursePractice(authorPage, threeTitle, 1);
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   await expect(authorPage.getByText('Урок добавлен.', { exact: true })).toBeVisible();
   await editor.getByRole('button', { name: 'Опубликовать', exact: true }).click();
   await expect(authorPage.getByText('Курс опубликован: версия 1.', { exact: true })).toBeVisible();

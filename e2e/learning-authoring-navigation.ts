@@ -25,7 +25,7 @@ export async function openNewAssignmentEditor(
   kind: 'project' | 'manual' | 'quiz' | 'essay' = 'project',
 ): Promise<void> {
   await openAssignmentList(page);
-  const button = page.getByRole('button', { name: /Новое задание/ });
+  const button = page.getByRole('button', { name: /^(Создать задание|\+ Новое задание)$/ });
   await expect(button).toBeVisible();
   await button.click();
   if (kind === 'manual') {

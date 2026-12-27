@@ -309,6 +309,7 @@
 .compose-page .compose-field textarea,
 .compose-field input,
 .compose-options .teacher-field :is(input, select),
+.compose-response .teacher-field select,
 .compose-read-end textarea,
 .compose-search {
   font: inherit;
@@ -424,14 +425,15 @@
   background: var(--paper-blue);
 }
 .compose-options .teacher-field,
-.compose-page .compose-options .assignment-document-environment {
+.compose-response .teacher-field {
   display: grid;
   gap: 7px;
   margin: 14px 0 0;
   padding: 0;
   min-width: 0;
 }
-.compose-options .teacher-field select {
+.compose-options .teacher-field select,
+.compose-response .teacher-field select {
   font-size: 14px;
 }
 .compose-options .compose-link {
@@ -662,9 +664,7 @@
   .compose-page .compose-intro textarea {
     min-height: 110px;
   }
-  .compose-options .compose-choice {
-    grid-template-columns: minmax(0, 1fr);
-  }
+
   .compose-options .teacher-field select {
     font-size: 16px;
   }
@@ -738,6 +738,7 @@
   }
   .portal-content > .compose-page .compose-bar {
     position: static;
+    padding-block: 0;
   }
 }
 .compose-commands .compose-preview {
@@ -750,5 +751,141 @@
 @container (max-width:785px) {
   .compose-bar {
     row-gap: 7px;
+  }
+}
+
+.compose-response:not(:empty) {
+  margin: 18px 0;
+}
+.compose-response h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.compose-response .compose-choice {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.compose-response .compose-choice button {
+  justify-content: flex-start;
+  min-height: 48px;
+}
+.compose-response .compose-choice button:only-child {
+  grid-column: 1/-1;
+}
+.compose-page .compose-response .teacher-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 6px;
+  margin: 12px 0;
+  font-size: 14px;
+}
+.compose-response .teacher-field > span {
+  font-size: 14px;
+  font-weight: 650;
+}
+.compose-page .compose-response .teacher-field select {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+}
+.compose-response .teacher-field small {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.compose-response .teacher-field .compose-required {
+  color: #82430b;
+}
+.compose-page .compose-action-hint {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--paper-muted);
+  margin: 0 0 14px;
+}
+.compose-page .compose-bar {
+  margin-bottom: 10px;
+}
+.compose-page .compose-field-error {
+  display: block;
+  margin: 7px 0;
+  color: #a52a21;
+  line-height: 1.4;
+  font-weight: 600;
+  font-size: 14px;
+}
+.compose-page .compose-layout [aria-invalid='true'] {
+  border-color: #b53531;
+  outline: 2px solid #cf4230;
+  outline-offset: 1px;
+}
+.compose-page .compose-crumb .assignment-document-back {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.course-inline-task-dialog .compose-page {
+  padding: 12px clamp(12px, 2vw, 28px) 28px;
+  box-sizing: border-box;
+}
+.compose-page .atp .atp-primary {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.compose-page .atp .atp-more .atp-tool {
+  min-height: 44px;
+  margin: 0;
+}
+@container (max-width:900px) {
+  .compose-response .compose-choice small {
+    display: none;
+  }
+  .compose-response .compose-choice button {
+    padding: 7px;
+    gap: 7px;
+  }
+}
+@container (max-width:565px) {
+  .compose-page .compose-commands {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .compose-page .compose-commands button,
+  .compose-page .compose-commands .compose-save {
+    grid-column: auto;
+    min-height: 44px;
+    margin: 0;
+    justify-self: stretch;
+    max-width: none;
+    padding: 5px 6px;
+    font-size: 13px;
+  }
+  .compose-page .compose-commands button:only-child {
+    grid-column: 1/-1;
+  }
+  .compose-page .compose-commands button:last-child:nth-child(3) {
+    grid-column: 2;
+    max-width: 180px;
+  }
+  .compose-page .compose-action-hint {
+    font-size: 12px;
+  }
+  .compose-page .compose-response .teacher-field select {
+    font-size: 16px;
+  }
+  .compose-page .atp .atp-primary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width:345px) {
+  .compose-response .compose-choice .author-icon {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .portal-content:has(> .compose-page) > .issue-sections {
+    display: none;
   }
 }

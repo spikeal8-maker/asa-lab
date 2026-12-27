@@ -159,22 +159,24 @@ test('Complete Quiz Course: inline eight-type author, exact versions, Seat and A
       .locator('.quiz-editor details')
       .filter({ has: page.getByLabel('Тип вопроса ' + index, { exact: true }) });
     if (['single_choice', 'multiple_choice', 'ordering'].includes(type)) {
-      await row.getByLabel('options ' + index + '.1', { exact: true }).fill('Вариант A');
-      await row.getByLabel('options ' + index + '.2', { exact: true }).fill('Вариант B');
+      await row.getByLabel('Вариант ' + index + '.1', { exact: true }).fill('Вариант A');
+      await row.getByLabel('Вариант ' + index + '.2', { exact: true }).fill('Вариант B');
     }
     if (type === 'single_choice')
-      await row.getByRole('radio', { name: 'Вариант A', exact: true }).check();
+      await row.getByRole('radio', { name: 'Верный ответ ' + index + '.1', exact: true }).check();
     if (type === 'multiple_choice')
-      await row.getByRole('checkbox', { name: 'Вариант A', exact: true }).check();
+      await row
+        .getByRole('checkbox', { name: 'Верный ответ ' + index + '.1', exact: true })
+        .check();
     if (type === 'boolean') await row.getByRole('radio', { name: 'Верно', exact: true }).check();
     if (type === 'numeric') await row.getByLabel('Ответ', { exact: true }).fill('42');
     if (type === 'short_text')
       await row.getByLabel('Допустимые ответы ' + index, { exact: true }).fill('ответ');
     if (type === 'matching') {
-      await row.getByLabel('left ' + index + '.1', { exact: true }).fill('Левая A');
-      await row.getByLabel('left ' + index + '.2', { exact: true }).fill('Левая B');
-      await row.getByLabel('right ' + index + '.1', { exact: true }).fill('Правая A');
-      await row.getByLabel('right ' + index + '.2', { exact: true }).fill('Правая B');
+      await row.getByLabel('Левая часть ' + index + '.1', { exact: true }).fill('Левая A');
+      await row.getByLabel('Левая часть ' + index + '.2', { exact: true }).fill('Левая B');
+      await row.getByLabel('Правая часть ' + index + '.1', { exact: true }).fill('Правая A');
+      await row.getByLabel('Правая часть ' + index + '.2', { exact: true }).fill('Правая B');
       await row.getByLabel('Соответствие: Левая A', { exact: true }).selectOption('r1');
       await row.getByLabel('Соответствие: Левая B', { exact: true }).selectOption('r2');
     }
@@ -246,7 +248,7 @@ test('Complete Quiz Course: inline eight-type author, exact versions, Seat and A
   await expect(pins.nth(0)).toContainText('опубликованная версия 1');
   await expect(pins.nth(1)).toContainText(autoTitle);
   await expect(pins.nth(1)).toContainText('опубликованная версия 2');
-  const addLesson = editor.getByRole('button', { name: 'Добавить урок', exact: true });
+  const addLesson = editor.getByRole('button', { name: 'Сохранить урок', exact: true });
   await expect(addLesson).toBeEnabled();
   await addLesson.click();
   await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();

@@ -10,7 +10,15 @@ import { checkTaskFile, checkTaskImage } from '../learning/lesson-attachments';
 import { PortalLink } from '../components/PortalLink';
 import { QuizActivityEditor, type SaveQuizContent } from '../components/QuizActivityEditor';
 import { AuthorVersionHistory } from '../components/AuthorVersionHistory';
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import {
   api,
   type AuthoredActivityDraft,
@@ -388,6 +396,8 @@ function AssignmentAssignDialog({
   const [publishQuick] = useState(createQuickPublication);
   const [readyDraft, setReadyDraft] = useState<AssignmentSelection | null>(null);
   const draft = prepared ?? readyDraft;
+  const [quickCreate, setQuickCreate] = useState(false);
+  const choosingPublication = !draft && ready.length > 0 && !quickCreate;
   const study = draft ? !!draft.materialOnly : task.kind === 'study';
   const [classSearch, setClassSearch] = useState('');
   const [classrooms, setClassrooms] = useState<Classroom[] | null>(null);
@@ -405,6 +415,7 @@ function AssignmentAssignDialog({
     .filter((item) => selected.has(item.id))
     .reduce((sum, item) => sum + (seats.get(item.id)?.length ?? item.studentCount), 0);
   const valid =
+    !choosingPublication &&
     (draft !== null || validTask(task)) &&
     (!study || !!draft || selected.size === 1) &&
     selected.size > 0 &&
@@ -664,12 +675,23 @@ function AssignmentAssignDialog({
             {!prepared && ready.length > 0 && (
               <ReadyTaskPicker
                 items={ready}
+                placeholder={quickCreate ? 'Новое задание' : 'Выберите опубликованное задание'}
                 selected={readyDraft?.published?.source.id ?? ''}
                 disabled={busy || locked}
                 onSelect={(id) => void selectReady(id)}
               />
             )}
-            {!draft && onAdvanced && (
+            {choosingPublication && onAdvanced && (
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={busy || locked}
+                onClick={() => setQuickCreate(true)}
+              >
+                Составить новое задание
+              </button>
+            )}
+            {!draft && !choosingPublication && onAdvanced && (
               <TeacherQuickIssue
                 value={task}
                 onChange={setTask}
@@ -678,17 +700,19 @@ function AssignmentAssignDialog({
               />
             )}
             <p className="teacher-muted">
-              {locked
-                ? 'При повторе выдачи уже подтверждённые классы пропускаются.'
-                : draft?.published
-                  ? `Ученики получат опубликованную версию №${draft.published.source.versionNumber}. Изменения в черновике не попадут в класс.`
-                  : !draft
-                    ? study
-                      ? 'Урок сохранится в ваших курсах после выдачи.'
-                      : 'Задание сохранится в ваших материалах при выдаче.'
-                    : study
-                      ? 'Страница появится в «Моём обучении». Ученики смогут отметить её прочитанной.'
-                      : 'Задание появится в «Моём обучении». Ответы будут видны в журнале класса.'}
+              {choosingPublication
+                ? 'Выберите задание из библиотеки и укажите получателей.'
+                : locked
+                  ? 'При повторе выдачи уже подтверждённые классы пропускаются.'
+                  : draft?.published
+                    ? `Ученики получат опубликованную версию №${draft.published.source.versionNumber}. Изменения в черновике не попадут в класс.`
+                    : !draft
+                      ? study
+                        ? 'Урок сохранится в ваших курсах после выдачи.'
+                        : 'Задание сохранится в ваших материалах при выдаче.'
+                      : study
+                        ? 'Страница появится в «Моём обучении». Ученики смогут отметить её прочитанной.'
+                        : 'Задание появится в «Моём обучении». Ответы будут видны в журнале класса.'}
             </p>
             {draft?.published ? (
               <details className="author-version">
@@ -861,7 +885,7 @@ function AssignmentAssignDialog({
                 ? 'Повторить выдачу'
                 : study
                   ? 'Выдать материал'
-                  : draft?.published
+                  : draft?.published || choosingPublication
                     ? 'Назначить'
                     : prepared
                       ? 'Выдать задание'
@@ -906,6 +930,7 @@ export function AuthoredMaterialsPage({
 }: {
   readonly courseCreation?: {
     readonly allowResponses?: boolean;
+    readonly lessonTitle?: string | undefined;
     readonly materialOnly?: boolean;
     readonly initialFile?: File;
     readonly onClose: () => void;
@@ -992,6 +1017,28 @@ export function AuthoredMaterialsPage({
   const [panel, setPanel] = useState<'settings' | 'preview' | 'history' | null>(null);
   const [quickOpen, setQuickOpen] = useState(quickIssue && canTeach);
   const [studentView, setStudentView] = useState(false);
+  const editorForm = useRef<HTMLFormElement>(null);
+  const errorId = useId();
+  const [invalid, setInvalid] = useState<{ field: string | number; message: string } | null>(null);
+  useEffect(() => {
+    if (!invalid) return;
+    const field = editorForm.current?.querySelector<HTMLElement>(
+      typeof invalid.field === 'number' ? '[data-invalid-block]' : invalid.field,
+    );
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    field.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+  }, [invalid]);
+  useEffect(() => {
+    if (!error) return;
+    const alert = editorForm.current?.querySelector<HTMLElement>(
+      '.assignment-document-message.is-error',
+    );
+    alert?.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+  }, [error]);
+  useEffect(() => {
+    setInvalid(null);
+  }, [draft, screen]);
   const [quickDirty, setQuickDirty] = useState(false);
   const [quickAttempt, setQuickAttempt] = useState(newAssignmentAttempt);
   const [assignmentDraft, setAssignmentDraft] = useState<AssignmentSelection | null>(null);
@@ -1681,14 +1728,15 @@ export function AuthoredMaterialsPage({
 
   const pendingDelivery = assignmentAttempt.current?.value.submittedDueAt !== undefined;
 
+  const readyItems = items.flatMap((item) =>
+    item.currentPublishedVersionId && ['quiz', 'project', 'essay', 'file'].includes(item.kind)
+      ? [{ ...item, versionId: item.currentPublishedVersionId }]
+      : [],
+  );
   const delivery = quickOpen ? (
     <AssignmentAssignDialog
       draft={null}
-      ready={items.flatMap((item) =>
-        item.currentPublishedVersionId && ['quiz', 'project', 'essay', 'file'].includes(item.kind)
-          ? [{ ...item, versionId: item.currentPublishedVersionId }]
-          : [],
-      )}
+      ready={readyItems}
       attempt={quickAttempt}
       onBusyChange={setBusy}
       onDirtyChange={setQuickDirty}
@@ -1780,11 +1828,11 @@ export function AuthoredMaterialsPage({
               type="button"
               disabled={busy || pendingDelivery}
               onClick={() => startNew('essay')}
-              aria-label="Выдать задание"
+              aria-label="Создать задание"
             >
               <MaterialIcon kind="essay" />
               <span>
-                <strong>Выдать задание</strong>
+                <strong>Создать задание</strong>
                 <small>Ответ, файл, тест или проект</small>
               </span>
             </button>
@@ -1830,7 +1878,7 @@ export function AuthoredMaterialsPage({
                   setQuickOpen(true);
                 }}
               >
-                Быстрая выдача
+                {readyItems.length ? 'Выдать готовое' : 'Быстрая выдача'}
               </button>
             )}
             <AuthorLifecycleBin
@@ -1927,14 +1975,16 @@ export function AuthoredMaterialsPage({
                 </button>
               </div>
 
-              <button
-                type="button"
-                className="portal-create-button authored-assignment-create"
-                disabled={busy || pendingDelivery}
-                onClick={() => startNew()}
-              >
-                + Новое задание
-              </button>
+              {!canTeach && (
+                <button
+                  type="button"
+                  className="portal-create-button authored-assignment-create"
+                  disabled={busy || pendingDelivery}
+                  onClick={() => startNew()}
+                >
+                  + Новое задание
+                </button>
+              )}
             </div>
           )}
 
@@ -1966,14 +2016,16 @@ export function AuthoredMaterialsPage({
                   : 'Подготовьте материал, тест или практику для урока.'
               }
             >
-              <button
-                type="button"
-                className="portal-create-button"
-                disabled={busy}
-                onClick={() => startNew()}
-              >
-                + Новое задание
-              </button>
+              {!canTeach && (
+                <button
+                  type="button"
+                  className="portal-create-button"
+                  disabled={busy}
+                  onClick={() => startNew()}
+                >
+                  + Новое задание
+                </button>
+              )}
             </AuthoringStart>
           ) : visibleItems.length === 0 ? (
             <div className="authored-assignment-state">
@@ -2091,7 +2143,7 @@ export function AuthoredMaterialsPage({
     const saveState =
       busy || inlineOperationBusy
         ? 'Сохраняем…'
-        : error
+        : error || invalid
           ? 'Проверьте ошибку'
           : hasUnsavedEditorChanges
             ? 'Не сохранено'
@@ -2121,6 +2173,12 @@ export function AuthoredMaterialsPage({
       setError(null);
       setNotice(null);
       if (kind !== 'project') setPendingDraftSample(null);
+      if (kind === 'quiz')
+        requestAnimationFrame(() => {
+          const add = editorForm.current?.querySelector<HTMLButtonElement>('.quiz-add-question');
+          add?.focus({ preventScroll: true });
+          add?.scrollIntoView?.({ block: 'center' });
+        });
       setDraft((current) => ({
         ...current,
         kind,
@@ -2144,12 +2202,19 @@ export function AuthoredMaterialsPage({
         : '';
     }
     function checkPage(deliver: boolean) {
-      let issue = '';
-      if (!draft.title.trim()) issue = 'Добавьте название в начале страницы.';
+      const fail = (field: string | number, message: string) => {
+        setError(null);
+        setNotice(null);
+        setStudentView(false);
+        setInvalid({ field, message });
+        return false;
+      };
+      if (!draft.title.trim())
+        return fail('.compose-title textarea', 'Добавьте название в начале страницы.');
       else if (deliver && isReading && !courseCreation && draft.title.trim().length > 160)
-        issue = 'Сократите название материала до 160 символов.';
+        return fail('.compose-title textarea', 'Сократите название материала до 160 символов.');
       else if (!canSaveDraftModule || (deliver && !canAssignDraftModule))
-        issue = 'Выберите среду для проекта.';
+        return fail('.assignment-document-environment select', 'Выберите среду для проекта.');
       else if (
         draft.resultMode === 'graded' &&
         !isQuiz &&
@@ -2158,7 +2223,7 @@ export function AuthoredMaterialsPage({
           draft.maxPoints < 1 ||
           draft.maxPoints > 100000)
       )
-        issue = 'Укажите максимум баллов от 1 до 100 000.';
+        return fail('.compose-marks input', 'Укажите максимум баллов от 1 до 100 000.');
       else if (
         deliver &&
         !draft.instructions?.trim() &&
@@ -2167,11 +2232,12 @@ export function AuthoredMaterialsPage({
         !displayedDraftSample &&
         !isQuiz
       )
-        issue = isReading
-          ? 'Добавьте текст или блок материала.'
-          : 'Добавьте условие или блок задания.';
+        return fail(
+          '.compose-intro textarea',
+          isReading ? 'Добавьте текст или блок материала.' : 'Добавьте условие или блок задания.',
+        );
       else {
-        const invalid = (draft.blocks ?? []).findIndex((block) => {
+        const blockIndex = (draft.blocks ?? []).findIndex((block) => {
           if (block.type === 'image') return !block.alt.trim();
           if (block.type === 'file') return false;
           if (block.type === 'list')
@@ -2182,17 +2248,23 @@ export function AuthoredMaterialsPage({
             (block.type === 'paragraph' && taskHtmlSource(block.text)?.trim() === '')
           );
         });
-        if (invalid >= 0)
-          issue = 'Проверьте блок №' + (invalid + 1) + '. Заполните его или удалите.';
+        if (blockIndex >= 0)
+          return fail(
+            blockIndex,
+            'Проверьте блок №' + (blockIndex + 1) + '. Заполните его или удалите.',
+          );
       }
-      if (issue) {
-        setError(issue);
-        setNotice(null);
-        setStudentView(false);
-        return false;
-      }
+      setInvalid(null);
       return true;
     }
+    const fieldError = (field: string) =>
+      invalid?.field === field ? (
+        <span className="compose-field-error" role="alert" id={errorId}>
+          {invalid.message}
+        </span>
+      ) : null;
+    const invalidProps = (field: string) =>
+      invalid?.field === field ? { 'aria-invalid': true, 'aria-describedby': errorId } : {};
     const showPreview = () => {
       setStudentView(!studentView);
       setError(null);
@@ -2204,6 +2276,7 @@ export function AuthoredMaterialsPage({
       >
         <form
           className="assignment-document-form"
+          ref={editorForm}
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
@@ -2238,7 +2311,11 @@ export function AuthoredMaterialsPage({
                 data-course-dialog-initial-focus={inlineCreation ? '' : undefined}
                 onClick={returnToList}
               >
-                {courseCreation ? '← К уроку' : classroomCreation ? '← К классу' : '← Задания'}
+                {courseCreation
+                  ? '← ' + (courseCreation.lessonTitle?.trim() || 'К уроку')
+                  : classroomCreation
+                    ? '← К классу'
+                    : '← Задания'}
               </button>
 
               <span className="compose-state" role="status">
@@ -2293,6 +2370,19 @@ export function AuthoredMaterialsPage({
                   </svg>
                   {studentView ? 'Вернуться в редактор' : 'Как видит ученик'}
                 </button>
+                {!inlineCreation && !studentView && (
+                  <button
+                    type="button"
+                    className="compose-publish"
+                    title="Создать опубликованную версию для курса без выдачи классу"
+                    disabled={locked}
+                    onClick={() => {
+                      if (checkPage(true)) void publish();
+                    }}
+                  >
+                    Опубликовать
+                  </button>
+                )}
                 {canDeliver ? (
                   <button
                     type="button"
@@ -2320,6 +2410,12 @@ export function AuthoredMaterialsPage({
                 ) : null}
               </div>
             </header>
+            {!inlineCreation && !studentView && (
+              <p className="compose-action-hint">
+                Публикация создаёт версию для курса.
+                {canDeliver && ' Для выдачи ученикам выберите класс и подтвердите отправку.'}
+              </p>
+            )}
             {error ? (
               <div className="assignment-document-message is-error" role="alert">
                 {error}
@@ -2445,6 +2541,7 @@ export function AuthoredMaterialsPage({
                 <label className="compose-field compose-title">
                   <span>{mainLabel}</span>
                   <GrowingTextarea
+                    {...invalidProps('.compose-title textarea')}
                     aria-label={mainLabel}
                     required
                     maxLength={isReading && !courseCreation && !opened ? 160 : 255}
@@ -2458,65 +2555,8 @@ export function AuthoredMaterialsPage({
                     }
                   />
                 </label>
-                <label className="compose-field compose-intro">
-                  <span>{isReading ? 'Введение' : 'Условие задания'}</span>
-                  <GrowingTextarea
-                    aria-label="Содержание"
-                    maxLength={12000}
-                    value={draft.instructions ?? ''}
-                    disabled={locked}
-                    placeholder={
-                      isReading
-                        ? 'Начните с текста или добавьте блок ниже…'
-                        : 'Что нужно сделать и какой результат прислать?'
-                    }
-                    onChange={(event) =>
-                      setDraft((current) => ({ ...current, instructions: event.target.value }))
-                    }
-                  />
-                </label>
-                <div className="compose-block-label">Содержание страницы</div>
-                <AuthoredTaskBlocksEditor
-                  blocks={draft.blocks}
-                  instructions={draft.instructions}
-                  disabled={busy}
-                  onChange={(blocks) => setDraft((current) => ({ ...current, blocks }))}
-                  onImageUpload={(file, index) => void uploadMedia([file], 'image', index)}
-                  onBatchUpload={(files, role) => void uploadMedia(files, role)}
-                  onFileUpload={(file, index) => void uploadMedia([file], 'file', index)}
-                  pendingMedia={pendingTaskMedia}
-                  onRemovePendingMedia={(_role, index) =>
-                    setPendingTaskMedia((current) => current.filter((_, i) => i !== index))
-                  }
-                  {...(draft.moduleKey === null
-                    ? {}
-                    : { onSampleUpload: (file: File) => void pickDraftSample(file) })}
-                  imageUrl={(hash) => mediaUrl('image', hash)}
-                  fileUrl={(hash) => mediaUrl('file', hash)}
-                />
-                {displayedDraftSample ? (
-                  <div className="assignment-document-legacy-sample">
-                    <img src={displayedDraftSample} alt="Схема / изображение задания" />
-                    <button type="button" onClick={() => void deleteDraftSample()} disabled={busy}>
-                      Удалить образец
-                    </button>
-                  </div>
-                ) : null}
-
-                {isQuiz ? (
-                  <QuizActivityEditor
-                    key={`${opened?.id ?? 'new-quiz'}:${publishedVersionId ?? 'draft'}`}
-                    quizId={draft.quizDraftId ?? null}
-                    title={draft.title}
-                    instructions={draft.instructions}
-                    disabled={busy}
-                    registerSave={registerQuizSave}
-                    onDirty={setQuizDirty}
-                  />
-                ) : null}
-              </div>
-              <aside className="compose-options">
-                <section>
+                {fieldError('.compose-title textarea')}
+                <div className="compose-response">
                   {inlineCreation && !courseMaterial && (
                     <label className="teacher-field">
                       <span>Тип задания</span>
@@ -2542,6 +2582,141 @@ export function AuthoredMaterialsPage({
                       </select>
                     </label>
                   )}
+                  {!inlineCreation && !isReading && (
+                    <>
+                      <h3>Что сдаёт ученик</h3>
+                      <div role="group" aria-label="Тип задания" className="compose-choice">
+                        {controls
+                          .filter((item) => !opened || item.kind === effectiveKind)
+                          .map((item) => (
+                            <button
+                              type="button"
+                              key={item.kind}
+                              disabled={locked || !!opened}
+                              aria-label={item.name}
+                              aria-pressed={effectiveKind === item.kind}
+                              onClick={() => changeKind(item.kind)}
+                            >
+                              <MaterialIcon kind={item.kind} />
+                              <span>
+                                <strong>{item.name}</strong>
+                                <small>{item.help}</small>
+                              </span>
+                            </button>
+                          ))}
+                      </div>
+                    </>
+                  )}
+                  {effectiveKind === 'project' ? (
+                    <label className="teacher-field assignment-document-environment">
+                      <span>Среда задания</span>
+                      <select
+                        required
+                        {...invalidProps('.assignment-document-environment select')}
+                        aria-label="Среда задания"
+                        value={draft.moduleKey ?? ''}
+                        disabled={busy || modulesLoading}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            moduleKey: event.target.value || null,
+                          }))
+                        }
+                      >
+                        <option value="" disabled>
+                          Выберите среду
+                        </option>
+                        {assignableModules.map((module) => (
+                          <option key={module.moduleKey} value={module.moduleKey}>
+                            {module.displayName}
+                          </option>
+                        ))}
+                      </select>
+                      {fieldError('.assignment-document-environment select')}
+                      {!modulesLoading &&
+                        !canAssignDraftModule &&
+                        assignableModules.length > 0 &&
+                        !invalid && (
+                          <small className="compose-required">
+                            Выберите среду для проекта
+                            {courseCreation ? ', чтобы добавить его в урок' : ''}.
+                          </small>
+                        )}
+                      {!modulesLoading && !assignableModules.length && (
+                        <small>
+                          Нет доступных сред. Проверьте подключение или выберите другой тип ответа.
+                        </small>
+                      )}
+                    </label>
+                  ) : null}
+                </div>
+                <label className="compose-field compose-intro">
+                  <span>
+                    {isReading ? 'Введение' : isQuiz ? 'Введение к тесту' : 'Условие задания'}
+                  </span>
+                  <GrowingTextarea
+                    {...invalidProps('.compose-intro textarea')}
+                    aria-label="Содержание"
+                    maxLength={12000}
+                    value={draft.instructions ?? ''}
+                    disabled={locked}
+                    placeholder={
+                      isReading
+                        ? 'Начните с текста или добавьте блок ниже…'
+                        : 'Что нужно сделать и какой результат прислать?'
+                    }
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, instructions: event.target.value }))
+                    }
+                  />
+                </label>
+                {fieldError('.compose-intro textarea')}
+                {isQuiz ? (
+                  <QuizActivityEditor
+                    key={`${opened?.id ?? 'new-quiz'}:${publishedVersionId ?? 'draft'}`}
+                    quizId={draft.quizDraftId ?? null}
+                    title={draft.title}
+                    instructions={draft.instructions}
+                    disabled={busy}
+                    registerSave={registerQuizSave}
+                    onDirty={setQuizDirty}
+                  />
+                ) : null}
+                <div className="compose-block-label">Дополнительные материалы</div>
+                <AuthoredTaskBlocksEditor
+                  blocks={draft.blocks}
+                  instructions={draft.instructions}
+                  disabled={busy}
+                  onChange={(blocks) => setDraft((current) => ({ ...current, blocks }))}
+                  onImageUpload={(file, index) => void uploadMedia([file], 'image', index)}
+                  onBatchUpload={(files, role) => void uploadMedia(files, role)}
+                  onFileUpload={(file, index) => void uploadMedia([file], 'file', index)}
+                  pendingMedia={pendingTaskMedia}
+                  onRemovePendingMedia={(_role, index) =>
+                    setPendingTaskMedia((current) => current.filter((_, i) => i !== index))
+                  }
+                  {...(draft.moduleKey === null
+                    ? {}
+                    : { onSampleUpload: (file: File) => void pickDraftSample(file) })}
+                  invalidBlock={
+                    typeof invalid?.field === 'number'
+                      ? { index: invalid.field, message: invalid.message, id: errorId }
+                      : undefined
+                  }
+                  imageUrl={(hash) => mediaUrl('image', hash)}
+                  fileUrl={(hash) => mediaUrl('file', hash)}
+                />
+                {displayedDraftSample ? (
+                  <div className="assignment-document-legacy-sample">
+                    <img src={displayedDraftSample} alt="Схема / изображение задания" />
+                    <button type="button" onClick={() => void deleteDraftSample()} disabled={busy}>
+                      Удалить образец
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              <aside className="compose-options">
+                <section>
                   {isReading ? (
                     <div className="compose-info">
                       <MaterialIcon kind="manual" />
@@ -2553,62 +2728,6 @@ export function AuthoredMaterialsPage({
                     </div>
                   ) : (
                     <>
-                      {!inlineCreation && (
-                        <>
-                          <h3>Что сдаёт ученик</h3>
-                          <div role="group" aria-label="Тип задания" className="compose-choice">
-                            {controls
-                              .filter((item) => !opened || item.kind === effectiveKind)
-                              .map((item) => (
-                                <button
-                                  type="button"
-                                  key={item.kind}
-                                  disabled={locked || !!opened}
-                                  aria-label={item.name}
-                                  aria-pressed={effectiveKind === item.kind}
-                                  onClick={() => changeKind(item.kind)}
-                                >
-                                  <MaterialIcon kind={item.kind} />
-                                  <span>
-                                    <strong>{item.name}</strong>
-                                    <small>{item.help}</small>
-                                  </span>
-                                </button>
-                              ))}
-                          </div>
-                        </>
-                      )}
-                      {effectiveKind === 'project' ? (
-                        <label className="teacher-field assignment-document-environment">
-                          <span>Среда задания</span>
-                          <select
-                            aria-label="Среда задания"
-                            value={draft.moduleKey ?? ''}
-                            disabled={busy || modulesLoading}
-                            onChange={(event) =>
-                              setDraft((current) => ({
-                                ...current,
-                                moduleKey: event.target.value || null,
-                              }))
-                            }
-                          >
-                            <option value="" disabled>
-                              Выберите среду
-                            </option>
-                            {assignableModules.map((module) => (
-                              <option key={module.moduleKey} value={module.moduleKey}>
-                                {module.displayName}
-                              </option>
-                            ))}
-                          </select>
-                          {!modulesLoading && !assignableModules.length && (
-                            <small>
-                              Нет доступных сред. Проверьте подключение или выберите другой тип
-                              ответа.
-                            </small>
-                          )}
-                        </label>
-                      ) : null}
                       {!isQuiz && (
                         <div className="compose-marks">
                           <label className="teacher-field">
@@ -2637,6 +2756,7 @@ export function AuthoredMaterialsPage({
                               <input
                                 type="number"
                                 min={1}
+                                {...invalidProps('.compose-marks input')}
                                 max={100000}
                                 value={draft.maxPoints ?? ''}
                                 disabled={locked}
@@ -2647,6 +2767,7 @@ export function AuthoredMaterialsPage({
                                   }))
                                 }
                               />
+                              {fieldError('.compose-marks input')}
                             </label>
                           )}
                         </div>
@@ -2700,44 +2821,23 @@ export function AuthoredMaterialsPage({
                       )}
                   </section>
                 )}
-                {(!inlineCreation || opened) && (
+                {opened && (
                   <section className="compose-versions">
-                    {!inlineCreation && (
-                      <button
-                        type="button"
-                        disabled={locked}
-                        onClick={() => {
-                          if (checkPage(true)) void publish();
-                        }}
-                      >
-                        Опубликовать
-                      </button>
-                    )}
-                    {opened && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={locked || draftDirty}
-                          onClick={() => void openPreviewFlow()}
-                        >
-                          Предпросмотр
-                        </button>
-                        <button
-                          type="button"
-                          disabled={locked}
-                          onClick={() => setPanel('history')}
-                          aria-label="История версий"
-                        >
-                          История версий
-                        </button>
-                      </>
-                    )}
-                    {!inlineCreation && (
-                      <small>
-                        Публикация сохраняет версию для курса. Чтобы выдать её ученикам, нажмите
-                        «Выбрать класс».
-                      </small>
-                    )}
+                    <button
+                      type="button"
+                      disabled={locked || draftDirty}
+                      onClick={() => void openPreviewFlow()}
+                    >
+                      Предпросмотр
+                    </button>
+                    <button
+                      type="button"
+                      disabled={locked}
+                      onClick={() => setPanel('history')}
+                      aria-label="История версий"
+                    >
+                      История версий
+                    </button>
                   </section>
                 )}
               </aside>

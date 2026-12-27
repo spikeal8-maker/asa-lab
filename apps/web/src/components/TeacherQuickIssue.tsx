@@ -138,11 +138,13 @@ export function TeacherQuickIssue({
 }
 
 export function ReadyTaskPicker({
+  placeholder = 'Новое задание',
   items,
   selected,
   disabled,
   onSelect,
 }: {
+  readonly placeholder?: string;
   readonly items: readonly { versionId: string; title: string }[];
   readonly selected: string;
   readonly disabled: boolean;
@@ -175,7 +177,7 @@ export function ReadyTaskPicker({
           value={selected}
           onChange={(event) => onSelect(event.target.value)}
         >
-          <option value="">Новое задание</option>
+          <option value="">{placeholder}</option>
           <optgroup label="Из моей библиотеки">
             {matches.map((entry) => (
               <option key={entry.versionId} value={entry.versionId}>

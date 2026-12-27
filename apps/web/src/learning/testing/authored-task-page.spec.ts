@@ -90,24 +90,25 @@ afterEach(() => {
 });
 
 describe('Вёрстка страницы задания', () => {
-  it('показывает инструменты сразу и позволяет править порядок без мыши', () => {
+  it('показывает основные инструменты, дополнительные в меню и позволяет менять порядок без мыши', () => {
     expect(
       [...host.querySelectorAll('[aria-label="Добавить блок"] button')].map((x) => x.textContent),
     ).toEqual(
-      expect.arrayContaining([
-        'Текст',
-        'Заголовок',
-        'Изображение',
-        'Видео',
-        'HTML',
-        'Файл',
-        'Список',
-        'Ссылка',
-        'Примечание',
-      ]),
+      expect.arrayContaining(['Текст', 'Изображение', 'Видео', 'Файл', '+ Добавить содержимое']),
     );
+    expect(host.querySelector('[role=menu]')).toBeNull();
     click('Текст');
     input('Текст блока 1', 'Найти среднее значение');
+    click('+ Добавить содержимое');
+    expect([...host.querySelectorAll('[role=menuitem]')].map((x) => x.textContent)).toEqual(
+      expect.arrayContaining([
+        'Заголовок',
+        'Список',
+        'Примечание',
+        'Ссылка на сайт или видео',
+        'HTML',
+      ]),
+    );
     click('Заголовок');
     expect(document.activeElement).toBe(field('Текст блока 2'));
     input('Текст блока 2', 'Эксперимент');
@@ -130,6 +131,7 @@ describe('Вёрстка страницы задания', () => {
   });
 
   it('сохраняет исходник HTML и не вставляет его разметку в документ преподавателя', async () => {
+    click('+ Добавить содержимое');
     click('HTML');
     const source = '<h1>Заголовок</h1><script>throw Error()</script>';
     input('HTML-код блока 1', source);
@@ -186,7 +188,8 @@ describe('Вёрстка страницы задания', () => {
     };
     blocks = Array.from({ length: 30 }, () => ({ type: 'paragraph', text: 'Текст' }));
     act(render);
-    expect(button('HTML').disabled).toBe(true);
+    expect(button('+ Добавить содержимое').disabled).toBe(true);
+    expect(button('Текст').disabled).toBe(true);
     expect(host.textContent).toContain('image.png · ожидает сохранения');
     click('Убрать');
     expect(remove).toHaveBeenCalledWith('image', 0);
