@@ -371,6 +371,84 @@ describe('interactive capacity and body lifecycle', () => {
     expect(await stalled).toMatchObject({ ok: false, error: { code: 'request_cancelled' } });
   });
 
+  it('paces only the first short inbox pair and releases on the first completed body', async () => {
+    vi.useFakeTimers();
+    const waiting = new Map<string, ReturnType<typeof deferred<Response>>>();
+    const fetchMock = vi.fn<typeof fetch>(async (path) => {
+      const response = deferred<Response>();
+      waiting.set(String(path), response);
+      return response.promise;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const poll = {
+      priority: 'low' as const,
+      headers: { 'x-game-presence': '1', 'x-game-cards': '1' },
+    };
+    const chess = '/api/games/chess/notifications';
+    const checkers = '/api/games/checkers/notifications';
+    const wave = () => [
+      call(chess, poll),
+      call(checkers, poll),
+      call('/api/auth/me'),
+      call('/api/modules'),
+    ];
+    const first = wave();
+    expect([...waiting.keys()]).toEqual([chess, checkers, '/api/auth/me']);
+    const save = call('/api/projects/p/draft', { method: 'PUT', body: '{}' });
+    const urgent = call('/api/projects', { priority: 'high' });
+    expect(waiting.has('/api/projects/p/draft')).toBe(true);
+    expect(waiting.has('/api/projects')).toBe(true);
+    waiting.get('/api/projects')!.resolve(Response.json({}));
+    await urgent;
+    expect(waiting.has('/api/modules')).toBe(false);
+    waiting.get(checkers)!.resolve(Response.json({}));
+    await first[1];
+    expect(waiting.has('/api/modules')).toBe(true);
+    for (const entry of waiting.values()) entry.resolve(Response.json({}));
+    await Promise.all([...first, save]);
+    waiting.clear();
+    const later = wave();
+    expect(waiting.size).toBe(4);
+    for (const entry of waiting.values()) entry.resolve(Response.json({}));
+    await Promise.all(later);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not strand portal reads behind a slow inbox or a changed session', async () => {
+    vi.useFakeTimers();
+    const controllers = [new AbortController(), new AbortController()];
+    const account = deferred<Response>();
+    const mock = vi.fn<typeof fetch>(async (path) =>
+      path === '/api/auth/me'
+        ? account.promise
+        : String(path).startsWith('/api/games/')
+          ? new Response(new ReadableStream())
+          : Response.json({}),
+    );
+    vi.stubGlobal('fetch', mock);
+    const pending = ['chess', 'checkers'].map((game, index) =>
+      call('/api/games/' + game + '/notifications', {
+        priority: 'low',
+        headers: { 'x-game-presence': '1', 'x-game-cards': '1' },
+        signal: controllers[index]!.signal,
+      }),
+    );
+    const first = call('/api/auth/me');
+    const next = call('/api/modules');
+    expect(mock).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(mock).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(130);
+    expect(mock).toHaveBeenCalledTimes(4);
+    account.resolve(Response.json({}));
+    expect(await first).toMatchObject({ ok: true });
+    expect(await next).toMatchObject({ ok: true });
+    invalidatePortalSession();
+    controllers.forEach((c) => c.abort());
+    await Promise.all(pending);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('holds four permits through body consumption and serves queued interactive work first', async () => {
     const sources = new Map<string, ReadableStreamDefaultController<Uint8Array>>();
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (path) => {

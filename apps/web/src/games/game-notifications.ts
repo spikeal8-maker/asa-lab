@@ -148,6 +148,9 @@ function createOwner(actor: string): NotificationOwner {
     // Each tab uses its own HTTP response. Only the existing sound-delivery
     // receipts are shared, keyed by the server playerId rather than App actor.
     incoming = incoming.filter((item) => !entry.resolved.includes(item.game + item.id));
+    // The owner already publishes an empty snapshot on sign-in. An empty
+    // poll must not synchronously re-render every portal subscriber again.
+    if (snapshot.actor === actor && !snapshot.incoming.length && !incoming.length) return;
     publish({ ...snapshot, actor, incoming });
     if (!playerId || !incoming.length) return;
     const alert = () => {

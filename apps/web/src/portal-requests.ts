@@ -69,6 +69,7 @@ export function invalidatePortalReads(): void {
 
 /** A local asynchronous fence, never an authentication or authorization decision. */
 export function invalidatePortalSession(): void {
+  endOpeningPair();
   sessionEpoch += 1;
   invalidatePortalReads();
   for (const flight of liveReads) flight.controller.abort(cancelled());
@@ -286,6 +287,8 @@ export function retryAfterMilliseconds(response: Response): number | undefined {
 
 interface TransportTask {
   background: boolean;
+  urgent: boolean;
+  shortInbox: boolean;
   signal: AbortSignal | null | undefined;
   start: (release: () => void) => void;
   reject: (reason: unknown) => void;
@@ -295,10 +298,45 @@ const queue: TransportTask[] = [];
 let active = 0;
 let backgroundActive = 0;
 
+// The first two presence reads and the account/seat bootstrap can arrive in
+// the same turn. Leave one ordinary foreground read running alongside the
+// pair. Spread the fourth permit across the class only until the first inbox
+// settles, with a short fallback even if both responses stall.
+let openedEpoch = -1;
+let openingPair: ReturnType<typeof setTimeout> | undefined;
+let openingReads = 0;
+
+function endOpeningPair() {
+  clearTimeout(openingPair);
+  openingPair = undefined;
+  openingReads = 0;
+}
+
+function trackOpeningRead(task: TransportTask) {
+  if (!task.shortInbox || openedEpoch === sessionEpoch) return;
+  const epoch = sessionEpoch;
+  if (++openingReads === 2) {
+    openedEpoch = epoch;
+    openingPair = setTimeout(
+      () => {
+        endOpeningPair();
+        drain();
+      },
+      160 + Math.floor(Math.random() * 120),
+    );
+  }
+  return () => {
+    if (epoch !== sessionEpoch) return;
+    openedEpoch = epoch;
+    endOpeningPair();
+  };
+}
+
 function drain(): void {
   while (active < MAX_TRANSPORTS) {
-    let index = queue.findIndex((task) => !task.background);
-    if (index < 0 && backgroundActive < MAX_BACKGROUND) index = 0;
+    const stagger = openingPair !== undefined && active === MAX_TRANSPORTS - 1;
+    let index = queue.findIndex((task) => (stagger ? task.urgent : !task.background));
+    if (!stagger && index < 0 && backgroundActive < MAX_BACKGROUND) index = 0;
     if (index < 0 || index >= queue.length) return;
     const task = queue.splice(index, 1)[0]!;
     task.signal?.removeEventListener('abort', task.cancelled);
@@ -308,10 +346,12 @@ function drain(): void {
     }
     active += 1;
     if (task.background) backgroundActive += 1;
+    const finishOpening = trackOpeningRead(task);
     let released = false;
     task.start(() => {
       if (released) return;
       released = true;
+      finishOpening?.();
       active -= 1;
       if (task.background) backgroundActive -= 1;
       drain();
@@ -353,6 +393,11 @@ export function schedulePortalJson<T>(
     }
     const task: TransportTask = {
       background: init.priority === 'low',
+      urgent: init.priority === 'high',
+      shortInbox:
+        init.priority === 'low' &&
+        !isPortalRead(path, init) &&
+        new Headers(init.headers).get('x-game-cards') === '1',
       signal: init.signal,
       reject,
       cancelled: () => {

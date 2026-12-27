@@ -355,6 +355,18 @@ it('separates Chromium dispatch, time to first byte and body without exposing re
     id: '42',
     timing: { sinceActivation: 23.2, beforeSend: 18, firstByte: 41.1, body: 3.4, total: 62.5 },
   });
+  expect(
+    browserTiming({ ...entry, connectStart: 130.2, connectEnd: 137.2 }, 100)?.timing,
+  ).toMatchObject({
+    beforeConnect: 7,
+    connect: 7,
+    afterConnect: 4,
+    beforeSend: 18,
+    total: 62.5,
+  });
+  expect(
+    browserTiming({ ...entry, connectStart: 138, connectEnd: 134 }, 100)?.timing,
+  ).not.toHaveProperty('connect');
   expect(browserTiming(entry, 100, 103.2)?.timing.sinceOnline).toBe(20);
   expect(browserTiming(entry, 100, 124)?.timing.sinceOnline).toBeUndefined();
   expect(browserTiming({ ...entry, requestStart: 0 }, 100)).toBeUndefined();

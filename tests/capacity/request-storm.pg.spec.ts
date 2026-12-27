@@ -765,6 +765,38 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
               ? row.inbox['reads'].slice(0, 1)
               : [],
           );
+          // Compare completed browser requests to activation as well as fetch
+          // start. Deferring a fetch alone must not look like faster delivery.
+          const opening = records.flatMap((row) =>
+            row.client >= 0 &&
+            row.status === 200 &&
+            !row.injected &&
+            ['simultaneous-login', 'duplicate-portal-bootstrap'].includes(row.phase) &&
+            row.browser &&
+            row.browser.sinceActivation !== undefined &&
+            typeof row.inbox?.['apiMs'] === 'number'
+              ? [
+                  {
+                    ...row.browser,
+                    delivery: row.browser.sinceActivation + row.browser.total,
+                    outside: row.browser.total - row.inbox['apiMs'],
+                  },
+                ]
+              : [],
+          );
+          expect(opening.length).toBeGreaterThan(0);
+          console.log(
+            '[request-storm] opening-browser',
+            JSON.stringify({
+              users: fixture.users,
+              measured: opening.length,
+              deliveryMs: stormQuantiles(opening.map((t) => t.delivery)),
+              browserMs: stormQuantiles(opening.map((t) => t.total)),
+              outsideMs: stormQuantiles(opening.map((t) => t.outside)),
+              beforeSendMs: stormQuantiles(opening.map((t) => t.beforeSend)),
+              bodyMs: stormQuantiles(opening.map((t) => t.body)),
+            }),
+          );
           const transactions = reads.filter((read) => !read.shared);
           expect(transactions.length).toBeGreaterThan(0);
           expect(transactions.every((read) => read.queries === 3 && read.reason === 'ok')).toBe(

@@ -73,6 +73,36 @@ function pendingResult() {
 }
 
 describe('game invitation delivery', () => {
+  it('keeps the empty snapshot stable without hiding an invitation or its removal', async () => {
+    await renderPortal('seat:steady');
+    let renders = 0;
+    function Reader() {
+      renders++;
+      const state = useGameInvitations();
+      return createElement('output', null, String(state.incoming.length));
+    }
+    const node = document.createElement('div');
+    const observer = createRoot(node);
+    try {
+      await act(async () => observer.render(createElement(Reader)));
+      const initial = renders;
+      await advance(30_000);
+      expect(request).toHaveBeenCalledTimes(4);
+      expect(renders).toBe(initial);
+      request.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { playerId: 'player-a', incoming: [{ id: 'one', expiresAt: Date.now() + 120_000 }] },
+      });
+      await advance(30_000);
+      expect(node.textContent).toBe('1');
+      await advance(30_000);
+      expect(node.textContent).toBe('0');
+    } finally {
+      await act(async () => observer.unmount());
+    }
+  });
+
   it('persists only delivery ids, never the challenge or player identity', () => {
     let last = '';
     vi.stubGlobal('localStorage', {
