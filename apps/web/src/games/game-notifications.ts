@@ -8,7 +8,7 @@ import {
   type GameNotificationInbox,
   type GameNotificationSnapshot,
 } from './game-notification-coordinator';
-import { observeGameNotificationActivity } from './game-notification-tabs';
+import { listenForNotifications, observeGameNotificationActivity } from './game-notification-tabs';
 
 interface Invitation {
   card?: ChessNetworkLobby['incoming'][number];
@@ -148,6 +148,9 @@ function createOwner(actor: string): NotificationOwner {
     // Each tab uses its own HTTP response. Only the existing sound-delivery
     // receipts are shared, keyed by the server playerId rather than App actor.
     incoming = incoming.filter((item) => !entry.resolved.includes(item.game + item.id));
+    // The owner already publishes an empty snapshot on sign-in. An empty
+    // poll must not synchronously re-render every portal subscriber again.
+    if (snapshot.actor === actor && !snapshot.incoming.length && !incoming.length) return;
     publish({ ...snapshot, actor, incoming });
     if (!playerId || !incoming.length) return;
     const alert = () => {
@@ -196,9 +199,11 @@ function createOwner(actor: string): NotificationOwner {
     activity = next;
     updateCadence();
   });
-  window.addEventListener('hashchange', coordinator.enterGames);
-  window.addEventListener('pointerdown', unlockAudio);
-  window.addEventListener('keydown', unlockAudio);
+  const unbind = listenForNotifications(window, {
+    hashchange: coordinator.enterGames,
+    pointerdown: unlockAudio,
+    keydown: unlockAudio,
+  });
   const entry: NotificationOwner = {
     actor,
     subscribers: 0,
@@ -212,9 +217,7 @@ function createOwner(actor: string): NotificationOwner {
       lifetime.abort();
       coordinator.stop();
       unobserve();
-      window.removeEventListener('hashchange', coordinator.enterGames);
-      window.removeEventListener('pointerdown', unlockAudio);
-      window.removeEventListener('keydown', unlockAudio);
+      unbind();
       if (owner === entry) {
         owner = undefined;
         publish(empty);

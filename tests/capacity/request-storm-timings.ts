@@ -15,7 +15,8 @@ export function browserTiming(
   entry: Pick<
     PerformanceResourceTiming,
     'startTime' | 'requestStart' | 'responseStart' | 'responseEnd' | 'serverTiming'
-  >,
+  > &
+    Partial<Pick<PerformanceResourceTiming, 'connectStart' | 'connectEnd'>>,
   activatedAt: number,
   onlineAt?: number,
 ) {
@@ -25,6 +26,19 @@ export function browserTiming(
   if (!(startTime <= requestStart && requestStart <= responseStart && responseStart <= responseEnd))
     return;
   const tenth = (n: number) => Math.round(n * 10) / 10;
+  const { connectStart, connectEnd } = entry;
+  const connection =
+    connectStart !== undefined &&
+    connectEnd !== undefined &&
+    startTime <= connectStart &&
+    connectStart <= connectEnd &&
+    connectEnd <= requestStart
+      ? {
+          beforeConnect: tenth(connectStart - startTime),
+          connect: tenth(connectEnd - connectStart),
+          afterConnect: tenth(requestStart - connectEnd),
+        }
+      : {};
   return {
     id,
     timing: {
@@ -34,6 +48,7 @@ export function browserTiming(
       ...(onlineAt !== undefined && startTime >= onlineAt
         ? { sinceOnline: tenth(startTime - onlineAt) }
         : {}),
+      ...connection,
       beforeSend: tenth(requestStart - startTime),
       firstByte: tenth(responseStart - requestStart),
       body: tenth(responseEnd - responseStart),
