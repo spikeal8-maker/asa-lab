@@ -61,7 +61,7 @@ function suites(source: string, cpp: boolean) {
       continue;
     const parts =
       line.match(
-        /"[^"\n]*"|'[^'\n]*'|\/\/=?|#.*|[A-Za-z_]\w*(?:(?:\.|::)\w+)*|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\+\+|--|[<>=!+*/%-]=|&&|\|\||\S/g,
+        /"(?:\\.|[^"\\\n])*"|'[^'\n]*'|\/\/=?|#.*|[A-Za-z_]\w*(?:(?:\.|::)\w+)*|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\+\+|--|[<>=!+*/%-]=|&&|\|\||\S/g,
       ) ?? [];
     for (const t of parts) {
       if (t.startsWith(cpp ? '//' : '#')) break;
@@ -128,7 +128,17 @@ const operators = new Map<string, [number, string]>([
   ['//', [5, 'floor_div']],
 ]);
 const id = /^[A-Za-z_]\w*$/;
-const quoted = /^(?:"[^"]*"|'[^']*')$/;
+const quoted = /^(?:"(?:\\.|[^"\\\n])*"|'[^']*')$/;
+function messageText(token: string): string {
+  if (token.startsWith('"') && token.includes('\\')) {
+    try {
+      return JSON.parse(token) as string;
+    } catch {
+      /* Older lessons used literal backslashes. */
+    }
+  }
+  return token.slice(1, -1);
+}
 const enumValue = (t: string) => t.replace(/^.*::/, '').replace(/^["']|["']$/g, '');
 const binary = (op: string, a: Block, b: Block) =>
   block('lesson_' + operators.get(op)![1], { A: a, B: b });
@@ -977,7 +987,7 @@ export function parseStudioText(source: string, cpp: boolean) {
             add(
               block(
                 'lesson_write',
-                { TEXT: block('asa_text', {}, { VALUE: text[0]!.slice(1, -1) }) },
+                { TEXT: block('asa_text', {}, { VALUE: messageText(text[0]!) }) },
                 { ENDING: same ? 'NONE' : 'LINE' },
               ),
             );
@@ -1019,7 +1029,7 @@ export function parseStudioText(source: string, cpp: boolean) {
 
 // This dispatch runs only inside a Studio program. The circuit editor has its own compiler.
 export function extendedStudioText(source: string, cpp = false) {
-  source = source.replace(/"[^"\n]*"|'[^'\n]*'|\/\/[^\n]*|#[^\n]*/g, (token) =>
+  source = source.replace(/"(?:\\.|[^"\\\n])*"|'[^'\n]*'|\/\/[^\n]*|#[^\n]*/g, (token) =>
     quoted.test(token) ? '""' : '',
   );
   // A standalone C++ wait has no setup/loop wrapper. Check the first statement

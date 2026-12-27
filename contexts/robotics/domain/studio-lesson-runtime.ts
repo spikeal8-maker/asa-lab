@@ -149,6 +149,12 @@ export function lessonSource(
       }
     }
     const symbol = op(b);
+    if (short && !cpp) {
+      if (symbol === '%') return 'fmod(' + v('A') + ', ' + v('B') + ')';
+      if (symbol === '&&' || symbol === '||')
+        return 'bool(' + v('A') + (symbol === '&&' ? ' and ' : ' or ') + v('B') + ')';
+      if (b.type === 'lesson_logic_not') return '(not ' + v('VALUE') + ')';
+    }
     if (symbol)
       return (
         '(' +
@@ -616,7 +622,35 @@ interface Observations {
 }
 // Execution is cooperative on the Lab clock. Each loop yields at least once,
 // even for empty branches. There is no wall clock, JS eval or unbounded loop.
+// Check the editable stacks before starting even when the path is initially unreachable.
+// The two lifecycle hats are functions. Only an explicit loop owns break/continue.
+function checkLoopControls(first?: Block, inside = false, inSwitch = false) {
+  for (const node of chain(first)) {
+    if (!inside && ((!inSwitch && node.type === 'lesson_break') || node.type === 'lesson_continue'))
+      throw Error(
+        'Поместите «' +
+          (node.type === 'lesson_break' ? 'Выйти из цикла' : 'Следующий шаг цикла') +
+          '» внутрь «Повторить» или «Пока».',
+      );
+    const loop = [
+      'asa_repeat',
+      'lesson_while',
+      'lesson_forever',
+      'lesson_for',
+      'lesson_stride',
+      'lesson_do_while',
+    ].includes(node.type);
+    checkLoopControls(
+      pick(node, 'DO'),
+      loop || (inside && node.type !== 'lesson_call'),
+      node.type === 'lesson_switch' || (inSwitch && node.type !== 'lesson_call'),
+    );
+    checkLoopControls(pick(node, 'ELSE'), inside, inSwitch);
+  }
+}
 export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations) {
+  checkLoopControls(hat(ws, 'robot_start'));
+  checkLoopControls(hat(ws, 'robot_forever'));
   const values = new Map<string, number>();
   const pins = studioPins(obs);
   // Seed the simulator per run so pause, reset and display frame rate do not
@@ -691,7 +725,7 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
         return mode.startsWith('PRE') ? after : before;
       }
       case 'lesson_servo_read':
-        if (!obs.servoRead) throw Error('Установите верхний толкатель SG90 на роботе TT.');
+        if (!obs.servoRead) throw Error('Установите подключённый толкатель SG90 на роботе TT.');
         return obs.servoRead();
       case 'lesson_py_and':
         return v('A') && v('B');
@@ -1068,7 +1102,7 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           break;
         case 'lesson_servo': {
           if (!obs.servo)
-            throw Error('Для этой команды нужен верхний толкатель SG90 на роботе TT.');
+            throw Error('Для этой команды нужен подключённый толкатель SG90 на роботе TT.');
           obs.servo(v('ANGLE'));
           break;
         }

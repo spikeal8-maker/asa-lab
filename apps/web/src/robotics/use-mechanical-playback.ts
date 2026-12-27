@@ -111,22 +111,23 @@ export function isMechanical(project: RoboticsProject) {
     (project.studioAssembly.selected !== 'user' || usesStudioLesson(project))
   );
 }
-function hasUpperServo(project: RoboticsProject) {
+// The sweep uses the pivot, height and orientation of the installed SG90.
+export function hasStudioPusher(project: Pick<RoboticsProject, 'world' | 'studioAssembly'>) {
   const assembly = project.studioAssembly;
   const rover = assembly?.rovers?.user;
   return (
-    !!project.studioDrive?.active &&
     assembly?.selected === 'user' &&
-    rover?.servoLevel === 'upper' &&
-    (rover.parts?.['servo'] === undefined || rover.parts?.['servo'] === 'servo-sg90') &&
-    (!rover.placements?.['servo'] || !!projectDrive(project)?.pusher) &&
-    rover.powerSwitchOn !== false &&
-    rover.accessoryPowerOn !== false
+    rover?.powerSwitchOn !== false &&
+    rover?.accessoryPowerOn !== false &&
+    (rover?.parts?.['servo'] === undefined || rover.parts['servo'] === 'servo-sg90') &&
+    !!projectDrive({ ...project, studioDrive: { active: true } })?.pusher
   );
 }
 export function canTestPusher(project: RoboticsProject) {
   return (
-    hasUpperServo(project) &&
+    !!project.studioDrive?.active &&
+    project.studioAssembly?.rovers?.user?.servoLevel === 'upper' &&
+    hasStudioPusher(project) &&
     project.world.field.obstacles.some((item) => item.appearance?.variantId === 'cup-support')
   );
 }
@@ -324,7 +325,7 @@ export function createMechanicalSession(
     let liftCommand: number | undefined;
     let servoAngle = rover?.servoAngle ?? 0,
       servoTarget = servoAngle;
-    const servoEnabled = hasUpperServo(project) && !!runtime.sweepUpperServo;
+    const servoEnabled = hasStudioPusher(project) && !!runtime.sweepUpperServo;
     const machine = createLessonMachine(ws, {
       onStep,
       chassis: world.robot,
@@ -374,7 +375,8 @@ export function createMechanicalSession(
       distance: (port = 1) => {
         if (port !== 1) {
           const mount = rangeSockets(world, assembly).find((m) => m.port === port);
-          if (!mount) throw Error('Подключите дальномер к разъёму Д' + port + ' в сборке робота.');
+          if (!mount?.enabled)
+            throw Error('Подключите дальномер к разъёму Д' + port + ' в сборке робота.');
           const value = socketReading(world, mount, state);
           if (value.status === 'invalid') throw Error(value.message);
           return value.status === 'ok' ? value.distanceMeters * 100 : 999;
@@ -553,16 +555,23 @@ export function useMechanicalPlayback(
     pointer: undefined as LessonInput['pointer'],
   });
   const [output, setOutput] = useState('');
+  const [controls, setControls] = useState<string[]>([]);
   useLayoutEffect(() => {
     if (!active) return;
     const data = input.current;
     const hardware = new Set<string>();
-    const keyboard = JSON.stringify(lessonGraph(source) ?? {}).includes('lesson_key_pressed');
+    const keyboard = controls.length > 0;
+    let codePad: string[] = [];
+    const codeScreen = (e: Event) => {
+      codePad = (e as CustomEvent<string[]>).detail;
+      sync();
+    };
     let pad: string[] = [];
     const sync = () => {
       data.keys.clear();
       for (const key of hardware) data.keys.add(key);
       for (const key of pad) data.keys.add(key);
+      for (const key of codePad) data.keys.add(key);
     };
     const screen = (e: Event) => {
       pad = (e as CustomEvent<string[]>).detail;
@@ -599,10 +608,12 @@ export function useMechanicalPlayback(
     const clear = () => {
       hardware.clear();
       pad = [];
+      codePad = [];
       sync();
       data.pointer = undefined;
     };
     window.addEventListener('studio-field-keys', screen);
+    window.addEventListener('studio-code-keys', codeScreen);
     document.addEventListener('visibilitychange', clear);
     window.addEventListener('keydown', down, true);
     window.addEventListener('keyup', up);
@@ -611,13 +622,14 @@ export function useMechanicalPlayback(
     return () => {
       clear();
       window.removeEventListener('studio-field-keys', screen);
+      window.removeEventListener('studio-code-keys', codeScreen);
       document.removeEventListener('visibilitychange', clear);
       window.removeEventListener('keydown', down, true);
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', clear);
       window.removeEventListener('studio-field-pointer', pointer);
     };
-  }, [active, source]);
+  }, [active, controls]);
   const frame = useRef(0);
   const launched = useRef<RoboticsProject>();
   const stop = useCallback(() => {
@@ -669,6 +681,22 @@ export function useMechanicalPlayback(
             lastStep = id;
           },
         );
+    const used = new Set<string>();
+    function visit(
+      node?: ReturnType<typeof parseStudioBlockWorkspace>['blocks']['blocks'][number],
+    ) {
+      if (!node) return;
+      if (node.enabled !== false && !node.disabledReasons?.length) {
+        if (node.type === 'lesson_key_pressed') used.add(String(node.fields?.KEY));
+        for (const child of Object.values(node.inputs ?? {})) visit(child.block ?? child.shadow);
+      }
+      visit(node.next?.block);
+    }
+    if (!push)
+      for (const hat of lessonGraph(project)?.blocks.blocks ?? []) {
+        if (hat.type === 'robot_start' || hat.type === 'robot_forever') visit(hat);
+      }
+    setControls(lessonKeys.filter((code) => used.has(code)));
     launched.current = original;
     pacing.request(rate);
     lock(true);
@@ -720,5 +748,5 @@ export function useMechanicalPlayback(
     input.current.serial.push(...bytes);
     return true;
   }
-  return { active, start, stop, reset, pose, output, send, stepId };
+  return { active, start, stop, reset, pose, output, send, stepId, controls };
 }

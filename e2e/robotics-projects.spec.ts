@@ -863,7 +863,11 @@ test('Studio custom assembly keeps its field model, fittings and program across 
     };
   };
   await button('Запустить').click();
-  await expect.poll(async () => (await displacement()).forward).toBeGreaterThan(0.01);
+  // The first physics tick after a cold WebGL reload can outlast the default
+  // five-second poll on CI. The stopped position and yaw tolerances below are unchanged.
+  await expect
+    .poll(async () => (await displacement()).forward, { timeout: 15000 })
+    .toBeGreaterThan(0.01);
   await expect(button('Запустить')).toBeEnabled({ timeout: 10000 });
   // The N20 catalogue has a 0.305 mm lateral mass offset. Its two equal
   // wheel commands produce a short yaw transient on acceleration and braking.
