@@ -1,8 +1,10 @@
+import { ValuePad } from './StudioCommandBuilder';
+import { connectedPorts, sampleInstrument, type LiveInstruments } from './studio-simple';
 import {
-  availableCommands,
+  simplePalette,
+  blockHints,
   blockTemplate,
   choices,
-  isAssignment,
   isValue,
   slotLabels,
   type Command,
@@ -14,7 +16,6 @@ import * as Scratch from 'scratch-blocks';
 import {
   studioSteps,
   lessonKeys,
-  lessonVariables,
   parseStudioBlockWorkspace,
   type StudioBlockWorkspace,
 } from '@asa-lab/robotics/document';
@@ -33,7 +34,14 @@ const symbols = {
   Операторы: 'code',
   Управление: 'flag',
 } as const;
-const categories = [...new Set(choices.map(([, , category]) => category))];
+const categories: Category[] = [
+  'Движение',
+  'Датчики',
+  'Управление',
+  'Операторы',
+  'Переменные',
+  'Комментарии',
+];
 const variableNames = [
   ['скорость', 'SPEED'],
   ['мощность', 'POWER'],
@@ -45,8 +53,8 @@ const bothDirections = [
   ['назад', 'BACKWARD'],
 ];
 const motorSides = [
-  ['левый', 'LEFT'],
-  ['правый', 'RIGHT'],
+  ['1 левый', 'LEFT'],
+  ['2 правый', 'RIGHT'],
 ];
 const numberSlot = (name: string) => ({ type: 'input_value', name, check: 'Number' });
 const dropdown = (name: string, options: string[][]) => ({ type: 'field_dropdown', name, options });
@@ -87,9 +95,9 @@ function registerDriveBlocks() {
   const assignment = (type: string, message: string) => ({
     ...motion(type, message, [dropdown('NAME', variableNames), numberSlot('VALUE')]),
     style: 'data',
-    tooltip: 'Задавайте и изменяйте переменные в стеке «При запуске», вне циклов и условий.',
+    tooltip: 'Задавайте и изменяйте переменные в начале программы, вне циклов и условий.',
   });
-  const names = lessonVariables.map((name) => [name, name]);
+  const names = [['a', 'a']];
   const enumField = (name: string, keys: string[]) =>
     dropdown(
       name,
@@ -122,7 +130,7 @@ function registerDriveBlocks() {
         ['синий', 'B'],
       ]),
     ]),
-    reporter('distance', 'расстояние, см'),
+    reporter('distance', 'дальномер · см'),
     reporter('range', 'дальномер %1 · см', [
       dropdown(
         'PORT',
@@ -165,14 +173,14 @@ function registerDriveBlocks() {
       '%1',
       [
         dropdown('VALUE', [
-          ['истина', 'TRUE'],
-          ['ложь', 'FALSE'],
+          ['да', 'TRUE'],
+          ['нет', 'FALSE'],
         ]),
       ],
       'operators',
     ),
     {
-      ...motion('lesson_write', 'вывести %1 %2', [
+      ...motion('lesson_write', 'на монитор %1 %2', [
         { type: 'input_value', name: 'TEXT', check: 'String' },
         dropdown('ENDING', [
           ['с новой строки', 'LINE'],
@@ -256,7 +264,7 @@ function registerDriveBlocks() {
       ['return', 'завершить команду'],
     ].map(([key, label]) => ({ ...motion('lesson_' + key, label!, []), style: 'control' })),
     reporter('millis', 'время, мс'),
-    motion('lesson_servo', 'толкатель SG90 · угол %1 °', [numberSlot('ANGLE')]),
+    motion('lesson_servo', 'толкатель · угол %1 °', [numberSlot('ANGLE')]),
     motion('lesson_lift', 'подъёмник A · угол %1 °', [numberSlot('ANGLE')]),
     reporter('lift_angle', 'угол подъёмника A, °'),
     reporter('lift_load', 'нагрузка A, г'),
@@ -330,7 +338,14 @@ function registerDriveBlocks() {
       message1: '%1',
       args1: [{ type: 'input_statement', name: 'DO' }],
     },
-    motion('lesson_serial_print', 'вывести %1', [numberSlot('TEXT')]),
+    {
+      ...motion('lesson_serial_print', 'на монитор · число %1', [numberSlot('TEXT')]),
+      style: 'sensing',
+    },
+    motion('lesson_wheel', 'мотор %1 · на %2 °', [
+      dropdown('MOTOR', motorSides),
+      numberSlot('ANGLE'),
+    ]),
     motion('lesson_joint_set', 'ось %1 · угол %2 °', [
       enumField('JOINT', ['1', '2', '3', '4', '5']),
       numberSlot('ANGLE'),
@@ -351,7 +366,7 @@ function registerDriveBlocks() {
     ]),
     lifecycle('robot_start', 'в начале'),
     lifecycle('robot_forever', 'повторять всегда'),
-    motion('robot_motors', 'оба мотора %1 · скорость %2 %', [
+    motion('robot_motors', 'оба мотора %1 · %2 %', [
       dropdown('DIRECTION', bothDirections),
       numberSlot('SPEED'),
     ]),
@@ -364,7 +379,7 @@ function registerDriveBlocks() {
       numberSlot('LEFT'),
       numberSlot('RIGHT'),
     ]),
-    motion('robot_turn', 'разворот %1 · скорость %2 %', [
+    motion('robot_turn', 'разворот %1 · %2 %', [
       dropdown('DIRECTION', [
         ['налево', 'LEFT'],
         ['направо', 'RIGHT'],
@@ -424,7 +439,7 @@ function registerDriveBlocks() {
       args0: [dropdown('NAME', variableNames)],
       output: 'Number',
       style: 'data',
-      tooltip: 'Используйте переменную после того, как задали её в стеке «При запуске».',
+      tooltip: 'Используйте переменную после того, как задали её в начале программы.',
     },
     assignment('studio_set', 'задать %1 равной %2'),
     assignment('studio_change', 'изменить %1 на %2'),
@@ -433,11 +448,11 @@ function registerDriveBlocks() {
 /** Navigation by keyboard or touch never replaces a connected expression. */
 function destinations(board: Scratch.WorkspaceSvg, type: Command) {
   const numeric = isValue(type);
-  const setupOnly = isAssignment(type);
+
   const targets: { id: string; label: string; connection: Scratch.Connection }[] = [];
   let number = 0;
   for (const block of board.getAllBlocks(true)) {
-    if (block.isShadow() || (setupOnly && block.type !== 'robot_start')) continue;
+    if (block.isShadow()) continue;
     const hat = block.type === 'robot_start' || block.type === 'robot_forever';
     const label = hat
       ? block.type === 'robot_start'
@@ -457,7 +472,15 @@ function destinations(board: Scratch.WorkspaceSvg, type: Command) {
       } else if (input.name !== 'DO' && input.name !== 'ELSE') continue;
       targets.push({
         id: hat ? block.type : block.id + ':' + input.name,
-        label: hat ? label : label + ' · ' + slotLabels[input.name],
+        label: hat
+          ? label
+          : label +
+            ' · ' +
+            (input.name === 'DO' && block.type.startsWith('lesson_if')
+              ? 'тогда'
+              : input.name === 'ELSE'
+                ? 'иначе'
+                : (slotLabels[input.name] ?? input.name)),
         connection,
       });
     }
@@ -553,6 +576,7 @@ export interface StudioBlocksHandle {
 export const StudioDriveBlocks = forwardRef<
   StudioBlocksHandle,
   {
+    readonly instruments?: LiveInstruments | undefined;
     readonly value: StudioBlockWorkspace;
     readonly stepId?: string | undefined;
     readonly arm?: boolean;
@@ -574,6 +598,7 @@ export const StudioDriveBlocks = forwardRef<
 >(function StudioDriveBlocks(
   {
     value,
+    instruments,
     stepId,
     arm = false,
     axes = 5,
@@ -595,11 +620,66 @@ export const StudioDriveBlocks = forwardRef<
 ) {
   const host = useRef<HTMLDivElement>(null);
   // Dropdown choices belong to this editor, not the global block registry.
-  const hardware = useRef({ axes, lineCount, ev3, rear });
-  hardware.current = { axes, lineCount, ev3, rear };
+  const ports = instruments ? connectedPorts(instruments) : [1];
+  const portKey = ports.join(',');
+  const vars = new Set<string>();
+  function collect(b?: StudioBlockWorkspace['blocks']['blocks'][number]) {
+    if (!b) return;
+    if (/^lesson_var_|^lesson_(for|stride)$/.test(b.type) && typeof b.fields?.NAME === 'string')
+      vars.add(b.fields.NAME);
+    for (const input of Object.values(b.inputs ?? {})) collect(input.block);
+    collect(b.next?.block);
+  }
+  value.blocks.blocks.forEach(collect);
+  const names = [...vars],
+    nameKey = names.join(',');
+  const hw = { axes, lineCount, ev3, rear, ports, names };
+  const hardware = useRef(hw);
+  hardware.current = hw;
   function configureBlock(block: Scratch.Block) {
     const hw = hardware.current;
     adaptHardware(block, hw.axes, hw.lineCount, hw.ev3, hw.rear);
+    const type = block.type;
+    const label = choices.find(([id]) => id === type);
+    const hint =
+      blockHints[type as Command] ??
+      (label
+        ? label[1] +
+          (isValue(label[0])
+            ? ' · перетащите на значение в программе.'
+            : ' · нажмите или перетащите в программу.')
+        : undefined);
+    if (hint) block.setTooltip(hint);
+    if (block instanceof Scratch.BlockSvg) {
+      const root = block.getSvgRoot();
+      root.setAttribute('data-studio-type', type);
+      if (hint) root.setAttribute('aria-description', hint);
+    }
+    const key = type.startsWith('lesson_var_')
+      ? 'NAME'
+      : type === 'lesson_range'
+        ? 'PORT'
+        : undefined;
+    if (!key) return;
+    const field = block.getField(key);
+    if (!(field instanceof Scratch.FieldDropdown)) return;
+    const current = String(field.getValue());
+    const options: [string, string][] =
+      key === 'NAME'
+        ? hw.names.map((n) => [n, n])
+        : STUDIO_RANGE_PORTS.filter((p) => hw.ports.includes(p.port)).map((p) => [
+            'Д' + p.port + ' · ' + p.label,
+            String(p.port),
+          ]);
+    if (!options.some(([, v]) => v === current))
+      options.push([key === 'PORT' ? 'Д' + current + ' · отключён' : current, current]);
+    Scratch.Events.disable();
+    try {
+      field.setOptions(options);
+      field.setValue(current);
+    } finally {
+      Scratch.Events.enable();
+    }
   }
   const workspace = useRef<Scratch.WorkspaceSvg | null>(null);
   const latest = useRef({ value, onChange, onHistory });
@@ -607,33 +687,102 @@ export const StudioDriveBlocks = forwardRef<
   const accepted = useRef(value);
   const nativeStamp = useRef('');
   const loopAnchor = useRef(initialLoop);
-  const menu = useRef<HTMLDetailsElement>(null);
   const [target, setTarget] = useState('robot_start');
-  const [slot, setSlot] = useState('');
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [command, setCommand] = useState<Command>(arm ? 'lesson_joint_set' : 'robot_motors');
+  const [picked, setPicked] = useState('');
+  const [showTargets, setShowTargets] = useState(false);
+  const [picking, setPicking] = useState<Command>();
+  const [newName, setNewName] = useState<string>();
+  const [pad, setPad] = useState<{ id: string; key: string; text: boolean; value: string }>();
+  const [tip, showTip] = useState<{ text: string; x: number; y: number }>();
+  const timer = useRef<number>(undefined);
+  useLayoutEffect(() => () => window.clearTimeout(timer.current), []);
+  function report(block: Scratch.BlockSvg, hint?: string) {
+    const text =
+      hint ??
+      (instruments &&
+        sampleInstrument(
+          instruments,
+          block.type,
+          (key) => String(block.getFieldValue(key) ?? ''),
+          rear,
+        ));
+    if (!text) return false;
+    const box = block.getSvgRoot().getBoundingClientRect();
+    window.clearTimeout(timer.current);
+    showTip({
+      text,
+      x: Math.max(122, Math.min(window.innerWidth - 122, box.left + box.width / 2)),
+      y: Math.max(92, box.top - 7),
+    });
+    timer.current = window.setTimeout(() => showTip(undefined), hint ? 3500 : 2400);
+    return true;
+  }
   const [localOpen, setLocalOpen] = useState(() => window.innerWidth > 900);
   const changeOpen = (open: boolean) => {
     setLocalOpen(open);
     onPalette?.(open);
   };
   const [selected, setSelected] = useState<Category>('Движение');
-  const palette = (paletteOpen ?? localOpen) && !menuOpen ? selected : null;
+  const palette = (paletteOpen ?? localOpen) ? selected : null;
   const [notice, setNotice] = useState('');
-  const available = availableCommands({
-    arm,
-    ev3,
-    tt,
-    ping,
-    lineCount,
-    rear,
-    distanceSensor,
-    colorSensor,
-    hasSerial,
-    axes,
-  });
-  const numeric = isValue(command);
-  const options = menuOpen && workspace.current ? destinations(workspace.current, command) : [];
+  const groups = simplePalette(
+    { ports, arm, ev3, tt, ping, lineCount, rear, distanceSensor, colorSensor, hasSerial, axes },
+    selected,
+  );
+  const available = groups.flat();
+  const board = workspace.current;
+  const options = board && picking ? destinations(board, picking) : [];
+  const places = board && !readOnly ? destinations(board, 'robot_motors') : [];
+  const active = places.find((item) => item.id === target);
+  const selectedBlock = board?.getBlockById(picked);
+  const editable = selectedBlock
+    ? [
+        selectedBlock,
+        ...selectedBlock.getChildren(false).filter((child) => child.isShadow()),
+      ].filter((b) => ['asa_number', 'asa_text', 'asa_comment'].includes(b.type))
+    : [];
+  const nameInput = useRef<HTMLInputElement>(null);
+  function nameError(text: string) {
+    if (names.includes(text)) return 'Такое имя уже есть.';
+    if (!/^[a-zA-Z][a-zA-Z_0-9]{0,31}$/.test(text))
+      return 'Используйте латинские буквы и цифры. Начните с буквы.';
+    if (
+      /^(?:and|or|not|None|in|pass|class|global|import|from|range|elif|lambda|switch|case|default|const|char|unsigned|long|short|auto|do|repeat|new|delete)$/.test(
+        text,
+      )
+    )
+      return 'Выберите другое имя.';
+    try {
+      const graph = structuredClone(value);
+      graph.blocks.blocks.push({ type: 'lesson_var_get', fields: { NAME: text } });
+      parseStudioBlockWorkspace(graph);
+    } catch {
+      return 'Выберите другое имя.';
+    }
+    return '';
+  }
+  function showNames() {
+    let n = 1;
+    while (vars.has('v' + n)) n++;
+    setNewName('v' + n);
+    requestAnimationFrame(() => nameInput.current?.select());
+  }
+  const padRef = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    if (pad) padRef.current?.showModal();
+  }, [pad]);
+  function edit(b: Scratch.Block) {
+    const key = b.type === 'asa_comment' ? 'TEXT' : 'VALUE';
+    setPad({ id: b.id, key, text: b.type !== 'asa_number', value: String(b.getFieldValue(key)) });
+  }
+  function template(type: Command, name?: string) {
+    const base = blockTemplate(type, ping);
+    if (type.startsWith('lesson_var_')) base.fields = { NAME: name ?? names[0] ?? 'a' };
+    if (type === 'lesson_range') base.fields = { PORT: String(ports[0] ?? 1) };
+    if (!lineCount && rear && (type === 'lesson_line' || type === 'lesson_reflectance'))
+      base.fields = { INDEX: '3' };
+    return base;
+  }
 
   function snapshot(board: Scratch.WorkspaceSvg) {
     const saved = Scratch.serialization.workspaces.save(board);
@@ -658,6 +807,10 @@ export const StudioDriveBlocks = forwardRef<
     for (const block of board.getTopBlocks(false)) {
       if (block.type === 'robot_start' || block.type === 'robot_forever') block.setDeletable(false);
     }
+    setPicked('');
+    setPicking(undefined);
+    setShowTargets(false);
+    setTarget('robot_start');
     accepted.current = graph;
     loopAnchor.current = initialLoop;
     nativeStamp.current = JSON.stringify(snapshot(board));
@@ -696,16 +849,21 @@ export const StudioDriveBlocks = forwardRef<
     [],
   );
 
-  const choose = useRef<(type: Command) => void>(undefined);
-  choose.current = (type) => {
+  const choose = useRef<(type: Command, block?: Scratch.BlockSvg) => void>(undefined);
+  choose.current = (type, block) => {
+    const sampled = block && isValue(type) && report(block);
     if (readOnly) return;
-    setCommand(type);
-    if (isAssignment(type)) setTarget('robot_start');
+    const board = workspace.current;
+    if (!board) return;
     if (isValue(type)) {
-      if (menu.current) menu.current.open = true;
-      return;
+      const hasSlot = destinations(board, type).length > 0;
+      setPicking(hasSlot ? type : undefined);
+      if (block && !sampled && !hasSlot)
+        report(block, 'Перетащите блок на число или условие в программе.');
+    } else {
+      setPicking(undefined);
+      append(type);
     }
-    append(type);
   };
   useLayoutEffect(() => {
     const element = host.current;
@@ -749,7 +907,7 @@ export const StudioDriveBlocks = forwardRef<
         return;
       const original = paletteBoard?.getBlockById(event.blockId)?.getRootBlock();
       const found = choices.find(([type]) => type === original?.type);
-      if (found) choose.current?.(found[0]);
+      if (found && original) choose.current?.(found[0], original);
     };
     paletteBoard?.addChangeListener(activate);
     let fitted = false;
@@ -772,6 +930,14 @@ export const StudioDriveBlocks = forwardRef<
       }
     };
     const publish = (event: Scratch.Events.Abstract) => {
+      if (event instanceof Scratch.Events.Click && event.targetType === 'block' && event.blockId) {
+        const b = board.getBlockById(event.blockId);
+        if (b?.getInput('DO')) {
+          setTarget(b.type.startsWith('robot_') ? b.type : b.id + ':DO');
+          setShowTargets(!b.type.startsWith('robot_'));
+        }
+        if (b) setPicked(b.id);
+      }
       if (event instanceof Scratch.Events.BlockCreate) {
         for (const id of event.ids ?? []) {
           const block = board.getBlockById(id);
@@ -823,14 +989,16 @@ export const StudioDriveBlocks = forwardRef<
     if (readOnly) {
       board.cancelCurrentGesture();
       board.hideChaff();
-      if (menu.current) menu.current.open = false;
+      setPad(undefined);
+      setPicking(undefined);
+      setNewName(undefined);
     }
     board.setIsReadOnly(readOnly);
     reportHistory(board);
   }, [readOnly]);
   useLayoutEffect(() => {
     workspace.current?.getAllBlocks(false).forEach(configureBlock);
-  }, [axes, lineCount, ev3, rear]);
+  }, [axes, lineCount, ev3, rear, portKey, nameKey]);
 
   useLayoutEffect(() => {
     const board = workspace.current;
@@ -852,26 +1020,24 @@ export const StudioDriveBlocks = forwardRef<
   }, [value]);
 
   useLayoutEffect(() => {
-    if (!available.some(([type]) => type === command))
-      setCommand(arm ? 'lesson_joint_set' : 'lesson_go');
-  }, [command, available, arm]);
-
-  useLayoutEffect(() => {
-    if (menuOpen && numeric)
-      menu.current?.querySelector<HTMLSelectElement>('select:enabled')?.focus();
-  }, [menuOpen, numeric]);
-
-  useLayoutEffect(() => {
     const flyout = workspace.current?.getFlyout();
     if (!flyout) return;
     if (!palette) {
       flyout.setVisible(false);
       return;
     }
+    if (palette === 'Переменные' && !names.length) {
+      flyout.setVisible(false);
+      return;
+    }
     flyout.show(
-      available
-        .filter(([, , category]) => category === palette)
-        .map(([type]) => ({ kind: 'block', ...blockTemplate(type, ping) })),
+      groups.flatMap((group) =>
+        group.map((type, index) => ({
+          kind: 'block',
+          ...template(type),
+          gap: index === group.length - 1 ? 28 : 10,
+        })),
+      ),
     );
     flyout.setVisible(true);
     flyout.position();
@@ -904,15 +1070,18 @@ export const StudioDriveBlocks = forwardRef<
     axes,
     lineCount,
     rear,
+    portKey,
+    nameKey,
   ]);
 
-  function append(type: Command) {
+  function append(type: Command, slot?: string, name?: string) {
     const board = workspace.current;
     if (!board || readOnly) return;
     const output = isValue(type);
     const destinationsNow = destinations(board, type);
     const input =
-      destinationsNow.find(({ id }) => id === (output ? slot : target)) ?? destinationsNow[0];
+      destinationsNow.find(({ id }) => id === (slot ?? target)) ??
+      (output ? undefined : destinationsNow.find(({ id }) => id === 'robot_start'));
     let connection: Scratch.Connection | null | undefined = input?.connection;
     if (!output)
       while (connection?.targetBlock()) connection = connection.targetBlock()!.nextConnection;
@@ -923,11 +1092,12 @@ export const StudioDriveBlocks = forwardRef<
       // append() runs Scratch's neighbour displacement before the connection
       // is made. Stage the new block clear of every existing stack.
       const block = Scratch.serialization.blocks.append(
-        { ...blockTemplate(type, ping), x: board.getBlocksBoundingBox().right + 64, y: 0 },
+        { ...template(type, name), x: board.getBlocksBoundingBox().right + 64, y: 0 },
         board,
         { recordUndo: true },
       );
       connection.connect(output ? block.outputConnection! : block.previousConnection!);
+      if (!output) setPicked(block.id);
       if (block instanceof Scratch.BlockSvg) {
         block.bringToFront();
         void Scratch.renderManagement.finishQueuedRenders().then(() => {
@@ -947,11 +1117,16 @@ export const StudioDriveBlocks = forwardRef<
       Scratch.Events.setGroup(previous || false);
     }
     flush();
+    if (!output && window.innerWidth <= 600) changeOpen(false);
+    setPicking(undefined);
+    setShowTargets(false);
   }
   function togglePalette(category: Category) {
     const flyout = workspace.current?.getFlyout();
     if (!flyout || readOnly) return;
-    if (menu.current) menu.current.open = false;
+    setPicking(undefined);
+    setNewName(undefined);
+    showTip(undefined);
     setSelected(category);
     changeOpen(palette !== category || window.innerWidth > 900);
   }
@@ -960,107 +1135,39 @@ export const StudioDriveBlocks = forwardRef<
     <section
       className="robotics-studio-blocks"
       aria-label="Блоки робота"
+      onDoubleClickCapture={(e) => {
+        const item = (e.target as Element).closest<SVGGElement>('[data-studio-type]');
+        if (!item || !board) return;
+        const id = item.getAttribute('data-id') ?? '';
+        const block = board.getBlockById(id) ?? board.getFlyout()?.getWorkspace().getBlockById(id);
+        if (block) report(block);
+      }}
       onKeyDownCapture={(event) => {
         if (event.key === 'Escape') {
-          if (!menu.current?.open) changeOpen(false);
-          if (menu.current) menu.current.open = false;
+          if (!picking && !showTargets && newName === undefined && !pad) changeOpen(false);
+          setShowTargets(false);
+          setPicking(undefined);
+          setNewName(undefined);
+          setPad(undefined);
+          showTip(undefined);
         }
         if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof Element) {
           const type = event.target.getAttribute('data-studio-command');
-          const match = available.find(([id]) => id === type);
+          const match = available.find((id) => id === type);
           if (!match) return;
           event.preventDefault();
           event.stopPropagation();
-          choose.current?.(match[0]);
+          choose.current?.(
+            match,
+            workspace.current
+              ?.getFlyout()
+              ?.getWorkspace()
+              .getBlockById(event.target.getAttribute('data-id') ?? '') ?? undefined,
+          );
         }
       }}
     >
       <div className="studio-block-categories" role="group" aria-label="Категории блоков">
-        <details
-          className="studio-block-insert"
-          ref={menu}
-          onToggle={(event) => {
-            setMenuOpen(event.currentTarget.open);
-          }}
-        >
-          <summary
-            aria-label="Вставить блок в стек"
-            title="Вставить блок в стек"
-            aria-disabled={readOnly}
-            onClick={(event) => {
-              if (readOnly) event.preventDefault();
-            }}
-          >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              aria-hidden="true"
-            >
-              <path d="M4 4h6v3h4V4h6v6h-3v4h3v6H4zM8 13h5m-2.5-2.5v5" />
-            </svg>
-          </summary>
-          <div className="robotics-studio-block-tools">
-            <select
-              aria-label={
-                command === 'asa_text'
-                  ? 'Текстовый вход'
-                  : numeric
-                    ? 'Числовой вход'
-                    : 'Стек программы'
-              }
-              value={numeric ? slot : target}
-              disabled={readOnly || !options.length}
-              onChange={(event) => (numeric ? setSlot : setTarget)(event.target.value)}
-            >
-              {options.map(({ id, label }) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-              {!options.length && (
-                <option value="">
-                  {command === 'asa_text' ? 'Добавьте вывод текста' : 'Добавьте команду с числом'}
-                </option>
-              )}
-            </select>
-            <select
-              aria-label="Команда"
-              value={command}
-              disabled={readOnly}
-              onChange={(event) => {
-                const next = event.target.value as Command;
-                if (isAssignment(next)) setTarget('robot_start');
-                setCommand(next);
-              }}
-            >
-              {available.map(([type, label]) => (
-                <option key={type} value={type}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={readOnly || !options.length}
-              onClick={() => append(command)}
-            >
-              Добавить блок
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (menu.current) menu.current.open = false;
-                menu.current?.querySelector('summary')?.focus();
-              }}
-            >
-              Закрыть
-            </button>
-          </div>
-        </details>
         <div className="studio-block-zoom">
           <button
             type="button"
@@ -1099,7 +1206,122 @@ export const StudioDriveBlocks = forwardRef<
           </button>
         ))}
       </div>
+      {!readOnly && palette === 'Переменные' && (
+        <div className="studio-variable-tools">
+          {newName === undefined ? (
+            <button type="button" onClick={showNames} aria-label="Создать переменную">
+              ＋ Создать переменную
+            </button>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!nameError(newName)) {
+                  append('lesson_var_set', 'robot_start', newName);
+                  setNewName(undefined);
+                }
+              }}
+            >
+              <input
+                ref={nameInput}
+                value={newName}
+                aria-label="Имя переменной"
+                maxLength={32}
+                placeholder="Имя"
+                onChange={(e) => setNewName(e.target.value)}
+              />
+              <button type="submit" disabled={!!nameError(newName)}>
+                Создать
+              </button>
+              <button type="button" onClick={() => setNewName(undefined)}>
+                Отмена
+              </button>
+              {nameError(newName) && <small role="alert">{nameError(newName)}</small>}
+            </form>
+          )}
+        </div>
+      )}
       <div ref={host} className="robotics-studio-workspace" />
+      {!readOnly && (
+        <div className="studio-place" role="group" aria-label="Куда добавить команду">
+          {picking && options.length ? (
+            <>
+              <span>Вместо числа</span>
+              {options.map((o) => (
+                <button type="button" key={o.id} onClick={() => append(picking, o.id)}>
+                  {o.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                aria-label="Отменить вставку"
+                onClick={() => setPicking(undefined)}
+              >
+                ×
+              </button>
+            </>
+          ) : showTargets ? (
+            <>
+              {places.map((o) => (
+                <button
+                  type="button"
+                  key={o.id}
+                  aria-pressed={o === active}
+                  onClick={() => {
+                    setTarget(o.id);
+                    setShowTargets(false);
+                  }}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowTargets(true)}
+                title="Выберите, куда добавлять команды при нажатии"
+              >
+                {active?.label ?? 'При запуске'} ▾
+              </button>
+              {editable.map((b) => (
+                <button
+                  type="button"
+                  key={b.id}
+                  title="Изменить значение без клавиатуры"
+                  onClick={() => edit(b)}
+                >
+                  ✎ {b.toString(22)}
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+      {tip && (
+        <output role="status" className="studio-value-tip" style={{ left: tip.x, top: tip.y }}>
+          {tip.text}
+        </output>
+      )}
+      {pad && (
+        <dialog
+          ref={padRef}
+          aria-label="Значение блока"
+          className="studio-actions"
+          onCancel={() => setPad(undefined)}
+        >
+          <ValuePad
+            pad={pad}
+            onCancel={() => setPad(undefined)}
+            onSet={(v) => {
+              board?.getBlockById(pad.id)?.setFieldValue(v, pad.key);
+              setPad(undefined);
+              flush();
+            }}
+          />
+        </dialog>
+      )}
       {notice ? (
         <p className="robotics-studio-error" role="alert">
           {notice}

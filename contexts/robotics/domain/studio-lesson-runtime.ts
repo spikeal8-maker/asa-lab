@@ -1,4 +1,10 @@
-import { isStudioStep, studioSteps, travel, type ChassisDimensions } from './studio-steps.js';
+import {
+  isStudioStep,
+  studioSteps,
+  travel,
+  rotateWheel,
+  type ChassisDimensions,
+} from './studio-steps.js';
 import { studioPins, counter } from './studio-expressions.js';
 import type { StudioBlock as Block, StudioBlockWorkspace } from './studio-blocks.js';
 import type { StudioArmSettings } from './studio-assembly.js';
@@ -258,6 +264,10 @@ export function lessonSource(
         continue;
       }
       statements++;
+      if (kind === 'lesson_wheel') {
+        write('wheel(' + (field(b, 'MOTOR') === 'LEFT' ? 1 : 2) + ', ' + v('ANGLE') + ')');
+        continue;
+      }
       if (isStudioStep(kind)) {
         write(kind.slice(7) + '(' + (studioSteps[kind].initial === null ? '' : v('VALUE')) + ')');
         continue;
@@ -1009,6 +1019,23 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
             : rpm(v('SPEED') * (field(b, 'DIRECTION') === 'FORWARD' ? 1 : -1));
           if (side !== 'RIGHT') left = n;
           if (side !== 'LEFT') right = n;
+          break;
+        }
+        case 'lesson_wheel': {
+          if (arm) throw Error('Для этой команды нужен колёсный робот.');
+          const side = field(b, 'MOTOR') === 'LEFT' ? 'left' : 'right';
+          for (const speed of rotateWheel(
+            v('ANGLE'),
+            rpm(power),
+            () => feedback()[side],
+            () => now,
+          )) {
+            if (side === 'left') left = speed;
+            else right = speed;
+            yield 0;
+          }
+          if (side === 'left') left = 0;
+          else right = 0;
           break;
         }
         case 'robot_wheels':

@@ -5,14 +5,14 @@ const literal = (value: number) => ({
 });
 
 /** Editable demonstration. Each sample is taken by the running simulation on the current field. */
-export function sensorBlocks(useMark: boolean): StudioBlockWorkspace {
+export function sensorBlocks(useMark: boolean, port = 1): StudioBlockWorkspace {
   const graph = createStudioBlockWorkspace();
   const [start, loop] = graph.blocks.blocks;
   const speed = { NAME: 'SPEED' };
   start!.inputs = {
     DO: {
       block: {
-        type: 'studio_set',
+        type: 'lesson_var_set',
         fields: speed,
         inputs: {
           VALUE: {
@@ -30,17 +30,27 @@ export function sensorBlocks(useMark: boolean): StudioBlockWorkspace {
   loop!.inputs = {
     DO: {
       block: {
-        ...(useMark
-          ? { type: 'studio_if_mark' }
-          : { type: 'studio_if_distance', fields: { OP: 'LE' } }),
+        type: 'lesson_if_else',
         inputs: {
-          ...(useMark ? {} : { CM: literal(60) }),
+          CONDITION: {
+            block: useMark
+              ? { type: 'lesson_mark' }
+              : {
+                  type: 'lesson_compare_le',
+                  inputs: {
+                    A: { block: { type: 'lesson_range', fields: { PORT: String(port) } } },
+                    B: literal(60),
+                  },
+                },
+          },
           DO: { block: { type: 'robot_motor_stop', fields: { MOTOR: 'ALL' } } },
           ELSE: {
             block: {
               type: 'robot_motors',
               fields: { DIRECTION: 'FORWARD' },
-              inputs: { SPEED: { ...literal(15), block: { type: 'studio_get', fields: speed } } },
+              inputs: {
+                SPEED: { ...literal(15), block: { type: 'lesson_var_get', fields: speed } },
+              },
             },
           },
         },
