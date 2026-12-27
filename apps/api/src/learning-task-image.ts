@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import sharp from 'sharp';
+import { renderTaskImagePreview } from './learning-image-preview.js';
+export { renderTaskImagePreview } from './learning-image-preview.js';
+import { resolveMedia } from './learning-media-objects.js';
 
 const widths = [640, 1280] as const;
 type PreviewWidth = (typeof widths)[number];
@@ -8,15 +10,6 @@ const previewCache = new Map<string, Buffer>();
 const processing = new Map<string, Promise<Buffer | null>>();
 const cacheBudget = 16 * 1024 * 1024;
 let cachedBytes = 0;
-
-export async function renderTaskImagePreview(bytes: Buffer, width: PreviewWidth): Promise<Buffer> {
-  return sharp(bytes, { limitInputPixels: 64_000_000, failOn: 'warning' })
-    .autoOrient()
-    .resize({ width, height: width, fit: 'inside', withoutEnlargement: true })
-    .webp({ quality: 86, alphaQuality: 100, smartSubsample: true, effort: 2 })
-    .timeout({ seconds: 5 })
-    .toBuffer();
-}
 
 async function preview(bytes: Buffer, width: PreviewWidth): Promise<Buffer | null> {
   const hash = createHash('sha256').update(bytes).digest('hex');
@@ -58,8 +51,13 @@ export async function sendTaskImage(
 ): Promise<void> {
   const requested = (request.query as { preview?: unknown } | undefined)?.preview;
   const width = widths.find((size) => String(size) === requested);
-  const reduced = width ? await preview(bytes, width) : null;
-  const image = reduced ?? bytes;
+  const resolved = await resolveMedia(bytes, originalHash, width);
+  const reduced = resolved.preview
+    ? resolved.bytes
+    : width && resolved.bytes === bytes
+      ? await preview(bytes, width)
+      : null;
+  const image = reduced ?? resolved.bytes;
   const hash = reduced ? createHash('sha256').update(reduced).digest('hex') : originalHash;
   reply
     .header('content-type', reduced ? 'image/webp' : contentType)

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, type LessonBlock } from '../../api';
 import { LessonBlockEditor, lessonBlocksValid } from '../../components/LessonBlockEditor';
 import { LessonBlocks } from '../../components/LessonBlocks';
-import { LessonVideoResumeContext } from '../../components/LessonVideo';
+import { LocalLessonVideo, LessonVideoResumeContext } from '../../components/LessonVideo';
 import { TaskBlocks } from '../../components/TaskBlocks';
 import { installCourseEditorTestDom } from '../../components/course-editor-test-dom';
 import {
@@ -251,6 +251,55 @@ describe('lesson video interaction', () => {
     expect(host.textContent).toContain('Просмотр не подтверждён');
     expect(host.textContent).toContain('Повторить загрузку');
     expect(progress).toEqual([]);
+  });
+
+  it('loads metadata on quality changes and keeps the position and play state', async () => {
+    const src = '/api/learning/activities/movie.mp4';
+    const fetchInfo = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        Response.json({ state: 'ready', qualities: [360, 480, 720], poster: false, progress: 100 }),
+      );
+    try {
+      await act(async () =>
+        root.render(
+          createElement(LocalLessonVideo, {
+            blockId: 'sensor',
+            src,
+            title: 'Датчик',
+            preload: 'none',
+            onError: vi.fn(),
+          }),
+        ),
+      );
+      const video = host.querySelector('video')!;
+      const picker = host.querySelector('select')!;
+      expect(video.preload).toBe('none');
+      const play = vi.spyOn(video, 'play').mockResolvedValue();
+      Object.defineProperty(video, 'duration', { value: 80 });
+      for (const [quality, paused] of [
+        ['360', false],
+        ['', true],
+        ['auto', false],
+      ] as const) {
+        play.mockClear();
+        Object.defineProperty(video, 'paused', { value: paused, configurable: true });
+        video.currentTime = 27;
+        await act(async () => {
+          picker.value = quality;
+          picker.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(video.preload).toBe('metadata');
+        video.currentTime = 0;
+        await act(async () => {
+          video.dispatchEvent(new Event('loadedmetadata'));
+        });
+        expect(video.currentTime).toBe(27);
+        expect(play).toHaveBeenCalledTimes(paused ? 0 : 1);
+      }
+    } finally {
+      fetchInfo.mockRestore();
+    }
   });
 
   it('tracks local media after playing, skips seek and hidden-tab samples, and restores a nested position', async () => {

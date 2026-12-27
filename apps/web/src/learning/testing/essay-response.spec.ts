@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, type EssayLearningResponse } from '../../api';
 import { EssayResponseEditor } from '../../components/EssayResponseEditor';
+import { LessonAnswer, AddLessonResult } from '../../components/InteractiveLesson';
 import { TaskBlocks } from '../../components/TaskBlocks';
 import { setTelemetryContext } from '../../telemetry-context';
 
@@ -586,4 +587,44 @@ describe('compact written-response editor', () => {
       );
     },
   );
+});
+
+it('waits for the exact writable attempt and appends the exercise result only on request', async () => {
+  const started = structuredClone(server);
+  started.attempt!.text = 'Свой текст';
+  server = { ...server, attempt: null, canEdit: false, canStart: true };
+  vi.spyOn(api, 'startEssayLearning').mockResolvedValue(ok(started));
+  let finish!: () => void;
+  const reloading = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(
+      createElement(
+        LessonAnswer,
+        { run: RUN },
+        createElement(AddLessonResult, { result: '42' }),
+        createElement(EssayResponseEditor, {
+          activityRunId: RUN,
+          activityVersionId: VERSION,
+          onChanged: () => reloading,
+        }),
+      ),
+    );
+    await flush();
+  });
+  expect(button('Добавить к ответу').disabled).toBe(true);
+  await click('Написать ответ');
+  expect(button('Добавить к ответу').disabled).toBe(true);
+  await act(async () => {
+    finish();
+    await flush();
+  });
+  expect(button('Добавить к ответу').disabled).toBe(false);
+  await click('Добавить к ответу');
+  expect(field().value).toBe('Свой текст\n42');
+  expect(api.submitEssayLearning).not.toHaveBeenCalled();
 });

@@ -1,3 +1,4 @@
+import { sendMaterial } from './learning-media-objects.js';
 import {
   Body,
   Controller,
@@ -293,7 +294,7 @@ export class GalleryController {
     if (!['video/mp4', 'audio/mpeg', 'audio/wav'].includes(row.content_type)) {
       reply.header('content-disposition', 'attachment');
     }
-    reply.type(row.content_type).send(row.media_bytes);
+    return sendMaterial(request, reply, row.media_bytes, row.content_type, contentHash);
   }
 
   private async requireReader(request: FastifyRequest) {

@@ -1,3 +1,5 @@
+import { InteractiveLesson } from './InteractiveLesson';
+import { packageSuffix } from '../learning/interactive-package';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { SafeTaskBlock } from '../api';
@@ -86,6 +88,8 @@ function TaskFile({
       ? block.src
       : `/api/assignments/task-files/${encodeURIComponent(block.contentHash)}`;
   useEffect(() => setUnavailable(false), [src]);
+  if (block.name.endsWith(packageSuffix))
+    return <InteractiveLesson name={block.name} id={blockId} src={src} />;
   async function download(preview = false): Promise<void> {
     setLoading(true);
     setUnavailable(false);

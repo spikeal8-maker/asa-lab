@@ -1,3 +1,4 @@
+import { sendMaterial } from './learning-media-objects.js';
 import { sendTaskImage } from './learning-task-image.js';
 import { isLearningTaskFileContentType } from './learning-file-transport.js';
 import {
@@ -229,7 +230,7 @@ export class LearningEssayAttemptsController {
     if (role === 'file') reply.header('content-disposition', 'attachment');
     if (role === 'image')
       return sendTaskImage(request, reply, row.media_bytes, row.content_type, contentHash);
-    return reply.send(row.media_bytes);
+    return sendMaterial(request, reply, row.media_bytes, row.content_type, contentHash);
   }
 
   @Post(':activityRunId/start')

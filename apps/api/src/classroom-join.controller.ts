@@ -1,3 +1,4 @@
+import { sendMaterial, resolveMedia } from './learning-media-objects.js';
 import { lessonHelp, recordStudy } from './lesson-study.js';
 import { isLearningTaskFileContentType } from './learning-file-transport.js';
 import { sendTaskImage } from './learning-task-image.js';
@@ -1908,7 +1909,7 @@ export class ClassroomJoinController {
     const row = result.rows[0] as { sample_bytes: Buffer; content_type: string } | undefined;
     if (!row) throw new HttpException(error('media_not_found', 'Образец не найден.'), 404);
     reply.header('Cache-Control', 'private, max-age=3600, immutable');
-    reply.type(row.content_type).send(row.sample_bytes);
+    reply.type(row.content_type).send((await resolveMedia(row.sample_bytes)).bytes);
   }
 
   private async courseMaterialViewer(request: FastifyRequest): Promise<{
@@ -2018,7 +2019,7 @@ export class ClassroomJoinController {
     }
     if (role === 'image')
       return sendTaskImage(request, reply, row.media_bytes, row.content_type, contentHash);
-    reply.type(row.content_type).send(row.media_bytes);
+    return sendMaterial(request, reply, row.media_bytes, row.content_type, contentHash);
   }
 
   /** Exact immutable sample of a visible Course Activity block occurrence. */
@@ -2052,7 +2053,7 @@ export class ClassroomJoinController {
       .header('Cache-Control', 'private, no-store')
       .header('ETag', `"${row.content_hash}"`)
       .type(row.sample_content_type)
-      .send(row.sample_bytes);
+      .send((await resolveMedia(row.sample_bytes)).bytes);
   }
 
   /**

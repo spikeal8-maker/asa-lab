@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 
 // Two one-second H.264 colour bars generated for these tests. No external player
@@ -104,6 +105,33 @@ type Delivery = {
   classroom: string;
 };
 
+// Reading imports an archive, while the written assignment exercises a standalone HTML file.
+function deferredLesson() {
+  const { zipSync } = createRequire(join(process.cwd(), 'apps/web/package.json'))(
+    'three/addons/libs/fflate.module.js',
+  ) as { zipSync: (files: Record<string, Uint8Array>) => Uint8Array };
+  return {
+    name: 'lab.zip',
+    mimeType: 'application/zip',
+    buffer: Buffer.from(
+      zipSync({
+        'index.html': Buffer.from(
+          '<!doctype html><head><script defer src="init.js"></script><script defer src="logic.js"></script></head>' +
+            '<body><button id="measure">Измерить</button><output id="saved"></output></body>',
+        ),
+        'init.js': Buffer.from(
+          'const measure = document.getElementById("measure"); measure.dataset.value = "42";',
+        ),
+        'logic.js': Buffer.from(
+          'const value = Number(measure.dataset.value);' +
+            'measure.onclick = () => { ASA.complete(value); ASA.saveProgress(value); };' +
+            'document.addEventListener("DOMContentLoaded", () => { document.getElementById("saved").textContent = ASA.progress || 0; });',
+        ),
+      }),
+    ),
+  };
+}
+
 async function compose(page: Page, { mode, title, body, classroom }: Delivery) {
   const reading = mode === 'reading';
   await openPortalSection(page, 'Курсы и задания');
@@ -160,6 +188,20 @@ async function compose(page: Page, { mode, title, body, classroom }: Delivery) {
   await expect(page.getByText(/comparison\.png/).first()).toBeVisible();
   await tools.getByRole('button', { name: 'Видео', exact: true }).click();
   await page.getByLabel('Загрузить видео MP4', { exact: true }).setInputFiles(clips);
+  await tools.getByRole('button', { name: '+ Добавить содержимое', exact: true }).click();
+  await tools.getByRole('menuitem', { name: 'Интерактивный HTML', exact: true }).click();
+  await page.getByLabel('Интерактивный HTML или ZIP').setInputFiles(
+    reading
+      ? deferredLesson()
+      : {
+          name: 'lab.html',
+          mimeType: 'text/html',
+          buffer: Buffer.from(
+            '<button onclick="ASA.complete(42);ASA.saveProgress(42)">Измерить</button><output id="saved"></output><script>document.getElementById("saved").textContent=ASA.progress||0</script>',
+          ),
+        },
+  );
+  await expect(page.getByRole('button', { name: 'Запустить упражнение' }).first()).toBeVisible();
   await expect(page.getByText(/yellow\.mp4/).first()).toBeVisible();
   await expect(page.getByText(/light\.png/).first()).toBeVisible();
   await checkLayout(page, mode + '-02-author', heading, tools, page.getByLabel('Адрес блока 2'));
@@ -226,6 +268,18 @@ async function checkDelivery(page: Page, { mode, body }: Delivery, original: Buf
   const frame = page.locator('iframe[title="Страница HTML"]');
   await expect(frame).toHaveAttribute('sandbox', '');
   await expect(frame.contentFrame().getByRole('heading', { name: 'Датчик света' })).toBeVisible();
+  const launch = page.getByRole('button', { name: 'Запустить упражнение', exact: true });
+  await launch.click();
+  const runner = page
+    .frameLocator('iframe[title="Интерактивный HTML"]')
+    .frameLocator('iframe[title="Упражнение"]');
+  await runner.getByRole('button', { name: 'Измерить' }).click();
+  const lesson = page.locator('.interactive-lesson');
+  await expect(lesson.locator('output')).toHaveText('42');
+  await lesson.getByRole('button', { name: 'Закрыть' }).click();
+  await launch.click();
+  await expect(runner.locator('#saved')).toHaveText('42');
+  await lesson.getByRole('button', { name: 'Закрыть' }).click();
   const photos = page.locator('.task-block-image img');
   const videos = page.locator('.task-block-file video');
   await expect(photos).toHaveCount(2);
@@ -239,13 +293,21 @@ async function checkDelivery(page: Page, { mode, body }: Delivery, original: Buf
       const element = group.nth(index);
       await element.scrollIntoViewIfNeeded();
       if (group === photos) await expect(element).toHaveJSProperty('naturalWidth', 640);
-      const url = await element.evaluate((el: HTMLImageElement | HTMLVideoElement) => el.src);
+      const url = await element.evaluate((el: HTMLImageElement | HTMLVideoElement) => {
+        const uri = new URL(el.src);
+        uri.searchParams.delete('rendition');
+        return uri.href;
+      });
       const download = await page.request.get(url);
       expect(download.status()).toBe(200);
       expect((await download.body()).equals(buffer)).toBe(true);
       urls.push(url);
       if (group === videos) {
         expect(download.headers()['content-type']).toContain('video/mp4');
+        const part = await page.request.get(url, { headers: { Range: 'bytes=4-11' } });
+        expect(part.status()).toBe(206);
+        expect(part.headers()['content-range']).toBe('bytes 4-11/' + buffer.length);
+        expect(await part.body()).toEqual(buffer.subarray(4, 12));
         // Chromium without proprietary codecs still verifies the exact two downloads.
         const played = await element.evaluate(async (el: HTMLVideoElement) => {
           if (!el.canPlayType('video/mp4; codecs="avc1.42E01E"')) return null;
@@ -300,6 +362,8 @@ test('Курсы и задания · письменная работа дост
     assignedMedia = await checkDelivery(student, work, original);
     const editor = student.getByTestId('essay-response-editor');
     await editor.getByRole('button', { name: 'Написать ответ', exact: true }).click();
+    await student.getByRole('button', { name: 'Добавить к ответу' }).click();
+    await expect(editor.getByLabel('Ваш письменный ответ', { exact: true })).toHaveValue('42');
     await editor.getByLabel('Ваш письменный ответ', { exact: true }).fill(answer);
     const submit = editor.getByRole('button', { name: 'Сдать ответ', exact: true });
     await student.setViewportSize(mobile);

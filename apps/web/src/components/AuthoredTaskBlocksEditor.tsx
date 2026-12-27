@@ -1,3 +1,5 @@
+import { InteractiveLesson } from './InteractiveLesson';
+import { makeInteractive, packageSuffix } from '../learning/interactive-package';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { SafeTaskBlock } from '../api';
 import { lessonVideoSource } from '../learning/lesson-video';
@@ -8,7 +10,7 @@ import {
   taskHtmlText,
 } from '../learning/task-html';
 import { LessonAttachmentPreview } from './LessonAttachmentPreview';
-import { ExternalLessonVideo } from './LessonVideo';
+import { LocalLessonVideo, ExternalLessonVideo } from './LessonVideo';
 import { TaskHtmlPreview } from './TaskHtmlPreview';
 import './authored-task-page.css';
 
@@ -20,6 +22,7 @@ const tools = [
   'image',
   'video',
   'html',
+  'interactive',
   'file',
   'list',
   'callout',
@@ -32,6 +35,7 @@ const labels = {
   image: 'Изображение',
   video: 'Видео',
   html: 'HTML',
+  interactive: 'Интерактивный HTML',
   file: 'Файл',
   list: 'Список',
   callout: 'Примечание',
@@ -44,6 +48,7 @@ const paths = {
   image:
     'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 4-5 5 5M14 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z',
   video: 'M5 4h14q3 0 3 3v10q0 3-3 3H5q-3 0-3-3V7q0-3 3-3Zm5 4.5v7l6-3.5Z',
+  interactive: 'M5 4v16l14-8Z',
   html: 'M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16',
   file: 'm9 14 8-8a2.2 2.2 0 0 1 3 3L10 19a4.2 4.2 0 0 1-6-6l10-10M7 16l9-9',
   list: 'M4 6h.5M4 12h.5M4 18h.5M9 6h11M9 12h11M9 18h11',
@@ -220,6 +225,20 @@ export function AuthoredTaskBlocksEditor({
   const limit = instructions?.trim() ? 31 : 32;
   const full = items.length + pendingMedia.length >= limit;
   const [problem, setProblem] = useState('');
+  const [failedVideo, setFailedVideo] = useState('');
+  const [interactive, setInteractive] = useState(false);
+  const [source, setSource] = useState('');
+  async function pack(file: File, index?: number) {
+    try {
+      const packed = await makeInteractive(file);
+      setInteractive(false);
+      setSource('');
+      setProblem('');
+      onFileUpload(packed, index);
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : 'Не удалось прочитать страницу.');
+    }
+  }
   const reader = useRef<FileReader | null>(null);
   useEffect(() => () => reader.current?.abort(), [blocks, disabled]);
   const [menu, setMenu] = useState(false);
@@ -300,10 +319,15 @@ export function AuthoredTaskBlocksEditor({
     setProblem('');
     setMenu(false);
     if (disabled || (full && type !== 'sample')) return;
+    if (type === 'interactive') {
+      setInteractive(true);
+      return;
+    }
     if (type === 'image') return imageInput.current?.click();
     if (type === 'file') return fileInput.current?.click();
     if (type === 'sample') return sampleInput.current?.click();
     focusNext.current = items.length;
+    setInteractive(false);
     setVideo(type === 'video');
     if (type === 'video') return;
     const block: SafeTaskBlock =
@@ -499,15 +523,28 @@ export function AuthoredTaskBlocksEditor({
                 </>
               ) : block.type === 'file' ? (
                 <>
-                  {media && kind === 'video' && (
-                    <video
-                      className="atp-media"
-                      controls
-                      playsInline
+                  {media && block.name.endsWith(packageSuffix) && (
+                    <InteractiveLesson
+                      key={block.contentHash}
+                      name={block.name}
+                      id="author"
                       src={media}
-                      preload="metadata"
-                      aria-label={block.name}
                     />
+                  )}
+                  {media && kind === 'video' && (
+                    <div className="course-inline-media">
+                      {failedVideo === media ? (
+                        <p role="status">Не удалось воспроизвести видео.</p>
+                      ) : (
+                        <LocalLessonVideo
+                          blockId={'preview' + index}
+                          title={block.name}
+                          src={media}
+                          preload="metadata"
+                          onError={() => setFailedVideo(media)}
+                        />
+                      )}
+                    </div>
                   )}
                   {media && /\.(mp3|wav)$/iu.test(block.name) && (
                     <audio
@@ -519,14 +556,24 @@ export function AuthoredTaskBlocksEditor({
                     />
                   )}
                   <div className="atp-line">
-                    <span>{block.name}</span>
+                    <span>
+                      {block.name.endsWith(packageSuffix)
+                        ? block.name.slice(0, -packageSuffix.length) + ' · Интерактивный HTML'
+                        : block.name}
+                    </span>
                     <label className="atp-upload">
                       Заменить
                       <input
                         type="file"
-                        accept={attachmentFormats}
+                        accept={
+                          block.name.endsWith(packageSuffix) ? '.html,.htm,.zip' : attachmentFormats
+                        }
                         aria-label={`Заменить ${/\.pdf$/iu.test(block.name) ? 'PDF' : 'файл'} блока ${number}`}
-                        onChange={pick((file) => onFileUpload(file, index))}
+                        onChange={pick((file) =>
+                          block.name.endsWith(packageSuffix)
+                            ? void pack(file, index)
+                            : onFileUpload(file, index),
+                        )}
                       />
                     </label>
                   </div>
@@ -665,7 +712,10 @@ export function AuthoredTaskBlocksEditor({
         {pendingMedia.map(({ role, name, file }, index) => (
           <section key={index} className="atp-block">
             <div className="atp-line">
-              <span role="status">{name} · ожидает сохранения</span>
+              <span role="status">
+                {name.endsWith(packageSuffix) ? name.slice(0, -packageSuffix.length) : name} ·
+                ожидает сохранения
+              </span>
               <button
                 type="button"
                 className="atp-upload atp-remove"
@@ -678,6 +728,49 @@ export function AuthoredTaskBlocksEditor({
           </section>
         ))}
       </div>
+      {interactive && (
+        <section className="atp-block interactive-import">
+          <strong>Интерактивный HTML</strong>
+          <p>
+            Выберите HTML до 1 МБ или ZIP до 5 МБ с index.html, стилями, скриптами и картинками.
+            Скрипты запускаются в уроке без доступа к сайту и внешним ресурсам.
+          </p>
+          <label className="atp-upload">
+            Выбрать HTML или ZIP
+            <input
+              aria-label="Интерактивный HTML или ZIP"
+              type="file"
+              accept=".html,.htm,.zip"
+              onChange={pick((file) => void pack(file))}
+            />
+          </label>
+          <textarea
+            className="atp-field"
+            aria-label="Код интерактивного упражнения"
+            rows={6}
+            placeholder="Или вставьте HTML с JavaScript"
+            value={source}
+            onChange={(e) => setSource(e.target.value)}
+          />
+          <small>
+            Для сохранения прогресса используйте ASA.saveProgress(значение) и ASA.progress. Для
+            передачи результата ученику вызовите ASA.complete(результат).
+          </small>
+          <div className="atp-line">
+            <button
+              type="button"
+              className="atp-upload"
+              disabled={!source.trim()}
+              onClick={() => void pack(new File([source], 'Упражнение.html'))}
+            >
+              Добавить код
+            </button>
+            <button type="button" className="atp-upload" onClick={() => setInteractive(false)}>
+              Отмена
+            </button>
+          </div>
+        </section>
+      )}
       <div className="atp-tools" role="group" aria-label="Добавить блок">
         <div className="atp-primary">
           {(['paragraph', 'image', 'video', 'file'] as const).map((type) => toolsRow(type))}
