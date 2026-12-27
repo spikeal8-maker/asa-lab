@@ -1,0 +1,158 @@
+import type pg from 'pg';
+import { expect, it, vi } from 'vitest';
+import { ChessNetworkError } from '../domain/chess-network.js';
+import { PgChessNetworkRepository } from '../infrastructure/pg-chess-network.js';
+
+function setup() {
+  const calls: string[] = [];
+  const release = vi.fn();
+  const blocked = new Set<string>();
+  let rollbackFails = false;
+  const connect = vi.fn(async () => {
+    let actor: string | undefined;
+    return {
+      release,
+      async query(sql: string, args: string[] = []) {
+        calls.push(sql);
+        if (sql.startsWith('BEGIN')) {
+          expect(actor).toBeUndefined();
+        } else if (sql.includes('authenticate')) {
+          actor = args[1]!;
+          return {
+            rows: [{ data: blocked.has(actor) ? null : { playerId: actor, sourceId: actor } }],
+          };
+        } else if (sql.startsWith('SELECT jsonb_build_array')) {
+          if (actor === 'fail') throw Object.assign(Error('failed read'), { code: '57014' });
+          const data = sql.split(', ').map((part) => ({
+            playerId: actor,
+            incoming: [{ id: part.includes('checkers') ? 'checkers' : 'chess', expiresAt: 1 }],
+          }));
+          return { rows: [{ data }] };
+        } else if (sql === 'COMMIT' || sql === 'ROLLBACK') {
+          if (sql === 'ROLLBACK' && rollbackFails) throw Error('failed rollback');
+          actor = undefined;
+          return { command: sql };
+        }
+        return { rows: [] };
+      },
+    };
+  });
+  // Four pool connections give the scheduler one background lane.
+  const pool = { connect, options: { max: 4 } } as unknown as pg.Pool;
+  const repo = new PgChessNetworkRepository(pool);
+  const poll = (
+    sessionHash: string,
+    game: 'chess' | 'checkers' = 'chess',
+    consume: (id: string) => void = () => {},
+  ) => repo.inbox({ kind: 'student_seat', sessionHash }, { game, withCards: true, consume });
+  return {
+    calls,
+    connect,
+    release,
+    poll,
+    blocked,
+    breakRollback: () => {
+      rollbackFails = true;
+    },
+  };
+}
+
+it('bounds checkout reuse, authenticates every queued pupil, and never keeps an idle checkout', async () => {
+  const { poll, calls, connect, release } = setup();
+  const pupils = Array.from({ length: 9 }, (_, i) => 's' + i);
+  const rows = await Promise.all(pupils.flatMap((id) => [poll(id, 'checkers'), poll(id, 'chess')]));
+  expect(rows.map((row) => [row.playerId, row.incoming[0]?.id])).toEqual(
+    pupils.flatMap((id) => [
+      [id, 'checkers'],
+      [id, 'chess'],
+    ]),
+  );
+  expect(calls.filter((sql) => sql.includes('authenticate'))).toHaveLength(9);
+  expect(calls.filter((sql) => sql === 'COMMIT')).toHaveLength(9);
+  expect(calls.filter((sql) => sql.includes('jsonb_build_array'))).toHaveLength(9);
+  expect(calls).toHaveLength(36);
+  expect(connect).toHaveBeenCalledTimes(3);
+  expect(release).toHaveBeenCalledTimes(3);
+  await poll('next');
+  expect(connect).toHaveBeenCalledTimes(4);
+  expect(release).toHaveBeenCalledTimes(4);
+});
+
+it.each(['chess', 'checkers'] as const)(
+  'does not renew %s presence when only that budget is exhausted',
+  async (denied) => {
+    const { poll, calls } = setup();
+    const consume = vi.fn((actor: string) => {
+      expect(actor).toBe('live');
+      throw new ChessNetworkError('RATE_LIMITED', 'limit', 429);
+    });
+    const other = denied === 'chess' ? 'checkers' : 'chess';
+    const results = await Promise.allSettled([
+      poll('live', 'chess', denied === 'chess' ? consume : undefined),
+      poll('live', 'checkers', denied === 'checkers' ? consume : undefined),
+    ]);
+    expect(results[denied === 'chess' ? 0 : 1]).toMatchObject({
+      status: 'rejected',
+      reason: { status: 429 },
+    });
+    expect(results[other === 'chess' ? 0 : 1]).toMatchObject({
+      status: 'fulfilled',
+      value: { incoming: [{ id: other }] },
+    });
+    expect(calls.filter((sql) => sql.includes('inbox_cards'))).toEqual([
+      `SELECT jsonb_build_array(games.inbox_cards('${other}')) data`,
+    ]);
+    expect(consume).toHaveBeenCalledOnce();
+  },
+);
+
+it('does not reuse a revoked identity or pass a rolled-back checkout to another pupil', async () => {
+  const { poll, blocked, connect, release, calls } = setup();
+  blocked.add('revoked');
+  const results = await Promise.allSettled([poll('one'), poll('revoked'), poll('three')]);
+  expect(results[1]).toMatchObject({ status: 'rejected', reason: { status: 401 } });
+  expect(results[2]).toMatchObject({ status: 'fulfilled', value: { playerId: 'three' } });
+  expect(calls.filter((sql) => sql === 'ROLLBACK')).toHaveLength(1);
+  expect(connect).toHaveBeenCalledTimes(2);
+  expect(release).toHaveBeenCalledTimes(2);
+});
+
+it('discards the connection when rollback fails and preserves the timeout outcome', async () => {
+  const { poll, connect, release, breakRollback } = setup();
+  breakRollback();
+  const results = await Promise.allSettled([poll('fail'), poll('b')]);
+  expect(results[0]).toMatchObject({
+    status: 'rejected',
+    reason: { status: 503, reason: 'statement_timeout' },
+  });
+  expect(results[1]).toMatchObject({ status: 'fulfilled', value: { playerId: 'b' } });
+  expect(release).toHaveBeenNthCalledWith(1, true);
+  expect(connect).toHaveBeenCalledTimes(2);
+});
+
+it('returns a checkout whose handoff window elapsed even if another inbox is waiting', async () => {
+  const { poll, connect, release } = setup();
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+  try {
+    await Promise.all([poll('slow', 'chess', () => now.mockReturnValue(160)), poll('next')]);
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledTimes(2);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it('does not renew either presence when both budgets are exhausted', async () => {
+  const { poll, calls } = setup();
+  const deny = () => {
+    throw new ChessNetworkError('RATE_LIMITED', 'limit', 429);
+  };
+  const results = await Promise.allSettled([
+    poll('same', 'chess', deny),
+    poll('same', 'checkers', deny),
+  ]);
+  for (const response of results)
+    expect(response).toMatchObject({ status: 'rejected', reason: { status: 429 } });
+  expect(calls.some((sql) => sql.includes('jsonb_build_array'))).toBe(false);
+  expect(calls.at(-1)).toBe('COMMIT');
+});

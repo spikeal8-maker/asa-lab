@@ -240,23 +240,31 @@ it.each([
 
 it('pairs only opposite queued inboxes for the same source, then forgets them', async () => {
   const connect = vi.fn(async () => ({
-    query: vi.fn(async () => ({ rows: [{ data: { playerId: 'p', sourceId: 's' } }] })),
+    query: vi.fn(async (sql: string) => {
+      const data = sql.includes('jsonb_build_array')
+        ? sql.split(', ').map((part) => ({
+            playerId: part.includes('checkers') ? 'black' : 'white',
+            incoming: [],
+          }))
+        : { playerId: 'p', sourceId: 's' };
+      return { rows: [{ data }] };
+    }),
     release: vi.fn(),
   }));
   const pool = { connect, options: { max: 10 } } as unknown as pg.Pool;
   const a = new PgChessNetworkRepository(pool);
   const b = new PgChessNetworkRepository(pool);
   const source = { kind: 'account' as const, sessionHash: 'one' };
-  const read = (id: string) => async () => ({ playerId: id, incoming: [] });
+  const read = (game: 'chess' | 'checkers') => ({ game, withCards: true, consume: vi.fn() });
   const result = await Promise.all([
-    a.inbox(source, 'chess', read('first')),
-    b.inbox(source, 'checkers', read('second')),
-    b.inbox({ ...source, sessionHash: 'two' }, 'checkers', read('other')),
-    a.inbox(source, 'chess', read('again')),
+    a.inbox(source, read('chess')),
+    b.inbox(source, read('checkers')),
+    b.inbox({ ...source, sessionHash: 'two' }, read('checkers')),
+    a.inbox(source, read('chess')),
   ]);
-  expect(result.map((r) => r.playerId)).toEqual(['first', 'second', 'other', 'again']);
+  expect(result.map((r) => r.playerId)).toEqual(['white', 'black', 'black', 'white']);
   expect(connect).toHaveBeenCalledTimes(3);
-  await b.inbox(source, 'checkers', read('fresh'));
+  await b.inbox(source, read('checkers'));
   expect(connect).toHaveBeenCalledTimes(4);
 });
 
@@ -279,6 +287,10 @@ it.each(['setup', 'auth'] as const)(
         await gate;
       }
       // A session revoked after the first authentication is never reusable.
+      if (sql.includes('jsonb_build_array')) {
+        const one = { playerId: 'p', incoming: [] };
+        return { rows: [{ data: [one, one] }] };
+      }
       const data = auth && ++checks === 1 ? { playerId: 'p', sourceId: 's' } : null;
       return { rows: [{ data }] };
     };
@@ -286,10 +298,10 @@ it.each(['setup', 'auth'] as const)(
     const pool = { connect, options: { max: 10 } } as unknown as pg.Pool;
     const repo = new PgChessNetworkRepository(pool);
     const source = { kind: 'student_seat' as const, sessionHash: 'one' };
-    const read = vi.fn(async () => ({ playerId: 'p', incoming: [] }));
-    const first = repo.inbox(source, 'chess', read);
+    const read = vi.fn();
+    const first = repo.inbox(source, { game: 'chess', withCards: false, consume: read });
     await started;
-    const second = repo.inbox(source, 'checkers', read);
+    const second = repo.inbox(source, { game: 'checkers', withCards: false, consume: read });
     resume();
     await first;
     if (phase === 'setup') {

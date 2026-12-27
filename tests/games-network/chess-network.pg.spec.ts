@@ -1,3 +1,5 @@
+import { ChessNetworkService } from '../../contexts/games/application/chess-network';
+import { CheckersNetworkService } from '../../contexts/games/application/checkers-network';
 import { latencyProbe } from './latency-probe';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -52,6 +54,43 @@ describe.skipIf(!enabled)(
     });
     const fixture = chessNetworkStorageContract(() => ({ admin, pool }));
     latencyProbe(fixture, () => pool, true);
+    it('authenticates each pupil afresh across queued paired inboxes on a shared checkout', async () => {
+      const f = await fixture();
+      await f.service.policy(
+        f.source,
+        f.classroomId,
+        { enabled: true, scope: 'classroom', expectedVersion: 0 },
+        randomUUID(),
+      );
+      const pupils = [];
+      for (let index = 0; index < 6; index++) {
+        const { source } = await f.seat('Pupil ' + index);
+        pupils.push({ source, id: (await f.service.access(source)).player.playerId });
+      }
+      const seen = new Set(pupils.map(({ id }) => id));
+      expect(seen.size).toBe(pupils.length);
+      const chess = new ChessNetworkService(pool);
+      const checkers = new CheckersNetworkService(pool);
+      const observe = vi.fn();
+      await Promise.all(
+        pupils.map(async ({ source, id }, index) => {
+          const actor = { ...source, observe };
+          const results = await Promise.all([
+            chess.notifications(actor, index % 2 === 0),
+            checkers.notifications(actor, index % 2 !== 0),
+          ]);
+          for (const result of results)
+            expect(result).toMatchObject({ playerId: id, incoming: [] });
+        }),
+      );
+      expect(observe).toHaveBeenCalledTimes(pupils.length * 2);
+      expect(observe.mock.calls.filter(([event]) => event.shared)).toHaveLength(pupils.length);
+      expect(
+        observe.mock.calls.every(([event]) => event.reason === 'ok' && event.queries === 4),
+      ).toBe(true);
+      expect(observe.mock.calls.some(([event]) => event.reusedCheckout)).toBe(true);
+      expect(pool.waitingCount).toBe(0);
+    }, 60000);
     it('shares a cold award snapshot only within one authorized classroom', async () => {
       const f = await fixture();
       const rooms = [f.classroomId, await f.classroom('Another room')];
