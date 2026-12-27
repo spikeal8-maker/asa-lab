@@ -36,8 +36,7 @@ import {
   catalogEntry,
   familyById,
   familyForVariant,
-  familyMatchesCategory,
-  familySearchText,
+  filterCatalog,
   renderedSize,
   selectedFamilyVariant,
   workbenchCatalog,
@@ -3674,14 +3673,10 @@ export function useElectronicsWorkbenchHost(
     };
   }, [keyboardShortcutsEnabled]);
 
-  const filteredCatalog = useMemo(() => {
-    const query = libraryQuery.trim().toLocaleLowerCase('ru');
-    return workbenchCatalog().filter(
-      (family) =>
-        familyMatchesCategory(family, category) &&
-        (!query || familySearchText(family).includes(query)),
-    );
-  }, [category, libraryQuery]);
+  const filteredCatalog = useMemo(
+    () => filterCatalog(workbenchCatalog(), category, libraryQuery),
+    [category, libraryQuery],
+  );
 
   const selectedComponent =
     selection?.kind === 'component' && selection.ids.length === 1
