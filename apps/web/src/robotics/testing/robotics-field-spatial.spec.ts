@@ -1491,7 +1491,12 @@ it('snaps only within the configured Studio capture radius, in world metres', ()
   };
   const drag = { world, key: 'robot' as const, start: { xMeters: 0.9, yMeters: 0.9 } };
   const point = { xMeters: 1.186, yMeters: 1.177 };
-  expect(moveFieldObject(drag, point, 0.015)).toMatchObject({ dxMeters: 0.3, dyMeters: 0.277 });
+  // Close on X alone is outside the v29 circular capture area.
+  expect(moveFieldObject(drag, point, 0.015).dxMeters).toBeCloseTo(0.286);
+  expect(moveFieldObject(drag, point, 0.015).dyMeters).toBeCloseTo(0.277);
+  const near = moveFieldObject(drag, { xMeters: 1.194, yMeters: 1.19 }, 0.015);
+  expect(near.dxMeters).toBeCloseTo(0.3);
+  expect(near.dyMeters).toBeCloseTo(0.3);
   expect(moveFieldObject(drag, point, false)).toMatchObject({ dxMeters: 0.286, dyMeters: 0.277 });
   expect(moveFieldObject(drag, point, true)).toMatchObject({ dxMeters: 0.3, dyMeters: 0.3 });
 });

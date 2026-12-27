@@ -162,7 +162,9 @@ export function StudioEv3Preview({
         ? 'Вне поля'
         : result.kind === 'floor'
           ? 'Покрытие поля'
-          : (result.mark.label ?? markNames[result.mark.kind]);
+          : result.mark
+            ? (result.mark.label ?? markNames[result.mark.kind])
+            : 'Изображение трассы';
 
     return (
       <span>

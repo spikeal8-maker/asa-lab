@@ -1,10 +1,62 @@
-import { Quaternion, Raycaster, Vector2, Vector3, type Camera, type Object3D } from 'three';
+import { Plane, Quaternion, Raycaster, Vector2, Vector3, type Camera, type Object3D } from 'three';
 import {
   bodyRotation,
   ROBOTICS_BODY_LIMITS,
+  type RoboticsFieldDecoration,
+  type RoboticsObjectMaterial,
+  type RoboticsObjectAppearance,
   type RoboticsObjectKey,
   type RoboticsWorldDocument,
 } from '@asa-lab/robotics/world-document';
+
+// Studio v29 material colours and solid densities (kg/m³). Contact
+// coefficients come from the same Lab builders as palette placement.
+export const finishes = {
+  plastic: ['#8eabc9', 1240],
+  felt: ['#91a56c', 220],
+  rubber: ['#63717d', 1100],
+  foam: ['#abd8cf', 35],
+  wood: ['#c9a474', 600],
+  aluminium: ['#b8c7d3', 2700],
+  clay: ['#b56f54', 1800],
+  paper: ['#d6c3a0', 700],
+} as const satisfies Record<RoboticsObjectMaterial, readonly [string, number]>;
+
+// Inputs are outside dimensions in metres. Infill occupies only the cavity.
+export function fieldMaterialMass(
+  appearance: RoboticsObjectAppearance,
+  w: number,
+  d: number,
+  h: number,
+) {
+  const { material, variantId } = appearance;
+  const t = Math.min(
+    (appearance.shellMm ?? (material === 'paper' ? 3 : 2)) / 1000,
+    w / 2,
+    d / 2,
+    h / 2,
+  );
+  const inside = (x: number, y: number, z: number) =>
+    Math.max(0, x - 2 * t) * Math.max(0, y - 2 * t) * Math.max(0, z - 2 * t);
+  let volume = w * d * h,
+    inner = inside(w, d, h);
+  if (variantId === 'arch-garage') {
+    const leg = Math.min(0.035, w * 0.2);
+    volume = 2 * leg * d * h * 0.78 + w * d * h * 0.22;
+    inner = 2 * inside(leg, d, h * 0.78) + inside(w, d, h * 0.22);
+  } else if (variantId === 'ramp-30' || variantId === 'hill-30') {
+    const perimeter =
+      variantId === 'hill-30' ? d + 2 * Math.hypot(h, d / 2) : d + h + Math.hypot(h, d);
+    volume /= 2;
+    inner =
+      ((Math.max(0, w - 2 * t) * d * h) / 2) * Math.max(0, 1 - (t * perimeter) / (d * h)) ** 2;
+  }
+  const fill =
+    material === 'plastic' ? (appearance.infillPercent ?? 20) / 100 : material === 'paper' ? 0 : 1;
+  return Number(
+    ((volume - Math.min(volume, inner) * (1 - fill)) * finishes[material][1]).toFixed(9),
+  );
+}
 
 export const fieldGrips = [
   { axis: 0, sign: -1, label: 'Ширина слева' },
@@ -13,6 +65,13 @@ export const fieldGrips = [
   { axis: 1, sign: 1, label: 'Длина сзади' },
   { axis: 2, sign: 1, label: 'Высота' },
 ] as const;
+export const imageGrips = [
+  { x: -1, y: 1, label: 'Верхний левый угол' },
+  { x: 1, y: 1, label: 'Верхний правый угол' },
+  { x: -1, y: -1, label: 'Нижний левый угол' },
+  { x: 1, y: -1, label: 'Нижний правый угол' },
+] as const;
+export type ImageGrip = (typeof imageGrips)[number];
 export type FieldGrip = (typeof fieldGrips)[number];
 type Size = [number, number, number];
 export type FieldResize = {
@@ -47,6 +106,20 @@ export function fieldResizeTarget(world: RoboticsWorldDocument, key: RoboticsObj
   const field = world.field;
   const wall = field.obstacles.find((w) => key === 'wall:' + w.id);
   const body = field.bodies?.find((b) => key === 'body:' + b.id);
+  const image = field.visuals?.find((item) => key === 'decoration:' + item.id);
+  if (image)
+    return {
+      key,
+      size: [image.widthMeters, image.heightMeters, 0] as Size,
+      orientation: new Quaternion().setFromAxisAngle(
+        new Vector3(0, 0, 1),
+        image.rotationRadians ?? 0,
+      ),
+      image,
+      world,
+      wall: undefined,
+      body: undefined,
+    };
   const item = wall ?? body;
   if (
     !item ||
@@ -61,7 +134,7 @@ export function fieldResizeTarget(world: RoboticsWorldDocument, key: RoboticsObj
   const orientation = body
     ? new Quaternion(...bodyRotation(body))
     : new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), wall?.headingRadians ?? 0);
-  return { key, size, orientation, wall, body, world };
+  return { key, size, orientation, wall, body, world, image: undefined };
 }
 
 export type FieldTarget = NonNullable<ReturnType<typeof fieldResizeTarget>>;
@@ -72,6 +145,7 @@ export function resizeFromFace(
   snap: boolean,
 ): FieldResize | null {
   if (!Number.isFinite(travel) || Math.abs(travel) < 1e-7) return null;
+  if (target.image) return null;
   const { key, world, wall, body, orientation } = target;
   const i = grip.axis;
   const old = target.size[i];
@@ -97,7 +171,15 @@ export function resizeFromFace(
   shift.z = (Math.abs(axis.z) * change) / 2;
   const [width, depth, height] = size;
   const mass = body?.massKg ?? wall?.massKg;
-  const massKg = mass === undefined ? undefined : Number(((mass * size[i]) / old).toFixed(9));
+  const finish = body?.appearance ?? wall?.appearance;
+  const massKg =
+    mass === undefined
+      ? undefined
+      : finish?.massMode === 'manual'
+        ? mass
+        : finish?.massMode === 'auto'
+          ? fieldMaterialMass(finish, width, depth, height)
+          : Number(((mass * size[i]) / old).toFixed(9));
   const field = world.field;
   const next = wall
     ? {
@@ -160,6 +242,106 @@ export function axisCoordinate(
   return Number.isFinite(value) ? value : null;
 }
 
+export function planePoint(
+  camera: Camera,
+  rect: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>,
+  z: number,
+  x: number,
+  y: number,
+) {
+  if (!(rect.width > 0 && rect.height > 0)) return null;
+  const caster = new Raycaster();
+  caster.setFromCamera(
+    new Vector2((2 * (x - rect.left)) / rect.width - 1, 1 - (2 * (y - rect.top)) / rect.height),
+    camera,
+  );
+  return caster.ray.intersectPlane(new Plane(new Vector3(0, 0, 1), -z), new Vector3());
+}
+
+// Keep the opposite corner invariant even when the image is rotated. Delta
+// comes from the pointer, not from the offset of its larger touch hit area.
+export function resizeFromCorner(
+  target: FieldTarget,
+  grip: ImageGrip,
+  delta: Vector3,
+  snap: boolean,
+  aspect: boolean,
+): FieldResize | null {
+  const { image, world, orientation, key } = target;
+  if (!image || !Number.isFinite(delta.x + delta.y)) return null;
+  const local = delta.clone().applyQuaternion(orientation.clone().invert());
+  const w = image.widthMeters,
+    h = image.heightMeters;
+  const field = world.field;
+  const unit = snap ? 100 : 1000;
+  const step = (v: number) => Math.round(v * unit) / unit;
+  const min = image.kind === 'image' ? Math.min(0.05, w, h) : 0.02;
+  let width = Math.max(min, Math.min(field.widthMeters, step(w + grip.x * local.x)));
+  let height = Math.max(min, Math.min(field.heightMeters, step(h + grip.y * local.y)));
+  if (aspect || image.kind === 'circle') {
+    const scale = Math.min(
+      field.widthMeters / w,
+      field.heightMeters / h,
+      Math.max(width / w, height / h),
+    );
+    width = w * scale;
+    height = h * scale;
+  }
+  if (Math.abs(width - w) + Math.abs(height - h) < 1e-8) return null;
+  const shift = new Vector3(
+    (grip.x * (width - w)) / 2,
+    (grip.y * (height - h)) / 2,
+    0,
+  ).applyQuaternion(orientation);
+  const nearZero = (v: number) => (Math.abs(v) < 1e-10 ? 0 : v);
+  const next: RoboticsFieldDecoration = {
+    ...image,
+    widthMeters: width,
+    heightMeters: height,
+    xMeters: nearZero(image.xMeters + shift.x + (w - width) / 2),
+    yMeters: nearZero(image.yMeters + shift.y + (h - height) / 2),
+  };
+  return {
+    key,
+    shift,
+    scale: new Vector3(width / w, height / h, 1),
+    size: [width, height, 0],
+    world: {
+      ...world,
+      field: { ...field, visuals: field.visuals!.map((v) => (v === image ? next : v)) },
+    },
+  };
+}
+
+export function cornerPositions(frame: HandleFrame, size: Size, touch: boolean) {
+  const { root, width, height, camera } = frame;
+  const project = (point: Vector3) =>
+    new Vector2(((1 + point.x) * width) / 2, ((1 - point.y) * height) / 2);
+  const origin = project(root.position.clone().project(camera));
+  const placed: Vector2[] = [];
+  const radius = touch ? 22 : 15;
+  return imageGrips.map((grip) => {
+    const vertex = new Vector3((grip.x * size[0]) / 2, (grip.y * size[1]) / 2, 0)
+      .multiply(root.scale)
+      .applyQuaternion(root.quaternion)
+      .add(root.position)
+      .project(camera);
+    if (Math.abs(vertex.z) > 1) return null;
+    const point = project(vertex),
+      direction = point.clone().sub(origin).normalize();
+    if (!direction.lengthSq()) return null;
+    for (
+      let i = 0;
+      i < 6 &&
+      (point.distanceTo(origin) < 1.55 * radius ||
+        placed.some((p) => p.distanceTo(point) < radius * 2));
+      i++
+    )
+      point.addScaledVector(direction, radius);
+    placed.push(point);
+    return { point, cursor: direction.x * direction.y > 0 ? 'nwse-resize' : 'nesw-resize' };
+  });
+}
 export function gripCenter(root: Object3D, size: Size) {
   return new Vector3(0, 0, (size[2] * root.scale.z) / 2)
     .applyQuaternion(root.quaternion)
@@ -239,4 +421,35 @@ export function fieldCardCorner(
     );
   const current = corners.find((c) => c.key === preferred) ?? corners[0]!;
   return corners.reduce((best, c) => (score(c) < score(best) ? c : best), current).key;
+}
+
+export function fieldTurn(dx: number, alt: boolean, shift: boolean) {
+  const delta = dx * 0.012;
+  const step = shift ? Math.PI / 2 : Math.PI / 12;
+  return alt ? delta : Math.round(delta / step) * step;
+}
+
+export function fieldPivot(world: RoboticsWorldDocument, key: RoboticsObjectKey) {
+  if (key === 'robot') return world.initialPose;
+  const { field } = world;
+  if (key.startsWith('body:')) return field.bodies?.find((b) => key === 'body:' + b.id);
+  const shape = key.startsWith('wall:')
+    ? field.obstacles.find((w) => key === 'wall:' + w.id)
+    : field.visuals?.find((v) => key === 'decoration:' + v.id);
+  if (shape)
+    return {
+      xMeters: shape.xMeters + shape.widthMeters / 2,
+      yMeters: shape.yMeters + shape.heightMeters / 2,
+    };
+  const mark = field.floorMarks.find(
+    (item) => key === (item.groupId ? 'mark-group:' + item.groupId : 'mark:' + item.id),
+  );
+  if (mark && mark.kind !== 'area')
+    return (
+      mark.groupPivot ?? {
+        xMeters: (mark.start.xMeters + mark.end.xMeters) / 2,
+        yMeters: (mark.start.yMeters + mark.end.yMeters) / 2,
+      }
+    );
+  return undefined;
 }

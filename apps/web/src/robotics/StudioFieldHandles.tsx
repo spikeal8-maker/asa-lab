@@ -1,10 +1,15 @@
-import { Vector2 } from 'three';
+import { Vector2, Vector3 } from 'three';
 import { useLayoutEffect, useRef } from 'react';
 import { parseRoboticsWorldDocument } from './world';
 import type { RoboticsObjectKey, RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
 import type { FieldViewportControls, FieldView } from './RobotFieldSpatialView';
 import {
   axisCoordinate,
+  imageGrips,
+  planePoint,
+  cornerPositions,
+  resizeFromCorner,
+  type ImageGrip,
   fieldCardCorner,
   fieldGrips,
   fieldResizeTarget,
@@ -51,7 +56,7 @@ export function StudioFieldHandles({
     let pending = 0;
     let drag: {
       id: number;
-      grip: FieldGrip;
+      grip: FieldGrip | ImageGrip;
       element: HTMLButtonElement;
       origin: number;
       rect: DOMRect;
@@ -67,7 +72,9 @@ export function StudioFieldHandles({
         frame = next;
         host.hidden = !next || !target;
         if (!next) return;
-        const positions = target ? gripPositions(next, target.size, touch) : [];
+        const positions = target
+          ? (target.image ? cornerPositions : gripPositions)(next, target.size, touch)
+          : [];
         if (card && !drag && !card.contains(document.activeElement)) {
           const points = positions.flatMap((pos) => (pos ? [pos.point] : []));
           const center = (
@@ -113,16 +120,21 @@ export function StudioFieldHandles({
       output.hidden = true;
       binding.preview(null);
     }
+    function gripOf(element: HTMLButtonElement) {
+      const index = buttons.indexOf(element);
+      return target?.image ? imageGrips[index] : fieldGrips[index];
+    }
     function down(e: PointerEvent) {
       if (!target || !frame || !e.isPrimary || e.button !== 0 || drag) return;
       const element = e.target as HTMLButtonElement;
-      const grip = fieldGrips[buttons.indexOf(element)];
+      const grip = gripOf(element);
       if (!grip) return;
       const rect = host!.getBoundingClientRect();
       const center = gripCenter(frame.root, target!.size);
-      const axis = gripAxis(grip, frame.root.quaternion);
+      const axis = 'axis' in grip ? gripAxis(grip, frame.root.quaternion) : center.clone();
       const camera = frame.camera.clone();
-      const origin = axisCoordinate(camera, rect, center, axis, e.clientX, e.clientY);
+      const origin =
+        'axis' in grip ? axisCoordinate(camera, rect, center, axis, e.clientX, e.clientY) : 0;
       if (origin === null) return;
       e.stopPropagation();
       e.preventDefault();
@@ -146,6 +158,13 @@ export function StudioFieldHandles({
     function candidate(e: PointerEvent): FieldResize | null {
       if (!drag || Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 2) return null;
       const { camera, rect, center, axis, origin, grip } = drag;
+      if (!('axis' in grip)) {
+        const start = planePoint(camera, rect, center.z, drag.startX, drag.startY);
+        const point = planePoint(camera, rect, center.z, e.clientX, e.clientY);
+        return start && point
+          ? resizeFromCorner(target!, grip, point.sub(start), snap && !e.altKey, e.shiftKey)
+          : null;
+      }
       const point = axisCoordinate(camera, rect, center, axis, e.clientX, e.clientY);
       return point === null
         ? null
@@ -158,9 +177,12 @@ export function StudioFieldHandles({
         if (!drag) return;
         const next = candidate(e);
         const valid = !next || parseRoboticsWorldDocument(next.world).ok;
-        const size = (next?.size ?? target!.size)[drag.grip.axis];
+        const size = next?.size ?? target!.size;
+        const values = 'axis' in drag.grip ? [size[drag.grip.axis]] : size.slice(0, 2);
         output.textContent =
-          (size * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' см';
+          values
+            .map((n) => (n * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }))
+            .join(' × ') + ' см';
         output.hidden = false;
         output.dataset.invalid = String(!valid);
         binding.preview(valid ? next : null);
@@ -179,18 +201,28 @@ export function StudioFieldHandles({
         cancel();
         return;
       }
-      const grip = fieldGrips[buttons.indexOf(e.target as HTMLButtonElement)];
-      if (drag || !grip || !['ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft'].includes(e.key))
+      const grip = gripOf(e.target as HTMLButtonElement);
+      if (
+        !frame ||
+        !target ||
+        drag ||
+        !grip ||
+        !['ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft'].includes(e.key)
+      )
         return;
       e.preventDefault();
       e.stopPropagation();
       const increase = e.key === 'ArrowRight' || e.key === 'ArrowUp';
-      const next = resizeFromFace(
-        target!,
-        grip,
-        (increase ? 1 : -1) * (e.altKey ? 0.001 : 0.01),
-        false,
+      const step = (increase ? 1 : -1) * (e.altKey ? 0.001 : 0.01);
+      const delta = new Vector3(
+        e.key === 'ArrowRight' || e.key === 'ArrowLeft' ? step : 0,
+        e.key === 'ArrowUp' || e.key === 'ArrowDown' ? step : 0,
+        0,
       );
+      const next =
+        'axis' in grip
+          ? resizeFromFace(target, grip, step, false)
+          : resizeFromCorner(target, grip, delta, false, e.shiftKey);
       if (next) latest.current(next.world);
     }
     function another(e: PointerEvent) {
@@ -235,16 +267,27 @@ export function StudioFieldHandles({
       aria-label="Изменить размер на поле"
       hidden
     >
-      {fieldGrips.map(({ label, axis, sign }) => (
-        <button
-          key={label}
-          type="button"
-          aria-label={label}
-          title={label + ' · тяните за маркер или изменяйте стрелками'}
-          data-studio-grip={['x', 'y', 'z'][axis] + (sign > 0 ? '+' : '-')}
-          hidden
-        />
-      ))}
+      {selection.startsWith('decoration:')
+        ? imageGrips.map(({ label, x, y }) => (
+            <button
+              type="button"
+              key={label}
+              aria-label={label}
+              data-studio-grip={(x < 0 ? 'left' : 'right') + '-' + (y > 0 ? 'top' : 'bottom')}
+              title={label + ' · Shift сохраняет пропорции, Alt отключает привязку'}
+              hidden
+            />
+          ))
+        : fieldGrips.map(({ label, axis, sign }) => (
+            <button
+              key={label}
+              type="button"
+              aria-label={label}
+              title={label + ' · тяните за маркер или изменяйте стрелками'}
+              data-studio-grip={['x', 'y', 'z'][axis] + (sign > 0 ? '+' : '-')}
+              hidden
+            />
+          ))}
       <output hidden />
     </div>
   );

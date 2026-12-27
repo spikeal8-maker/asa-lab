@@ -1,16 +1,16 @@
-import { editableDimensions } from './studio-field-handles';
+import { editableDimensions, finishes, fieldMaterialMass } from './studio-field-handles';
 import { StudioChoice } from './StudioObservation';
 import type { FieldGuides } from './field-spatial-scene';
 import type { RoboticsDistanceMeasurement } from './world';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { fitFieldImage } from './field-files';
+import { fitFieldImage, makeImageProbe } from './field-files';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { RoboticsNumberField } from './RoboticsNumberField';
 import {
   ROBOTICS_BODY_LIMITS,
   ROBOTICS_FIELD_LIMITS,
   ROBOTICS_OBJECT_MATERIALS,
-  type RoboticsObjectMaterial,
+  type RoboticsObjectAppearance,
 } from '@asa-lab/robotics/world-document';
 import type { FieldCatalogItem } from './field-object-presets';
 import type {
@@ -150,6 +150,34 @@ export function StudioImageCard({
   const [more, setMore] = useState(false);
   const [error, setError] = useState('');
   const { widthMeters: w, heightMeters: h, xMeters: x, yMeters: y } = image;
+  const [reading, setReading] = useState(false);
+  const current = useRef(image);
+  current.current = image;
+  const applyProbe = useRef(onEdit);
+  applyProbe.current = onEdit;
+  useEffect(() => {
+    applyProbe.current = onEdit;
+    return () => {
+      applyProbe.current = () => false;
+    };
+  }, [onEdit]);
+  const sensing = async (enabled: boolean) => {
+    if (!enabled || image.imageProbe) return patch({ imageSensing: enabled });
+    if (!image.imageData) return false;
+    setReading(true);
+    try {
+      const imageProbe = await makeImageProbe(image.imageData);
+      if (current.current.imageData !== image.imageData) return false;
+      const ok = applyProbe.current({ ...current.current, imageProbe, imageSensing: true });
+      if (!ok) setError('Не удалось сохранить карту датчиков. Проверьте размер поля.');
+      return ok;
+    } catch {
+      setError('Не удалось считать цвета изображения. Замените картинку.');
+      return false;
+    } finally {
+      setReading(false);
+    }
+  };
   const angle = image.rotationRadians ?? 0;
   const patch = (values: Partial<RoboticsFieldDecoration>) => {
     setError('');
@@ -168,7 +196,7 @@ export function StudioImageCard({
   };
   const fit = () => {
     try {
-      patch(fitFieldImage(field, w, h, angle));
+      patch(fitFieldImage(field, image.imageAspect ?? w / h, 1, angle));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -258,8 +286,20 @@ export function StudioImageCard({
           />
         </div>
       )}
+      {more && (
+        <label className="studio-image-sensors">
+          <input
+            type="checkbox"
+            checked={image.imageSensing === true}
+            disabled={reading}
+            onChange={(e) => void sensing(e.currentTarget.checked)}
+          />
+          {reading ? 'Чтение цветов…' : 'Датчики видят изображение'}
+        </label>
+      )}
       {error && <p role="alert">{error}</p>}
       <footer>
+        <span>Размеры — за углы</span>
         <button type="button" aria-label="Вписать изображение" title="Вписать" onClick={fit}>
           <StudioIcon name="fit" />
         </button>
@@ -285,9 +325,10 @@ export function StudioImageCard({
 }
 
 const floorFinishes = [
-  ['#ffffff', 'Белый матовый'],
-  ['#dedfe3', 'Светло-серый'],
-  ['#464b55', 'Тёмный матовый'],
+  ['#fafaf6', 'Белый матовый'],
+  ['#e2e5e9', 'Светло-серый'],
+  ['#27323d', 'Тёмный матовый'],
+  ['#ffffff', 'Белый'],
 ] as const;
 
 export function StudioFieldOptions({
@@ -297,6 +338,14 @@ export function StudioFieldOptions({
   rangeInstalled,
   rangePort,
   field,
+  extended,
+  start,
+  onStart,
+  onPlaceStart,
+  drive,
+  onDrive,
+  onSound,
+  sound,
   onSize,
   onEdit,
   running,
@@ -313,7 +362,15 @@ export function StudioFieldOptions({
   rangeInstalled?: boolean;
   rangePort?: number | undefined;
   field: RoboticsWorldDocument['field'];
-  onSize: (width: number, height: number) => boolean;
+  extended: boolean;
+  start: RoboticsWorldDocument['initialPose'];
+  onStart: (pose: RoboticsWorldDocument['initialPose']) => boolean;
+  onPlaceStart: () => void;
+  drive: RoboticsWorldDocument['physics'];
+  onDrive: (next: NonNullable<RoboticsWorldDocument['physics']>) => boolean;
+  onSound: (enabled: boolean) => void;
+  sound: boolean;
+  onSize: (width: number, height: number, circle?: boolean) => boolean;
   onEdit: (field: RoboticsWorldDocument['field']) => boolean;
   running: boolean;
   showGrid: boolean;
@@ -330,57 +387,87 @@ export function StudioFieldOptions({
         (n, i) => 'XYZ'[i] + ' ' + (n * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }),
       )
       .join(' · ') + ' см';
+  const circle = field.table === 'circle' && field.widthMeters === field.heightMeters;
   const color = field.floorColor?.toLowerCase();
   const customColor = useRef<HTMLInputElement>(null);
   return (
     <div className="studio-field-options">
-      <fieldset className="studio-course-options" disabled={running}>
-        <legend>Старт и прохождение</legend>
-        <label>
-          <input
-            type="checkbox"
-            checked={field.checkpointOrder !== false}
-            onChange={(e) => onEdit({ ...field, checkpointOrder: e.target.checked })}
-          />
-          Зоны по порядку
-        </label>
-        <small>
-          Старт, чекпоинты и финиш находятся на вкладке «Трасса». На финише сохраняется время.
-          Остановку задаёт программа.
-        </small>
-      </fieldset>
       <fieldset className="studio-field-size" disabled={running}>
         <legend>Размер поля</legend>
+        <div className="studio-shape-picker" role="group" aria-label="Форма поля">
+          <button
+            type="button"
+            aria-pressed={!circle}
+            onClick={() =>
+              circle &&
+              onSize(Math.max(0.6, field.widthMeters), Math.max(0.6, field.heightMeters), false)
+            }
+          >
+            Прямоугольник
+          </button>
+          <button
+            type="button"
+            aria-pressed={circle}
+            onClick={() => {
+              const diameter = Math.min(field.widthMeters, field.heightMeters);
+              if (!circle) onSize(diameter, diameter, true);
+            }}
+          >
+            Круг
+          </button>
+        </div>
         <div className="studio-field-metric">
           <RoboticsNumberField
-            label="Ширина поля"
+            label={circle ? 'Диаметр поля' : 'Ширина поля'}
             unit="м"
             value={field.widthMeters}
-            {...ROBOTICS_FIELD_LIMITS.widthMeters}
-            onCommit={(value) => onSize(value, field.heightMeters)}
+            min={extended ? (circle ? 0.5 : ROBOTICS_FIELD_LIMITS.widthMeters.min) : 0.8}
+            max={extended ? ROBOTICS_FIELD_LIMITS.widthMeters.max : 2.4}
+            step={circle ? 0.01 : 0.1}
+            onCommit={(value) => onSize(value, circle ? value : field.heightMeters, circle)}
           />
-          <RoboticsNumberField
-            label="Высота поля"
-            unit="м"
-            value={field.heightMeters}
-            {...ROBOTICS_FIELD_LIMITS.heightMeters}
-            onCommit={(value) => onSize(field.widthMeters, value)}
-          />
+          {!circle && (
+            <RoboticsNumberField
+              label="Высота поля"
+              unit="м"
+              value={field.heightMeters}
+              min={extended ? ROBOTICS_FIELD_LIMITS.heightMeters.min : 0.8}
+              max={extended ? ROBOTICS_FIELD_LIMITS.heightMeters.max : 2.4}
+              step={0.1}
+              onCommit={(value) => onSize(field.widthMeters, value)}
+            />
+          )}
         </div>
         <div className="studio-grid-steps">
-          {[1.2, 2.4, 5].map((w) => (
+          {(extended ? [1.2, 2.4, 5] : [1.2, 2.4]).map((w) => (
             <button
               key={w}
               type="button"
               aria-pressed={field.widthMeters === w && field.heightMeters === w}
               onClick={() => {
-                if (field.widthMeters !== w || field.heightMeters !== w) onSize(w, w);
+                if (field.widthMeters !== w || field.heightMeters !== w) onSize(w, w, circle);
               }}
             >
-              {w.toLocaleString('ru-RU')} × {w.toLocaleString('ru-RU')} м
+              {circle ? 'Ø ' : w.toLocaleString('ru-RU') + ' × '}
+              {w.toLocaleString('ru-RU')} м
             </button>
           ))}
         </div>
+        <label>
+          <input
+            type="checkbox"
+            checked={field.border !== false}
+            onChange={(e) => onEdit({ ...field, border: e.currentTarget.checked })}
+          />
+          Бортики
+        </label>
+        <small>
+          {extended
+            ? field.border === false
+              ? 'Без бортиков робот и предметы могут выехать за край разметки.'
+              : 'Робот и предметы упираются в бортики. Дальномер видит их.'
+            : 'В старом проекте границы движения остаются прямоугольными.'}
+        </small>
         <label className="studio-field-finish">
           Поверхность
           <select
@@ -429,7 +516,7 @@ export function StudioFieldOptions({
             value={field.gridMeters}
             onChange={(e) => onEdit({ ...field, gridMeters: Number(e.target.value) })}
           >
-            {[...new Set([0.1, 0.3, 0.5, field.gridMeters])]
+            {[...new Set([0.1, 0.3, 0.5, ...(extended ? [1] : []), field.gridMeters])]
               .sort((a, b) => a - b)
               .map((v) => (
                 <option key={v} value={v}>
@@ -443,7 +530,8 @@ export function StudioFieldOptions({
           disabled={running}
           value={field.gridMeters * 100}
           min={2}
-          max={50}
+          max={extended ? 100 : 50}
+          step={0.1}
           onCommit={(value) => onEdit({ ...field, gridMeters: value / 100 })}
         />
         <div className="studio-snap-radius">
@@ -463,72 +551,180 @@ export function StudioFieldOptions({
             disabled={running || !snap}
             onChange={(event) => onRadius(Number(event.target.value))}
           >
+            {![0.01, 0.015, 0.02].includes(radius) && (
+              <option value={radius}>{(radius * 100).toLocaleString('ru-RU')} см</option>
+            )}
             <option value={0.01}>1 см</option>
             <option value={0.015}>1,5 см</option>
             <option value={0.02}>2 см</option>
           </select>
         </div>
+        <small>
+          К центрам ячеек, пересечениям сетки и краям предметов. Удерживайте Alt для свободного
+          перемещения.
+        </small>
       </details>
       {guides && onGuides && (
-        <fieldset className="studio-field-guides">
-          <legend>Наблюдение</legend>
-          <label>
-            Луч дальномера
-            <select
-              aria-label="Луч дальномера"
-              value={guides.range}
-              disabled={!rangeInstalled}
-              onChange={(e) =>
-                onGuides({ ...guides, range: e.currentTarget.value as FieldGuides['range'] })
-              }
-            >
-              <option value="always">Показывать всегда</option>
-              <option value="off">Скрыть</option>
-            </select>
-          </label>
-          {!rangeInstalled ? (
-            <small>На шасси нет дальномера.</small>
-          ) : (
-            guides.range !== 'off' &&
-            distance && (
-              <div className="studio-ray-info">
-                {rangePort && <strong>Д{rangePort} · основной снят</strong>}
-                {distance.origin && <span>Датчик · {point(distance.origin)}</span>}
-                {distance.hit && <span>Попадание · {point(distance.hit)}</span>}
-                {distance.status === 'ok' ? (
-                  <strong>
-                    {(distance.distanceMeters * 100).toLocaleString('ru-RU', {
-                      maximumFractionDigits: 1,
-                    })}{' '}
-                    см
-                  </strong>
-                ) : (
-                  <small>{distance.message}</small>
-                )}
-              </div>
-            )
-          )}
-          <div>
-            {(
-              [
-                ['trail', 'След робота'],
-                ['start', 'Старт'],
-                ['zones', 'Контрольные зоны'],
-                ['labels', 'Подписи'],
-              ] as const
-            ).map(([id, label]) => (
-              <label key={id}>
+        <details className="studio-grid-section">
+          <summary>Отображение и звук</summary>
+          <fieldset aria-label="Отображение и звук" className="studio-field-guides">
+            <label>
+              Луч дальномера
+              <select
+                aria-label="Луч дальномера"
+                value={guides.range}
+                disabled={!rangeInstalled}
+                onChange={(e) =>
+                  onGuides({ ...guides, range: e.currentTarget.value as FieldGuides['range'] })
+                }
+              >
+                <option value="always">Показывать всегда</option>
+                <option value="off">Скрыть</option>
+              </select>
+            </label>
+            {!rangeInstalled ? (
+              <small>На шасси нет дальномера.</small>
+            ) : (
+              guides.range !== 'off' &&
+              distance && (
+                <div className="studio-ray-info">
+                  {rangePort && <strong>Д{rangePort} · основной снят</strong>}
+                  {distance.origin && <span>Датчик · {point(distance.origin)}</span>}
+                  {distance.hit && <span>Попадание · {point(distance.hit)}</span>}
+                  {distance.status === 'ok' ? (
+                    <strong>
+                      {(distance.distanceMeters * 100).toLocaleString('ru-RU', {
+                        maximumFractionDigits: 1,
+                      })}{' '}
+                      см
+                    </strong>
+                  ) : (
+                    <small>{distance.message}</small>
+                  )}
+                </div>
+              )
+            )}
+            <div>
+              {(
+                [
+                  ['lineSensors', 'Пятна датчиков линии'],
+                  ['trail', 'След робота'],
+                  ['start', 'Старт'],
+                  ['zones', 'Контрольные зоны'],
+                  ['zoneNumbers', 'Подписи зон'],
+                  ['labels', 'Надписи'],
+                  ['finishEffects', 'Эффект на финише'],
+                ] as const
+              ).map(([id, label]) => (
+                <label key={id}>
+                  <input
+                    type="checkbox"
+                    checked={guides[id]}
+                    onChange={(e) => onGuides({ ...guides, [id]: e.currentTarget.checked })}
+                  />
+                  {label}
+                </label>
+              ))}
+              <label>
                 <input
                   type="checkbox"
-                  checked={guides[id]}
-                  onChange={(e) => onGuides({ ...guides, [id]: e.currentTarget.checked })}
+                  checked={sound}
+                  onChange={(e) => onSound(e.currentTarget.checked)}
                 />
-                {label}
+                Звук
               </label>
+            </div>
+            <small>Видимость не влияет на показания датчиков.</small>
+          </fieldset>
+        </details>
+      )}
+      <details className="studio-grid-section">
+        <summary>Старт и прохождение</summary>
+        <fieldset
+          aria-label="Старт и прохождение"
+          className="studio-course-options"
+          disabled={running}
+        >
+          <label>
+            <input
+              type="checkbox"
+              checked={field.checkpointOrder !== false}
+              onChange={(e) => onEdit({ ...field, checkpointOrder: e.target.checked })}
+            />
+            Зоны по порядку
+          </label>
+          <div className="studio-field-metric">
+            {(['xMeters', 'yMeters'] as const).map((axis) => (
+              <RoboticsNumberField
+                key={axis}
+                label={axis === 'xMeters' ? 'Старт X, см' : 'Старт Y, см'}
+                min={0}
+                step={1}
+                max={(axis === 'xMeters' ? field.widthMeters : field.heightMeters) * 100}
+                value={start[axis] * 100}
+                onCommit={(value) => onStart({ ...start, [axis]: value / 100 })}
+              />
             ))}
+            <RoboticsNumberField
+              label="Курс старта, °"
+              min={-180}
+              max={180}
+              step={15}
+              value={(start.headingRadians * 180) / Math.PI}
+              onCommit={(value) => onStart({ ...start, headingRadians: (value * Math.PI) / 180 })}
+            />
+            <button
+              type="button"
+              className="studio-place-start"
+              onClick={onPlaceStart}
+              title="Выбрать стартовую точку на поле"
+            >
+              <StudioIcon name="flag" /> Поставить робота
+            </button>
           </div>
-          <small>Видимость не влияет на показания датчиков.</small>
+          <small>
+            Старт, чекпоинты и финиш находятся на вкладке «Трасса». На финише сохраняется время.
+            Остановку задаёт программа.
+          </small>
         </fieldset>
+      </details>
+      {drive && (
+        <details className="studio-grid-section">
+          <summary>Двигатели</summary>
+          <fieldset aria-label="Двигатели" disabled={running} className="studio-drive-settings">
+            <label>
+              Модель привода
+              <select
+                aria-label="Модель привода"
+                value={drive.driveMode ?? 'realistic'}
+                onChange={(e) =>
+                  onDrive({
+                    ...drive,
+                    driveMode: e.currentTarget.value === 'ideal' ? 'ideal' : 'realistic',
+                  })
+                }
+              >
+                <option value="realistic">С инерцией и разбросом</option>
+                <option value="ideal">Идеальные моторы</option>
+              </select>
+            </label>
+            {drive.driveMode !== 'ideal' && (
+              <RoboticsNumberField
+                label="Разброс пары, %"
+                value={drive.driveMismatch ?? 0}
+                min={0}
+                max={12}
+                step={0.2}
+                onCommit={(driveMismatch) => onDrive({ ...drive, driveMismatch })}
+              />
+            )}
+            <small>
+              {drive.driveMode === 'ideal'
+                ? 'Одинаковые моторы сразу набирают заданные обороты. Сцепление колёс и столкновения сохраняются.'
+                : 'При разбросе 4 % левый мотор быстрее на 2 %, правый медленнее на 2 %. Нагрузка и сцепление влияют на движение.'}
+            </small>
+          </fieldset>
+        </details>
       )}
     </div>
   );
@@ -768,18 +964,6 @@ export function StudioWiringInspector({
 
 const massFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const displayNumber = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
-// Studio v29 material colours and solid densities (kg/m³). Contact
-// coefficients come from the same Lab builders as palette placement.
-const finishes = {
-  plastic: ['#8eabc9', 1240],
-  felt: ['#91a56c', 220],
-  rubber: ['#63717d', 1100],
-  foam: ['#abd8cf', 35],
-  wood: ['#c9a474', 600],
-  aluminium: ['#b8c7d3', 2700],
-  clay: ['#b56f54', 1800],
-  paper: ['#d6c3a0', 700],
-} as const satisfies Record<RoboticsObjectMaterial, readonly [string, number]>;
 type Centimeters = [number, number, number];
 
 const materialLabel = {
@@ -877,15 +1061,18 @@ export function CatalogPreview({
 }
 
 function FieldRotationDialog({
+  onTilt,
   onClose,
   onApply,
 }: {
   onClose: () => void;
   onApply: (degrees: number) => void;
+  onTilt: ((axis: 'X' | 'Y', radians: number) => boolean) | undefined;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const last = useRef<{ id: number; degrees: number } | null>(null);
   const [angle, setAngle] = useState('0');
+  const [axis, setAxis] = useState<'X' | 'Y' | 'Z'>('Z');
   const current = Math.max(-3600, Math.min(3600, Number(angle)));
   const update = (degrees: number) =>
     setAngle(String(Math.max(-3600, Math.min(3600, Math.round(degrees)))));
@@ -924,7 +1111,9 @@ function FieldRotationDialog({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (current) onApply(current);
+          if (current && onTilt && axis !== 'Z') {
+            if (!onTilt(axis, (current * Math.PI) / 180)) return;
+          } else if (current) onApply(current);
           onClose();
         }}
       >
@@ -937,7 +1126,19 @@ function FieldRotationDialog({
         <div className="studio-turn-inputs">
           <label>
             Ось
-            <input aria-label="Ось поворота" readOnly value="Z · по полю" />
+            {onTilt ? (
+              <select
+                aria-label="Ось поворота"
+                value={axis}
+                onChange={(e) => setAxis(e.currentTarget.value as typeof axis)}
+              >
+                <option value="Z">Z · по полю</option>
+                <option value="X">X · наклон</option>
+                <option value="Y">Y · наклон</option>
+              </select>
+            ) : (
+              <input aria-label="Ось поворота" readOnly value="Z · по полю" />
+            )}
           </label>
           <label>
             Повернуть на, °
@@ -1025,6 +1226,7 @@ export function StudioObjectCard({
   onPlace,
   onSettings,
   onRotate,
+  onTilt,
   onChange,
   onPaste,
   onCopy,
@@ -1037,6 +1239,7 @@ export function StudioObjectCard({
   onPlace: () => void;
   onSettings: () => void;
   onRotate: (angle: number) => void;
+  onTilt?: ((axis: 'X' | 'Y', radians: number) => boolean) | undefined;
   onChange: (variant: FieldCatalogItem) => boolean;
   onPaste: (() => void) | undefined;
   onCopy: () => void;
@@ -1047,6 +1250,7 @@ export function StudioObjectCard({
   const [info, setInfo] = useState(false);
   const [error, setError] = useState('');
   const [precise, setPrecise] = useState(false);
+  const [massOpen, setMassOpen] = useState(false);
   const spec = item.studio;
   if (!spec) return null;
   const locked = Boolean(selected ? selected.editLocked : item.editLocked);
@@ -1113,40 +1317,55 @@ export function StudioObjectCard({
     material = finish.material,
     turning = false,
     flags: Pick<FieldCatalogItem, 'editLocked' | 'fixed'> = {},
+    settings: Partial<RoboticsObjectAppearance> = {},
+    override?: number,
   ) => {
     const [w, d, h] = dimensions;
-    const appearance =
-      material === finish.material
-        ? finish
+    const appearance: RoboticsObjectAppearance = {
+      ...finish,
+      material,
+      ...(material === finish.material
+        ? {}
         : {
-            ...finish,
-            material,
             color: finishes[material][0],
-          };
-    let next = { ...spec, appearance, massKg: mass };
-    if ((editable || ((turning || selected) && canTip)) && 'widthMm' in spec) {
-      // Retain a custom specimen's density during resizing. A measurement
-      // on a sealed can or ball is independent of its surface finish.
-      const density =
-        material === finish.material
-          ? (mass * 1e6) / (size[0] * size[1] * size[2])
-          : finishes[material][1];
-      const massKg =
-        turning ||
-        !editable ||
-        (w === size[0] && d === size[1] && h === size[2] && material === finish.material)
-          ? mass
-          : Number(((w * d * h * density) / 1e6).toFixed(9));
-      if (massKg < ROBOTICS_BODY_LIMITS.massKg.min || massKg > ROBOTICS_BODY_LIMITS.massKg.max) {
-        setError('Допустимая масса предмета от 0,1 до 5000 г.');
-        return false;
-      }
-      next = { ...spec, widthMm: w * 10, depthMm: d * 10, heightMm: h * 10, massKg, appearance };
+            ...(editable && finish.massMode !== 'manual' ? { massMode: 'auto' as const } : {}),
+          }),
+      ...settings,
+    };
+    const fallback = override ?? mass;
+    const updated =
+      appearance.massMode === 'manual'
+        ? fallback
+        : editable
+          ? appearance.massMode === 'auto' && !turning
+            ? fieldMaterialMass(appearance, w / 100, d / 100, h / 100)
+            : Number(((mass * w * d * h) / (size[0] * size[1] * size[2])).toFixed(9))
+          : settings.massMode === 'auto'
+            ? spec.massKg
+            : fallback;
+    const min = item.kind === 'ball' ? 0.001 : ROBOTICS_BODY_LIMITS.massKg.min;
+    const max = item.kind === 'wall' ? 30 : ROBOTICS_BODY_LIMITS.massKg.max;
+    if (updated < min || updated > max || !Number.isFinite(updated)) {
+      setError(
+        `Масса выходит за пределы ${(min * 1000).toLocaleString('ru-RU')}–${max * 1000} г. Измените размеры или задайте массу вручную.`,
+      );
+      return false;
     }
+    const next = {
+      ...spec,
+      appearance,
+      massKg: updated,
+      ...((editable || ((turning || selected) && canTip)) && 'widthMm' in spec
+        ? { widthMm: w * 10, depthMm: d * 10, heightMm: h * 10 }
+        : {}),
+    };
     const accepted = onChange({ ...item, studio: next, editLocked: locked, fixed, ...flags });
     setError(accepted ? '' : 'Проверьте границы поля и соседние предметы.');
     return accepted;
   };
+  const massMode = finish.massMode ?? 'auto';
+  const configure = (patch: Partial<RoboticsObjectAppearance>, massKg?: number) =>
+    change(size, finish.material, false, {}, patch, massKg);
   const turn = (axis: 0 | 1) => {
     const dimensions: Centimeters = [...size];
     const other = axis === 0 ? 1 : 0;
@@ -1175,7 +1394,16 @@ export function StudioObjectCard({
     >
       <header>
         <strong title={name}>{name}</strong>
-        <small>{massFormat.format(mass * 1000)} г</small>
+        <button
+          type="button"
+          className="studio-mass-toggle"
+          aria-label="Настроить массу и цвет"
+          title="Настроить массу и цвет"
+          aria-expanded={massOpen}
+          onClick={() => setMassOpen(!massOpen)}
+        >
+          {massFormat.format(mass * 1000)} г ▾
+        </button>
         <button
           type="button"
           title={protection}
@@ -1257,6 +1485,76 @@ export function StudioObjectCard({
           </StudioChoice>
         </div>
       </div>
+      {massOpen && (
+        <div className="studio-mass-inputs">
+          <label>
+            Масса
+            <select
+              aria-label="Расчёт массы"
+              value={massMode}
+              disabled={locked}
+              onChange={(e) =>
+                configure({ massMode: e.currentTarget.value === 'manual' ? 'manual' : 'auto' })
+              }
+            >
+              <option value="auto">{editable ? 'По материалу' : 'По образцу'}</option>
+              <option value="manual">Вручную</option>
+            </select>
+          </label>
+          <RoboticsNumberField
+            label="Масса, г"
+            value={mass * 1000}
+            min={item.kind === 'ball' ? 1 : 0.1}
+            max={item.kind === 'wall' ? 30000 : 5000}
+            step={0.1}
+            disabled={locked || massMode !== 'manual'}
+            onCommit={(value) => configure({ massMode: 'manual' }, value / 1000)}
+          />
+          {editable &&
+            massMode === 'auto' &&
+            (finish.material === 'plastic' || finish.material === 'paper') && (
+              <>
+                <RoboticsNumberField
+                  label="Стенка, мм"
+                  min={0.5}
+                  max={30}
+                  step={0.5}
+                  disabled={locked}
+                  value={finish.shellMm ?? (finish.material === 'paper' ? 3 : 2)}
+                  onCommit={(shellMm) => configure({ shellMm, massMode: 'auto' })}
+                />
+                {finish.material === 'plastic' && (
+                  <RoboticsNumberField
+                    label="Заполнение, %"
+                    min={0}
+                    max={100}
+                    step={5}
+                    disabled={locked}
+                    value={finish.infillPercent ?? 20}
+                    onCommit={(infillPercent) => configure({ infillPercent, massMode: 'auto' })}
+                  />
+                )}
+              </>
+            )}
+          <label>
+            Цвет
+            <input
+              type="color"
+              aria-label="Цвет предмета"
+              disabled={locked}
+              value={finish.color}
+              onChange={(e) => configure({ color: e.currentTarget.value })}
+            />
+          </label>
+          <small>
+            {massMode === 'manual'
+              ? 'При смене размера масса сохранится.'
+              : editable
+                ? 'Оценка по форме и материалу.'
+                : 'Масса готового образца.'}
+          </small>
+        </div>
+      )}
       {error && <p role="alert">{error}</p>}
       {info && (
         <p>
@@ -1276,7 +1574,7 @@ export function StudioObjectCard({
         >
           <StudioIcon name={fixed ? 'pin' : 'move'} />
         </button>
-        {canTip &&
+        {(canTip || onTilt) &&
           (['X', 'Y'] as const).map((axis) => (
             <button
               type="button"
@@ -1284,7 +1582,7 @@ export function StudioObjectCard({
               aria-label={'Повернуть вокруг ' + axis + ' на 90°'}
               title={'Повернуть вокруг ' + axis + ' на 90°'}
               disabled={locked}
-              onClick={() => turn(axis === 'X' ? 0 : 1)}
+              onClick={() => (onTilt ? onTilt(axis, Math.PI / 2) : turn(axis === 'X' ? 0 : 1))}
             >
               <StudioIcon name="rotate" />
               {axis}
@@ -1321,7 +1619,11 @@ export function StudioObjectCard({
         )}
       </div>
       {precise && !locked && item.kind !== 'ball' && (
-        <FieldRotationDialog onClose={() => setPrecise(false)} onApply={turnInPlane} />
+        <FieldRotationDialog
+          onTilt={onTilt}
+          onClose={() => setPrecise(false)}
+          onApply={turnInPlane}
+        />
       )}
       {selected ? (
         <footer>
