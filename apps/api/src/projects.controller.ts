@@ -49,6 +49,7 @@ import {
 import { learningWorkContextForProject, type WorkRow } from './learning-work-context.js';
 import { checkBodyShape, checkIdempotencyKey, isPlainObject } from './validation.js';
 import { safeValidationReason } from './server-diagnostics.js';
+import { emitApplicationLog } from './application-log-store.js';
 import { throwPublicationError } from './public-projects.errors.js';
 import { noteAuthoritativeMutationSession } from './mutation-session-proof.js';
 import { createClassroomFreeElectronicsSimulation } from './public-project-artifact.js';
@@ -209,6 +210,31 @@ export class ProjectsController {
     const validated = provider.validate(document);
     if (!validated.ok || !provider.analyse) return null;
     return provider.analyse(validated.payload);
+  }
+
+  private analyseDraft(request: FastifyRequest, moduleKey: string, document: unknown): unknown {
+    // Opening and saving have already succeeded. An optional electrical calculation
+    // must not hide a draft or make the client retry a committed write.
+    try {
+      return this.analyse(moduleKey, document);
+    } catch (error) {
+      if (moduleKey !== 'electronics') throw error;
+      try {
+        emitApplicationLog(
+          JSON.stringify({
+            time: new Date().toISOString(),
+            kind: 'electronics_analysis_failed',
+            level: 'warn',
+            subsystem: 'electronics',
+            requestId: request.id,
+            method: request.method,
+          }) + '\n',
+        );
+      } catch {
+        // Logging is best effort. Never include the learner's sketch or exception text.
+      }
+      return null;
+    }
   }
 
   private async privateClassroomCopies(principalId: string, projectIds: string[]) {
@@ -506,7 +532,11 @@ export class ProjectsController {
       project: await this.withPrivateClassroomCopy(context.principalId, result.value.project),
       draft: result.value.draft,
       versions: result.value.versions,
-      result: this.analyse(result.value.project.moduleKey, result.value.draft.document),
+      result: this.analyseDraft(
+        request,
+        result.value.project.moduleKey,
+        result.value.draft.document,
+      ),
     };
   }
 
@@ -708,7 +738,7 @@ export class ProjectsController {
     if (!result.ok) ProjectsController.reject(result.code, result.message, result.reasonCode);
     return {
       draft: result.value.draft,
-      result: this.analyse(result.value.moduleKey, result.value.draft.document),
+      result: this.analyseDraft(request, result.value.moduleKey, result.value.draft.document),
     };
   }
 

@@ -565,6 +565,140 @@ describe('private Servo electrical preparation', () => {
   });
 });
 
+function mixedPeripherals(withDrive: boolean) {
+  const sonar = peripheralCircuit('hc');
+  const piezo = peripheralCircuit('piezo');
+  const servo = servoWithPilot(0);
+  const drive = peripheralCircuit('drive');
+  const source = [
+    '#include <Servo.h>',
+    'Servo arm;',
+    'void setup(){arm.attach(3);pinMode(13,OUTPUT);pinMode(2,INPUT);pinMode(8,OUTPUT);',
+    'pinMode(4,OUTPUT);pinMode(5,OUTPUT);Serial.begin(9600);}',
+    'void loop(){digitalWrite(13,HIGH);delayMicroseconds(10);digitalWrite(13,LOW);',
+    'Serial.println(pulseIn(2,HIGH,12000));',
+    'digitalWrite(5,LOW);digitalWrite(4,HIGH);arm.write(45);tone(8,880);delay(8);',
+    'digitalWrite(4,LOW);digitalWrite(5,HIGH);arm.write(135);noTone(8);delay(8);}',
+  ].join('\n');
+  const parsed = parseElectronicsEngineDocument({
+    schemaVersion: 4,
+    components: [
+      ...sonar.components.map((c) =>
+        c.id === 'uno'
+          ? {
+              ...c,
+              pinIds: [...(c.pinIds ?? []), 'd3', 'd4', 'd5'],
+              stateProperties: { arduinoSource: source },
+            }
+          : c,
+      ),
+      ...servo.components.filter((c) => c.id === 'servo'),
+      ...piezo.components.filter((c) => c.id === 'disc'),
+      ...(withDrive
+        ? [
+            ...drive.components.filter((c) => ['pack', 'driver', 'motor'].includes(c.id)),
+            { ...drive.components.find((c) => c.id === 'motor')!, id: 'second' },
+          ]
+        : []),
+    ],
+    connections: [
+      ...sonar.connections,
+      ...servo.connections.filter((c) => c.to.componentId === 'servo'),
+      ...piezo.connections.filter((c) => c.to.componentId === 'disc'),
+      ...(withDrive
+        ? [
+            ...drive.connections.filter(
+              (c) => c.from.componentId === 'pack' || c.to.componentId === 'motor',
+            ),
+            ...['positive', 'negative'].map((terminal, i) => ({
+              id: 'second-' + terminal,
+              from: { componentId: 'driver', terminal: 'OUT' + (3 + i) },
+              to: { componentId: 'second', terminal },
+            })),
+            ...[
+              ['power-gnd-1', 'GND'],
+              ['d4', 'IN1'],
+              ['d5', 'IN2'],
+              ['d4', 'IN3'],
+              ['d5', 'IN4'],
+            ].map(([pin, terminal]) => ({
+              id: 'control-' + terminal,
+              from: { componentId: 'uno', terminal: pin },
+              to: { componentId: 'driver', terminal },
+            })),
+          ]
+        : []),
+    ],
+  });
+  if (!parsed.ok) throw new Error(parsed.message);
+  return parsed.document;
+}
+
+describe('mixed Arduino peripheral layout', () => {
+  it.each([false, true])(
+    'reuses only the wiring across range changes, sound and reversal (drive %s)',
+    (withDrive) => {
+      const doc = mixedPeripherals(withDrive);
+      const prep = vi.spyOn(solver, 'prepareCircuitSolve');
+      const create = vi.spyOn(arduinoRuntime, 'createOwnedClockedArduinoRuntime');
+      let state: Parameters<typeof advanceElectronicsToHorizon>[1]['state'];
+      try {
+        for (const end of [4000, 11500, 24750]) {
+          const request = {
+            requestedHorizonMicroseconds: end,
+            state,
+            ...(end === 11500
+              ? {
+                  inputEvents: [
+                    {
+                      atMicroseconds: 4750,
+                      targetId: 'meter',
+                      operation: 'distanceMeters' as const,
+                      payload: 0.45,
+                    },
+                  ],
+                }
+              : {}),
+          };
+          const expected = advanceElectronicsToHorizon(doc, request);
+          expect(expected.executionStatus, JSON.stringify(expected.diagnostics)).toBe('ready');
+          prep.mockClear();
+          const actual = runPrivateSession(doc, { ...request, maxEvents: 5 });
+          expect(actual).toStrictEqual(expected);
+          // The range edit replaces the document once. Timer and output edges
+          // within an unchanged document must not prepare the wiring again.
+          expect(prep).toHaveBeenCalledTimes(end === 11500 ? 2 : 1);
+          expect(create).not.toHaveBeenCalled();
+          state = JSON.parse(JSON.stringify(actual.state));
+        }
+      } finally {
+        prep.mockRestore();
+        create.mockRestore();
+      }
+    },
+  );
+
+  it('permanently releases the mixed layout if a servo definition changes during a request', async () => {
+    const { admitClockRequest } = await import('../domain/arduino-clock-admission');
+    const { ARDUINO_SERVO_PROFILE: profile } = await import('../domain/arduino-servo-runtime');
+    const doc = mixedPeripherals(true);
+    const admission = admitClockRequest(doc, {});
+    expect(admission.privateLayout()).toBe('mixed');
+    const key = 'refreshMicroseconds';
+    const original = Object.getOwnPropertyDescriptor(profile, key)!;
+    try {
+      Object.defineProperty(profile, key, { ...original, value: original.value + 1 });
+      admission.check();
+      expect(admission.privateLayout()).toBeUndefined();
+    } finally {
+      Object.defineProperty(profile, key, original);
+    }
+    admission.check();
+    expect(admission.privateLayout()).toBeUndefined();
+    expect(admitClockRequest(doc, {}).privateLayout()).toBe('mixed');
+  });
+});
+
 describe('private drive and peripheral layouts', () => {
   it.each(['drive', 'hc', 'ping', 'piezo'] as const)(
     'matches every public %s response across changed inputs, suspension and restore',

@@ -350,7 +350,7 @@ const standaloneDefinitionsAreOriginal = () =>
   batteryModelIsOriginal() &&
   breadboardThermalProfilesAreOriginal();
 
-type PeripheralLayout = 'drive' | 'range' | 'piezo' | 'servo';
+type PeripheralLayout = 'drive' | 'range' | 'piezo' | 'servo' | 'mixed';
 
 // This check only admits a private electrical layout. The normal interpreter
 // still parses the unmodified sketch and produces every servo edge.
@@ -388,6 +388,17 @@ function originalPeripheralModels(kind: PeripheralLayout): boolean {
   )
     return false;
   if (kind === 'drive') return motorDriverIsOriginal() && motorRegistryIsStable();
+  // A mixed request must retain every device guard at each yield. It never
+  // qualifies for the isolated piezo shortcut or a reusable interpreter.
+  if (kind === 'mixed')
+    return (
+      motorDriverIsOriginal() &&
+      motorRegistryIsStable() &&
+      originalTextCommandTable() &&
+      piezoProfilesAreOriginal() &&
+      arduinoServoProfileIsOriginal() &&
+      servoMotorProfileIsOriginal()
+    );
   return (
     originalTextCommandTable() &&
     (kind !== 'piezo' || piezoProfilesAreOriginal()) &&
@@ -461,6 +472,12 @@ function peripheralLayout(
       ))
   )
     return;
+  if (
+    boards === 1 &&
+    ((drive && battery) ||
+      (!drive && !battery && ((servo && (range || piezo)) || (range && piezo))))
+  )
+    return 'mixed';
   if (servo) return boards === 1 && !drive && !battery && !range && !piezo ? 'servo' : undefined;
   if (drive && battery && !range && !piezo && !boards) return 'drive';
   if (boards !== 1 || drive || battery || piezo === range) return;
