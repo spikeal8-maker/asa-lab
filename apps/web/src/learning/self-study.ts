@@ -14,6 +14,8 @@ export interface ReadingPreview extends CatalogueCoursePreview {
   study?: ReadingPosition & {
     enrolled: boolean;
     canEnroll: boolean;
+    isAuthor?: boolean;
+    enrollmentOpen?: boolean;
     readableIds: string[];
     latestId: string;
     latestNumber: number;

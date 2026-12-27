@@ -165,6 +165,7 @@ const expectedPending = [
   '0384', // 0384_games_pupil_seats.sql
   '0385', // 0385_learning_media_objects.sql
   '0386', // 0386_learning_media_backfill.sql
+  '0387', // 0387_knowledge_public_enrollment.sql
 ];
 
 interface Identity {

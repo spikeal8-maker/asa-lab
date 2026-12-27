@@ -354,6 +354,49 @@ test('named Library exact mixed v1 copy survives source v2 and lost response the
   await openCourseActions(authorPage);
   await editor.getByRole('button', { name: 'Доступ', exact: true }).click();
   const share = authorPage.getByRole('dialog', { name: 'Кому видно' });
+  // The new course has no teacher grants yet. Exercise the public reader as
+  // both its owner and another personal account before restricting it again.
+  const ownerReader = await authorContext.newPage();
+  const studentReader = await mateContext.newPage();
+  const previewOnly = share.getByRole('radio', { name: /Всем · только просмотр/ });
+  const free = share.getByRole('radio', { name: /Всем · бесплатная запись/ });
+  await previewOnly.click();
+  await expect(previewOnly).toHaveAttribute('aria-checked', 'true');
+  const publicHref = '/#/knowledge/' + source;
+  await expect(share.getByRole('link', { name: /Открыть в «Знаниях»/ })).toHaveAttribute(
+    'href',
+    publicHref,
+  );
+  await ownerReader.goto('/#/knowledge');
+  await ownerReader
+    .locator('a[href="' + publicHref + '"]')
+    .filter({ hasText: title })
+    .click();
+  await expect(ownerReader.getByText(/Ваш курс в «Знаниях»/)).toBeVisible();
+  await expect(ownerReader.getByRole('button', { name: 'Начать курс' })).toHaveCount(0);
+  await studentReader.setViewportSize({ width: 390, height: 844 });
+  await studentReader.goto(publicHref);
+  await expect(studentReader.getByText(/Запись закрыта. Материалы/)).toBeVisible();
+  const start = studentReader.getByRole('button', { name: 'Начать курс', exact: true });
+  await expect(start).toHaveCount(0);
+  await free.click();
+  await expect(free).toHaveAttribute('aria-checked', 'true');
+  await studentReader.reload();
+  await start.click();
+  await expect(studentReader.getByText(electronicsTitle, { exact: true })).toBeVisible();
+  await studentReader.getByRole('button', { name: 'Материал изучен', exact: true }).click();
+  await expect(studentReader.getByText(/Все материалы изучены/)).toBeVisible();
+  await studentReader.reload();
+  await expect(studentReader.getByText(/Все материалы изучены/)).toBeVisible();
+  expect(
+    await studentReader.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+  ).toBeLessThanOrEqual(0);
+  await studentReader.screenshot({
+    path: evidenceDir + '/knowledge-enrolled-mobile.png',
+    fullPage: true,
+  });
+  await ownerReader.close();
+  await studentReader.close();
   await share.getByRole('radio', { name: /Названным преподавателям/ }).click();
   await share.getByLabel('Почта преподавателя').fill(colleague.email);
   await share.getByRole('button', { name: 'Открыть доступ' }).click();

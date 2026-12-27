@@ -24,7 +24,10 @@ export function KnowledgeCard({
           <span>Курс · {item.lessonCount} уроков</span>
         </span>
         <strong>{item.title}</strong>
-        <span>{item.authorName}</span>
+        <span>{item.isAuthor ? 'Ваш курс' : item.authorName}</span>
+        {item.enrollmentOpen !== undefined ? (
+          <span>{item.enrollmentOpen ? 'Бесплатная запись' : 'Только просмотр'}</span>
+        ) : null}
       </PortalLink>
     </li>
   );
