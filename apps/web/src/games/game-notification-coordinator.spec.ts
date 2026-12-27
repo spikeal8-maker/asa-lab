@@ -421,3 +421,95 @@ describe('production notification coordinator', () => {
     coordinator.stop();
   });
 });
+
+it('dispatches both initial reads before the next timer and drops a cancelled start', async () => {
+  const request = vi.fn(async () => ok());
+  const options = { activity: 'active' as const, request, publish: vi.fn() };
+  const stale = startGameNotificationCoordinator(options);
+  stale.stop();
+  const live = startGameNotificationCoordinator(options);
+  live.setActivity('background');
+  live.setActivity('active');
+  expect(request).not.toHaveBeenCalled();
+  await Promise.resolve();
+  expect(request).toHaveBeenCalledTimes(2);
+  live.stop();
+});
+
+it('spreads reconnects per browser, keeps the pair together, and upgrades to a watch immediately', async () => {
+  let games = false;
+  const request = vi.fn(async () => ok());
+  const random = vi.fn(() => 0.75);
+  const c = startGameNotificationCoordinator({
+    request,
+    publish: vi.fn(),
+    watch: () => games,
+    random,
+  });
+  c.setActivity('active', true);
+  expect(vi.getTimerCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(30);
+  c.setActivity('background');
+  c.setActivity('active');
+  expect(vi.getTimerCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(14);
+  expect(request).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(random).toHaveBeenCalledTimes(1);
+  c.setActivity('paused');
+  await vi.advanceTimersByTimeAsync(31_000);
+  c.setActivity('active', true);
+  games = true;
+  c.enterGames();
+  await Promise.resolve();
+  expect(request).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(request).toHaveBeenCalledTimes(4);
+  c.stop();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('rearms the shared timer for the next eligible channel without advancing a retry', async () => {
+  const request = vi.fn(async (game: GameKey) => (game === 'chess' ? failure(429, 45_000) : ok()));
+  const c = startGameNotificationCoordinator({
+    activity: 'active',
+    request,
+    publish: vi.fn(),
+    random: () => 0,
+  });
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(request.mock.calls.map(([game]) => game)).toEqual(['chess', 'checkers', 'checkers']);
+  expect(vi.getTimerCount()).toBe(1);
+  c.setActivity('paused');
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(14_999);
+  c.setActivity('active');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(request.mock.calls.map(([game]) => game)).toEqual([
+    'chess',
+    'checkers',
+    'checkers',
+    'chess',
+  ]);
+  c.stop();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('keeps Retry-After across an offline/online recovery', async () => {
+  const request = vi.fn(async () => failure(429, 45_000));
+  const c = startGameNotificationCoordinator({
+    activity: 'active',
+    request,
+    publish: vi.fn(),
+    random: () => 0,
+  });
+  await vi.advanceTimersByTimeAsync(1);
+  c.setActivity('paused');
+  c.setActivity('active', true);
+  await vi.advanceTimersByTimeAsync(44_998);
+  expect(request).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(request).toHaveBeenCalledTimes(4);
+  c.stop();
+});
