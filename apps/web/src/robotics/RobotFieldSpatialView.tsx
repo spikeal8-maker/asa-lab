@@ -1,3 +1,5 @@
+import type { HandleLayer, FieldResize } from './studio-field-handles';
+import { fieldOrbit } from './studio-field-orbit';
 import { metricScale, type SideMetricScale } from './studio-metric';
 import { studioRenderer, StudioCpuRenderer } from './studio-3d-renderer';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
@@ -27,6 +29,13 @@ type AssemblyStatus = 'ready' | 'loading' | 'unavailable';
 
 export type FieldView = 'top' | 'orbit' | 'side' | 'front';
 export interface FieldViewportControls {
+  attachHandles?: (
+    key: RoboticsObjectKey,
+    layer: HandleLayer,
+  ) => {
+    preview: (value: FieldResize | null) => void;
+    detach: () => void;
+  };
   tilt?: (origin: FieldCamera, dx: number, dy: number) => void;
   zoom: (factor: number) => void;
   fit: () => void;
@@ -237,6 +246,8 @@ export interface SpatialObjectPreview {
   dyMeters: number;
 }
 interface SpatialEdit {
+  deselect?: () => void;
+  place?: ((point: RoboticsPoint) => void) | undefined;
   begin: (key: RoboticsObjectKey, point: RoboticsPoint) => boolean;
   preview: (point: RoboticsPoint) => SpatialObjectPreview | null;
   finish: (point: RoboticsPoint) => void;
@@ -339,7 +350,14 @@ export function bindSpatialFieldGestures(
       return;
     }
     const state = env.current();
-    if (!state.enabled || !state.edit || !state.controls || event.button !== 0 || !event.isPrimary)
+    if (
+      !state.enabled ||
+      !state.edit ||
+      state.edit.place ||
+      !state.controls ||
+      event.button !== 0 ||
+      !event.isPrimary
+    )
       return;
     const hit = env.hit(event.clientX, event.clientY);
     if (!hit) return;
@@ -550,12 +568,73 @@ function createViewport(
   let disposed = false;
   let contextLost = false;
   let renderFailed = false;
-  let press: { x: number; y: number; pointerId: number } | null = null;
+  let press: {
+    x: number;
+    y: number;
+    pointerId: number;
+    placement: boolean;
+    world: RoboticsFieldGeometry;
+  } | null = null;
   let preview: SpatialObjectPreview | null = null;
   let flight = 0;
+  let handles: { key: RoboticsObjectKey; layer: HandleLayer } | null = null;
+  let resizeDraft: FieldResize | null = null;
+  function attachHandles(key: RoboticsObjectKey, layer: HandleLayer) {
+    handles = { key, layer };
+    invalidate();
+    function show(value: FieldResize | null) {
+      if (handles?.layer !== layer || disposed) return;
+      if (value) interrupt();
+      resizeDraft = value;
+      drawing?.previewResize(value);
+      invalidate();
+    }
+    return {
+      preview: show,
+      detach() {
+        if (handles?.layer !== layer) return;
+        show(null);
+        handles = null;
+      },
+    };
+  }
+  let orbit: ReturnType<typeof fieldOrbit> | null = null;
+  let navigating = false;
+  let panning = false;
   function interrupt() {
+    orbit = null;
+    navigating = false;
+    stopFlight();
+  }
+  function stopFlight() {
     if (flight) window.cancelAnimationFrame(flight);
     flight = 0;
+  }
+  function orbitSelection() {
+    const { autoFrameField, subject, selection } = getProps();
+    if (
+      !autoFrameField ||
+      subject !== 'field' ||
+      !selection ||
+      !interactive() ||
+      selectedView !== 'orbit' ||
+      !drawing ||
+      !controls ||
+      gestures.owns() ||
+      orbit?.key === selection
+    )
+      return;
+    stopFlight();
+    const target = new THREE.Vector3();
+    drawing.readFocus(selection, target);
+    if (!target.toArray().every(Number.isFinite)) return;
+    orbit = fieldOrbit(
+      selection,
+      target,
+      drawing.selectionRoot(selection)?.position,
+      !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+    );
+    invalidate();
   }
   function glide(to: THREE.Vector3, end: THREE.Vector3) {
     interrupt();
@@ -701,10 +780,16 @@ function createViewport(
       return;
     }
     if (frame) return;
-    frame = window.requestAnimationFrame(() => {
+    frame = window.requestAnimationFrame((now) => {
       frame = 0;
       if (disposed || contextLost || !visible || !getProps().active || !drawing) return;
       try {
+        if (orbit && controls && !gestures.owns()) {
+          if (!interactive() || orbit.key !== getProps().selection) orbit = null;
+          else if (orbit.step(now, perspective.position, controls.target)) invalidate();
+          // Both vectors moved by the same amount; orientation is unchanged.
+          // Avoid emitting a second OrbitControls change for this frame.
+        }
         const renderedCamera = frameCamera();
         if (renderer instanceof StudioCpuRenderer) {
           drawing.scene.updateMatrixWorld();
@@ -712,6 +797,15 @@ function createViewport(
           prepareSoftwareDetail(drawing.scene, renderedCamera, size.x, size.y);
         }
         renderer.render(drawing.scene, renderedCamera);
+        if (handles) {
+          const root =
+            handles.key === getProps().selection ? drawing.selectionRoot(handles.key) : undefined;
+          handles.layer.draw(
+            root && !preview && !getProps().topMove
+              ? { camera: renderedCamera, root, width: size.x, height: size.y }
+              : null,
+          );
+        }
         canvas.dataset.tracking = renderedCamera === tracking ? getProps().robotCamera : 'free';
         canvas.dataset.rendered = 'true';
         const robot = drawing.scene.getObjectByName('robot');
@@ -852,7 +946,14 @@ function createViewport(
     controls.rotateSpeed = getProps().studioAssembly
       ? Math.min(0.62, Math.max(0.12, size.y / 1050))
       : 1;
-    controls.addEventListener('start', interrupt);
+    controls.addEventListener('start', () => {
+      handles?.layer.cancel();
+      stopFlight();
+      navigating = !panning && !gestures.owns();
+    });
+    controls.addEventListener('end', () => {
+      navigating = false;
+    });
     controls.enableRotate = view === 'orbit';
     controls.mouseButtons.RIGHT = view === 'orbit' ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
     controls.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
@@ -876,7 +977,10 @@ function createViewport(
     controls.maxDistance = robotLimits?.maximum ?? 180;
     controls.minZoom = 0.4;
     controls.maxZoom = 18;
-    controls.addEventListener('change', invalidate);
+    controls.addEventListener('change', () => {
+      if (navigating) orbitSelection();
+      invalidate();
+    });
     if (fittedViews.has(view)) {
       controls.target.copy(cameraTargets[view]);
       controls.update();
@@ -910,6 +1014,7 @@ function createViewport(
       return;
     }
     if (size.x !== width || size.y !== height) {
+      handles?.layer.cancel();
       gestures.cancel();
       size.set(width, height);
       if (controls && getProps().studioAssembly)
@@ -958,7 +1063,10 @@ function createViewport(
       active,
       view,
     } = getProps();
+    if (orbit && (orbit.key !== selection || source !== world || getProps().robotCamera))
+      interrupt();
     if (!active || !visible || disposed || contextLost || renderFailed) {
+      interrupt();
       clearPlacementPreview();
       gestures.cancel();
       suspendRobotControls();
@@ -1035,6 +1143,7 @@ function createViewport(
       view === 'top' ? getProps().topMove : preview,
       getProps().guides,
     );
+    if (resizeDraft && resizeDraft.key === selection) drawing?.previewResize(resizeDraft);
     drawing?.setStroke(view === 'top' ? getProps().stroke : null);
     if (getProps().subject === 'field')
       drawing?.setPlacementPreview(
@@ -1070,6 +1179,7 @@ function createViewport(
       perspective.position.copy(controls.target).add(viewOffset.setLength(distance));
     }
     controls.update();
+    orbitSelection();
     invalidate();
   }
 
@@ -1111,6 +1221,7 @@ function createViewport(
         .add(new THREE.Vector3(viewOffset.x, -viewOffset.z, viewOffset.y));
     }
     controls.update();
+    orbitSelection();
     invalidate();
   }
 
@@ -1161,6 +1272,8 @@ function createViewport(
   function fail(): void {
     // Invalidate ownership before publishing fallback. A late release can never commit
     // an invisible draft, even before React processes the unavailable state.
+    interrupt();
+    handles?.layer.cancel();
     renderFailed = true;
     suspendRobotControls();
     canvas.dataset.rendered = 'false';
@@ -1174,25 +1287,9 @@ function createViewport(
     getProps().onReady?.(false);
     setUnavailable(true);
   }
-  // Only a deliberate click recentres Studio. A palette drop or drag also
-  // updates selection, but must preserve the projection used to place the item.
+  // A click is only a selection, including the click after a drag.
   function pickObject(key: RoboticsObjectKey) {
-    const { onSelect, autoFrameField, robotCamera, subject } = getProps();
-    if (!onSelect) return;
-    onSelect(key);
-    if (
-      !autoFrameField ||
-      subject !== 'field' ||
-      selectedView !== 'orbit' ||
-      robotCamera ||
-      !controls ||
-      !drawing
-    )
-      return;
-    const target = new THREE.Vector3();
-    drawing.readFocus(key, target);
-    if (target.toArray().every(Number.isFinite))
-      glide(target, perspective.position.clone().sub(controls.target).add(target));
+    getProps().onSelect?.(key);
   }
   function hit(x: number, y: number) {
     if (!interactive() || !drawing) return undefined;
@@ -1245,14 +1342,32 @@ function createViewport(
     },
   });
   function pointerDown(event: PointerEvent): void {
+    // Capture runs after the edit recognizer and before OrbitControls.
+    panning =
+      event.button === 1 || event.shiftKey || event.ctrlKey || event.metaKey || !event.isPrimary;
+    if (panning || gestures.owns() || event.button === 0) interrupt();
     if (getProps().subject === 'robot' && interactive()) cameraPointers.add(event.pointerId);
     if (!interactive() || gestures.owns() || !event.isPrimary || event.button !== 0) {
       press = null;
       return;
     }
-    press = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
+    press = {
+      x: event.clientX,
+      y: event.clientY,
+      pointerId: event.pointerId,
+      placement: !!getProps().edit?.place,
+      world: getProps().world,
+    };
+  }
+  function pointerTravel(event: PointerEvent) {
+    if (
+      press?.pointerId === event.pointerId &&
+      Math.hypot(event.clientX - press.x, event.clientY - press.y) > 5
+    )
+      press = null;
   }
   function pointerUp(event: PointerEvent): void {
+    panning = false;
     cameraPointers.delete(event.pointerId);
     const start = press;
     press = null;
@@ -1262,10 +1377,24 @@ function createViewport(
       Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5
     )
       return;
+    if (start.world !== getProps().world || !interactive()) return;
+    if (start.placement) {
+      const point = spatialEditPoint(
+        camera(),
+        canvas.getBoundingClientRect(),
+        event.clientX,
+        event.clientY,
+        0,
+      );
+      if (point) getProps().edit?.place?.(point);
+      return;
+    }
     const picked = hit(event.clientX, event.clientY);
     if (picked) pickObject(picked.key);
+    else getProps().edit?.deselect?.();
   }
   function pointerCancel(event: PointerEvent): void {
+    panning = false;
     cameraPointers.delete(event.pointerId);
     press = null;
   }
@@ -1275,6 +1404,8 @@ function createViewport(
     event.preventDefault();
     gestures.cancel();
     suspendRobotControls();
+    interrupt();
+    handles?.layer.cancel();
     contextLost = true;
     window.clearTimeout(recoveryTimer);
     if (!(renderer instanceof StudioCpuRenderer) && getProps().studioAssembly) {
@@ -1300,7 +1431,8 @@ function createViewport(
     update();
   }
 
-  canvas.addEventListener('pointerdown', pointerDown);
+  canvas.addEventListener('pointerdown', pointerDown, true);
+  canvas.addEventListener('pointermove', pointerTravel, true);
   canvas.addEventListener('pointerup', pointerUp);
   canvas.addEventListener('pointercancel', pointerCancel);
   canvas.addEventListener('webglcontextlost', loseContext);
@@ -1311,6 +1443,8 @@ function createViewport(
   resize.observe(canvas);
 
   function dispose(): void {
+    handles?.layer.cancel();
+    handles = null;
     interrupt();
     disposed = true;
     window.clearTimeout(recoveryTimer);
@@ -1318,7 +1452,8 @@ function createViewport(
     gestures.dispose();
     if (frame) window.cancelAnimationFrame(frame);
     resize.disconnect();
-    canvas.removeEventListener('pointerdown', pointerDown);
+    canvas.removeEventListener('pointerdown', pointerDown, true);
+    canvas.removeEventListener('pointermove', pointerTravel, true);
     canvas.removeEventListener('pointerup', pointerUp);
     canvas.removeEventListener('pointercancel', pointerCancel);
     canvas.removeEventListener('webglcontextlost', loseContext);
@@ -1336,6 +1471,7 @@ function createViewport(
 
   return {
     update,
+    attachHandles,
     retryAssembly() {
       if (!getProps().studioAssembly || disposed) return;
       sourceKey = undefined;

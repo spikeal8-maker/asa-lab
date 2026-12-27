@@ -1,3 +1,4 @@
+import type { FieldResize } from './studio-field-handles';
 import { rangeHardware } from './studio-sensors';
 import { rearLineCount, rangeSockets, socketReading } from '@asa-lab/robotics/document';
 import type { RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
@@ -14,7 +15,6 @@ import * as THREE from 'three';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import {
   terrainHeight,
-  bodyExtents,
   bodyTransform,
   tilted,
   archSideWidth,
@@ -102,6 +102,7 @@ function accentEdges(root: THREE.Object3D) {
         depthWrite: false,
       }),
     );
+    lines.name = 'studio-field-edges';
     lines.raycast = () => {};
     mesh.add(lines);
   });
@@ -979,14 +980,14 @@ function placementGeometryKey(placement: SpatialPlacement): string {
 }
 
 export interface FieldGuides {
-  range: 'auto' | 'always' | 'off';
+  range: 'always' | 'off';
   trail: boolean;
   start: boolean;
   labels: boolean;
   zones: boolean;
 }
 export const defaultFieldGuides: FieldGuides = {
-  range: 'auto',
+  range: 'off',
   trail: true,
   start: true,
   labels: true,
@@ -1324,6 +1325,56 @@ export function createFieldSpatialScene(
     shadow.renderOrder = START_ORDER + 3;
   }
 
+  // Templates and walls can share materials with another object or even the
+  // robot preview. Tint only the selected instance, once per selection.
+  const selectedColor = new THREE.Color(0xb5c7ff);
+  let highlighted: THREE.Object3D | undefined;
+  let highlightedChildren = 0;
+  const originals = new Map<THREE.Mesh | THREE.LineSegments, THREE.Material | THREE.Material[]>();
+  const colors = new Map<THREE.Material, THREE.Material>();
+  function highlight(root?: THREE.Object3D) {
+    if (root === highlighted && (!root || root.children.length === highlightedChildren)) return;
+    for (const [mesh, source] of originals) mesh.material = source;
+    for (const material of colors.values()) material.dispose();
+    colors.clear();
+    originals.clear();
+    highlighted = root;
+    if (!root) return;
+    highlightedChildren = root.children.length;
+    function selectedMaterial(base: THREE.Material) {
+      if (!(
+        base instanceof THREE.MeshStandardMaterial ||
+        base instanceof THREE.MeshBasicMaterial ||
+        base instanceof THREE.LineBasicMaterial
+      ))
+        return base;
+      const reused = colors.get(base);
+      if (reused) return reused;
+      const tinted = base.clone();
+      if (tinted instanceof THREE.LineBasicMaterial) {
+        tinted.color.setHex(0x3f5ed1);
+        tinted.opacity = 0.9;
+      } else tinted.color.lerp(selectedColor, 0.14);
+      colors.set(base, tinted);
+      return tinted;
+    }
+    root.traverse((node) => {
+      if (
+        !(
+          node instanceof THREE.Mesh ||
+          (node instanceof THREE.LineSegments &&
+            (node.name === 'studio-field-edges' || node.name === 'studio-cad-edges'))
+        ) ||
+        node.material === shadowMaterial
+      )
+        return;
+      originals.set(node, node.material);
+      node.material = Array.isArray(node.material)
+        ? node.material.map(selectedMaterial)
+        : selectedMaterial(node.material);
+    });
+  }
+
   const wallMaterial = metal(0xad7749, 0.67);
   const wallCap = metal(0xc79664, 0.52);
   for (const wall of field.obstacles) {
@@ -1359,7 +1410,15 @@ export function createFieldSpatialScene(
     bodyMeshes.set(body.id, item);
   }
 
-  const robot = createRobotVisual(world.robot, invalidate, roundRobot, assembly);
+  const robot = createRobotVisual(
+    world.robot,
+    () => {
+      if (highlighted === robot) highlight(robot);
+      invalidate();
+    },
+    roundRobot,
+    assembly,
+  );
   const mounts = rangeSockets(world, assembly);
   const rear = rearLineCount(world, assembly);
   if (mounts.length || rear) robot.add(rangeHardware(mounts, rear, assembly?.selected === 'round'));
@@ -1455,7 +1514,7 @@ export function createFieldSpatialScene(
   const tint = new THREE.MeshBasicMaterial({
     color: 0x335cff,
     transparent: true,
-    opacity: 0.11,
+    opacity: 0.14,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
@@ -1488,20 +1547,136 @@ export function createFieldSpatialScene(
   );
   ring.renderOrder = 10;
   ring.raycast = () => {};
-  const handles = new THREE.Group();
-  const grip = new THREE.SphereGeometry(1, 12, 8);
-  const gripMaterial = new THREE.MeshBasicMaterial({
-    color: 0x405de2,
-    depthTest: false,
-    transparent: true,
-    depthWrite: false,
-  });
-  for (let i = 0; i < 4; i++) {
-    const handle = addMesh(handles, grip, gripMaterial);
-    handle.renderOrder = 11;
-    handle.raycast = () => {};
+  // A tilted box projects to a hexagon in general. A tipped cylinder is
+  // bounded by the two projected end caps. Use the actual simulated pose,
+  // including when the solver has knocked an initially upright object over.
+  const projected = new THREE.Group();
+  projected.name = 'tilted-contact';
+  const vertices = new THREE.BufferAttribute(new Float32Array(2 * 32 * 3), 3);
+  const surface = new THREE.BufferGeometry().setAttribute('position', vertices);
+  const perimeter = new THREE.BufferGeometry().setAttribute('position', vertices);
+  const indices = [];
+  for (let i = 1; i < 63; i++) indices.push(0, i, i + 1);
+  surface.setIndex(indices);
+  const patch = addMesh(projected, surface, tint);
+  const hullBorder = new THREE.LineLoop(perimeter, border);
+  patch.renderOrder = 8;
+  hullBorder.renderOrder = 9;
+  patch.raycast = hullBorder.raycast = () => {};
+  patch.frustumCulled = hullBorder.frustumCulled = false;
+  projected.add(hullBorder);
+  footprint.add(projected);
+  let profile = '';
+  let bottom = 0;
+  function contact(
+    root: THREE.Object3D,
+    body: Pick<RoboticsBody, 'kind' | 'heightMeters'> | undefined,
+    sx: number,
+    sy: number,
+    round: boolean,
+  ) {
+    const gap = Math.min(0.012, Math.max(0.004, Math.min(sx, sy) * 0.2));
+    const q = root.quaternion;
+    const sloped = !!body && Math.abs(q.x) + Math.abs(q.y) > 1e-5;
+    projected.visible = sloped;
+    disk.visible = !sloped && round;
+    square.visible = !sloped && !round;
+    if (!body || !sloped) {
+      footprint.position.copy(root.position);
+      footprint.position.z = Math.max(0, root.position.z) + GROUND * 1.75;
+      footprint.rotation.z = root.rotation.z;
+      footprint.scale.set(sx + gap, sy + gap, 1);
+      return;
+    }
+    const h = body.heightMeters;
+    const key = [body.kind, sx, sy, h, q.x, q.y, q.z, q.w].join(':');
+    if (profile !== key) {
+      profile = key;
+      const points: THREE.Vector2[] = [];
+      const p = new THREE.Vector3();
+      bottom = Infinity;
+      const count = body.kind === 'can' ? 32 : 4;
+      for (const z of [0, h])
+        for (let i = 0; i < count; i++) {
+          if (count === 4) p.set(i & 1 ? sx : -sx, i & 2 ? sy : -sy, z);
+          else
+            p.set(
+              sx * Math.cos((2 * Math.PI * i) / count),
+              sy * Math.sin((2 * Math.PI * i) / count),
+              z,
+            );
+          p.applyQuaternion(q);
+          bottom = Math.min(bottom, p.z);
+          points.push(new THREE.Vector2(p.x, p.y));
+        }
+      points.sort((a, b) => a.x - b.x || a.y - b.y);
+      const half = () => {
+        const hull: THREE.Vector2[] = [];
+        for (const v of points) {
+          while (hull.length > 1) {
+            const a = hull[hull.length - 2]!,
+              b = hull[hull.length - 1]!;
+            if ((b.x - a.x) * (v.y - a.y) - (b.y - a.y) * (v.x - a.x) > 1e-12) break;
+            hull.pop();
+          }
+          hull.push(v);
+        }
+        hull.pop();
+        return hull;
+      };
+      const lower = half();
+      points.reverse();
+      const outline = lower.concat(half());
+      const center = new THREE.Vector3(0, 0, h / 2).applyQuaternion(q);
+      const expansion = 1 + gap / Math.min(sx, sy);
+      outline.forEach((v, i) =>
+        vertices.setXYZ(
+          i,
+          center.x + (v.x - center.x) * expansion,
+          center.y + (v.y - center.y) * expansion,
+          0,
+        ),
+      );
+      vertices.needsUpdate = true;
+      surface.setDrawRange(0, 3 * (outline.length - 2));
+      perimeter.setDrawRange(0, outline.length);
+    }
+    footprint.position.copy(root.position);
+    footprint.position.z = Math.max(0, root.position.z + bottom) + GROUND * 1.75;
+    footprint.rotation.z = 0;
+    footprint.scale.setScalar(1);
   }
-  square.add(handles);
+  // One reversible draft per viewport. Only the chosen mesh and its contact
+  // silhouette are transformed while dragging. Geometries stay shared.
+  let restoreSize: ((restoreContact: boolean) => void) | undefined;
+  function previewResize(value: FieldResize | null) {
+    restoreSize?.(value === null);
+    restoreSize = undefined;
+    if (!value) return;
+    const root = objects.get(value.key);
+    if (!root) return;
+    const position = root.position.clone(),
+      scale = root.scale.clone();
+    const original = field.bodies?.find((b) => value.key === 'body:' + b.id);
+    restoreSize = (restoreContact) => {
+      root.position.copy(position);
+      root.scale.copy(scale);
+      if (restoreContact)
+        contact(
+          root,
+          original,
+          value.size[0] / value.scale.x / 2,
+          value.size[1] / value.scale.y / 2,
+          false,
+        );
+    };
+    root.scale.multiply(value.scale);
+    root.position.add(value.shift);
+    const dz = (value.size[2] * (1 - 1 / value.scale.z)) / 2;
+    root.position.add(new THREE.Vector3(0, 0, -dz).applyQuaternion(root.quaternion));
+    const body = value.world.field.bodies?.find((b) => value.key === 'body:' + b.id);
+    contact(root, body, value.size[0] / 2, value.size[1] / 2, false);
+  }
   footprint.visible = false;
   scene.add(footprint);
   const poseBounds = new THREE.Box3();
@@ -1529,6 +1704,7 @@ export function createFieldSpatialScene(
     preview?: { key: RoboticsObjectKey; dxMeters: number; dyMeters: number } | null,
     guides: FieldGuides = defaultFieldGuides,
   ): void {
+    previewResize(null);
     // Restore exact base transforms: drafts never accumulate deltas or rebuild resources.
     for (const [item, position] of previewPositions) item.position.copy(position);
     previewPositions.clear();
@@ -1639,8 +1815,8 @@ export function createFieldSpatialScene(
       selectedModel === 'ev3' ||
       ((selectedModel === 'user' || selectedModel === 'round') &&
         assembly?.rovers?.[selectedModel]?.parts?.['sensor'] !== null);
-    // Keep the idle Studio field clear. Inspecting the robot or running the
-    // simulation reveals Lab's guides without remounting any scene objects.
+    // The start pose may be useful during a run. Sensor overlays are opt-in
+    // and never determine whether a program gets a measurement.
     const showGuides =
       !assembly ||
       selection === 'robot' ||
@@ -1648,7 +1824,7 @@ export function createFieldSpatialScene(
       (state?.atMicroseconds ?? 0) > 0;
     for (const guide of startGuides) guide.visible = guides.start && showGuides;
     range.visible =
-      (guides.range === 'always' || (guides.range === 'auto' && showGuides)) &&
+      guides.range === 'always' &&
       supportsRange &&
       Boolean(distance?.origin && distance.hit && distance.status === 'ok');
     guideTips.visible = range.visible;
@@ -1692,13 +1868,7 @@ export function createFieldSpatialScene(
     }
     for (const { volume, m } of extraBeams) {
       volume.visible = false;
-      if (
-        !m.enabled ||
-        !world.physicsProfile ||
-        guides.range === 'off' ||
-        (guides.range === 'auto' && !showGuides)
-      )
-        continue;
+      if (!m.enabled || !world.physicsProfile || guides.range === 'off') continue;
       // Public previews omit physicsProfile. Editable scenes supply an actual
       // document so rays also see rotated bodies and suspended obstacles.
       const reading = socketReading(world as RoboticsWorldDocument, m, state);
@@ -1724,6 +1894,11 @@ export function createFieldSpatialScene(
       }
     }
     const selected = selection ? objects.get(selection) : null;
+    highlight(
+      assembly && selected && selection && /^(?:robot$|body:|wall:|ball:)/.test(selection)
+        ? selected
+        : undefined,
+    );
     outline.visible =
       !!selected &&
       (!assembly || !!selection?.startsWith('mark') || !!selection?.startsWith('decoration:'));
@@ -1764,35 +1939,13 @@ export function createFieldSpatialScene(
       const chassis = selection === 'robot' && assembly;
       if (round || box || wall || chassis) {
         footprint.visible = true;
-        disk.visible = !!(round || chassis);
-        square.visible = !disk.visible;
-        const projection = body && tilted(body) ? bodyExtents(body) : undefined;
-        const sx =
-          projection?.x ??
-          (chassis
-            ? world.robot.bodyLengthMeters / 2
-            : (round?.radiusMeters ?? (box?.widthMeters ?? wall?.widthMeters ?? 0) / 2));
-        const sy =
-          projection?.y ??
-          (chassis
-            ? (world.robot.wheelTrackMeters + world.robot.wheelWidthMeters) / 2
-            : (round?.radiusMeters ?? (box?.depthMeters ?? wall?.heightMeters ?? 0) / 2));
-        const gap = Math.min(0.012, Math.max(0.004, Math.min(sx, sy) * 0.2));
-        const center =
-          projection && body
-            ? new THREE.Vector3(0, 0, body.heightMeters / 2)
-                .applyQuaternion(selected.quaternion)
-                .add(selected.position)
-            : selected.position;
-        const height = Math.max(0, center.z - (projection?.z ?? 0)) + GROUND * 1.75;
-        footprint.position.set(center.x, center.y, height);
-        footprint.rotation.z = projection ? 0 : selected.rotation.z;
-        footprint.scale.set(sx + gap, sy + gap, 1);
-        const handleRadius = gap * 0.47;
-        handles.children.forEach((handle, i) => {
-          handle.position.set(i < 2 ? -1 : 1, i % 2 ? -1 : 1, 0);
-          handle.scale.set(handleRadius / (sx + gap), handleRadius / (sy + gap), handleRadius);
-        });
+        const sx = chassis
+          ? world.robot.bodyLengthMeters / 2
+          : (round?.radiusMeters ?? (box?.widthMeters ?? wall?.widthMeters ?? 0) / 2);
+        const sy = chassis
+          ? (world.robot.wheelTrackMeters + world.robot.wheelWidthMeters) / 2
+          : (round?.radiusMeters ?? (box?.depthMeters ?? wall?.heightMeters ?? 0) / 2);
+        contact(selected, body, sx, sy, !!(round || chassis));
       }
     }
   }
@@ -1992,6 +2145,7 @@ export function createFieldSpatialScene(
   function dispose(): void {
     clearPlacementPreview();
     disposeDecorations();
+    highlight();
     disposeStudioRobotModel(robot);
     disposeSpatialResources(scene);
   }
@@ -2003,6 +2157,8 @@ export function createFieldSpatialScene(
     setPlacementPreview,
     setStroke,
     readPlacementPreview: () => placementPreview,
+    previewResize,
+    selectionRoot: (key: RoboticsObjectKey) => objects.get(key),
     readFocus,
     pick,
     pickHit,
@@ -2112,6 +2268,8 @@ export function createRobotSpatialScene(
     setPlacementPreview: () => {},
     setStroke: () => {},
     readPlacementPreview: () => null,
+    previewResize: () => {},
+    selectionRoot: () => undefined,
     readFocus: (_key: RoboticsObjectKey, target: THREE.Vector3) => {
       bounds.setFromObject(robot);
       bounds.getCenter(target);

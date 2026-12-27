@@ -489,7 +489,7 @@ export function RobotField({
                       ];
                 })}
                 {world.field.obstacles.flatMap((wall) =>
-                  selection === 'wall:' + wall.id
+                  !studioAssembly && selection === 'wall:' + wall.id
                     ? rectHandles(
                         'wall',
                         wall.id,
@@ -502,7 +502,7 @@ export function RobotField({
                     : [],
                 )}
                 {world.field.balls.flatMap((ball) =>
-                  selection === 'ball:' + ball.id
+                  !studioAssembly && selection === 'ball:' + ball.id
                     ? [
                         vectorHandle('ball', ball.id, 'radius', 'ball:' + ball.id, {
                           xMeters: ball.xMeters + ball.radiusMeters,
@@ -512,7 +512,7 @@ export function RobotField({
                     : [],
                 )}
                 {(world.field.bodies ?? []).flatMap((body) =>
-                  selection === 'body:' + body.id
+                  !studioAssembly && selection === 'body:' + body.id
                     ? [
                         vectorHandle('body', body.id, 'radius', 'body:' + body.id, {
                           xMeters:

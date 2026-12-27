@@ -385,7 +385,7 @@ it.each([0.44, 1, 1.78])(
   },
 );
 
-it('reveals Studio guides when inspecting or driving the robot and clears them after reset', () => {
+it('keeps Studio range rays opt-in even when selecting, driving and resetting', () => {
   const world = createRoboticsWorldV3Document('practice');
   const state = createRoboticsRuntime(world).read();
   const reading = measureRoboticsDistance(world, state.pose);
@@ -424,9 +424,13 @@ it('reveals Studio guides when inspecting or driving the robot and clears them a
     view.applySnapshot(state, reading, true, null);
     expect(guides.every((c) => !c.visible)).toBe(true);
     view.applySnapshot(state, reading, true, 'robot');
-    expect(guides.every((c) => c.visible)).toBe(true);
+    expect(guides.every((c) => c.visible === (c.name === 'start-guide'))).toBe(true);
+    expect(tips.visible).toBe(false);
+    expect(view.scene.getObjectByName('distance-beam')!.visible).toBe(false);
     view.applySnapshot({ ...state, atMicroseconds: 5000 }, reading, true, null);
-    expect(guides.every((c) => c.visible)).toBe(true);
+    expect(guides.every((c) => c.visible === (c.name === 'start-guide'))).toBe(true);
+    expect(tips.visible).toBe(false);
+    expect(view.scene.getObjectByName('distance-beam')!.visible).toBe(false);
     view.applySnapshot(state, reading, true, null);
     expect(guides.every((c) => !c.visible)).toBe(true);
   } finally {

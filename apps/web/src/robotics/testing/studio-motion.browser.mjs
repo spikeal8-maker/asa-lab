@@ -1,6 +1,7 @@
 /* global document,console,process,HTMLCanvasElement,window */
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
+import { checkFieldEditing } from './studio-field-edit.browser.mjs';
 import { chromium } from '@playwright/test';
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
@@ -439,6 +440,7 @@ try {
     await topCube.click();
     const info = p.locator('#robotics-panel-field .studio-object-card');
     await info.waitFor();
+    await checkFieldEditing(p);
     assert.equal(await p.getByRole('combobox', { name: 'Поставить на' }).isVisible(), false);
     await info.getByRole('button', { name: 'Свойства', exact: true }).click();
     const support = p.getByRole('combobox', { name: 'Поставить на' });

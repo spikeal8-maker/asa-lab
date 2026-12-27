@@ -1613,3 +1613,88 @@
     order: -1;
   }
 }
+
+.studio-v29 .studio-field-grips {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+.studio-v29 .studio-field-grips button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  touch-action: none;
+  pointer-events: auto;
+  user-select: none;
+}
+.studio-v29 .studio-field-grips [hidden] {
+  display: none;
+}
+.studio-v29 .studio-field-grips button::before {
+  content: '';
+  border-radius: 50%;
+  width: 10px;
+  height: 10px;
+  background: white;
+  border: 2px solid #4256d8;
+  box-shadow: 0 1px 3px #16285945;
+  pointer-events: none;
+}
+.studio-v29 .studio-field-grips button:is(:hover, :focus-visible, [data-active])::before {
+  background: #485ce3;
+  box-shadow:
+    0 0 0 3px #ffffffdb,
+    0 1px 7px #263eb74d;
+}
+.studio-field-grips[data-dragging] button:not([data-active]) {
+  opacity: 0.36;
+}
+.studio-v29 .studio-field-grips output {
+  position: absolute;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  background: #354abe;
+  color: white;
+  font: 600 13px/1.4 system-ui;
+  font-variant-numeric: tabular-nums;
+  border-radius: 7px;
+  padding: 4px 10px;
+  box-shadow: 0 2px 6px #0f246938;
+}
+.studio-v29 .studio-field-grips output[data-invalid='true'] {
+  background: #ae322e;
+}
+.studio-v29 .studio-start-card .studio-object-turns button[aria-pressed='true'] {
+  color: #2747bf;
+  background: #e9efff;
+  border-color: #91a5fc;
+}
+@media (any-pointer: coarse) {
+  .studio-v29 .studio-field-grips button {
+    width: 44px;
+    height: 44px;
+  }
+  .studio-v29 .studio-field-grips button::before {
+    width: 13px;
+    height: 13px;
+  }
+}
+
+.studio-v29 .studio-object-card:is([data-corner='nw'], [data-corner='sw']) {
+  left: 6px;
+  right: auto;
+}
+.studio-v29 .studio-object-card:is([data-corner='se'], [data-corner='sw']) {
+  top: auto;
+  bottom: 6px;
+}
