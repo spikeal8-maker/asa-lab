@@ -36,8 +36,16 @@ export const WIRE_COLOR_NAMES: Readonly<Record<string, string>> = {
   '#2c62c9': 'Синий',
   '#e7a400': 'Жёлтый',
   '#8d45c7': 'Фиолетовый',
+  '#ed701c': 'Оранжевый',
+  '#cf3983': 'Розовый',
+  '#009bbf': 'Голубой',
+  '#895434': 'Коричневый',
+  '#747f8c': 'Серый',
+  '#ffffff': 'Белый',
 };
-export const WIRE_COLORS = ['#e3212b', '#2a3035', '#149447', '#2c62c9', '#e7a400', '#8d45c7'];
+export const WIRE_COLORS = Object.keys(WIRE_COLOR_NAMES);
+export const QUICK_WIRE_COLORS = WIRE_COLORS.slice(0, 6);
+export const EXTRA_WIRE_COLORS = WIRE_COLORS.slice(6);
 
 export type WorkbenchView = 'breadboard' | 'schematic' | 'bom';
 

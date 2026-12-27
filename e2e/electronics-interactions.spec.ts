@@ -6655,7 +6655,16 @@ wireVideoTest.describe('interaction: natural precise wire routing', () => {
       await expect(page.getByTestId('schematic-wire')).toHaveCount(1);
       await expect(page.getByTestId('wire-vertex')).toHaveCount(1);
       await assertSavedRouteOrthogonal();
+      const geometry = await page.getByTestId('schematic-wire').getAttribute('d');
+      await mode.click();
+      await expect(mode).toHaveAttribute('aria-pressed', 'false');
+      await mode.click();
+      await expect(mode).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('schematic-wire')).toHaveAttribute('d', geometry!);
+      await assertSavedRouteOrthogonal();
       await page.screenshot({ path: 'reports/interactions/r1-mode90-orthogonal.png' });
+      await page.getByRole('button', { name: /Отменить/ }).click();
+      await expect(page.getByTestId('schematic-wire')).toHaveCount(0);
     },
   );
 
@@ -6922,6 +6931,29 @@ wireVideoTest.describe('interaction: natural precise wire routing', () => {
       await expect(compact.getByRole('button', { name: 'Переподключить конец' })).toBeVisible();
       await page.screenshot({ path: 'reports/interactions/r4-wire-panel-desktop.png' });
       await page.screenshot({ path: 'reports/interactions/d1-trash-desktop.png' });
+      await expect(compact.locator('.workbench-extra-colors button')).toHaveCount(6);
+      await compact.getByRole('button', { name: 'Цвет провода: Оранжевый' }).click();
+      await expect(selectedWire).toHaveAttribute('stroke', '#ed701c');
+      const picker = page.locator('.workbench-wire-color');
+      const summary = picker.locator('summary');
+      await expect(summary).toHaveAttribute('aria-description', 'Оранжевый');
+      await summary.click();
+      const colors = picker.getByRole('menuitemradio');
+      await expect(colors).toHaveCount(12);
+      await summary.press('ArrowDown');
+      await expect(picker.locator('[aria-checked=true]')).toBeFocused();
+      await page.keyboard.press('ArrowRight');
+      await expect(colors.nth(7)).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(summary).toBeFocused();
+      await expect(picker).not.toHaveAttribute('open', '');
+      await expect(selectedWire).toHaveAttribute('stroke', '#ed701c');
+      await summary.press('End');
+      await page.keyboard.press('Enter');
+      await expect(selectedWire).toHaveAttribute('stroke', '#ffffff');
+      await summary.click();
+      await page.locator('.workbench-wire-style').click();
+      await expect(picker).not.toHaveAttribute('open', '');
     },
   );
 

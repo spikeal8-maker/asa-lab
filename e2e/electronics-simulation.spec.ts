@@ -5266,6 +5266,8 @@ for (const { mode, segment, widths } of compactControlSegments) {
         '.workbench-toolbar-group > button',
         '.workbench-toolbar-group > strong',
         '.workbench-toolbar-group > details > summary',
+        '.workbench-wire-commands > details > summary',
+        '.workbench-wire-commands > button',
         '.arduino-code-toolbar > details > summary',
         '.arduino-code-toolbar > button',
         '.arduino-code-toolbar > select',
@@ -5410,7 +5412,7 @@ for (const { mode, segment, widths } of compactControlSegments) {
                 ),
                 headerControls: Array.from(
                   toolbar.querySelectorAll(
-                    '.workbench-toolbar-group > button, .workbench-toolbar-group > strong, .workbench-toolbar-group > details > summary',
+                    '.workbench-toolbar-group > button, .workbench-toolbar-group > strong, .workbench-toolbar-group > details > summary, .workbench-wire-commands > button, .workbench-wire-commands > details > summary',
                   ),
                 )
                   .filter((control) => {
@@ -5547,14 +5549,7 @@ for (const { mode, segment, widths } of compactControlSegments) {
       if ([1180, 1181, 1373, 1374].includes(observation.viewport.width)) {
         expect(observation.toolbar.height).toBe(48);
         expect(observation.headerGroups).toHaveLength(2);
-        const collapsedTools =
-          observation.view.includes('breadboard') && observation.viewport.width <= 1220;
         for (const group of observation.headerGroups) {
-          if (collapsedTools && group.selector.includes('workbench-breadboard-tools')) {
-            expect(group.rect.width).toBe(0);
-            expect(group.rect.height).toBe(0);
-            continue;
-          }
           expect(group.rect.left).toBeGreaterThanOrEqual(0);
           expect(group.rect.right).toBeLessThanOrEqual(observation.viewport.width + 1);
           expect(group.rect.top).toBeGreaterThanOrEqual(observation.toolbar.top);
@@ -5562,31 +5557,21 @@ for (const { mode, segment, widths } of compactControlSegments) {
         }
         expect(observation.headerControls).toHaveLength(
           observation.view.includes('breadboard')
-            ? collapsedTools
-              ? 3
-              : 15
+            ? 15
             : observation.view.includes('schematic')
               ? 7
               : 5,
         );
-        if (collapsedTools) {
-          const edit = page.getByRole('button', { name: 'Правка', exact: true });
-          await expect(edit).toHaveAttribute('aria-expanded', 'false');
-          await edit.click();
-          await expect(edit).toHaveAttribute('aria-expanded', 'true');
-          const actions = page.locator('.workbench-breadboard-tools');
+        if (observation.view.includes('breadboard')) {
+          await expect(page.locator('.workbench-edit-toggle')).toBeHidden();
+          await expect(page.locator('.workbench-breadboard-tools > button:visible')).toHaveCount(
+            10,
+          );
           await expect(
-            actions.getByRole('button', { name: 'Дублировать', exact: true }),
-          ).toBeVisible();
-          await expect(
-            actions.getByRole('button', { name: 'Добавить текст на схему', exact: true }),
-          ).toBeVisible();
-          await expect(
-            actions.locator(':scope > button:visible, :scope > details > summary:visible'),
-          ).toHaveCount(12);
-          await edit.click();
-          await expect(actions).toBeHidden();
-        } else if (observation.view.includes('breadboard')) {
+            page.locator(
+              '.workbench-wire-commands > button:visible, .workbench-wire-commands summary:visible',
+            ),
+          ).toHaveCount(2);
           expect(
             observation.headerControls.filter((control) => control.ariaLabel === 'Дублировать'),
           ).toHaveLength(1);
@@ -5673,13 +5658,12 @@ for (const { mode, segment, widths } of compactControlSegments) {
         if (width === 981) {
           const nativeMenu = page.locator('.workbench-wire-color');
           const edit = page.locator('.workbench-edit-toggle');
-          await edit.click();
+          await expect(edit).toBeHidden();
           await nativeMenu.locator('summary').click();
           await expect(nativeMenu).toHaveAttribute('open', '');
           await record(`${width}-native-open`, desktop, false);
           await nativeMenu.locator('summary').click();
           await expect(nativeMenu).not.toHaveAttribute('open', '');
-          await edit.click();
           await expect(edit).toHaveAttribute('aria-expanded', 'false');
           await record(`${width}-native-closed`, desktop, false);
         }
@@ -6485,6 +6469,14 @@ test('native wire colour menu accepts Purple beside Code across desktop and mobi
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
   }
 
+  async function assertPaletteAnchor(menu: { x: number; y: number; width: number }) {
+    const button = (await summary.boundingBox())!;
+    const center = button.x + button.width / 2;
+    expect(menu.x).toBeLessThanOrEqual(center);
+    expect(menu.x + menu.width).toBeGreaterThanOrEqual(center);
+    expect(menu.y - button.y - button.height).toBeGreaterThanOrEqual(0);
+    expect(menu.y - button.y - button.height).toBeLessThanOrEqual(9);
+  }
   // Use the wide layout to resize with the inline palette open and closed.
   await summary.click();
   const openResize = await record('1440-open-before-resize');
@@ -6526,8 +6518,7 @@ test('native wire colour menu accepts Purple beside Code across desktop and mobi
 
   for (const width of [1440, 1024, 981]) {
     await page.setViewportSize({ width, height: 900 });
-    const edit = page.locator('.workbench-edit-toggle');
-    if (width <= 1220) await edit.click();
+    await expect(page.locator('.workbench-edit-toggle')).toBeHidden();
     await summary.click();
     await blue.click();
     await summary.click();
@@ -6537,6 +6528,7 @@ test('native wire colour menu accepts Purple beside Code across desktop and mobi
     expect(before.purple.checked).toBe('false');
     expect(before.pageWidth).toBeLessThanOrEqual(before.clientWidth);
     assertFits(before.menu.bounds);
+    await assertPaletteAnchor(before.menu.bounds);
     assertFits(before.purple.bounds);
     expect(before.menu.points.every((point) => point.owned)).toBe(true);
     expect(before.purple.points.every((point) => point.owned)).toBe(true);
@@ -6549,23 +6541,33 @@ test('native wire colour menu accepts Purple beside Code across desktop and mobi
     await expect(summary.locator('span')).toHaveCSS('background-color', 'rgb(141, 69, 199)');
     await expect(code).toHaveAttribute('aria-pressed', 'true');
     await expect(widthHandle).toBeVisible();
-    if (width <= 1220) await edit.click();
   }
 
-  // On mobile the palette opens from Edit. Exercise actual swatches and
-  // resizing without dismissing the code drawer.
+  // The palette remains directly accessible beside Edit and the code drawer.
   for (const width of [980, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     const before = await record(`${width}-mobile-before-resize`);
     expect(before.menuOpen).toBe(false);
     expect(before.pageWidth).toBeLessThanOrEqual(before.clientWidth);
-    expect(before.tools.display).toBe('none');
     const edit = page.locator('.workbench-edit-toggle');
-    await edit.click();
+    if (width < 760) {
+      expect(before.tools.display).toBe('none');
+      await edit.click();
+      const actions = page.locator('.workbench-breadboard-tools');
+      await expect(actions.locator(':scope > button:visible')).toHaveCount(10);
+      await expect(actions.getByRole('button', { name: 'Дублировать', exact: true })).toBeVisible();
+      await expect(
+        actions.getByRole('button', { name: 'Добавить текст на схему', exact: true }),
+      ).toBeVisible();
+    } else {
+      await expect(edit).toBeHidden();
+      await expect(page.locator('.workbench-breadboard-tools > button:visible')).toHaveCount(10);
+    }
     await summary.click();
     const open = await record(`${width}-mobile-palette`);
     expect(open.menuOpen).toBe(true);
     assertFits(open.menu.bounds);
+    await assertPaletteAnchor(open.menu.bounds);
     assertFits(open.purple.bounds);
     expect(open.purple.points.every((point) => point.owned)).toBe(true);
     await blue.click();
@@ -6573,7 +6575,6 @@ test('native wire colour menu accepts Purple beside Code across desktop and mobi
     await summary.click();
     await purple.click();
     await expect(purple).toHaveAttribute('aria-checked', 'true');
-    await edit.click();
     await expect(edit).toHaveAttribute('aria-expanded', 'false');
     expect(before.widthHandle.display).toBe('none');
     expect(before.code.pressed).toBe('true');
@@ -8873,14 +8874,12 @@ async function e01AffectedToolbarLayouts(
     }
     const wireSummary = page.locator('summary[aria-label="Цвет провода"]');
     if (width > 980 && (await wireSummary.count()) > 0) {
-      const edit = page.locator('.workbench-edit-toggle');
-      if (width <= 1220) await edit.click();
+      await expect(page.locator('.workbench-edit-toggle')).toBeHidden();
       const swatch = page.getByRole('menuitemradio', { name: 'Цвет провода: Фиолетовый' });
       await wireSummary.click();
       await expect(page.getByRole('menu').filter({ has: swatch })).toBeVisible();
       await swatch.click({ trial: true });
       await wireSummary.click();
-      if (width <= 1220) await edit.click();
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });

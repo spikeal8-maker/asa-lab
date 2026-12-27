@@ -8,6 +8,7 @@ import {
 import {
   clientToWorld,
   completeOrthogonalRoute,
+  orthogonalDraftBends,
   roundedRectContainsOffset,
   gestureViewport,
   fitViewportToScreen,
@@ -355,6 +356,36 @@ describe('what the canvas is allowed to move', () => {
       expect(current.x === previous.x || current.y === previous.y).toBe(true);
     }
     expect(route.at(-1)).toEqual(target);
+  });
+
+  it('shows the same orthogonal bends after switching modes during a draft', () => {
+    const start = { x: 0.25, y: 2 };
+    const draft = [
+      { x: 40, y: 8 },
+      { x: 44, y: 130 },
+    ];
+    const projected = orthogonalDraftBends(start, draft);
+    expect(projected).toEqual([
+      { x: 40, y: 2 },
+      { x: 40, y: 130 },
+    ]);
+    expect(completeOrthogonalRoute(start, { x: 115, y: 130 }, draft)).toEqual(projected);
+    expect(draft[0]).toEqual({ x: 40, y: 8 });
+  });
+
+  it('leaves room for an exact terminal elbow at the 48-bend document limit', () => {
+    const start = { x: 0, y: 0 };
+    const draft = Array.from({ length: 48 }, (_, i) => ({
+      x: Math.floor(i / 2) + 1,
+      y: Math.ceil(i / 2),
+    }));
+    const end = { x: 33.7, y: 40.2 };
+    const bends = completeOrthogonalRoute(start, end, draft);
+    expect(bends).toHaveLength(48);
+    expect(bends.slice(0, 47)).toEqual(draft.slice(0, 47));
+    const route = [start, ...bends, end];
+    expect(route.slice(1).every((p, i) => p.x === route[i]!.x || p.y === route[i]!.y)).toBe(true);
+    expect(completeOrthogonalRoute(start, { x: 24, y: 50 }, draft)).toEqual(draft);
   });
 
   it('moves a whole wire segment parallel and creates bends beside fixed terminals', () => {

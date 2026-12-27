@@ -49,6 +49,7 @@ import {
   clientToWorld,
   clamp,
   completeOrthogonalRoute,
+  orthogonalDraftBends,
   gestureViewport,
   freeWirePoint,
   lockOrthogonalBend,
@@ -95,7 +96,7 @@ import {
   sceneBounds,
   snapComponentToBreadboard,
   terminalPositionInDocument,
-  toggleSelectedWireRoute,
+  routeSelectedWireOrthogonally,
   updateSelectedWireColor,
   updateSelectionName,
   updateSelectionProperties,
@@ -2445,13 +2446,27 @@ export function useElectronicsWorkbenchHost(
     if (!structuralEditAllowed()) return;
     const nextMode = !orthogonalWireMode;
     setOrthogonalWireMode(nextMode);
+    wireAssistAxisRef.current = null;
+    setWireGuide(null);
+    if (pendingStart && wirePreviewEnd) {
+      // A mode change while drawing is preview-only until a real terminal is chosen.
+      setWirePreviewVertices(
+        nextMode
+          ? completeOrthogonalRoute(pendingStart, wirePreviewEnd, wireDraftVertices)
+          : wireDraftVertices,
+      );
+    }
     if (nextMode && document && selection?.kind === 'wire') {
-      const next = toggleSelectedWireRoute(document, selection);
-      if (next) commitDocument(next, 'Провод проложен автоматически под прямыми углами.');
-      return;
+      const next = routeSelectedWireOrthogonally(document, selection);
+      if (next) {
+        commitDocument(next, 'Провод проложен под 90°. Отмена вернёт прежние изгибы.');
+        return;
+      }
     }
     setNotice(
-      nextMode ? 'Фиксация провода под 90° включена.' : 'Свободная прокладка провода включена.',
+      nextMode
+        ? 'Режим 90° включён. Участки идут по горизонтали или вертикали.'
+        : 'Свободная прокладка. Существующие изгибы сохранены.',
     );
   }
 
@@ -2898,7 +2913,11 @@ export function useElectronicsWorkbenchHost(
       const rawPoint = toWorld(event);
       setWireDraftVertices((current) => {
         if (current.length >= 48 || !pendingStart) return current;
-        const anchor = current[current.length - 1] ?? pendingStart;
+        const bends =
+          orthogonalWireMode || event.shiftKey
+            ? orthogonalDraftBends(pendingStart, current)
+            : current;
+        const anchor = bends.at(-1) ?? pendingStart;
         const point = wireDraftPoint(
           anchor,
           rawPoint,
@@ -2906,7 +2925,7 @@ export function useElectronicsWorkbenchHost(
           orthogonalWireMode || event.shiftKey,
           event.altKey,
         );
-        const next = [...current, point];
+        const next = [...bends, point];
         setWirePreviewEnd(point);
         setWirePreviewVertices(next);
         wireAssistAxisRef.current = null;
@@ -3054,11 +3073,14 @@ export function useElectronicsWorkbenchHost(
       return;
     }
 
-    const anchor = wireDraftVertices[wireDraftVertices.length - 1] ?? start;
+    const bends = forceOrthogonal
+      ? orthogonalDraftBends(start, wireDraftVertices)
+      : wireDraftVertices;
+    const anchor = bends.at(-1) ?? start;
     setWirePreviewEnd(
       wireDraftPoint(anchor, world, clientPoint, forceOrthogonal, disableSoftAssist),
     );
-    setWirePreviewVertices(wireDraftVertices);
+    setWirePreviewVertices(bends);
   }
 
   function handlePointerMove(event: PointerEvent<SVGSVGElement>): void {

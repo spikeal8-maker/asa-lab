@@ -45,7 +45,7 @@ import { ServoLoadControls } from './ServoLoadControls';
 import { PirSensorControls } from './PirSensorControls';
 import { UltrasonicDistanceControls } from './UltrasonicDistanceControls';
 import { CollapseIcon, DeleteIcon, ExpandIcon, WireIcon } from './workbench-icons';
-import { WIRE_COLOR_NAMES, WIRE_COLORS } from './workbench-model';
+import { WIRE_COLOR_NAMES, QUICK_WIRE_COLORS, EXTRA_WIRE_COLORS } from './workbench-model';
 import {
   defaultResistanceUnit,
   RESISTANCE_UNITS,
@@ -2551,7 +2551,7 @@ export function WorkbenchInspector({
               data-testid="wire-inspector-compact"
             >
               <div className="workbench-wire-swatches" aria-label="Цвет выбранного провода">
-                {WIRE_COLORS.map((color) => (
+                {QUICK_WIRE_COLORS.map((color) => (
                   <button
                     key={color}
                     type="button"
@@ -2588,6 +2588,28 @@ export function WorkbenchInspector({
                     …
                   </summary>
                   <div className="workbench-wire-more-menu">
+                    <div className="workbench-extra-colors" role="group" aria-label="Другие цвета">
+                      {EXTRA_WIRE_COLORS.map((color) => (
+                        <button
+                          key={color}
+                          type="button"
+                          aria-label={`Цвет провода: ${WIRE_COLOR_NAMES[color]}`}
+                          title={WIRE_COLOR_NAMES[color]}
+                          disabled={c.simulationRunning}
+                          aria-pressed={c.selectedWire?.color?.toLowerCase() === color}
+                          onClick={(event) => {
+                            c.setWireColor(color);
+                            const details = event.currentTarget.closest('details');
+                            if (details) {
+                              details.open = false;
+                              details.querySelector('summary')?.focus({ preventScroll: true });
+                            }
+                          }}
+                        >
+                          <span style={{ background: color }} />
+                        </button>
+                      ))}
+                    </div>
                     <button type="button" onClick={() => c.beginReconnect('from')}>
                       Переподключить начало
                     </button>

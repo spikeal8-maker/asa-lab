@@ -513,11 +513,7 @@ export function moveWireSegmentVertices(
   return next.length <= 48 ? next : null;
 }
 
-export function completeOrthogonalRoute(
-  start: Point,
-  target: Point,
-  vertices: readonly Point[],
-): readonly Point[] {
+export function orthogonalDraftBends(start: Point, vertices: readonly Point[]): Point[] {
   const routed: Point[] = [];
   let anchor = start;
 
@@ -532,7 +528,24 @@ export function completeOrthogonalRoute(
     anchor = next;
   }
 
+  return routed;
+}
+
+export function completeOrthogonalRoute(
+  start: Point,
+  target: Point,
+  vertices: readonly Point[],
+): readonly Point[] {
+  const routed = orthogonalDraftBends(start, vertices);
+  let anchor = routed.at(-1) ?? start;
   if (target.x === anchor.x || target.y === anchor.y) return routed;
+  // The document has room for 48 bends. Reserve the last one for the
+  // terminal elbow when an off-axis endpoint needs another turn.
+  if (routed.length === 48) {
+    routed.pop();
+    anchor = routed.at(-1) ?? start;
+    if (target.x === anchor.x || target.y === anchor.y) return routed;
+  }
 
   // The terminal is authoritative and may be fractional/off-grid. Build the
   // final elbow from its exact coordinate instead of snapping the terminal.
