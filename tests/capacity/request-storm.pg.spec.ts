@@ -43,6 +43,7 @@ type Observation = {
   durationMs: number;
   injected: boolean;
   completed: boolean;
+  inbox?: Data;
 };
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const execute = promisify(execFile);
@@ -245,6 +246,47 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           localApiPort: 4611,
           logRequests: false,
         });
+        // Join the proxy duration to the exact API request in this disposable
+        // process. Never copy cookies, session IDs, learner IDs or raw URLs.
+        const pending = new Map<string, Observation>();
+        let sequence = 0;
+        if (fixture.variant === 'candidate') {
+          const moduleAt = (name: string) =>
+            pathToFileURL(resolve(sourceRoot, 'apps/api/dist', name + '.js')).href;
+          const { gameDatabase } = (await import(
+            /* @vite-ignore */ moduleAt('game-change')
+          )) as typeof import('../../apps/api/src/game-change');
+          const { sessionDatabaseDiagnostics } = (await import(
+            /* @vite-ignore */ moduleAt('session-database-diagnostics')
+          )) as typeof import('../../apps/api/src/session-database-diagnostics');
+          app
+            .getHttpAdapter()
+            .getInstance()
+            .addHook(
+              'onResponse',
+              async (req: { headers: Record<string, unknown> }, reply: { elapsedTime: number }) => {
+                const key = req.headers['x-storm-probe'];
+                if (typeof key !== 'string') return;
+                const row = pending.get(key);
+                if (!row) return;
+                const session = sessionDatabaseDiagnostics(req);
+                row.inbox = {
+                  apiMs: Math.round(reply.elapsedTime),
+                  sessionPoolMs: session?.poolAcquireMs,
+                  sessionQueryMs: session?.queryRoundTripMs,
+                  reads: gameDatabase
+                    .get(req)
+                    ?.map(({ times, shared, queries, reason, elapsedMs }) => ({
+                      times,
+                      shared,
+                      queries,
+                      reason,
+                      elapsedMs,
+                    })),
+                };
+              },
+            );
+        }
         await app.listen(4611, '127.0.0.1');
         proxy = createServer((request, response) => {
           const url = new URL(request.url || '/', STORM_ORIGIN);
@@ -337,9 +379,17 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           }
           const forward = () => {
             if (response.destroyed) return;
+            const tag = notification && fixture.variant === 'candidate' ? String(++sequence) : '';
+            if (tag) {
+              pending.set(tag, record);
+              response.once('close', () => pending.delete(tag));
+            }
             const upstream = httpRequest(
               `${STORM_API_ORIGIN}${request.url}`,
-              { method: request.method, headers: request.headers },
+              {
+                method: request.method,
+                headers: tag ? { ...request.headers, 'x-storm-probe': tag } : request.headers,
+              },
               (result) => {
                 response.writeHead(result.statusCode || 502, result.headers);
                 result.pipe(response);

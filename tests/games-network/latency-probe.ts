@@ -269,6 +269,43 @@ export function latencyProbe(fixture: Fixture, getPool: () => pg.Pool, concurren
       ).toBe(true);
       expect(samples.some((s) => s.outcome === 'ok')).toBe(true);
     }
+    // The fixture ties every score. UUID order, not creation order, determines
+    // how many live eligibility checks precede the viewer. Keep that cost visible.
+    const ordered = [...pupils].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    for (const rank of [1, Math.ceil(ordered.length / 2), ordered.length]) {
+      const pupil = ordered[rank - 1]!;
+      const reads: number[] = [];
+      for (let i = 0; i < 6; i++) {
+        const start = performance.now();
+        const board = await f.service.champions(pupil.source, 'schulte', 'classroom');
+        reads.push(performance.now() - start);
+        expect(board.self.rank).toBe(rank);
+        expect(board.leaders).toHaveLength(Math.min(10, ordered.length));
+      }
+      console.log(
+        'games-repeat',
+        JSON.stringify({
+          rank,
+          players: ordered.length,
+          initialMs: Math.round(reads[0]!),
+          warmMs: distribution(reads.slice(1)),
+        }),
+      );
+    }
+    // Time individual database paths without logging player keys or results.
+    for (const [part, sql] of [
+      ['seats', 'SELECT * FROM games.pupil_seats($1)'],
+      ['access', 'SELECT games.access($1)'],
+      ['face', "SELECT games.profile_face($1,'schulte')"],
+    ] as const) {
+      const reads: number[] = [];
+      for (const pupil of ordered.slice(0, 20)) {
+        const start = performance.now();
+        await f.admin.query(sql, [pupil.id]);
+        reads.push(performance.now() - start);
+      }
+      console.log('games-part', JSON.stringify({ part, ms: distribution(reads) }));
+    }
     // A portal account must not recheck teacher rights in every unrelated
     // classroom. Exercise the real teacher path, independently of seat timing.
     const teacher = (await f.service.access(f.source)).player.playerId;
