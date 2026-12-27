@@ -21,7 +21,7 @@ concurrency:
 jobs:
   workspace:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     services:
       postgres:
         image: docker.io/library/postgres@sha256:e9243ab06e47223dedeb3c129fa9ece8d37f506bdc6ee943afb9335f98bb4854
@@ -77,6 +77,7 @@ jobs:
         run: |
           python3 tools/robotics/test_physics_qualification.py
           python3 tools/robotics/physics-qualification.py
+          python3 tools/robotics/physics-qualification.py --verify-measurements reports/robotics
       - name: Verify on-demand loading, custom assemblies and touch controls in Chromium
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node apps/web/src/robotics/testing/studio-garage.browser.mjs
@@ -115,7 +116,7 @@ jobs:
           print(f"\nКоммит `{os.environ['ASA_BUILD_REVISION']}`\n")
           print("| Проверка | Пройдено | Ошибок | Пропущено |")
           print("| --- | ---: | ---: | ---: |")
-          for label, name in (("Модульные и интеграционные", "vitest"), ("Портал в Chromium", "portal")):
+          for label, name in (("Модульные и интеграционные", "vitest"), ("Новые измерения MuJoCo", "measurements"), ("Портал в Chromium", "portal")):
               path = Path(f"reports/robotics/{name}.xml")
               if not path.exists():
                   print(f"| {label} | Нет отчёта | — | — |")
@@ -139,6 +140,18 @@ jobs:
             echo 'Для физики нет отчёта. Проверка не завершена.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+      - name: Preserve the raw physics measurements separately
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: robotics-physics-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            reports/robotics/measurements
+            reports/robotics/measurements.xml
+            reports/robotics/physics.json
+          retention-days: 90
+          compression-level: 0
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -147,6 +160,7 @@ jobs:
             e2e/artifacts/robotics-studio-workspace
             e2e/artifacts/robotics-projects
             reports/robotics
+            !reports/robotics/measurements/**
             reports/playwright
             apps/web/dist/build-metadata.json
           retention-days: 14
