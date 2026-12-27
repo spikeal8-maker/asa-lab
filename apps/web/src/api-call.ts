@@ -50,6 +50,10 @@ export async function call<T>(path: string, init: SessionRequestInit = {}): Prom
           schedulePortalJson(path, shared, async (): Promise<ApiResult<T>> => {
             const response = await fetchWithSessionRefresh(path, {
               ...shared,
+              // Presence polls already yield to interactive work in schedulePortalJson.
+              // Once admitted, let Chromium finish them at normal priority so a
+              // portal burst cannot strand both background slots behind later reads.
+              ...(headers.has('x-game-presence') ? { priority: 'auto' } : {}),
               ...(init.retryAfterRefresh ? { retryAfterRefresh: init.retryAfterRefresh } : {}),
             });
             let body: unknown = null;

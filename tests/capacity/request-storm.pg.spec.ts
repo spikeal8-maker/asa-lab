@@ -146,7 +146,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           if (child.exitCode === null && !child.signalCode) child.kill();
         }
       }
-      const browsers: Browser[] = [];
+      let browser: Browser | undefined;
       let clientSource: ReturnType<typeof stormClientProvenance> | undefined;
       const contexts: BrowserContext[] = [];
       const pages: Page[] = [];
@@ -213,7 +213,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
               chromiumResources = stormChromiumResources(
                 stdout,
                 process.pid,
-                browsers.length > 0 && browsers.every((browser) => browser.isConnected()),
+                browser?.isConnected() ?? false,
               );
             }
             samples.push({
@@ -515,13 +515,8 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           );
           credentials.push({ code: text(issued.studentCode) });
         }
-        // Independent clients should not all queue on one Chromium network
-        // service. Keep the same total number of seats and simultaneous start,
-        // with at most 15 isolated contexts per browser, for both revisions.
-        for (let index = 0; index < fixture.users / 15; index++)
-          browsers.push(await chromium.launch({ headless: true }));
+        browser = await chromium.launch({ headless: true });
         for (let index = 0; index < fixture.users; index++) {
-          const browser = browsers[index % browsers.length]!;
           const context = await browser.newContext({ baseURL: STORM_ORIGIN });
           contexts.push(context);
           const page = await context.newPage();
@@ -787,7 +782,6 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           host: {
             platform: process.platform,
             availableCpus: availableParallelism(),
-            chromiumInstances: browsers.length,
             memoryBytes: totalmem(),
             node: process.version,
           },
@@ -827,7 +821,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           // A failed startup or report write must not mask its cause or
           // prevent independent resources from being released.
           const closed = await Promise.allSettled([
-            ...browsers.map((browser) => browser.close()),
+            browser?.close(),
             closeProxy(),
             closeApi(),
             observer.end(),
