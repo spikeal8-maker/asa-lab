@@ -37,15 +37,34 @@ try {
     page.setDefaultTimeout(11000);
     const button = (name) => page.getByRole('button', { name, exact: true });
     const lang = page.getByRole('combobox', { name: 'Режим программирования', exact: true });
-    const dialog = page.getByRole('dialog', { name: 'Сборка программы' });
     const press = async (locator) => (phone ? locator.tap() : locator.click());
     const click = async (name) => press(button(name));
-    const command = async (type) => press(dialog.locator('[data-command="' + type + '"]'));
-    const select = async (name) => press(dialog.getByRole('button', { name, exact: true }));
-    async function add(type, group, into = 'При запуске') {
-      await select('Добавить · ' + into);
-      if (group) await select(group);
-      await command(type);
+    const workspace = page.getByRole('region', { name: 'Блоки робота' });
+    const palette = (type) => workspace.locator('[data-studio-command="' + type + '"]');
+    const category = async (name) => {
+      if ((await button(name).getAttribute('aria-expanded')) !== 'true') await click(name);
+    };
+    async function add(name, type) {
+      await category(name);
+      await press(palette(type));
+    }
+    const tool = async (name) => {
+      if (phone) await click('Ещё инструменты кода');
+      await click(name);
+    };
+    async function anchored(trigger, layer) {
+      const t = await button(trigger).boundingBox(),
+        l = await layer.boundingBox();
+      assert(
+        t &&
+          l &&
+          Math.abs(l.y - t.y - t.height) <= 8 &&
+          l.x <= t.x + t.width &&
+          l.x + l.width >= t.x &&
+          l.x >= 0 &&
+          l.x + l.width <= width + 1,
+        JSON.stringify({ t, l }),
+      );
     }
     await page.goto(url, { timeout: 90000 });
     await press(page.getByRole('tab', { name: 'Код', exact: true }));
@@ -93,49 +112,95 @@ try {
     await preview.waitFor();
     if (!phone) await click('Блоки + код');
     assert(await preview.isVisible());
-    await click('Собрать программу');
-    await add('lesson_go');
-    await select('Вперёд · см · значение');
-    await select('1');
-    await select('2');
-    await select('Готово');
-    await add('lesson_if_else', 'Управление');
-    await select('Выбрать выражение · условие');
-    await command('lesson_compare_lt');
-    await select('Выбрать выражение · слева');
-    await command('lesson_distance');
-    await add('lesson_right', null, 'Тогда');
-    await add('lesson_back', null, 'Иначе');
-    if (!phone) {
-      // Both parameters are VALUE fields and can be anonymous shadows.
-      const param = (type) => dialog.locator('[data-action="' + type + '"] .sa-value').first();
-      await press(param('lesson_go'));
-      await select('7');
-      const value = dialog.locator('output[aria-label="Новое значение"]');
-      assert.equal(await value.innerText(), '7');
-      await press(param('lesson_right'));
-      assert.equal(await value.innerText(), '90');
-      assert.equal(await value.getAttribute('data-fresh'), 'true');
-      await select('Готово');
-    }
-    assert(
-      await dialog.evaluate(
-        (el) =>
-          el.scrollWidth <= el.clientWidth + 1 &&
-          el.querySelector('main').scrollWidth <= el.querySelector('main').clientWidth + 1,
-      ),
+    assert.equal(await button('Собрать программу').count(), 0);
+    await click('Только блоки');
+    await click('Окна');
+    await anchored('Окна', page.getByRole('group', { name: 'Дополнительные окна' }));
+    await page.keyboard.press('Escape');
+    await category('Движение');
+    const ids = await workspace
+      .locator('[data-studio-command]')
+      .evaluateAll((nodes) => nodes.map((el) => el.dataset.studioCommand));
+    assert.deepEqual(
+      ids.filter((id) => /lesson_(go|back|left|right|pin)/.test(id)),
+      [],
     );
-    await select('Применить');
-    await dialog.waitFor({ state: 'hidden' });
+    assert(ids.includes('lesson_wheel'));
+    assert.match(await palette('robot_motor').getAttribute('aria-description'), /Другой/);
+    if (!phone) {
+      await palette('robot_motor').hover();
+      await page
+        .locator('.blocklyTooltipDiv')
+        .filter({ hasText: 'Другой' })
+        .waitFor({ timeout: 3000 });
+    }
+    await press(palette('robot_motors'));
+    await press(workspace.locator('.studio-place button[title^="Изменить"]').first());
+    const pad = page.getByRole('dialog', { name: 'Значение блока' });
+    await press(pad.getByRole('button', { name: 'Значение 50', exact: true }));
+    await press(pad.getByRole('button', { name: 'Готово' }));
+    await add('Управление', 'asa_wait');
+    await add('Движение', 'robot_motor_stop');
+    await category('Датчики');
+    assert.equal(await palette('studio_if_distance').count(), 0);
+    assert.equal(await palette('lesson_read').count(), 0);
+    await press(palette('lesson_range'));
+    const reading = workspace.locator('.studio-value-tip');
+    await reading.waitFor();
+    assert.match(await reading.innerText(), /Д1 · (\d|Нет эха)/);
+    assert.equal(await button('Датчики').getAttribute('aria-expanded'), 'true');
+    assert(await palette('lesson_range').isVisible());
+    await category('Переменные');
+    assert.equal(await palette('lesson_var_get').count(), 0);
+    await click('Создать переменную');
+    await click('Создать');
+    await category('Переменные');
+    await palette('lesson_var_set').waitFor();
+    await press(palette('lesson_var_change'));
+    if (!phone) {
+      await click('Отменить последнее изменение');
+      await workspace.locator('svg.blocklySvg .lesson_var_change').waitFor({ state: 'hidden' });
+      await click('Повторить последнее изменение');
+      await workspace.locator('svg.blocklySvg .lesson_var_change').first().waitFor();
+    }
+    await add('Управление', 'lesson_if_else');
+    await category('Операторы');
+    await press(palette('lesson_compare_lt'));
+    await press(workspace.locator('.studio-place button').filter({ hasText: 'условие' }).first());
+    await category('Датчики');
+    await press(palette('lesson_range'));
+    await press(workspace.locator('.studio-place button').filter({ hasText: 'слева' }).last());
+    if (!phone) {
+      await click('Показать или скрыть компоненты');
+      await reading.waitFor({ state: 'hidden' });
+      const sensor = workspace.locator('svg.blocklySvg [data-studio-type="lesson_range"]').first();
+      await sensor.dblclick({ position: { x: 12, y: 12 } });
+      await reading.waitFor();
+      assert.match(await reading.innerText(), /Д1 · (\d|Нет эха)/);
+      await click('Показать или скрыть компоненты');
+    }
+    await click('Блоки + код');
     const text = await preview.inputValue();
     console.log(width, 'blocks', text.trim());
-    assert.match(
-      text,
-      /go\(12\);[\s\S]+dist\(\) < 1[\s\S]+right\(90\);[\s\S]+else[\s\S]+back\(10\);/,
-    );
+    assert.match(text, /drive\(50\);\s*wait\(1\);\s*stop\(\);/);
+    assert.match(text, /v1 = 1;/);
+    assert.match(text, /dist\(1\) < 1/);
+    await tool('Настройки шрифта кода');
+    const font = page.getByRole('group', { name: 'Настройки шрифта' });
+    await anchored(phone ? 'Ещё инструменты кода' : 'Настройки шрифта кода', font);
+    await page.getByLabel('Размер шрифта кода').selectOption('18');
+    await click('Закрыть настройки шрифта');
+    assert.equal(await preview.evaluate((el) => window.getComputedStyle(el).fontSize), '18px');
     await page.getByRole('combobox', { name: 'Язык кода рядом с блоками' }).selectOption('python');
     const py = page.getByRole('textbox', { name: 'Python из блоков', exact: true });
-    assert.match(await py.inputValue(), /go\(12\)\nif \(dist\(\) < 1\):/);
+    assert.match(await py.inputValue(), /drive\(50\)\nwait\(1\)\nstop\(\)/);
+    await tool('Монитор программы');
+    const terminal = page.locator('.studio-example-serial');
+    const wr = await workspace.boundingBox(),
+      tr = await terminal.boundingBox();
+    assert(wr.y + wr.height <= tr.y + 1 && wr.height > 120, JSON.stringify({ wr, tr }));
+    assert(await py.isVisible());
+    await press(terminal.locator('header button'));
     await click('Запустить');
     await page.locator('.studio-active-step').first().waitFor();
     await click('Остановить');
@@ -143,37 +208,60 @@ try {
     assert(await py.isHidden());
     for (const mode of ['cpp', 'python']) {
       await lang.selectOption(mode);
-      await click('Собрать программу');
-      if (mode === 'python') await select('Взять блоки');
-      await add('asa_repeat', 'Управление');
-      await add('lesson_go_s', null, 'В цикл');
-      await select('Применить');
-      await dialog.waitFor({ state: 'hidden' });
       const editor = page.getByRole('textbox', {
         name: mode === 'cpp' ? 'Простой код робота C++' : 'Простой код робота',
         exact: true,
       });
-      const value = await editor.inputValue();
-      assert.match(value, mode === 'cpp' ? /go_s\(1\);/ : /go_s\(1\)\n/);
-      assert.match(value, /go\(12\)/);
-      await click('Запустить');
-      await page.locator('.robotics-studio-source pre mark').waitFor();
-      await click('Остановить');
-      await click('Собрать программу');
-      assert.equal(await dialog.locator('[data-action=lesson_go_s]').count(), 1);
-      await select('Удалить · Вперёд · с');
-      await select('Отменить действие');
-      await select('Закрыть без применения');
-      assert.equal(await editor.inputValue(), value);
-      if (phone) await click('Ещё инструменты кода');
-      await click('Справочник команд');
-      const quick = page
-        .locator('.robotics-studio-commands button code')
-        .filter({ hasText: 'show(dist())' })
-        .first();
-      await press(quick);
-      assert.match(await editor.inputValue(), /show\(dist\(\)\)/);
+      await editor.waitFor();
+      await tool('Справочник команд');
+      const list = page.locator('.robotics-studio-commands button code');
+      assert.equal(await list.filter({ hasText: /^(go|left|back|right|pin|pwm)\(/ }).count(), 0);
+      await press(page.getByRole('button', { name: /Изменить 40 в drive\(40\)/ }).first());
+      const edit = page.getByRole('dialog', { name: 'Значение команды' });
+      await press(edit.getByRole('button', { name: 'Значение 50', exact: true }));
+      await press(edit.getByRole('button', { name: 'Готово' }));
+      await press(list.filter({ hasText: 'drive(50)' }).first());
+      assert.match(await editor.inputValue(), /drive\(50\)/);
+      const motor = page.getByRole('combobox', { name: /Мотор в wheel\(1, 360\)/ });
+      await motor.selectOption('2');
+      await press(list.filter({ hasText: 'wheel(2, 360)' }).first());
+      assert.match(await editor.inputValue(), /wheel\(2, 360\)/);
+      const sections = page.locator('.studio-command-group');
+      const opened = await sections.evaluateAll((nodes) =>
+        nodes.filter((el) => el.open).map((el) => el.querySelector('summary').innerText),
+      );
+      assert.deepEqual(opened, ['Движение'], mode + ' ' + width + ' ' + opened.join());
+      await press(page.locator('.studio-command-group summary').filter({ hasText: 'Датчики' }));
+      await press(list.filter({ hasText: 'show(dist(1))' }).first());
+      assert.match(await editor.inputValue(), /show\(dist\(1\)\)/);
       await click('Закрыть панель кода');
+      await tool('Монитор программы');
+      const er = await editor.boundingBox(),
+        mr = await terminal.boundingBox();
+      assert(er.y + er.height <= mr.y + 1 && er.height > 60, JSON.stringify({ er, mr }));
+      await press(terminal.locator('header button'));
+    }
+    if (!phone) {
+      // ScratchFieldDropdown accepts names that are not in its initial menu.
+      // Check the real saved fields and generated code on a fresh page.
+      await lang.selectOption('blocks');
+      await category('Переменные');
+      await click('Создать переменную');
+      await workspace.getByRole('textbox', { name: 'Имя переменной' }).fill('SPEED');
+      await click('Создать');
+      await click('Сохранить');
+      await page.reload({ timeout: 90000 });
+      await press(page.getByRole('tab', { name: 'Код', exact: true }));
+      await palette('robot_motors').waitFor();
+      await click('Блоки + код');
+      await page
+        .getByRole('combobox', { name: 'Язык кода рядом с блоками' })
+        .selectOption('python');
+      const restored = await py.inputValue();
+      assert.match(restored, /v1 = 1/);
+      assert.match(restored, /v1 \+= 1/);
+      assert.match(restored, /SPEED = 1/);
+      assert.doesNotMatch(restored, /\ba = 1/);
     }
     assert.deepEqual(errors, []);
     console.log('PASS', width, 'touch', phone);

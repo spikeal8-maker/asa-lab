@@ -542,23 +542,6 @@
 .studio-v29 .studio-block-categories > button:last-child::before {
   background: #ffab19;
 }
-.studio-v29 .studio-block-insert {
-  position: relative;
-}
-.studio-v29 .studio-block-insert > summary {
-  list-style: none;
-  cursor: pointer;
-}
-.studio-v29 .studio-block-insert > .robotics-studio-block-tools {
-  position: absolute;
-  z-index: 5;
-  width: max-content;
-  max-width: min(320px, 80vw);
-  border: 1px solid var(--studio-line);
-  border-radius: 6px;
-  background: white;
-  box-shadow: 0 8px 22px #2634511f;
-}
 @media (min-width: 901px) {
   .studio-v29:where([data-wide-workspace='true']).robotics-lab .robotics-workspace,
   .studio-v29:where([data-wide-workspace='true']).robotics-lab

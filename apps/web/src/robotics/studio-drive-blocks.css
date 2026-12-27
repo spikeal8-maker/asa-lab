@@ -1,5 +1,3 @@
-/* The row scrolls independently of Scratch. Its insertion menu is positioned
-   against the editor so a small viewport cannot clip the form. */
 .studio-v29 .robotics-studio-drive .robotics-studio-blocks {
   position: relative;
 }
@@ -20,16 +18,9 @@
   border: 0;
   scrollbar-width: none;
 }
-.studio-v29 .studio-block-categories > .studio-block-insert,
-.studio-v29 .robotics-studio-blocks .studio-block-categories > button {
-  flex: 1 0 auto;
-}
-.studio-v29 .studio-block-categories > .studio-block-insert {
-  position: static;
-}
-.studio-v29 .studio-block-categories > .studio-block-insert > summary,
 .studio-v29 .robotics-studio-blocks .studio-block-categories > button {
   display: flex;
+  flex: 1 0 auto;
   align-items: center;
   justify-content: center;
   gap: 3px;
@@ -41,9 +32,6 @@
     Arial,
     sans-serif;
   color: #17233b;
-}
-.studio-v29 .studio-block-categories > .studio-block-insert > summary {
-  color: #687893;
 }
 .studio-v29 .robotics-studio-blocks .studio-block-categories > button::before {
   margin-right: 0;
@@ -66,38 +54,81 @@
 .studio-v29 .robotics-studio-workspace [data-studio-command] > g * {
   pointer-events: none;
 }
-.studio-v29 .robotics-studio-blocks .studio-block-categories > button:hover,
-.studio-v29 .studio-block-categories > .studio-block-insert > summary:hover {
-  background: #f3f5fc;
+.studio-v29 .robotics-studio-blocks .studio-block-categories > button:hover {
+  background: #f3f5f7;
 }
-.studio-v29 .robotics-studio-blocks .studio-block-categories > button[aria-pressed='true'],
-.studio-v29 .studio-block-categories > .studio-block-insert[open] > summary {
-  color: #3a50c9;
-  background: #e9edff;
-  font-weight: 650;
-}
-.studio-v29 .studio-block-categories > .studio-block-insert > .robotics-studio-block-tools {
-  top: 32px;
-  right: 6px;
-  width: min(292px, calc(100% - 12px));
-  max-width: none;
-}
-.studio-v29 .studio-block-insert .robotics-studio-block-tools > select {
-  flex: 1 1 auto;
-}
-.studio-v29 .studio-block-insert .robotics-studio-block-tools > button {
-  border: 1px solid #dfe5f5;
-  background: #e9edff;
-  color: #3a50c9;
-  min-height: 30px;
-}
-.studio-v29 .studio-block-insert .robotics-studio-block-tools > button:last-child {
-  margin-left: auto;
-  background: white;
-  color: #526183;
+.studio-v29 .robotics-studio-blocks .studio-block-categories > button[aria-expanded='true'] {
+  color: #233346;
+  background: #e9edf1;
+  font-weight: 600;
 }
 .studio-v29 .robotics-studio-workspace [data-studio-command]:focus-visible,
 .studio-v29 .studio-block-categories :is(summary, button):focus-visible {
   outline: 2px solid #5069ed;
   outline-offset: -2px;
+}
+
+.studio-v29 .robotics-studio-blocks :is(.studio-place, .studio-variable-tools) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  border-top: 1px solid var(--studio-line);
+  padding: 3px 6px;
+  max-width: 100%;
+  overflow-x: auto;
+  background: white;
+  color: #435466;
+  font: 12px/1.2 system-ui;
+  scrollbar-width: thin;
+}
+.studio-v29 .robotics-studio-blocks :is(.studio-place, .studio-variable-tools) :is(button, input) {
+  flex: none;
+  white-space: nowrap;
+  max-width: 100%;
+  min-height: 28px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  border: 1px solid #ced5de;
+  border-radius: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.studio-v29 .robotics-studio-blocks :is(.studio-place, .studio-variable-tools) button:hover,
+.studio-v29 .robotics-studio-blocks .studio-place button[aria-pressed='true'] {
+  background: #f0f3f6;
+}
+.studio-v29 .robotics-studio-blocks .studio-variable-tools form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.studio-v29 .robotics-studio-blocks .studio-variable-tools button:disabled {
+  opacity: 0.5;
+}
+.studio-v29 .robotics-studio-blocks .studio-variable-tools input {
+  width: 106px;
+  cursor: text;
+}
+.studio-v29 .robotics-studio-blocks .studio-variable-tools {
+  justify-content: flex-end;
+}
+.studio-v29 .robotics-studio-blocks .studio-value-tip {
+  position: fixed;
+  z-index: 140;
+  transform: translate(-50%, -100%);
+  background: #253446;
+  color: white;
+  padding: 7px 12px;
+  max-width: min(230px, 85vw);
+  border-radius: 8px;
+  box-shadow: 0 4px 13px #12253f33;
+  pointer-events: none;
+  font: 600 14px/1.35 system-ui;
+}
+@media (pointer: coarse) {
+  .studio-v29 .robotics-studio-blocks :is(.studio-place, .studio-variable-tools) button {
+    min-height: 34px;
+  }
 }

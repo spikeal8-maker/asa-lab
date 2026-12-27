@@ -3,7 +3,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { STUDIO_EV3_MARK_EXAMPLE } from '@asa-lab/robotics/document';
+
 import { createStudioEmptyField } from '@asa-lab/robotics/world-document';
 import { StudioDrivePanel } from '../StudioDrivePanel';
 import { StudioHardwarePanel } from '../StudioHardwarePanel';
@@ -36,22 +36,23 @@ it('protects edited Python drafts and adapts the commands to the selected contro
     await render(false, 'python');
     expect(example()).toBeUndefined();
     await render(false, 'cpp');
-    expect(host.textContent).toContain('Serial.println');
+    expect(host.textContent).toContain('show("Старт");');
+    expect(host.textContent).not.toContain('pwm(');
     expect(host.textContent).not.toContain('sensors.on_mark()');
     await render(true, 'cpp');
-    expect(host.textContent).toContain('sensors.on_mark()');
+    expect(host.textContent).toContain('show(mark());');
     expect(host.textContent).not.toContain('Serial.println');
-    expect(host.querySelector('button[aria-label="Последовательный монитор"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Монитор программы"]')).toBeNull();
     expect(example()).toBeUndefined();
     await render(true, 'python');
-    expect(host.textContent).toContain('if sensors.color() == "#ff0000":');
+    expect(host.textContent).toContain('show(color())');
     example()!.click();
     expect(onChange).not.toHaveBeenCalled();
     example()!.click();
     expect(onChange).toHaveBeenCalledWith({
       ...program,
       mode: 'python',
-      source: STUDIO_EV3_MARK_EXAMPLE,
+      source: expect.stringContaining('if mark():'),
     });
     await render(true, 'python', true);
     expect(example()?.disabled).toBe(true);

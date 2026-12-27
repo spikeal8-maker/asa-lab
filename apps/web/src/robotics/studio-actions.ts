@@ -18,6 +18,7 @@ export const choices = [
   ['lesson_tool_active', 'Включение инструмента', 'Движение'],
   ['robot_motors', 'Оба мотора', 'Движение'],
   ['robot_motor', 'Один мотор', 'Движение'],
+  ['lesson_wheel', 'Повернуть колесо', 'Движение'],
   ['robot_turn', 'Разворот', 'Движение'],
   ['robot_wheels', 'Скорость колёс', 'Движение'],
   ['robot_motor_stop', 'Остановка', 'Движение'],
@@ -40,7 +41,7 @@ export const choices = [
   ['asa_text', 'Текст', 'Операторы'],
   ['lesson_available', 'Байтов в очереди', 'Датчики'],
   ['lesson_read', 'Считать байт', 'Датчики'],
-  ['lesson_write', 'Вывести текст', 'Датчики'],
+  ['lesson_write', 'Текст на монитор', 'Датчики'],
   ['asa_repeat', 'Повторить', 'Управление'],
   ['studio_math', 'Вычисление', 'Операторы'],
   ['studio_get', 'Значение переменной', 'Переменные'],
@@ -65,7 +66,7 @@ export const choices = [
   ['lesson_motor_slip', 'Пробуксовка колеса', 'Датчики'],
   ['lesson_motor_torque', 'Момент на валу', 'Датчики'],
   ['lesson_motor_rpm', 'Скорость колеса', 'Датчики'],
-  ['lesson_serial_print', 'Вывести число', 'Датчики'],
+  ['lesson_serial_print', 'Число на монитор', 'Датчики'],
   ['lesson_motor_turns', 'Обороты', 'Датчики'],
   ['lesson_key_pressed', 'Клавиша нажата', 'Датчики'],
   ['lesson_pointer_available', 'Указатель на поле', 'Датчики'],
@@ -95,9 +96,9 @@ export const choices = [
   ['lesson_logic_and', 'И', 'Операторы'],
   ['lesson_logic_not', 'Не', 'Операторы'],
   ['lesson_constrain', 'Ограничить', 'Операторы'],
-  ['lesson_var_set', 'Задать переменную задания', 'Переменные'],
-  ['lesson_var_change', 'Изменить переменную задания', 'Переменные'],
-  ['lesson_var_get', 'Переменная задания', 'Переменные'],
+  ['lesson_var_set', 'Задать переменную', 'Переменные'],
+  ['lesson_var_change', 'Изменить переменную', 'Переменные'],
+  ['lesson_var_get', 'Значение переменной', 'Переменные'],
 ] as const;
 export type Command = (typeof choices)[number][0];
 export type Category = (typeof choices)[number][2];
@@ -150,6 +151,8 @@ export function blockTemplate(type: Command, ping = false): Scratch.serializatio
     case 'lesson_available':
     case 'lesson_forever':
       return { type };
+    case 'lesson_wheel':
+      return { type, fields: { MOTOR: 'LEFT' }, inputs: { ANGLE: shadow(360) } };
     case 'lesson_servo':
       return { type, inputs: { ANGLE: shadow(110) } };
     case 'lesson_lift':
@@ -159,7 +162,7 @@ export function blockTemplate(type: Command, ping = false): Scratch.serializatio
     case 'lesson_lift_blocked':
       return { type };
     case 'lesson_serial_print':
-      return { type, inputs: { TEXT: shadow(0) } };
+      return { type, inputs: { TEXT: shadow(1) } };
     case 'lesson_map':
       return {
         type,
@@ -208,7 +211,10 @@ export function blockTemplate(type: Command, ping = false): Scratch.serializatio
     case 'lesson_if':
     case 'lesson_while':
     case 'lesson_if_else':
-      return { type, inputs: { CONDITION: shadow(0) } };
+      return {
+        type,
+        inputs: { CONDITION: { shadow: { type: 'lesson_boolean', fields: { VALUE: 'TRUE' } } } },
+      };
     case 'lesson_floor_div':
     case 'lesson_math_mod':
     case 'lesson_compare_eq':
@@ -251,7 +257,7 @@ export function blockTemplate(type: Command, ping = false): Scratch.serializatio
     case 'studio_math':
       return { type, fields: { OP: 'ADD' }, inputs: { A: shadow(20), B: shadow(20) } };
     case 'asa_wait':
-      return { type, fields: { UNIT: 'SECONDS' }, inputs: { TIME: shadow(0.55) } };
+      return { type, fields: { UNIT: 'SECONDS' }, inputs: { TIME: shadow(1) } };
     case 'asa_repeat':
       return { type, inputs: { COUNT: shadow(4) } };
     case 'lesson_write':
@@ -259,7 +265,7 @@ export function blockTemplate(type: Command, ping = false): Scratch.serializatio
       return {
         type,
         fields: { ENDING: 'LINE' },
-        inputs: { TEXT: { shadow: { type: 'asa_text', fields: { VALUE: '' } } } },
+        inputs: { TEXT: { shadow: { type: 'asa_text', fields: { VALUE: 'Старт' } } } },
       };
     case 'asa_comment':
       return { type, fields: { TEXT: 'Заметка' } };
@@ -296,6 +302,7 @@ export function isValue(command: Command) {
       'lesson_forever',
       'lesson_if',
       'lesson_write',
+      'lesson_wheel',
       'lesson_servo',
       'lesson_lift',
       'lesson_serial_print',
@@ -315,10 +322,6 @@ export function isValue(command: Command) {
     command === 'studio_math'
   );
 }
-export function isAssignment(command: Command) {
-  return command === 'studio_set' || command === 'studio_change';
-}
-
 export const slotLabels: Record<string, string> = {
   PIN: 'вывод',
   LEVEL: 'сигнал',
@@ -335,7 +338,7 @@ export const slotLabels: Record<string, string> = {
   CONDITION: 'условие',
   CM: 'расстояние',
   VALUE: 'значение',
-  SPEED: 'скорость',
+  SPEED: 'мощность',
   LEFT: 'левое колесо',
   RIGHT: 'правое колесо',
   TIME: 'время',
@@ -357,6 +360,7 @@ export interface Hardware {
   colorSensor: boolean | undefined;
   hasSerial: boolean;
   axes: number;
+  ports?: readonly number[] | undefined;
 }
 export function availableCommands({
   arm,
@@ -386,6 +390,7 @@ export function availableCommands({
       (arm
         ? !type.startsWith('robot_') &&
           ![
+            'lesson_wheel',
             'lesson_reflectance',
             'lesson_line',
             'lesson_motor_power',
@@ -402,24 +407,65 @@ export function availableCommands({
   );
 }
 
+// The first argument of these calls is a hardware selector, not a free number.
+export function hardwareChoices(h: Hardware, code: string, index: number) {
+  const prefix = code.slice(0, index);
+  const channel = prefix.match(/(\w+)\($/)?.[1];
+  if (channel === 'drive' && !/^\d+,/.test(code.slice(index))) return;
+  switch (channel) {
+    case 'drive':
+    case 'wheel':
+    case 'stop':
+    case 'angle':
+    case 'turns':
+    case 'rpm':
+      return {
+        name: 'Мотор',
+        options: [
+          [1, '1 · Левый'],
+          [2, '2 · Правый'],
+        ] as const,
+      };
+    case 'dist':
+      return { name: 'Дальномер', options: (h.ports ?? [1]).map((n) => [n, 'Д' + n] as const) };
+    case 'line':
+    case 'light': {
+      const positions = h.ev3
+        ? ['S3', 'S2']
+        : h.lineCount === 1
+          ? ['Центр']
+          : h.lineCount === 3
+            ? ['Слева', 'Центр', 'Справа']
+            : ['Слева', 'Справа'];
+      const options = positions
+        .slice(0, h.lineCount)
+        .map((text, index) => [index + 1, index + 1 + ' · ' + text] as const);
+      if (h.rear) options.push([4, h.rear === 1 ? '4 · Сзади' : '4 · Сзади слева']);
+      if (h.rear === 2) options.push([5, '5 · Сзади справа']);
+      return { name: 'Датчик линии', options };
+    }
+    case 'joint':
+      return {
+        name: 'Ось',
+        options: Array.from({ length: h.axes }, (_, i) => [i + 1, 'Ось ' + (i + 1)] as const),
+      };
+    default:
+      return;
+  }
+}
 export function shortCommands(h: Hardware, cpp: boolean) {
   const list: [string, string][] = [];
   const add = (code: string, label: string) => list.push([code + (cpp ? ';' : ''), label]);
   const read = (code: string, label: string) => add('show(' + code + ')', label);
-  for (const [id, spec] of Object.entries(studioSteps)) {
-    if (h.arm !== (spec.initial === null)) continue;
-    add(
-      id.slice(7) + '(' + (spec.initial ?? '') + ')',
-      spec.label + (spec.unit ? ' · ' + spec.unit : ''),
-    );
-  }
   if (!h.arm) {
+    add('drive(40)', 'Оба мотора · мощность в %, минус для заднего хода');
+    add('drive(1, 40)', 'Один мотор · 1 левый, 2 правый');
+    add('wheels(40, 30)', 'Левое и правое колесо · %');
+    add('spin(35)', 'Разворот на месте · минус влево');
     add('stop()', 'Остановить оба мотора');
     add('stop(1)', 'Остановить один мотор · 1 левый, 2 правый');
-    add('drive(40)', 'Ехать до остановки · %');
-    add('drive(1, 40)', 'Мощность мотора · 1 левый, 2 правый');
-    add('wheels(40, 30)', 'Левое и правое колесо · %');
-    add('spin(35)', 'Поворот на месте · минус влево');
+    add('power(35)', 'Мощность мотора для команды wheel · %');
+    add('wheel(1, 360)', 'Повернуть колесо на угол · 1 левое, 2 правое, минус назад');
     if (h.tt) {
       add('push(90)', 'Толкатель · °');
       read('push_pos()', 'Угол толкателя · °');
@@ -433,7 +479,9 @@ export function shortCommands(h: Hardware, cpp: boolean) {
       read('color()', 'Цвет под S3');
     }
   } else {
-    add('joint(1, 30)', 'Установить угол оси 1 · °');
+    add('grip()', 'Сжать захват');
+    add('release()', 'Разжать захват');
+    add('joint(1, 30)', 'Установить угол оси · °');
     add('open(50)', 'Раскрытие захвата · %');
     add('claw()', 'Выбрать захват');
     add('pen()', 'Выбрать перо');
@@ -443,49 +491,37 @@ export function shortCommands(h: Hardware, cpp: boolean) {
     if (h.colorSensor) read('color("R")', 'Красный канал датчика');
   }
   add('wait(1)', 'Ждать · с');
-  const action = h.arm ? 'joint(1, 30)' : 'go(20)';
+  const action = h.arm ? 'joint(1, 30)' : 'wheel(1, 90)';
   list.push(
     cpp
-      ? ['repeat(4) {\n  ' + action + ';\n}', 'Повторить четыре раза']
+      ? ['repeat(4) {\n  ' + action + ';\n}', 'Повторить несколько раз']
       : ['for i in range(4):\n    ' + action, 'Повторить четыре раза'],
   );
-  if (!h.arm || h.distanceSensor) {
-    read('dist()', 'Расстояние · см');
-    if (!h.arm && !h.ev3) read('dist(2)', 'Дальномер № 2 · см');
-    const stop = h.arm ? 'off()' : 'stop()';
-    list.push([
-      cpp ? 'if (dist() < 15) {\n  ' + stop + ';\n}' : 'if dist() < 15:\n    ' + stop,
-      'Если препятствие ближе 15 см',
-    ]);
+  const ports = h.ports ?? [1];
+  if (h.arm ? h.distanceSensor : ports.length) {
+    read(
+      h.arm || h.ev3 ? 'dist()' : 'dist(' + ports[0] + ')',
+      h.arm ? 'Дальномер на кисти · см' : 'Расстояние до препятствия · см',
+    );
   }
   if (!h.arm) {
     if (h.lineCount || h.rear) {
-      const n = h.lineCount ? '' : '4';
+      const n = h.lineCount ? '1' : '4';
       read('line(' + n + ')', 'Линия под датчиком');
       read('light(' + n + ')', 'Отражённый свет');
     }
     for (const [name, label] of [
+      ['angle', 'Угол колеса, °'],
       ['turns', 'Обороты'],
-      ['angle', 'Угол'],
-      ['torque', 'Момент, мН·м'],
       ['rpm', 'Обороты в минуту'],
-      ['watts', 'Мощность на валу, Вт'],
-      ['slip', 'Пробуксовка'],
     ] as const)
       read(name + '(1)', label + ' · 1 левый, 2 правый');
   }
   if (h.hasSerial) {
     add('show("Старт")', 'Сообщение с новой строки');
-    add('say("Старт")', 'Продолжить строку');
-    if (!h.arm) {
-      read('ready()', 'Байтов в очереди');
-      read('read()', 'Считать байт');
-    }
+    add('show(1)', 'Число на монитор');
   }
   read('key("up")', 'Нажата стрелка вверх');
-  read('touch()', 'Касание поля');
-  read('x()', 'Координата X');
-  read('y()', 'Координата Y');
   read('millis()', 'Время · мс');
   read('rand(1, 6)', 'Случайное число');
   add(cpp ? 'int a = 1' : 'a = 1', 'Задать переменную');
@@ -495,33 +531,153 @@ export function shortCommands(h: Hardware, cpp: boolean) {
   read('min(2, 5)', 'Меньшее число');
   read('max(2, 5)', 'Большее число');
   read('int(2.5)', 'Целая часть');
-  read('micros()', 'Время · мкс');
   const action2 = h.arm ? 'off()' : 'stop()';
   list.push([
     cpp
-      ? 'if (touch()) {\n  ' + action + ';\n} else {\n  ' + action2 + ';\n}'
-      : 'if touch():\n    ' + action + '\nelse:\n    ' + action2,
-    'Касание поля · две ветки',
+      ? 'if (key("up")) {\n  ' + action + ';\n} else {\n  ' + action2 + ';\n}'
+      : 'if key("up"):\n    ' + action + '\nelse:\n    ' + action2,
+    'Стрелка вверх · две ветки',
   ]);
   list.push([
     cpp ? 'while (key("up")) {\n  ' + action + ';\n}' : 'while key("up"):\n    ' + action,
     'Повторять, пока нажата стрелка вверх',
   ]);
-  read('limit(5, 0, 10)', 'Ограничить число');
-  read('map(50, 0, 100, 0, 255)', 'Перевести проценты в диапазон 0…255');
-  read('bool(1)', 'Проверить на истину');
-  read('byte(260)', 'Оставить один байт · 0…255');
-  read(cpp ? 'div(7, 2)' : '7 // 2', 'Деление с округлением вниз');
-  add('seed(1)', 'Начать случайную серию с заданного числа');
-  add('ms(100)', 'Ждать · мс');
-  add('us(500)', 'Ждать · мкс');
-  if (!h.arm && !h.ev3) {
-    add('pin(4, "out")', 'Настроить вывод · out выход, in вход, pull с подтяжкой');
-    add('write(4, 1)', 'Цифровой выход · 1 или 0 после настройки');
-    add('pwm(5, 128)', 'ШИМ · значение от 0 до 255');
-    read('adc(0)', 'Аналоговый вход A0…A5');
-    read('bit(4)', 'Цифровой вход D4');
-    read('echo(' + (h.ping ? 9 : 10) + ', 1, 30000)', 'Эхо дальномера · мкс');
-  }
+  list.push([cpp ? '// Заметка' : '# Заметка', 'Комментарий']);
   return list;
 }
+export function commandGroup(code: string): Category {
+  if (code.startsWith('//') || code.startsWith('#')) return 'Комментарии';
+  if (/^(?:wait|repeat|for|if|while|break|continue|return)\b/.test(code)) return 'Управление';
+  if (/^(?:int a |a |show\(a\))/.test(code)) return 'Переменные';
+  if (/^show\((?:abs|min|max|int|rand)\(/.test(code)) return 'Операторы';
+  if (code.startsWith('show(')) return 'Датчики';
+  return 'Движение';
+}
+
+// Keep the complete vocabulary above for opening saved lessons and importing text.
+// The toolbox is an explicit curriculum: new hardware primitives never leak into it.
+const groups: Record<Category, Command[][]> = {
+  Движение: [
+    ['robot_motors', 'robot_motor', 'robot_wheels', 'robot_turn', 'robot_motor_stop'],
+    ['lesson_power', 'lesson_wheel'],
+    ['lesson_servo', 'lesson_lift'],
+    ['lesson_joint_set', 'lesson_gripper', 'lesson_grip', 'lesson_release'],
+    ['lesson_tool', 'lesson_tool_active'],
+  ],
+  Датчики: [
+    [
+      'lesson_range',
+      'lesson_distance',
+      'lesson_line',
+      'lesson_reflectance',
+      'lesson_mark',
+      'lesson_ev3_color',
+      'lesson_color',
+    ],
+    [
+      'lesson_motor_angle',
+      'lesson_motor_turns',
+      'lesson_motor_rpm',
+      'lesson_servo_read',
+      'lesson_lift_angle',
+      'lesson_lift_load',
+      'lesson_lift_blocked',
+    ],
+    ['lesson_key_pressed', 'lesson_millis'],
+    ['lesson_serial_print', 'lesson_write'],
+  ],
+  Управление: [
+    ['asa_wait', 'asa_repeat', 'lesson_while'],
+    ['lesson_if', 'lesson_if_else'],
+    ['lesson_break', 'lesson_continue', 'lesson_return'],
+  ],
+  Операторы: [
+    [
+      'studio_math',
+      'lesson_math_mod',
+      'lesson_random',
+      'lesson_abs',
+      'lesson_math_min',
+      'lesson_math_max',
+      'lesson_int',
+    ],
+    [
+      'lesson_compare_lt',
+      'lesson_compare_eq',
+      'lesson_compare_gt',
+      'lesson_compare_le',
+      'lesson_compare_ge',
+      'lesson_compare_ne',
+    ],
+    ['lesson_logic_and', 'lesson_logic_or', 'lesson_logic_not', 'lesson_boolean'],
+  ],
+  Переменные: [['lesson_var_get', 'lesson_var_set', 'lesson_var_change']],
+  Комментарии: [['asa_comment']],
+};
+export function simplePalette(hw: Hardware, category: Category) {
+  const available = new Set(availableCommands(hw).map(([type]) => type));
+  return groups[category]
+    .map((items) =>
+      items.filter((type) => {
+        if (type === 'lesson_write' || type === 'lesson_serial_print') return hw.hasSerial;
+        if (type === 'lesson_distance' && !hw.arm && !hw.ev3) return false;
+        if (type === 'lesson_range' && hw.ports?.length === 0) return false;
+        return available.has(type);
+      }),
+    )
+    .filter((items) => items.length);
+}
+export const blockHints: Partial<Record<Command, string>> = {
+  robot_motors: 'Включает оба мотора. Добавьте ожидание или цикл, затем остановку.',
+  robot_motor: 'Управляет одним мотором. Другой продолжает работать как раньше.',
+  robot_wheels:
+    'Задайте мощность каждого мотора от −100 до 100 %. Отрицательное значение включает задний ход.',
+  robot_turn: 'Колёса вращаются в разные стороны. Длительность задаёт ожидание или цикл.',
+  robot_motor_stop: 'Останавливает выбранный мотор или оба сразу.',
+  lesson_power: 'Мощность от 1 до 100 % для следующих поворотов колеса на заданный угол.',
+  lesson_wheel:
+    '360° — один оборот колеса. Отрицательный угол вращает назад. Угол измеряет энкодер.',
+  lesson_servo: 'Установите угол толкателя в градусах.',
+  lesson_range:
+    'Расстояние от выбранного дальномера до препятствия в сантиметрах. Нажмите, чтобы посмотреть измерение.',
+  lesson_distance: 'Расстояние до препятствия в сантиметрах. Нажмите для измерения.',
+  lesson_line: 'Да, если под датчиком тёмная линия.',
+  lesson_reflectance: 'Отражённый свет от 0 до 1023. Чем темнее поверхность, тем меньше число.',
+  lesson_motor_angle: 'Угол выбранного колеса в градусах с начала запуска.',
+  lesson_motor_turns: 'Число оборотов выбранного колеса с начала запуска.',
+  lesson_motor_rpm: 'Текущая скорость колеса в оборотах в минуту.',
+  lesson_serial_print: 'Показывает число или показание датчика на мониторе под программой.',
+  lesson_write: 'Отправляет текст на монитор под программой.',
+  asa_wait: 'Ждёт указанное время. Включённые моторы продолжают вращаться.',
+  asa_repeat: 'Повторяет вложенные команды указанное число раз.',
+  lesson_while: 'Проверяет условие перед каждым повтором. Перетащите сравнение на условие.',
+  lesson_if:
+    'Выполняет команды внутри, если условие верно. Замените условие сравнением или показанием датчика.',
+  lesson_if_else: 'Если условие верно, выполняется верхняя часть. Иначе выполняется нижняя.',
+  lesson_continue: 'Пропускает оставшиеся команды текущего повтора и начинает следующий.',
+  lesson_break: 'Завершает ближайший цикл и продолжает программу после него.',
+  lesson_return: 'Завершает текущую часть программы.',
+  lesson_var_get: 'Вставьте сохранённое число в вычисление или команду.',
+  lesson_var_set: 'Запоминает число под выбранным именем.',
+  lesson_var_change: 'Прибавляет число к переменной. Для вычитания укажите отрицательное число.',
+  asa_comment: 'Пояснение к программе. Робот его пропускает.',
+  studio_math: 'Выберите сложение, вычитание, умножение или деление между двумя числами.',
+  lesson_compare_lt: 'Да, если левое число меньше правого.',
+  lesson_compare_gt: 'Да, если левое число больше правого.',
+  lesson_compare_le: 'Да, если левое число меньше правого или равно ему.',
+  lesson_compare_ge: 'Да, если левое число больше правого или равно ему.',
+  lesson_compare_eq: 'Да, если числа равны.',
+  lesson_compare_ne: 'Да, если числа отличаются.',
+  lesson_logic_and: 'Да, когда оба условия верны.',
+  lesson_logic_or: 'Да, когда верно хотя бы одно условие.',
+  lesson_logic_not: 'Меняет «да» на «нет» и наоборот.',
+  lesson_boolean: 'Выберите «да» или «нет» или подставьте условие.',
+  lesson_math_mod: 'Остаток после деления первого числа на второе.',
+  lesson_millis: 'Сколько миллисекунд прошло с начала запуска.',
+  lesson_abs: 'Расстояние от числа до нуля, всегда положительное или ноль.',
+  lesson_int: 'Отбрасывает дробную часть числа.',
+  lesson_random: 'Случайное целое число, включая обе границы.',
+  lesson_lift: 'Перемещает вилку EV3 на заданный угол от 0° до 105°.',
+  lesson_joint_set: 'Установите нужный угол выбранного сустава манипулятора.',
+  lesson_gripper: 'Раскрытие захвата от 0 % (закрыт) до 100 % (открыт).',
+};

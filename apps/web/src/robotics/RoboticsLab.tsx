@@ -3,7 +3,6 @@ import { rangeMount, projectDrive } from './studio-dynamics';
 import { AsaLabWordmark } from '../brand/AsaLabBrand';
 import { openStudioTask } from './studio-lessons';
 import {
-  usesStudioLesson,
   useMechanicalPlayback,
   canTestPusher,
   mechanicalError,
@@ -894,7 +893,7 @@ export function RoboticsWorkspace({
     [local.robotProject.studioAssembly, studioDrive],
   );
   const [commandsOpen, setCommandsOpen] = useState(!studioCompact);
-  const [codeTool, setCodeTool] = useState<'serial' | 'reference' | 'preview' | null>(null);
+  const [codeTool, setCodeTool] = useState<'reference' | null>(null);
   const lineRover =
     selected === 'user' || selected === 'round'
       ? local.robotProject.studioAssembly?.rovers?.[selected]
@@ -1677,6 +1676,7 @@ export function RoboticsWorkspace({
       setMobileMonitor((open) => !open);
     } else setObserverOpen((open) => !open);
   };
+  const windowsButton = useRef<HTMLButtonElement>(null);
   const [windowsOpen, showWindows] = useState(false);
   const [layoutKey, resetWindows] = useState(0);
   function resetStudioLayout() {
@@ -1898,6 +1898,7 @@ export function RoboticsWorkspace({
           title="Окна"
           aria-label="Окна"
           aria-expanded={windowsOpen}
+          ref={windowsButton}
           className="studio-windows-toggle"
           onClick={() => showWindows(!windowsOpen)}
         >
@@ -2123,6 +2124,7 @@ export function RoboticsWorkspace({
           key={JSON.stringify([projectId, layoutKey])}
           projectId={projectId}
           data={{ world: sourceWorld, assembly: fieldAssembly, state: worldState, distance }}
+          anchor={windowsButton}
           open={windowsOpen}
           hide={() => showWindows(false)}
           visible={section !== 'electronics'}
@@ -2414,6 +2416,12 @@ export function RoboticsWorkspace({
             ) : simple && studioDrive ? (
               <StudioDrivePanel
                 key={armProgram?.id ?? 'wheels'}
+                instruments={{
+                  world: sourceWorld,
+                  assembly: fieldAssembly,
+                  state: worldState,
+                  distance,
+                }}
                 arm={armProgram?.config}
                 ping={lineRover?.parts?.sensor === 'sensor-ping3'}
                 lineCount={lineCount}
@@ -2428,9 +2436,7 @@ export function RoboticsWorkspace({
                 ref={simpleHandle}
                 onHistory={updateBlockHistory}
                 ev3={selected === 'ev3'}
-                hasSerial={
-                  !!arm || !mechanical || !isBlocks || usesStudioLesson(local.robotProject)
-                }
+                hasSerial
                 sendLesson={mechanicalRun.send}
                 stepId={mechanicalRun.stepId}
                 lessonOutput={mechanical ? mechanicalRun.output : undefined}

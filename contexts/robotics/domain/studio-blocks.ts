@@ -75,6 +75,7 @@ const slots: Record<string, readonly string[]> = {
   lesson_motor_slip: [],
   lesson_motor_torque: [],
   lesson_motor_rpm: [],
+  lesson_wheel: ['ANGLE'],
   lesson_servo: ['ANGLE'],
   lesson_lift: ['ANGLE'],
   lesson_lift_angle: [],
@@ -206,6 +207,7 @@ const choices: Record<string, Record<string, readonly string[]>> = {
   lesson_var_get: { NAME: lessonVariables },
   lesson_var_set: { NAME: lessonVariables },
   lesson_var_change: { NAME: lessonVariables },
+  lesson_wheel: { MOTOR: ['LEFT', 'RIGHT'] },
   lesson_motor_angle: { MOTOR: ['LEFT', 'RIGHT'] },
   lesson_motor_power: { MOTOR: ['LEFT', 'RIGHT'] },
   lesson_motor_slip: { MOTOR: ['LEFT', 'RIGHT'] },
@@ -301,6 +303,7 @@ function isNumber(type: string) {
       'lesson_pin_write',
       'lesson_tool_enable',
       'lesson_servo',
+      'lesson_wheel',
       'lesson_lift',
       'lesson_var_set',
       'lesson_var_change',
@@ -471,7 +474,13 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
       const conn = object(input, statement ? ['block'] : ['block', 'shadow']);
       if (conn.shadow !== undefined) {
         visit(conn.shadow, inputType, depth + 1);
-        if (inputType === 'number' && (conn.shadow as StudioBlock).type !== 'asa_number')
+        const booleanDefault =
+          name === 'CONDITION' && (conn.shadow as StudioBlock).type === 'lesson_boolean';
+        if (
+          inputType === 'number' &&
+          !booleanDefault &&
+          (conn.shadow as StudioBlock).type !== 'asa_number'
+        )
           throw invalid();
       }
       if (conn.block !== undefined) visit(conn.block, inputType, depth + 1);

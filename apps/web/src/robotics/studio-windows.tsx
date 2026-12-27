@@ -1,3 +1,4 @@
+import { useAnchoredMenu } from './studio-code-ui';
 import {
   lazy,
   Suspense,
@@ -5,6 +6,7 @@ import {
   useRef,
   useLayoutEffect,
   type ComponentProps,
+  type RefObject,
   type KeyboardEvent,
   type PointerEvent,
 } from 'react';
@@ -153,6 +155,7 @@ function Pane({
 }
 
 export function StudioWindows({
+  anchor,
   data,
   open,
   hide,
@@ -160,11 +163,13 @@ export function StudioWindows({
   projectId,
 }: {
   projectId: string;
+  anchor: RefObject<HTMLButtonElement | null>;
   data: Content;
   open: boolean;
   hide: () => void;
   visible: boolean;
 }) {
+  const list = useAnchoredMenu<HTMLDivElement>(open, anchor, hide);
   const [layout, update] = useState(() => {
     const saved = loadWindows(projectId);
     return stackWindows(saved, saved.items);
@@ -204,6 +209,7 @@ export function StudioWindows({
             className="studio-window-dismiss"
           />
           <div
+            ref={list}
             className="studio-window-list"
             role="group"
             aria-label="Дополнительные окна"

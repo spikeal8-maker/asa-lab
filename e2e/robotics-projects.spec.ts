@@ -1439,7 +1439,7 @@ for (const mode of ['python', 'blocks', 'cpp'] as const) {
       if (mode === 'blocks') {
         const palette = page.getByRole('region', { name: 'Блоки робота', exact: true });
         await palette.getByRole('button', { name: 'Датчики', exact: true }).click();
-        await expect(palette.locator('[data-studio-command="studio_if_mark"]')).toBeVisible();
+        await expect(palette.locator('[data-studio-command="lesson_mark"]')).toBeVisible();
         await expect(palette.locator('[data-studio-command="asa_serial_print"]')).toHaveCount(0);
         await palette.getByRole('button', { name: 'Датчики', exact: true }).click();
       }
@@ -1463,11 +1463,16 @@ for (const mode of ['python', 'blocks', 'cpp'] as const) {
       }
       const savedProject = (await saved(page, projectId)).draft.document;
       expect(savedProject.studioDrive?.mode).toBe(mode);
-      if (mode === 'python')
-        expect(savedProject.studioDrive?.source).toContain('if sensors.on_mark():');
+      if (mode === 'python') expect(savedProject.studioDrive?.source).toContain('if mark():');
       else if (mode === 'cpp') expect(savedProject.studioDrive?.cppSource).toContain('mark()');
       else {
-        for (const type of ['studio_if_mark', 'studio_math', 'studio_get', 'studio_set']) {
+        for (const type of [
+          'lesson_if_else',
+          'lesson_mark',
+          'studio_math',
+          'lesson_var_get',
+          'lesson_var_set',
+        ]) {
           expect(JSON.stringify(savedProject.studioDrive?.workspace)).toContain(type);
         }
         const canvas = page.locator(
@@ -2180,48 +2185,56 @@ test('Studio simple blocks expose six palettes and keep arithmetic through undo,
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   for (const [name, type] of Object.entries({
     Движение: 'robot_motors',
-    Датчики: 'studio_if_distance',
+    Датчики: 'lesson_range',
     Управление: 'asa_wait',
     Операторы: 'studio_math',
     Комментарии: 'asa_comment',
-    Переменные: 'studio_set',
+    Переменные: 'lesson_var_set',
   })) {
     const category = workspace.getByRole('button', { name, exact: true });
     await category.click();
     await expect(category).toHaveAttribute('aria-expanded', 'true');
+    if (name === 'Переменные') {
+      await expect(workspace.locator('[data-studio-command="lesson_var_get"]')).toHaveCount(0);
+      await button('Создать переменную').click();
+      await workspace.getByRole('textbox', { name: 'Имя переменной' }).fill('speed');
+      await button('Создать').click();
+    }
     await expect(workspace.locator('[data-studio-command="' + type + '"]')).toBeVisible();
     if (name === 'Датчики')
       await expect(workspace.locator('[data-studio-command="studio_if_mark"]')).toHaveCount(0);
   }
-  await workspace.locator('[data-studio-command="studio_set"]').press('Enter');
+  await expect(workspace.locator('summary[aria-label="Вставить блок в стек"]')).toHaveCount(0);
   const preview = page.getByRole('textbox', { name: 'Python из блоков', exact: true });
   await button('Блоки + код').click();
   await page.getByRole('combobox', { name: 'Язык кода рядом с блоками' }).selectOption('python');
-  await expect(preview).toHaveValue(/SPEED = 40/);
+  await expect(preview).toHaveValue(/speed = 1/);
   await button('Отменить последнее изменение').click();
-  await expect(preview).not.toHaveValue(/SPEED/);
+  await expect(preview).not.toHaveValue(/speed/);
   await button('Повторить последнее изменение').click();
-  await expect(preview).toHaveValue(/SPEED = 40/);
+  await expect(preview).toHaveValue(/speed = 1/);
   await button('Только блоки').click();
-  await workspace.locator('summary[aria-label="Вставить блок в стек"]').click();
-  const command = workspace.getByRole('combobox', { name: 'Команда', exact: true });
-  await command.selectOption('studio_math');
-  await expect(
-    workspace.getByRole('combobox', { name: 'Числовой вход', exact: true }),
-  ).toBeEnabled();
-  await workspace.getByRole('button', { name: 'Добавить блок', exact: true }).click();
-  await workspace.getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await button('Операторы').click();
+  await workspace.locator('[data-studio-command="studio_math"]').press('Enter');
+  await workspace.locator('.studio-place button').filter({ hasText: 'значение' }).first().click();
   const savedProgram = (await saved(page, projectId)).draft.document.studioDrive;
   expect(JSON.stringify(savedProgram?.workspace)).toContain('studio_math');
   await expect(button('Отменить последнее изменение')).toBeEnabled();
   await page.reload();
   await code.click();
   await button('Блоки + код').click();
-  await expect(preview).toHaveValue(/SPEED = \(20 \+ 20\)/);
+  await expect(preview).toHaveValue(/speed = \(20 \+ 20\)/);
   expect((await readProject(page, projectId)).draft.document.studioDrive).toEqual(savedProgram);
   await button('Только блоки').click();
+  await workspace.locator('.studio-place button[title^="Выберите"]').click();
+  await workspace
+    .locator('.studio-place')
+    .getByRole('button', { name: 'Повторять всегда', exact: true })
+    .click();
+  await workspace.getByRole('button', { name: 'Управление', exact: true }).click();
+  await workspace.locator('[data-studio-command="asa_wait"]').press('Enter');
   await workspace.getByRole('button', { name: 'Переменные', exact: true }).click();
-  await workspace.locator('[data-studio-command="studio_change"]').press('Enter');
+  await workspace.locator('[data-studio-command="lesson_var_change"]').press('Enter');
   await expect(button('Отменить последнее изменение')).toBeEnabled();
   // Running temporarily locks this graph. Its undo history belongs to it.
   await button('Запустить').click();
@@ -2232,9 +2245,9 @@ test('Studio simple blocks expose six palettes and keep arithmetic through undo,
   await expect(button('Отменить последнее изменение')).toBeEnabled();
   await button('Отменить последнее изменение').click();
   await button('Блоки + код').click();
-  await expect(preview).not.toHaveValue(/SPEED \+= 5/);
+  await expect(preview).not.toHaveValue(/speed \+= 1/);
   await button('Повторить последнее изменение').click();
-  await expect(preview).toHaveValue(/SPEED \+= 5/);
+  await expect(preview).toHaveValue(/speed \+= 1/);
   await button('Только блоки').click();
   await button('Справочник команд').click();
   page.once('dialog', (dialog) => dialog.accept());
@@ -2242,7 +2255,7 @@ test('Studio simple blocks expose six palettes and keep arithmetic through undo,
   await expect(button('Отменить последнее изменение')).toBeDisabled();
   await expect(button('Повторить последнее изменение')).toBeDisabled();
   await button('Блоки + код').click();
-  await expect(preview).toHaveValue(/dist[(][)] <= 60/);
+  await expect(preview).toHaveValue(/dist[(]1[)] <= 60/);
   failures.assertEmpty();
 });
 
@@ -2268,7 +2281,7 @@ test('Studio simple blocks save their connected program and drive the account ro
     }
   }
   const empty = 'def setup():\n    pass\n\ndef loop():\n    pass';
-  const program = 'drive(42)\nwait(0.55)\nstop()';
+  const program = 'drive(42)\nwait(1)\nstop()';
   const personal = 'motors.stop()';
 
   await code.click();
@@ -2299,15 +2312,13 @@ test('Studio simple blocks save their connected program and drive the account ro
   const afterDrag = await hatPosition();
   expect(afterDrag.y - beforeDrag.y).toBeGreaterThan(20);
   await expect.poll(async () => (await preview.inputValue()).trim()).toBe(empty);
-  await workspace.locator('summary[aria-label="Вставить блок в стек"]').click();
-  await workspace
-    .getByRole('combobox', { name: 'Стек программы', exact: true })
-    .selectOption('robot_start');
-  const command = workspace.getByRole('combobox', { name: 'Команда', exact: true });
-  const add = workspace.getByRole('button', { name: 'Добавить блок', exact: true });
-  for (const type of ['robot_motors', 'asa_wait', 'robot_motor_stop']) {
-    await command.selectOption(type);
-    await add.click();
+  for (const [category, type] of [
+    ['Движение', 'robot_motors'],
+    ['Управление', 'asa_wait'],
+    ['Движение', 'robot_motor_stop'],
+  ] as const) {
+    await workspace.getByRole('button', { name: category, exact: true }).click();
+    await workspace.locator('[data-studio-command="' + type + '"]').press('Enter');
   }
   async function changePower(from: string, to: string) {
     await canvas.getByText(from, { exact: true }).dblclick();
@@ -2392,7 +2403,7 @@ test('Studio simple blocks save their connected program and drive the account ro
   await page.screenshot({ path: `${EVIDENCE}/studio-blocks-editor.png`, fullPage: true });
 
   // Only the connected block stack moves the robot. The saved Python draft stops it.
-  const motion = await runStudioDriveOnField(page, 550_000);
+  const motion = await runStudioDriveOnField(page, 1_000_000);
   await page.screenshot({ path: `${EVIDENCE}/studio-blocks-field.png`, fullPage: true });
   writeFileSync(
     `${EVIDENCE}/studio-blocks-motion.json`,

@@ -307,7 +307,7 @@ try {
     await button('Движение').click();
     await p.locator('[data-studio-command=lesson_lift]').first().waitFor();
     await button('Датчики').click();
-    await p.locator('[data-studio-command=lesson_motor_power]').first().waitFor();
+    await p.locator('[data-studio-command=lesson_motor_angle]').first().waitFor();
     await button('Показать поле').click();
     await button('Показать модель рядом с полем').click();
     for (const width of [390, 320]) {
@@ -336,30 +336,21 @@ try {
       await p.setViewportSize({ width, height: 800 });
       const operators = button('Операторы');
       if ((await operators.getAttribute('aria-expanded')) !== 'true') await operators.click();
-      const map = p.locator('.blocklyFlyout [data-studio-command=lesson_map]').first();
+      const map = p.locator('.blocklyFlyout [data-studio-command=lesson_random]').first();
       await map.waitFor();
       await p.waitForFunction((w) => {
         const rect = document
-          .querySelector('.blocklyFlyout [data-studio-command=lesson_map]')
+          .querySelector('.blocklyFlyout [data-studio-command=lesson_random]')
           ?.getBoundingClientRect();
         return rect && rect.width > 0 && rect.x >= 0 && rect.right <= w;
       }, width);
     }
-    await button('Управление').click();
-    await p.locator('[data-studio-command=lesson_forever]').first().press('Enter');
-    await p.locator('.studio-block-insert > summary').click();
-    const stack = p.getByLabel('Стек программы', { exact: true });
-    const command = p.getByLabel('Команда', { exact: true });
-    await command.selectOption('lesson_serial_print');
-    const loop = stack.locator('option[value$=":DO"]').last();
-    await loop.waitFor({ state: 'attached' });
-    await stack.selectOption(await loop.getAttribute('value'));
-    await button('Добавить блок').click();
-    await command.selectOption('lesson_read');
-    await button('Добавить блок').click();
-    await p.locator('.studio-block-insert > summary').click();
-    await button('Последовательный монитор').click();
+    // Imported lessons can still read bytes. The beginner toolbox omits board I/O.
+    await language.selectOption('python');
+    await code.fill('while True:\n    show(read())\n    wait(0.1)');
+    await button('Монитор программы').click();
     await button('Запустить').click();
+    await p.locator('.studio-example-serial summary').click();
     await p.locator('.studio-serial-input input').fill('ABC');
     await button('Отправить').click();
     await p.waitForFunction(() =>
