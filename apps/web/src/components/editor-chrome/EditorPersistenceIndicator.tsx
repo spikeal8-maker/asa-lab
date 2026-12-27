@@ -66,7 +66,7 @@ export function editorPersistencePresentation(
     return {
       label: 'Конфликт версий',
       detail: localCopySaved
-        ? 'Последние изменения сохранены в браузере. На сервере другая версия. Автоматическая отправка остановлена.'
+        ? 'Последние изменения сохранены в браузере. На сервере уже сохранили другую версию. Автоматическая отправка остановлена.'
         : 'На сервере другая версия. Последние изменения только в открытом редакторе. Не закрывайте его без копии.',
     };
   }
@@ -128,13 +128,13 @@ export function EditorPersistenceIndicator({
     ? editorPersistencePresentation(displayedStatus, issue, localCopySaved)
     : null;
 
-  return (
+  const announce = { role: 'status', 'aria-live': 'polite' } as const;
+  const label = (
     <span
       className={`${className}${displayedStatus ? ` ${displayedStatus}` : ' quiet'}`}
       data-persistence-status={displayedStatus ?? 'quiet'}
       title={presentation?.detail}
-      role="status"
-      aria-live="polite"
+      {...(expanded ? {} : announce)}
       aria-hidden={presentation ? undefined : true}
     >
       {displayedStatus === 'saved' ? (
@@ -143,7 +143,14 @@ export function EditorPersistenceIndicator({
         </span>
       ) : null}
       {presentation?.label ?? ''}
-      {expanded && presentation && <span> · {presentation.detail}</span>}
+    </span>
+  );
+
+  if (!expanded || !presentation) return label;
+  return (
+    <span {...announce} className="editor-persistence-expanded">
+      {label}
+      <span className="editor-persistence-detail">{presentation.detail}</span>
     </span>
   );
 }

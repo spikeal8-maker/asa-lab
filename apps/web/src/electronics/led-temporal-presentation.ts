@@ -1024,7 +1024,10 @@ export class LedTemporalPresentation {
       to - from > 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
       mounted + FAST_PHASE_MICROSECONDS < to - from &&
       mounted + 2 * FAST_PHASE_MICROSECONDS >= to - from &&
-      wall - transitionWall < FAST_PHASE_MICROSECONDS / (first ? 2 : 3)
+      // A late first refresh leaves less than a full interval for mounting
+      // the next SVG. Split only the remaining budget between the two slots.
+      wall - transitionWall <
+        (first ? (FAST_PHASE_MICROSECONDS - this.layoutCost) / 2 : FAST_PHASE_MICROSECONDS / 3)
     )
       return true;
     if (path === 'raf' && first) return false;
@@ -1154,8 +1157,13 @@ export class LedTemporalPresentation {
         if (!this.pulse?.duration) this.highLayoutCost = this.lowLayoutCost = null;
         if (this.pulse && cost >= 0 && cost < FAST_PHASE_MICROSECONDS) {
           this.layoutCost = cost;
-          if (this.pulse.high) this.highLayoutCost = cost;
-          else this.lowLayoutCost = cost;
+          // A single cheap mount between slower SVG changes must not erase
+          // their cost and move another edge into an already full refresh.
+          const previous = this.pulse.high ? this.highLayoutCost : this.lowLayoutCost;
+          // Smooth each level separately, weighting the latest mount twice as much.
+          const estimate = previous === null ? cost : (previous + 2 * cost) / 3;
+          if (this.pulse.high) this.highLayoutCost = estimate;
+          else this.lowLayoutCost = estimate;
         }
       }
     }
