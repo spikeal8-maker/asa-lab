@@ -69,6 +69,8 @@ export function invalidatePortalReads(): void {
 
 /** A local asynchronous fence, never an authentication or authorization decision. */
 export function invalidatePortalSession(): void {
+  endOpeningPair();
+  openingReads = 0;
   sessionEpoch += 1;
   invalidatePortalReads();
   for (const flight of liveReads) flight.controller.abort(cancelled());
@@ -285,7 +287,10 @@ export function retryAfterMilliseconds(response: Response): number | undefined {
 }
 
 interface TransportTask {
+  epoch: number;
   background: boolean;
+  urgent: boolean;
+  shortInbox: boolean;
   signal: AbortSignal | null | undefined;
   start: (release: () => void) => void;
   reject: (reason: unknown) => void;
@@ -295,10 +300,24 @@ const queue: TransportTask[] = [];
 let active = 0;
 let backgroundActive = 0;
 
+// The first two presence reads and the account/seat bootstrap can arrive in
+// the same turn. Leave one ordinary foreground read running alongside the
+// pair. Spread the fourth permit across the class only until the first inbox
+// settles, with a short fallback even if both responses stall.
+let openingPair: ReturnType<typeof setTimeout> | undefined;
+// Zero or one initial read, then closed for this session after either settles.
+let openingReads: number | undefined = 0;
+
+function endOpeningPair() {
+  clearTimeout(openingPair);
+  openingPair = openingReads = undefined;
+}
+
 function drain(): void {
   while (active < MAX_TRANSPORTS) {
-    let index = queue.findIndex((task) => !task.background);
-    if (index < 0 && backgroundActive < MAX_BACKGROUND) index = 0;
+    const stagger = openingPair !== undefined && active === MAX_TRANSPORTS - 1;
+    let index = queue.findIndex((task) => (stagger ? task.urgent : !task.background));
+    if (!stagger && index < 0 && backgroundActive < MAX_BACKGROUND) index = 0;
     if (index < 0 || index >= queue.length) return;
     const task = queue.splice(index, 1)[0]!;
     task.signal?.removeEventListener('abort', task.cancelled);
@@ -306,12 +325,28 @@ function drain(): void {
       task.reject(task.signal.reason ?? cancelled());
       continue;
     }
+    // A queued inbox does not belong to liveReads. Reject the old scope
+    // before counting a transport or scheduling the new session's first pair.
+    if (task.epoch !== sessionEpoch) {
+      task.reject(cancelled());
+      continue;
+    }
     active += 1;
     if (task.background) backgroundActive += 1;
+    if (task.shortInbox && openingReads !== undefined && ++openingReads === 2) {
+      openingPair = setTimeout(
+        () => {
+          endOpeningPair();
+          drain();
+        },
+        160 + Math.random() * 120,
+      );
+    }
     let released = false;
     task.start(() => {
       if (released) return;
       released = true;
+      if (task.shortInbox && task.epoch === sessionEpoch) endOpeningPair();
       active -= 1;
       if (task.background) backgroundActive -= 1;
       drain();
@@ -338,7 +373,6 @@ export function schedulePortalJson<T>(
   // pagehide saves must start immediately, before the browser abandons JS work.
   if (init.keepalive || !readsBoundedJson(path, init)) return abortable(operation, init.signal);
   if (init.signal?.aborted) return Promise.reject(init.signal.reason ?? cancelled());
-  const expectedScope = sessionEpoch;
   return new Promise((resolve, reject) => {
     if (queue.length >= MAX_QUEUED) {
       const background =
@@ -352,7 +386,14 @@ export function schedulePortalJson<T>(
       deferred.reject(new DOMException('Background request deferred', 'AbortError'));
     }
     const task: TransportTask = {
+      epoch: sessionEpoch,
       background: init.priority === 'low',
+      urgent: init.priority === 'high',
+      shortInbox:
+        openingReads !== undefined &&
+        init.priority === 'low' &&
+        !isPortalRead(path, init) &&
+        new Headers(init.headers).get('x-game-cards') === '1',
       signal: init.signal,
       reject,
       cancelled: () => {
@@ -362,7 +403,6 @@ export function schedulePortalJson<T>(
       },
       start: (release) => {
         try {
-          if (sessionEpoch !== expectedScope) throw cancelled();
           void abortable(operation, init.signal).then(
             (result) => {
               release();

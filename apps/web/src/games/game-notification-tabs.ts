@@ -1,5 +1,18 @@
 import type { GameNotificationActivity } from './game-notification-coordinator';
 
+// A single registration list keeps setup and teardown in lockstep across
+// tab lifecycle, navigation and audio gestures.
+export function listenForNotifications(
+  target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>,
+  listeners: Record<string, () => void>,
+) {
+  const entries = Object.entries(listeners);
+  for (const [event, callback] of entries) target.addEventListener(event, callback);
+  return () => {
+    for (const [event, callback] of entries) target.removeEventListener(event, callback);
+  };
+}
+
 interface NotificationTabEnvironment {
   document: Pick<
     Document,
@@ -44,18 +57,19 @@ export function observeGameNotificationActivity(
     pageHidden = false;
     update();
   };
-  environment.document.addEventListener('visibilitychange', update);
-  for (const event of ['focus', 'blur', 'online', 'offline'])
-    environment.window.addEventListener(event, update);
-  environment.window.addEventListener('pagehide', pagehide);
-  environment.window.addEventListener('pageshow', pageshow);
+  const unbindDocument = listenForNotifications(environment.document, { visibilitychange: update });
+  const unbindWindow = listenForNotifications(environment.window, {
+    focus: update,
+    blur: update,
+    online: update,
+    offline: update,
+    pagehide,
+    pageshow,
+  });
   update();
   return () => {
     disposed = true;
-    environment.document.removeEventListener('visibilitychange', update);
-    for (const event of ['focus', 'blur', 'online', 'offline'])
-      environment.window.removeEventListener(event, update);
-    environment.window.removeEventListener('pagehide', pagehide);
-    environment.window.removeEventListener('pageshow', pageshow);
+    unbindDocument();
+    unbindWindow();
   };
 }
