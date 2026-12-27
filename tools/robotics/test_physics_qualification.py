@@ -1,5 +1,7 @@
 """Negative controls for the Studio physics runner. No network, DB or native run."""
+import gzip
 import io
+import struct
 import os
 from pathlib import Path
 import runpy
@@ -140,6 +142,89 @@ class InputTests(unittest.TestCase):
         f = RUN['fixture'](RUN['CAP'])
         with self.assertRaises(ValueError):
             RUN['support_margin']([0, 0, 0, f['can']['halfHeight'], 1, 0, 0, 0], f)
+
+
+class MeasurementTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.current = RUN['CURRENT']
+
+    def test_one_link_for_every_historical_gate_except_mandatory_drive(self):
+        links = self.current['LINKS']
+        self.assertEqual(len(links), 29)
+        self.assertEqual(len(self.current['layout']()), 44)
+        gates = [g.split() for _, g, *_ in CHECK['EXPECTED'].values() if g != CHECK['DRIVE']]
+        paired = [next(k for k in reversed(row) if k in links.values()) for row in gates]
+        self.assertCountEqual(paired, links.values())
+
+    def test_report_rejects_missing_duplicate_failed_foreign_and_skipped(self):
+        file = self.root / 'measurements.xml'
+        for change in (None, 'missing', 'duplicate', 'failure', 'error', 'foreign', 'skipped'):
+            with self.subTest(change=change):
+                suite = ET.Element('testsuite')
+                for name in self.current['LINKS']:
+                    case = ET.SubElement(suite, 'testcase', name=name, classname=self.current['SPEC'])
+                if change == 'missing':
+                    suite.remove(case)
+                elif change == 'duplicate':
+                    suite.append(case)
+                elif change == 'foreign':
+                    case.set('classname', 'another/file.ts')
+                elif change:
+                    ET.SubElement(case, change)
+                ET.ElementTree(suite).write(file)
+                if change:
+                    with self.assertRaises(ValueError):
+                        self.current['check_report'](file)
+                else:
+                    self.current['check_report'](file)
+
+    def test_series_checks_raw_bytes_width_and_time(self):
+        raw = struct.pack('<4d', 500, -0.0, 1000, 1)
+        file = self.root / 'run.f64.gz'
+        meta = dict(rows=2, columns=['us', 'x'], sha256=RUN['sha'](raw))
+
+        def decode():
+            return list(self.current['decode'](self.root, 'run', meta, (2, 2, 500)))
+
+        file.write_bytes(gzip.compress(raw))
+        self.assertEqual(len(decode()), 2)
+        for data in (raw[:-1], raw + b'0', struct.pack('<4d', 500, 0.0, 1000, 1)):
+            file.write_bytes(gzip.compress(data))
+            with self.assertRaises(ValueError):
+                decode()
+        for data in (struct.pack('<4d', 500, 0, 500, 1), struct.pack('<4d', 500, 0, 1000, float('nan'))):
+            meta['sha256'] = RUN['sha'](data)
+            file.write_bytes(gzip.compress(data))
+            with self.assertRaises(ValueError):
+                decode()
+        meta.update(columns=['us', 'us'], sha256=RUN['sha'](raw))
+        file.write_bytes(gzip.compress(raw))
+        with self.assertRaises(ValueError):
+            decode()
+
+    def test_detects_mass_dependence_at_the_same_step(self):
+        rows = {(name, us): [0.] * 26 for name in self.current['layout']() if name.startswith('fall-')
+                for us in (100000, 200000, 300000, 400000)}
+        compare = self.current['compare_fall']
+        self.assertEqual(compare(rows, RUN['fixture']), 72)
+        rows['fall-2-250-1', 200000][9] = 1.
+        with self.assertRaises(ValueError):
+            compare(rows, RUN['fixture'])
+
+    def test_seam_control_cannot_mask_a_new_pair_or_a_union_failure(self):
+        check = self.current['verify_contacts']
+        event = [3376500, 2, 9]
+        control = {'rejected': 1, 'pairs': [event]}
+        check({'five-powered': control}, RUN['fixture'])
+        for key in ('union-powered', 'five-control', 'union-control'):
+            with self.assertRaises(ValueError):
+                check({key: control}, RUN['fixture'])
+        for pairs in ([event, event], [[3376500, 2, 8]], [[3376501, 2, 9]]):
+            with self.assertRaises(ValueError):
+                check({'five-powered': dict(rejected=len(pairs), pairs=pairs)}, RUN['fixture'])
 
 
 if __name__ == '__main__':

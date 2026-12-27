@@ -1,4 +1,4 @@
-"""Run Studio, the frozen TT load test and explicitly supplied read-only replays."""
+"""Run Studio, pinned stock measurements and explicitly supplied read-only replays."""
 import argparse
 import hashlib
 import io
@@ -17,6 +17,7 @@ import urllib.request
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 SUITE = REPO / 'tests/robotics/field-core-qualification'
+CURRENT = runpy.run_path(str(HERE / 'studio_measurements.py'))
 CHECK = runpy.run_path(str(HERE / 'check-studio-skips.py'))
 PINS = json.loads((HERE / 'physics-inputs.json').read_text(encoding='utf-8'))
 TT = 'arduino-tt-native-drive'
@@ -351,6 +352,7 @@ def run(args, audit):
         if result.returncode:
             audit['errors'].append(f'Vitest exit {result.returncode}')
         audit['drive'] = drive_proof(root / 'tt.jsonl')
+        CURRENT['acquire'](REPO, root, environment(root, {}), args.output, audit, fixture, support_margin)
 
 
 def main():
@@ -359,7 +361,16 @@ def main():
     parser.add_argument('--archives', type=Path, help='Original cylinder PRE and rolling journals')
     parser.add_argument('--inputs', type=Path, help='JSON map of paths to optional read-only inputs')
     parser.add_argument('--output', type=Path, default=REPO / 'reports/robotics')
+    parser.add_argument('--verify-measurements', type=Path, metavar='REPORT_DIR',
+                        help='Verify saved stock measurements without a network or simulator run')
     args = parser.parse_args()
+    if args.verify_measurements:
+        require(not (args.inputs or args.archives or args.stock), 'Use verification separately')
+        check_sources()
+        result = CURRENT['check_saved'](args.verify_measurements, fixture, support_margin, PINS)
+        print(f"Проверено записей — {result['samples']}, рядов — {result['streams']}, "
+              f"сценариев — {len(result['checks'])}.")
+        return 0
     args.output.mkdir(parents=True, exist_ok=True)
     audit = dict(checks=[], errors=[], studio=0,
                  revision=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip(),
