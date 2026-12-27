@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { expect, it, vi } from 'vitest';
 import { ChessNetworkError } from '../domain/chess-network.js';
+import { GameSlots } from '../infrastructure/network-capacity.js';
 import { PgChessNetworkRepository } from '../infrastructure/pg-chess-network.js';
 
 function setup() {
@@ -155,4 +156,34 @@ it('does not renew either presence when both budgets are exhausted', async () =>
     expect(response).toMatchObject({ status: 'rejected', reason: { status: 429 } });
   expect(calls.some((sql) => sql.includes('jsonb_build_array'))).toBe(false);
   expect(calls.at(-1)).toBe('COMMIT');
+});
+
+it('returns the client to pg while a move already holding a slot waits for checkout', async () => {
+  const slots = new GameSlots(2);
+  let deliver!: () => void;
+  const waitingForPool = new Promise<void>((resolve) => {
+    deliver = resolve;
+  });
+  const release = vi.fn(deliver);
+  const client = { release } as unknown as pg.PoolClient;
+  const first = slots.run(
+    async (slot) => {
+      slot.inbox = { client, remaining: 3, until: Infinity };
+    },
+    'first',
+    true,
+    true,
+  );
+  const move = slots.run(() => waitingForPool, 'player');
+  const next = slots.run(
+    async (slot) => {
+      expect(slot.inbox).toBeUndefined();
+      expect(release).toHaveBeenCalledOnce();
+    },
+    'second',
+    true,
+    true,
+  );
+  await Promise.all([first, move, next]);
+  expect(release).toHaveBeenCalledOnce();
 });

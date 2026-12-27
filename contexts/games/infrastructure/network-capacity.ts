@@ -115,9 +115,16 @@ export class GameSlots {
           if (this.active >= this.max) break;
           if (next.background !== low || !this.eligible(next.session, low)) continue;
           this.waiting.delete(next);
-          // Never bypass an older eligible job to find an inbox. A command
-          // has first claim on capacity and returns the connection to pg.
-          if (firstGrant && slot.inbox && next.inbox && next.background) {
+          // A foreground request may already own a slot but still be waiting
+          // in pool.connect(). Give pg the connection back in that case too.
+          if (
+            firstGrant &&
+            this.active === this.backgroundActive &&
+            slot.inbox &&
+            next.inbox &&
+            next.background &&
+            performance.now() < slot.inbox.until
+          ) {
             next.grant({ inbox: slot.inbox });
             delete slot.inbox;
           } else next.grant({});
