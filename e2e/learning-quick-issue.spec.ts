@@ -128,7 +128,8 @@ test('Из класса · материал с HTML получает тольк�
   const editor = page.getByRole('dialog', { name: 'Новый материал класса', exact: true });
   await editor.getByLabel('Название материала', { exact: true }).fill(title);
   await editor.getByLabel('Содержание', { exact: true }).fill(instructions);
-  await editor.getByRole('button', { name: 'HTML', exact: true }).click();
+  await editor.getByRole('button', { name: '+ Добавить содержимое', exact: true }).click();
+  await editor.getByRole('menuitem', { name: 'HTML', exact: true }).click();
   await editor
     .getByLabel('HTML-код блока 1', { exact: true })
     .fill('<article><h2>Единицы информации</h2><p>1 байт = 8 бит</p></article>');

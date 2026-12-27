@@ -96,12 +96,14 @@ export function CanonicalPracticePicker({
   legacyAssignments,
   onChange,
   onRegisterNestedLeaveGuard,
+  lessonTitle,
   allowResponses = false,
   materialOnly = false,
 }: CourseSelection & {
   readonly autoOpen?: 'create' | 'select' | undefined;
   readonly initialFile?: File | undefined;
   readonly legacyAssignments?: readonly LibraryAssignment[] | undefined;
+  readonly lessonTitle?: string | undefined;
   readonly allowResponses?: boolean;
   readonly materialOnly?: boolean;
   readonly onRegisterNestedLeaveGuard?: (id: string, guard: (() => boolean) | null) => void;
@@ -196,6 +198,7 @@ export function CanonicalPracticePicker({
                     if (creationSession === sessionRef.current) authorLeaveGuard.current = guard;
                   }}
                   courseCreation={{
+                    lessonTitle,
                     allowResponses,
                     materialOnly,
                     ...(materialOnly && fileRef.current ? { initialFile: fileRef.current } : {}),

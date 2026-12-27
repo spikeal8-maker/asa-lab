@@ -244,7 +244,7 @@ describe('V-UX2A authored assignment list', () => {
       root?.render(createElement(AuthoredMaterialsPage, { embedded: true }));
       await flush();
     });
-    await act(async () => findButton('Новое задание')?.click());
+    await act(async () => findButton('Создать задание')?.click());
     await chooseMaterial();
     await writeField('Название материала', manual.title);
     await act(async () => findButton('Выбрать класс')?.click());
@@ -327,6 +327,7 @@ describe('V-UX2A authored assignment list', () => {
     expect(container.querySelector('[aria-label="Среда задания"]')).toBeNull();
     const title = 'Как работает датчик';
     await writeField('Название материала', title);
+    await act(async () => findButton('+ Добавить содержимое')?.click());
     await act(async () => findButton('HTML')?.click());
     await act(async () => findButton('Выбрать класс')?.click());
     expect(container.textContent).toContain('Проверьте блок №1.');
@@ -676,7 +677,7 @@ describe('V-UX2A authored assignment list', () => {
     });
 
     expect(container.querySelector('form')).toBeNull();
-    expect(findButton('Новое задание')).toBeDefined();
+    expect(findButton('Создать задание')).toBeDefined();
     expect(container.textContent).toContain('Автоматический ночник');
     expect(container.textContent).toContain('Светофор');
     expect(container.textContent).toContain('Черновик');
@@ -812,7 +813,7 @@ describe('V-UX2A authored assignment list', () => {
       );
       await flush();
     });
-    await act(async () => findButton('Новое задание')?.click());
+    await act(async () => findButton('Создать задание')?.click());
     const title = container.querySelector<HTMLTextAreaElement>('[aria-label="Название задания"]');
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
@@ -914,7 +915,7 @@ describe('V-UX2A authored assignment list', () => {
       root?.render(createElement(AuthoredMaterialsPage, { embedded: true }));
       await flush();
     });
-    await act(async () => findButton('Новое задание')?.click());
+    await act(async () => findButton('Создать задание')?.click());
     expect(answerType('Письменный ответ')?.getAttribute('aria-pressed')).toBe('true');
     expect(container.querySelector('[aria-label="Среда задания"]')).toBeNull();
     await act(async () => findButton('Выбрать класс')?.click());

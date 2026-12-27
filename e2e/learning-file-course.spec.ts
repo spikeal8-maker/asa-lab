@@ -261,7 +261,7 @@ test('File answers: shared authoring, mixed Course, exact Seat uploads and froze
     return activity!.currentPublishedVersionId;
   });
   expect(new Set(publishedVersionIds).size).toBe(4);
-  await courseEditor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await courseEditor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
   await courseEditor.getByRole('button', { name: 'Опубликовать', exact: true }).click();
   await expect(page.getByText('Курс опубликован: версия 1.', { exact: true })).toBeVisible();

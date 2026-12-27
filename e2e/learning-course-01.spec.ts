@@ -1878,7 +1878,7 @@ test('Course Builder preserves typed lesson edits across real hide and show resp
   await title.fill('Исходная теория');
   await summary.fill('Исходное описание');
   await editor.getByLabel('Текст блока', { exact: true }).fill('Содержание исходного урока.');
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   await expect(editor.getByRole('status', { name: 'Уведомление курса', exact: true })).toHaveText(
     'Урок добавлен.',
   );
@@ -2270,7 +2270,7 @@ test('Course Builder duplicates a section and excludes hidden lesson only from f
     .click();
   await editor.getByLabel('Название урока').fill('Структурная теория');
   await editor.getByLabel('Текст блока', { exact: true }).fill('Материал исходной версии.');
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   await expect(editor.getByRole('status', { name: 'Уведомление курса', exact: true })).toHaveText(
     'Урок добавлен.',
   );
@@ -2285,7 +2285,7 @@ test('Course Builder duplicates a section and excludes hidden lesson only from f
   await editor.getByLabel('Тип урока').selectOption('assignment');
   await closeCourseLessonSettings(page);
   await selectCoursePractice(page, material);
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   await expect(editor.locator('.course-outline-section').first().locator('li')).toHaveCount(2);
 
   await editor.getByRole('button', { name: 'Опубликовать', exact: true }).click();
@@ -2482,7 +2482,7 @@ test('Course Builder persists informational block structural controls into futur
   await editor.getByLabel('Текст блока', { exact: true }).nth(1).fill('Исходный B');
   await addCourseBlock(page, 'Текст');
   await editor.getByLabel('Текст блока', { exact: true }).nth(2).fill('Исходный C');
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
 
   await editor.getByRole('button', { name: 'Опубликовать', exact: true }).click();
@@ -2776,7 +2776,7 @@ for (const module of ['electronics', 'three-d'])
     await expect(editor.getByLabel('Название урока')).toHaveValue('Знакомство с резистором');
     await editor.getByRole('button', { name: 'Добавить раздел', exact: true }).click();
     await expect(page.getByRole('dialog', { name: /раздел/i })).toHaveCount(0);
-    await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+    await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
     await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
 
     await page.reload();
@@ -2820,7 +2820,7 @@ for (const module of ['electronics', 'three-d'])
     await editor.getByLabel('Тип урока').selectOption('assignment');
     await closeCourseLessonSettings(page);
     await selectCoursePractice(page, material);
-    await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+    await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
     await expect(editor.locator('.course-outline li')).toHaveCount(2);
     await editor.getByRole('button', { name: 'Опубликовать', exact: true }).click();
     await expect(page.getByText('Курс опубликован: версия 1.', { exact: true })).toBeVisible();
@@ -3424,7 +3424,7 @@ test('Written Course response: compact author, Seat and Account drafts, immutabl
     (item: { title: string }) => item.title === essayTitle,
   );
   expect(activity).toMatchObject({ kind: 'essay', currentPublishedVersionId: expect.any(String) });
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
   await editor.getByRole('button', { name: 'Опубликовать', exact: true }).click();
   await expect(page.getByText('Курс опубликован: версия 1.', { exact: true })).toBeVisible();
@@ -3923,7 +3923,7 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
   await addCourseBlock(page, 'Практика');
   await selectCoursePractice(page, threeDTitle, 1);
 
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
 
   await editor.getByRole('button', { name: 'Курсы', exact: true }).click();
@@ -5091,7 +5091,7 @@ test('Course Builder corrects the exact second prepublish block and preserves la
   await title.fill('Первая теория');
   await editor.getByLabel('Текст блока', { exact: true }).fill('Первый урок не теряет содержание.');
   const firstAdded = await confirmLessonWrite(null, () =>
-    editor.getByRole('button', { name: 'Добавить урок', exact: true }).click(),
+    editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click(),
   );
   await expect(courseNotice).toHaveText('Урок добавлен.');
   await editor.getByRole('button', { name: '+ Урок', exact: true }).click();
@@ -5102,7 +5102,7 @@ test('Course Builder corrects the exact second prepublish block and preserves la
   await addCourseBlock(page, 'Практика');
   await selectCoursePractice(page, oldPractice);
   const secondAdded = await confirmLessonWrite(null, () =>
-    editor.getByRole('button', { name: 'Добавить урок', exact: true }).click(),
+    editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click(),
   );
   await expect(courseNotice).toHaveText('Урок добавлен.');
 
@@ -5357,7 +5357,7 @@ test('Course archive rejects a stale assignment dialog, keeps exact replay and o
     .click();
   await editor.getByLabel('Название урока').fill(lessonTitle);
   await editor.getByLabel('Текст блока', { exact: true }).fill(lessonText);
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   await expect(editor.getByRole('status', { name: 'Уведомление курса', exact: true })).toHaveText(
     'Урок добавлен.',
   );
@@ -6000,7 +6000,7 @@ test('Course media errors survive saved author preview and learner delivery with
   await addCourseBlock(page, 'Файл');
   await editor.getByLabel('Ссылка на файл').fill('https://example.test/initial-' + suffix + '.pdf');
   await editor.getByLabel('Название файла').fill('Исходная памятка');
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   await expect(editor.getByRole('status', { name: 'Уведомление курса', exact: true })).toHaveText(
     'Урок добавлен.',
   );

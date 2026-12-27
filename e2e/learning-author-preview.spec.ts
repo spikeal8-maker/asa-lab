@@ -485,7 +485,7 @@ test('draft from historical Course and Activity versions uses the author UI, pro
     .click();
   await editor.getByLabel('Название урока').fill('Lesson V1');
   await editor.getByLabel('Текст блока', { exact: true }).fill('Exact historical lesson V1');
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
   await editor.getByRole('button', { name: 'Опубликовать', exact: true }).click();
   await expect(page.getByText('Курс опубликован: версия 1.', { exact: true })).toBeVisible();
@@ -888,7 +888,7 @@ test('content-first image and PDF keep the new draft selectable as a project pra
     .click();
   await page.getByRole('button', { name: 'Подключить авторство', exact: true }).click();
   await page.goto('/#/challenges');
-  await page.getByRole('button', { name: /Новое задание/ }).click();
+  await page.getByRole('button', { name: /^(Создать задание|\+ Новое задание)$/ }).click();
   await page
     .getByRole('group', { name: 'Тип задания' })
     .getByRole('button', { name: 'Проект', exact: true })
@@ -1644,7 +1644,7 @@ test('Course publication lost response replays the exact V1 after V2 and reload 
       response.request().method() === 'POST' &&
       new URL(response.url()).pathname === '/api/courses/' + courseId + '/lessons',
   );
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   const saved = await saving;
   expect(saved.status()).toBe(201);
   const lesson = (await saved.json()) as { id: string; draftRevision: number };
@@ -2219,7 +2219,7 @@ test('document Course Builder preserves the lesson, real save acknowledgements a
       response.request().method() === 'POST' &&
       new URL(response.url()).pathname === coursePath + '/lessons',
   );
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   const firstResponse = await firstSave;
   expect(firstResponse.status()).toBe(201);
   const firstLesson = (await firstResponse.json()) as Receipt;
@@ -2239,7 +2239,7 @@ test('document Course Builder preserves the lesson, real save acknowledgements a
       response.request().method() === 'POST' &&
       new URL(response.url()).pathname === coursePath + '/lessons',
   );
-  await editor.getByRole('button', { name: 'Добавить урок', exact: true }).click();
+  await editor.getByRole('button', { name: 'Сохранить урок', exact: true }).click();
   const secondResponse = await secondSave;
   expect(secondResponse.status()).toBe(201);
   const secondLesson = (await secondResponse.json()) as Receipt;
@@ -2304,6 +2304,34 @@ test('document Course Builder preserves the lesson, real save acknowledgements a
     expect(sample.hits.every(Boolean), stage + ' receives pointer events').toBe(true);
     viewportEvidence.push({ stage, ...sample });
     return { x: sample.x, y: sample.y };
+  }
+  async function tabThroughLesson(targetEditor: Locator) {
+    const titleField = targetEditor.getByLabel('Название урока', { exact: true });
+    await titleField.focus();
+    for (const next of [
+      targetEditor.getByRole('button', { name: 'Действия блока 1', exact: true }),
+      targetEditor.getByLabel('Текст блока', { exact: true }),
+      targetEditor.getByRole('button', { name: '+ Материал', exact: true }),
+      targetEditor.getByRole('button', { name: '+ Задание', exact: true }),
+      targetEditor.getByRole('button', { name: 'Из библиотеки', exact: true }),
+      targetEditor.getByRole('button', { name: '+ Добавить содержимое', exact: true }),
+      targetEditor.getByLabel('Что будет в уроке', { exact: true }),
+    ]) {
+      await targetEditor.page().keyboard.press('Tab');
+      await expect(next).toBeFocused();
+    }
+    const summaryField = targetEditor.getByLabel('Что будет в уроке', { exact: true });
+    await expect
+      .poll(() =>
+        summaryField.evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          return (
+            box.bottom <= innerHeight &&
+            document.elementFromPoint(box.left + 6, box.top + 6) === element
+          );
+        }),
+      )
+      .toBe(true);
   }
   async function viewportProof(
     targetPage: Page,
@@ -2464,8 +2492,25 @@ test('document Course Builder preserves the lesson, real save acknowledgements a
     await targetPage.screenshot({ path: `${evidence}/${name}-viewport-body.png`, fullPage: false });
 
     const add = targetEditor.getByRole('button', { name: '+ Добавить содержимое', exact: true });
-    // The lower document control is reached by an awaited user-equivalent scroll.
-    await add.scrollIntoViewIfNeeded();
+    // At the centre of a narrow screen there is more space below the trigger.
+    if (name === 'document-320') {
+      await add.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await add.press('Enter');
+      await expect(targetEditor.locator('.lesson-block-add')).toHaveAttribute(
+        'data-dropdown-placement',
+        'below',
+      );
+      const first = targetEditor
+        .getByRole('menu', { name: 'Добавить содержимое урока' })
+        .getByRole('menuitem')
+        .first();
+      await hitTarget(first, name + ':middle:add-menu-choice');
+      await targetPage.keyboard.press('Escape');
+      await expect(add).toBeFocused();
+    }
+
+    // Align the trigger with the bottom edge before checking upward placement.
+    await add.evaluate((el) => el.scrollIntoView({ block: 'end', behavior: 'instant' }));
     await hitTarget(add, name + ':end:add-content');
     await add.focus();
     await add.press('Enter');
@@ -2546,7 +2591,7 @@ test('document Course Builder preserves the lesson, real save acknowledgements a
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       ),
     ).toBeLessThanOrEqual(0);
-    if (width <= 390) {
+    if ((await editor.boundingBox())!.width < 860) {
       await expect(editor.locator('.course-outline')).not.toBeVisible();
       await openCourseStructure(page);
       const structure = editor.getByRole('dialog', { name: 'Структура курса', exact: true });
@@ -2754,9 +2799,7 @@ test('document Course Builder preserves the lesson, real save acknowledgements a
   await expect(state).toContainText('Есть несохранённые изменения');
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await title.focus();
-  await title.press('Tab');
-  await expect(summary).toBeFocused();
+  await tabThroughLesson(editor);
   // A 200% CSS layout/reflow check. Native browser/device zoom remains a separate acceptance gate.
   await page.evaluate(() => {
     document.documentElement.style.zoom = '2';
@@ -2776,9 +2819,7 @@ test('document Course Builder preserves the lesson, real save acknowledgements a
   expect(
     zoomFields.every((field) => field.hiddenLines <= 1 && field.left >= 0 && field.right <= 1440),
   ).toBe(true);
-  await title.focus();
-  await title.press('Tab');
-  await expect(summary).toBeFocused();
+  await tabThroughLesson(editor);
   await expect(title).toHaveValue(longTitle);
   await expect(body).toHaveValue(longText);
   await editor.screenshot({ path: `${evidence}/document-css-zoom-200.png` });
@@ -2965,9 +3006,7 @@ test('document Course Builder preserves the lesson, real save acknowledgements a
       expect(after.visualScale).toBe(1);
       expect(after.cssZoom).toBe('1');
       expect(after.overflow).toBeLessThanOrEqual(0);
-      await nativeTitle.focus();
-      await nativeTitle.press('Tab');
-      await expect(nativeSummary).toBeFocused();
+      await tabThroughLesson(nativeEditor);
       await hitTarget(nativeSummary, 'native-zoom-200:keyboard-summary');
       await expect(nativeEditor.getByTestId('course-save-state')).toContainText(
         'Изменения сохранены',
