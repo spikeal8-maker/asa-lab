@@ -1,7 +1,13 @@
 import { useAnchoredMenu } from './studio-code-ui';
-import { connectedPorts, type LiveInstruments } from './studio-simple';
+import { connectedPorts, pusherAvailable, type LiveInstruments } from './studio-simple';
 import { ValuePad } from './StudioCommandBuilder';
-import { shortCommands, commandGroup, hardwareChoices } from './studio-actions';
+import {
+  shortCommands,
+  commandGroup,
+  commandArguments,
+  argumentRule,
+  keyLabel,
+} from './studio-actions';
 
 import type { ArmConfig, ArmPresetId } from './studio-arm-model.js';
 import {
@@ -29,6 +35,68 @@ import { sensorBlocks } from './studio-sensor-blocks';
 import './studio-program-tools.css';
 
 import { insertStudioCommand, studioCompletions } from './studio-command-library';
+function LiveKeys({ keys }: { keys: readonly string[] }) {
+  const held = useRef(new Map<number, string>());
+  const [pressed, setPressed] = useState<string[]>([]);
+  function change(id: number, key?: string) {
+    if (key) held.current.set(id, key);
+    else if (!held.current.delete(id)) return;
+    const detail = [...new Set(held.current.values())];
+    setPressed(detail);
+    window.dispatchEvent(new CustomEvent('studio-code-keys', { detail }));
+  }
+  useLayoutEffect(() => {
+    const map = held.current;
+    function clear() {
+      map.clear();
+      window.dispatchEvent(new CustomEvent('studio-code-keys', { detail: [] }));
+    }
+    function release() {
+      clear();
+      setPressed([]);
+    }
+    window.addEventListener('blur', release);
+    document.addEventListener('visibilitychange', release);
+    return () => {
+      window.removeEventListener('blur', release);
+      document.removeEventListener('visibilitychange', release);
+      clear();
+    };
+  }, [keys]);
+  return (
+    <div className="studio-live-keys" role="group" aria-label="Клавиши программы">
+      {keys.map((key) => (
+        <button
+          type="button"
+          key={key}
+          aria-pressed={pressed.includes(key)}
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            change(e.pointerId, key);
+          }}
+          onPointerUp={(e) => change(e.pointerId)}
+          onPointerCancel={(e) => change(e.pointerId)}
+          onLostPointerCapture={(e) => change(e.pointerId)}
+          onKeyDown={(e) => {
+            if (e.key === ' ' || e.key === 'Enter') {
+              e.preventDefault();
+              if (!e.repeat) change(-1, key);
+            }
+          }}
+          onKeyUp={(e) => {
+            if (e.key === ' ' || e.key === 'Enter') change(-1);
+          }}
+          onBlur={() => change(-1)}
+        >
+          {keyLabel(key)}
+        </button>
+      ))}
+    </div>
+  );
+}
 const blockCommands = [
   [
     'Как начать',
@@ -40,11 +108,15 @@ const blockCommands = [
   ],
   [
     'Датчики',
-    'Нажмите на датчик в палитре или дважды на датчик в программе. Чтобы использовать показание, подставьте его вместо числа.',
+    'Нажмите на датчик в палитре или дважды на датчик в программе. Выберите «На монитор» или подставьте показание вместо числа.',
   ],
   [
     'Условия',
-    'Перетащите сравнение на «да» в блоке «если». Вставьте датчик в левую часть и укажите порог справа.',
+    'Нажмите на сравнение и выберите «условие» внизу. Подставьте датчик в левую часть, а справа укажите порог.',
+  ],
+  [
+    'Клавиши',
+    'Для управления во время запуска поместите проверку клавиши под «Повторять всегда». Нужные кнопки появятся в мониторе.',
   ],
   [
     'Переменные',
@@ -76,6 +148,7 @@ export const StudioDrivePanel = forwardRef<
     readonly ev3?: boolean;
     readonly model?: 'user' | 'round' | 'ev3' | ArmPresetId | undefined;
     readonly arm?: ArmConfig | undefined;
+    readonly controls?: readonly string[] | undefined;
     readonly sendLesson?: (text: string) => boolean;
     readonly stepId?: string | undefined;
     readonly lessonOutput?: string | undefined;
@@ -105,6 +178,7 @@ export const StudioDrivePanel = forwardRef<
     stepId,
     lessonOutput,
     sendLesson,
+    controls,
     running,
     error,
     toolsHost,
@@ -138,6 +212,7 @@ export const StudioDrivePanel = forwardRef<
     ping,
     ev3,
     tt: model === 'user',
+    pusher: !instruments || pusherAvailable(instruments),
     hasSerial,
   };
   const quick = shortCommands(hardware, mode === 'cpp');
@@ -201,10 +276,10 @@ export const StudioDrivePanel = forwardRef<
   function selectArgument(target: HTMLTextAreaElement, next: string, caret: number, code: string) {
     const start = next.lastIndexOf(code, caret);
     const argument = quick.some(([s]) => commandText(s) === code)
-      ? /\b\d+(?:\.\d+)?\b/.exec(code)
+      ? commandArguments(hardware, code).find((item) => !item.choices && !item.text)
       : null;
     const at = argument && start >= 0 ? start + argument.index : caret;
-    const end = at + (argument && start >= 0 ? argument[0].length : 0);
+    const end = at + (argument && start >= 0 ? argument.value.length : 0);
     target.dataset['studioArgument'] = at + ':' + end;
     target.dataset['studioAfter'] = String(caret);
     requestAnimationFrame(() => target.setSelectionRange(at, end));
@@ -212,6 +287,7 @@ export const StudioDrivePanel = forwardRef<
   function insertCommand(code: string, dropLine?: number) {
     const target = editor.current;
     if (!target || running || mode === 'blocks') return;
+    setCompletion(undefined);
     const selected = target.value.slice(target.selectionStart, target.selectionEnd);
     const priorArgument = target.dataset['studioArgument'];
     const replaceArgument =
@@ -235,7 +311,7 @@ export const StudioDrivePanel = forwardRef<
     selectArgument(target, next, caret, code);
   }
   const [query, setQuery] = useState('');
-  const [args, setArgs] = useState<{ code: string; index: number; value: string }>();
+  const [args, setArgs] = useState<{ code: string; index: number; value: string; text: boolean }>();
   const keypad = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     if (args) keypad.current?.showModal();
@@ -306,7 +382,16 @@ export const StudioDrivePanel = forwardRef<
     }
   }, [fontSize, family]);
   const codeStyle = { fontSize, fontFamily: family, lineHeight: 1.5 };
-  const hardwareKey = [model, hardware.axes, lineCount, rear, hardware.ports?.join(',')].join(':');
+  const hardwareKey = [
+    model,
+    hardware.axes,
+    lineCount,
+    rear,
+    hardware.colorSensor,
+    hardware.distanceSensor,
+    hardware.pusher,
+    hardware.ports?.join(','),
+  ].join(':');
   useLayoutEffect(() => {
     setCompletion(undefined);
     setMore(false);
@@ -336,7 +421,7 @@ export const StudioDrivePanel = forwardRef<
     <dl>
       {entries.map(([original, description]) => {
         const code = commandText(original);
-        const numbers = mode === 'blocks' ? [] : [...code.matchAll(/-?\b\d+(?:\.\d+)?\b/g)];
+        const parameters = mode === 'blocks' ? [] : commandArguments(hardware, code);
         return (
           <div key={original}>
             <dt>
@@ -360,21 +445,20 @@ export const StudioDrivePanel = forwardRef<
             </dt>
             <dd>
               {description}
-              {numbers.length > 0 && (
+              {parameters.length > 0 && (
                 <span className="studio-arguments">
-                  {numbers.map((m) => {
-                    const choices = hardwareChoices(hardware, code, m.index!);
+                  {parameters.map(({ index, value, text, choices }) => {
                     if (choices)
                       return choices.options.length <= 1 ? (
-                        <span key={m.index}>{choices.options[0]?.[1]}</span>
+                        <span key={index}>{choices.options[0]?.[1]}</span>
                       ) : (
                         <select
                           disabled={running}
-                          key={m.index}
-                          value={m[0]}
+                          key={index}
+                          value={value}
                           aria-label={choices.name + ' в ' + code}
                           onChange={(e) =>
-                            setArgument(original, m.index!, m[0], e.currentTarget.value)
+                            setArgument(original, index, value, e.currentTarget.value)
                           }
                         >
                           {choices.options.map(([value, name]) => (
@@ -388,11 +472,11 @@ export const StudioDrivePanel = forwardRef<
                       <button
                         type="button"
                         disabled={running}
-                        key={m.index}
-                        aria-label={'Изменить ' + m[0] + ' в ' + code}
-                        onClick={() => setArgs({ code: original, index: m.index!, value: m[0] })}
+                        key={index}
+                        aria-label={'Изменить ' + value + ' в ' + code}
+                        onClick={() => setArgs({ code: original, index, value, text: !!text })}
                       >
-                        ✎ {m[0]}
+                        ✎ {value || 'Текст'}
                       </button>
                     );
                   })}
@@ -487,6 +571,22 @@ export const StudioDrivePanel = forwardRef<
       return '';
     }
   }, [mode, graph, generate]);
+  const wasRunning = useRef(false);
+  useLayoutEffect(() => {
+    // Open only on launch. Closing the monitor during a program stays effective.
+    const launch = running && !wasRunning.current;
+    wasRunning.current = running;
+    if (
+      launch &&
+      hasSerial &&
+      (controls?.length ||
+        /\b(?:show|say|print|Serial\.print(?:ln)?)\s*\(/.test(
+          mode === 'blocks' ? generated : source,
+        ))
+    ) {
+      setMonitorOpen(true);
+    }
+  }, [running, hasSerial, mode, generated, source, controls]);
   useImperativeHandle(
     ref,
     () => ({
@@ -674,7 +774,6 @@ export const StudioDrivePanel = forwardRef<
   return (
     <div
       className="robotics-studio-drive"
-
       onKeyDown={(event) => {
         if (event.key === 'Escape' && fontOpen) {
           setFontOpen(false);
@@ -743,7 +842,7 @@ export const StudioDrivePanel = forwardRef<
             lineCount={lineCount}
             rear={rear}
             ev3={ev3}
-            tt={model === 'user'}
+            tt={hardware.tt && hardware.pusher}
             hasSerial={hasSerial}
             onHistory={onHistory}
             value={graph}
@@ -1024,7 +1123,11 @@ export const StudioDrivePanel = forwardRef<
           onCancel={() => setArgs(undefined)}
         >
           <ValuePad
-            pad={{ text: false, value: args.value }}
+            pad={{
+              text: args.text,
+              value: args.value,
+              rule: args.text ? undefined : argumentRule(commandText(args.code), args.index),
+            }}
             onCancel={() => setArgs(undefined)}
             onSet={(v) => {
               const { code, index, value } = args;
@@ -1041,6 +1144,7 @@ export const StudioDrivePanel = forwardRef<
           className="studio-code-dock studio-example-serial"
         >
           {dockTitle('Монитор программы', () => setMonitorOpen(false))}
+          {monitorOpen && controls?.length ? <LiveKeys keys={controls} /> : null}
           <pre
             ref={monitor}
             role="log"
@@ -1051,7 +1155,12 @@ export const StudioDrivePanel = forwardRef<
             }}
           >
             {lessonOutput !== undefined
-              ? lessonOutput || 'Запустите программу с командой вывода на монитор.'
+              ? lessonOutput ||
+                (running
+                  ? controls?.length
+                    ? 'Удерживайте клавишу для управления.'
+                    : 'Жду вывод программы…'
+                  : 'Добавьте «На монитор» или show(1) и запустите программу.')
               : serial?.tx?.length
                 ? serial.tx.map((entry) => entry.text).join('')
                 : 'Запустите программу с командой вывода на монитор.'}

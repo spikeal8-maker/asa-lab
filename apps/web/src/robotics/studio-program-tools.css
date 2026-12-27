@@ -218,3 +218,38 @@
 .studio-v29 .studio-code-dock.robotics-studio-commands dl dt:has(> code) {
   padding: 8px 10px 0;
 }
+
+.studio-v29 .studio-code-dock .studio-arguments button {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .studio-v29 .studio-code-dock .studio-arguments :is(button, select) {
+    min-height: 36px;
+    min-width: 44px;
+  }
+}
+
+.studio-v29 .studio-live-keys {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 4px;
+}
+.studio-v29 .studio-live-keys button {
+  flex: none;
+  min-width: 46px;
+  min-height: 40px;
+  border-radius: 8px;
+  border: 1px solid #c8d2e0;
+  background: white;
+  color: var(--studio-ink);
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
+}
+.studio-v29 .studio-live-keys button[aria-pressed='true'] {
+  background: var(--studio-accent);
+  color: white;
+}
