@@ -29,6 +29,7 @@ import {
   removeWireVertex,
   removeSelectionFromDocument,
   removeSelectedWireBends,
+  routeSelectedWireOrthogonally,
   rotateSelectionInDocument,
   sceneBounds,
   snapComponentToBreadboard,
@@ -48,6 +49,13 @@ import {
   magneticWirePoint,
   wirePoints,
 } from '../workbench-geometry';
+
+import {
+  WIRE_COLORS,
+  WIRE_COLOR_NAMES,
+  QUICK_WIRE_COLORS,
+  EXTRA_WIRE_COLORS,
+} from '../workbench-model';
 
 const EMPTY: SchematicDocument = {
   schemaVersion: 4,
@@ -788,6 +796,64 @@ describe('Electronics M1 editor document operations', () => {
     expect(resistor?.pinIds).toEqual(
       document.components.find((item) => item.id === 'resistor')?.pinIds,
     );
+  });
+
+  it('keeps all twelve toolbar colours through a document round trip without redundant edits', () => {
+    const d = populated();
+    const start = d.components.find((c) => c.id === 'source')!;
+    const end = d.components.find((c) => c.id === 'resistor')!;
+    const wire = connectTerminals(
+      d,
+      { componentId: start.id, terminal: 'BAT+' },
+      { componentId: end.id, terminal: end.pinIds![0]! },
+      'w',
+      '#e3212b',
+      [],
+    );
+    if (wire.kind !== 'created') throw new Error('test wire');
+    let document = wire.document;
+    const selection = { kind: 'wire', id: 'w' } as const;
+    expect(new Set(WIRE_COLORS).size).toBe(12);
+    expect(new Set(Object.values(WIRE_COLOR_NAMES)).size).toBe(12);
+    expect([...QUICK_WIRE_COLORS, ...EXTRA_WIRE_COLORS]).toEqual(WIRE_COLORS);
+    for (const color of WIRE_COLORS) {
+      document = updateSelectedWireColor(document, selection, color) ?? document;
+      expect(updateSelectedWireColor(document, selection, color.toUpperCase())).toBeNull();
+      const saved = parseElectronicsDocument(JSON.parse(JSON.stringify(document)));
+      if (!saved.ok) throw Error(saved.message);
+      expect(saved.document.connections[0]).toMatchObject({
+        color,
+        from: wire.wire.from,
+        to: wire.wire.to,
+        vertices: [],
+      });
+    }
+  });
+
+  it('routes a selected wire once, preserving manual right angles and exact endpoint positions', () => {
+    const d = populated();
+    const a = d.components.find((c) => c.id === 'source')!;
+    const b = d.components.find((c) => c.id === 'resistor')!;
+    b.position = { x: b.position.x + 0.4, y: b.position.y + 100.5 };
+    const from = { componentId: a.id, terminal: 'BAT+' };
+    const to = { componentId: b.id, terminal: b.pinIds![0]! };
+    const start = terminalPositionInDocument(d, a, from.terminal)!;
+    const end = terminalPositionInDocument(d, b, to.terminal)!;
+    const selection = { kind: 'wire', id: 'w' } as const;
+    d.connections = [{ id: 'w', from, to, vertices: [], color: '#895434' }];
+    const next = routeSelectedWireOrthogonally(d, selection)!;
+    const routed = next.connections[0]!;
+    expect(routed).toMatchObject({ id: 'w', from, to, color: '#895434' });
+    expect(routed.vertices).toEqual(completeOrthogonalRoute(start, end, []));
+    expect(routed.vertices).toHaveLength(1);
+    expect(routeSelectedWireOrthogonally(next, selection)).toBeNull();
+    const viaX = start.x + 22.5;
+    d.connections[0]!.vertices = [
+      { x: viaX, y: start.y },
+      { x: viaX, y: end.y },
+    ];
+    expect(routeSelectedWireOrthogonally(d, selection)).toBeNull();
+    expect(routeSelectedWireOrthogonally(d, null)).toBeNull();
   });
 
   it('creates, colors, bends, moves, reconnects and straightens a wire', () => {

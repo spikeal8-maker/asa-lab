@@ -6,6 +6,8 @@
   --arduino-flyout-width: 330px;
   min-width: 0;
   height: var(--wb-visible-height, 100dvh);
+  /* The visual viewport resize event can arrive one frame after rotation. */
+  max-height: 100dvh;
   overflow: hidden;
   background: #eef1f4;
   color: #304352;
@@ -204,6 +206,9 @@ svg[data-servo-angle-degrees] {
   background: #fff;
   position: relative;
   z-index: 28;
+}
+.workbench-action-caption {
+  display: none;
 }
 .workbench-toolbar-group {
   display: flex;
@@ -460,7 +465,7 @@ svg[data-servo-angle-degrees] {
   color: #3f5666;
 }
 .workbench-pill.simulate:not(.running) svg {
-  color: #39779d;
+  color: inherit;
   fill: currentColor;
 }
 .workbench-pill.simulate.running {
@@ -471,7 +476,7 @@ svg[data-servo-angle-degrees] {
 .workbench-main {
   position: relative;
   width: 100%;
-  height: calc(100vh - var(--wb-header-height) - var(--wb-toolbar-height));
+  height: calc(100% - var(--wb-header-height) - var(--wb-toolbar-height));
   overflow: hidden;
 }
 .workbench-stage {
@@ -2307,7 +2312,7 @@ svg[data-servo-angle-degrees] {
   box-shadow: inset 0 0 0 1px #cbd4db;
 }
 /* The native menu must escape the toolbar's layer below the Code drawer (45).
-   Mobile keeps its intentional clipped, horizontally scrolling toolbar. */
+   Phone and tablet anchors are defined in workbench-responsive.css. */
 @media (min-width: 981px) {
   .workbench-toolbar:has(.workbench-wire-color[open]) {
     z-index: 46;
@@ -2432,8 +2437,8 @@ svg[data-servo-angle-degrees] {
   display: flex;
   align-items: center;
   min-width: 92px;
-  height: 48px;
-  padding: 0 16px;
+  height: 38px;
+  padding: 0 12px;
   font-size: 15px;
   font-weight: 500;
 }
@@ -2441,10 +2446,10 @@ svg[data-servo-angle-degrees] {
   min-width: 112px;
   height: 32px;
   margin-left: 8px;
-  border: 1px solid #dfe3e8;
-  border-radius: 3px;
-  background: transparent;
-  color: #34495e;
+  border: 1px solid #d7e2ea;
+  border-radius: 8px;
+  background: #fff;
+  color: #26475e;
 }
 .workbench-stage-controls {
   left: 8px;
@@ -4932,11 +4937,12 @@ html.arduino-palette-resizing * {
   .workbench-simulation-time {
     flex-shrink: 0;
   }
-  .workbench-wire-color-menu {
-    position: fixed;
-    top: calc(var(--wb-header-height) + var(--wb-toolbar-height));
-    left: 8px;
-  }
+}
+.workbench-breadboard-tools .workbench-wire-color-menu {
+  position: fixed;
+  max-height: calc(100dvh - 8px);
+  overflow-y: auto;
+  box-sizing: border-box;
 }
 
 /* Compact desktop: spend the row on controls and complete labels, not gaps. */
@@ -5010,11 +5016,6 @@ html.arduino-palette-resizing * {
 .workbench-shell.library-collapsed {
   --wb-library-width: 32px;
 }
-.workbench-main {
-  height: calc(
-    var(--wb-visible-height, 100dvh) - var(--wb-header-height) - var(--wb-toolbar-height)
-  );
-}
 .workbench-inspector {
   width: var(--wb-inspector-width);
   max-height: calc(100% - 24px);
@@ -5050,7 +5051,6 @@ html.arduino-palette-resizing * {
     --wb-library-closed-height: calc(44px + env(safe-area-inset-bottom));
     width: 100%;
     min-width: 0;
-    height: var(--wb-visible-height, 100dvh);
     overflow: hidden;
   }
   .workbench-header {
@@ -5200,7 +5200,7 @@ html.arduino-palette-resizing * {
     height: 21px;
     margin: 0;
   }
-  .workbench-toolbar-group.right .workbench-pill:last-child:not(.simulate):not(.code) {
+  .workbench-toolbar-group.right .workbench-pill[aria-disabled='true'] {
     display: none;
   }
   .workbench-stage,
@@ -5600,7 +5600,7 @@ html.arduino-palette-resizing * {
   height: 26px;
 }
 .workbench-wire-color-menu {
-  grid-template-columns: repeat(3, 28px);
+  grid-template-columns: repeat(4, 28px);
   gap: 4px;
   width: max-content;
   padding: 5px;

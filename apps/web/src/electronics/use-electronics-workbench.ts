@@ -49,6 +49,7 @@ import {
   clientToWorld,
   clamp,
   completeOrthogonalRoute,
+  orthogonalDraftBends,
   gestureViewport,
   freeWirePoint,
   lockOrthogonalBend,
@@ -95,7 +96,7 @@ import {
   sceneBounds,
   snapComponentToBreadboard,
   terminalPositionInDocument,
-  toggleSelectedWireRoute,
+  routeSelectedWireOrthogonally,
   updateSelectedWireColor,
   updateSelectionName,
   updateSelectionProperties,
@@ -2433,8 +2434,13 @@ export function useElectronicsWorkbenchHost(
       );
   }
 
+  function clearWireAssist(): void {
+    wireAssistAxisRef.current = null;
+    setWireGuide(null);
+  }
+
   function setWireColor(color: string): void {
-    if (!structuralEditAllowed()) return;
+    if (selectedWire && !structuralEditAllowed()) return;
     setActiveWireColor(color);
     if (!document) return;
     const next = updateSelectedWireColor(document, selection, color);
@@ -2445,13 +2451,26 @@ export function useElectronicsWorkbenchHost(
     if (!structuralEditAllowed()) return;
     const nextMode = !orthogonalWireMode;
     setOrthogonalWireMode(nextMode);
+    clearWireAssist();
+    if (pendingStart && wirePreviewEnd) {
+      // A mode change while drawing is preview-only until a real terminal is chosen.
+      setWirePreviewVertices(
+        nextMode
+          ? completeOrthogonalRoute(pendingStart, wirePreviewEnd, wireDraftVertices)
+          : wireDraftVertices,
+      );
+    }
     if (nextMode && document && selection?.kind === 'wire') {
-      const next = toggleSelectedWireRoute(document, selection);
-      if (next) commitDocument(next, 'Провод проложен автоматически под прямыми углами.');
-      return;
+      const next = routeSelectedWireOrthogonally(document, selection);
+      if (next) {
+        commitDocument(next, 'Провод проложен под 90°. Отмена вернёт прежние изгибы.');
+        return;
+      }
     }
     setNotice(
-      nextMode ? 'Фиксация провода под 90° включена.' : 'Свободная прокладка провода включена.',
+      nextMode
+        ? 'Режим 90° включён. Участки идут по горизонтали или вертикали.'
+        : 'Свободная прокладка. Существующие изгибы сохранены.',
     );
   }
 
@@ -2483,8 +2502,7 @@ export function useElectronicsWorkbenchHost(
     setWirePreviewVertices([]);
     setWirePreviewEnd(null);
     setReconnectHover(null);
-    wireAssistAxisRef.current = null;
-    setWireGuide(null);
+    clearWireAssist();
   }
 
   function beginWireAtTerminal(componentId: string, terminal: Terminal): void {
@@ -2496,12 +2514,18 @@ export function useElectronicsWorkbenchHost(
     setWireDraftVertices([]);
     setWirePreviewVertices([]);
     setReconnectHover(null);
-    wireAssistAxisRef.current = null;
-    setWireGuide(null);
+    clearWireAssist();
     setWirePreviewEnd(wireTerminalPoint(source));
     setNotice(
       'Ведите провод к цели. Щелчок добавляет точку, Shift фиксирует участок под 90°, Esc отменяет.',
     );
+  }
+
+  function finishWireDraft(start: Point, targetPoint: Point, forceOrthogonal: boolean) {
+    if (orthogonalWireMode) return completeOrthogonalRoute(start, targetPoint, wireDraftVertices);
+    return forceOrthogonal
+      ? completeOrthogonalRoute(start, targetPoint, wireDraftVertices, 'last')
+      : wireDraftVertices;
   }
 
   function commitPendingWireTo(
@@ -2523,10 +2547,7 @@ export function useElectronicsWorkbenchHost(
     const sourcePoint = wireTerminalPoint(source);
     const targetPoint = wireTerminalPoint(target);
     if (!sourcePoint || !targetPoint) return false;
-    const finalVertices =
-      orthogonalWireMode || forceOrthogonal
-        ? completeOrthogonalRoute(sourcePoint, targetPoint, wireDraftVertices)
-        : wireDraftVertices;
+    const finalVertices = finishWireDraft(sourcePoint, targetPoint, forceOrthogonal);
     const connected = connectTerminals(
       document,
       source,
@@ -2714,15 +2735,13 @@ export function useElectronicsWorkbenchHost(
     disableSoftAssist: boolean,
   ): Point {
     if (forceOrthogonal) {
-      wireAssistAxisRef.current = null;
-      setWireGuide(null);
+      clearWireAssist();
       return lockOrthogonalPoint(anchor, freeWirePoint(point));
     }
 
     const stage = stageRef.current;
     if (!stage || disableSoftAssist) {
-      wireAssistAxisRef.current = null;
-      setWireGuide(null);
+      clearWireAssist();
       return freeWirePoint(point);
     }
 
@@ -2898,7 +2917,9 @@ export function useElectronicsWorkbenchHost(
       const rawPoint = toWorld(event);
       setWireDraftVertices((current) => {
         if (current.length >= 48 || !pendingStart) return current;
-        const anchor = current[current.length - 1] ?? pendingStart;
+        // Shift locks just the new segment. Earlier free bends belong to the user.
+        const bends = orthogonalWireMode ? orthogonalDraftBends(pendingStart, current) : current;
+        const anchor = bends.at(-1) ?? pendingStart;
         const point = wireDraftPoint(
           anchor,
           rawPoint,
@@ -2906,11 +2927,10 @@ export function useElectronicsWorkbenchHost(
           orthogonalWireMode || event.shiftKey,
           event.altKey,
         );
-        const next = [...current, point];
+        const next = [...bends, point];
         setWirePreviewEnd(point);
         setWirePreviewVertices(next);
-        wireAssistAxisRef.current = null;
-        setWireGuide(null);
+        clearWireAssist();
         return next;
       });
       setNotice(
@@ -3043,22 +3063,20 @@ export function useElectronicsWorkbenchHost(
   ): void {
     const targetPoint = target ? wireTerminalPoint(target) : null;
     if (targetPoint) {
-      wireAssistAxisRef.current = null;
-      setWireGuide(null);
+      clearWireAssist();
       setWirePreviewEnd(targetPoint);
-      setWirePreviewVertices(
-        forceOrthogonal
-          ? completeOrthogonalRoute(start, targetPoint, wireDraftVertices)
-          : wireDraftVertices,
-      );
+      setWirePreviewVertices(finishWireDraft(start, targetPoint, forceOrthogonal));
       return;
     }
 
-    const anchor = wireDraftVertices[wireDraftVertices.length - 1] ?? start;
+    const bends = orthogonalWireMode
+      ? orthogonalDraftBends(start, wireDraftVertices)
+      : wireDraftVertices;
+    const anchor = bends.at(-1) ?? start;
     setWirePreviewEnd(
       wireDraftPoint(anchor, world, clientPoint, forceOrthogonal, disableSoftAssist),
     );
-    setWirePreviewVertices(wireDraftVertices);
+    setWirePreviewVertices(bends);
   }
 
   function handlePointerMove(event: PointerEvent<SVGSVGElement>): void {
@@ -3434,8 +3452,7 @@ export function useElectronicsWorkbenchHost(
     setWireDraftVertices([]);
     setWirePreviewVertices([]);
     setWirePreviewEnd(null);
-    wireAssistAxisRef.current = null;
-    setWireGuide(null);
+    clearWireAssist();
     setReconnectEndpoint(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);

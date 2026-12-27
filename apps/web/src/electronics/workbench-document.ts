@@ -9,7 +9,7 @@ import { photoresistorLightSourceId } from '@asa-lab/electronics';
 import { resolveElectricalModelIdentity } from '@asa-lab/electronics/simulation';
 import { liIonHolders, lithiumGeometry } from './li-ion-holder';
 import { newClientId } from '../client-id';
-import { terminalPositionInDocument } from './circuit-presentation';
+import { DEFAULT_WIRE_COLOR, terminalPositionInDocument } from './circuit-presentation';
 export { terminalPositionInDocument };
 import {
   catalogEntry,
@@ -27,8 +27,8 @@ import { breadboardHoleSearch } from './breadboard-spatial-index';
 import { productionBreadboard } from './production-manifest-adapter';
 import { paintedComponentBounds } from './component-presentation-geometry';
 import {
+  completeOrthogonalRoute,
   moveWireSegmentVertices,
-  snap,
   wirePoints,
   ULTRASONIC_TARGET_GEOMETRY,
   ultrasonicTransducerOrigin,
@@ -623,6 +623,9 @@ export function updateSelectedWireColor(
   color: string,
 ): SchematicDocument | null {
   if (selection?.kind !== 'wire') return null;
+  const wire = document.connections.find((item) => item.id === selection.id);
+  if (!wire || (wire.color ?? DEFAULT_WIRE_COLOR).toLowerCase() === color.toLowerCase())
+    return null;
   return {
     ...document,
     connections: document.connections.map((item) =>
@@ -631,7 +634,7 @@ export function updateSelectedWireColor(
   };
 }
 
-export function toggleSelectedWireRoute(
+export function routeSelectedWireOrthogonally(
   document: SchematicDocument,
   selection: Selection,
 ): SchematicDocument | null {
@@ -641,21 +644,15 @@ export function toggleSelectedWireRoute(
   const from = document.components.find((item) => item.id === connection.from.componentId);
   const to = document.components.find((item) => item.id === connection.to.componentId);
   if (!from || !to) return null;
-  const start = terminalPosition(from, from.position, connection.from.terminal, from.rotation ?? 0);
-  const end = terminalPosition(to, to.position, connection.to.terminal, to.rotation ?? 0);
+  // Use the same physical contacts as the renderer, including pins bound to a board.
+  const start = terminalPositionInDocument(document, from, connection.from.terminal);
+  const end = terminalPositionInDocument(document, to, connection.to.terminal);
   if (!start || !end) return null;
   const current = connection.vertices ?? [];
-  const vertical =
-    Math.abs((current[0]?.x ?? start.x) - start.x) > Math.abs((current[0]?.y ?? start.y) - start.y);
-  const vertices = vertical
-    ? [
-        { x: start.x, y: snap((start.y + end.y) / 2) },
-        { x: end.x, y: snap((start.y + end.y) / 2) },
-      ]
-    : [
-        { x: snap((start.x + end.x) / 2), y: start.y },
-        { x: snap((start.x + end.x) / 2), y: end.y },
-      ];
+  const path = wirePoints(start, end, connection.vertices);
+  // Enabling a drawing mode must not replace an already square hand-routed path.
+  if (path.slice(1).every((p, i) => p.x === path[i]!.x || p.y === path[i]!.y)) return null;
+  const vertices = [...completeOrthogonalRoute(start, end, current)];
   return {
     ...document,
     connections: document.connections.map((item) =>

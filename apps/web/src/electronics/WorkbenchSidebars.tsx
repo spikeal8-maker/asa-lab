@@ -33,6 +33,7 @@ import {
   type ComponentResult,
 } from '@asa-lab/electronics';
 import { visualAsset } from './component-catalog';
+import { DEFAULT_WIRE_COLOR } from './circuit-presentation';
 import { ComponentPreview as ProductionPreview } from './component-preview';
 import {
   aaPackOptions,
@@ -45,7 +46,7 @@ import { ServoLoadControls } from './ServoLoadControls';
 import { PirSensorControls } from './PirSensorControls';
 import { UltrasonicDistanceControls } from './UltrasonicDistanceControls';
 import { CollapseIcon, DeleteIcon, ExpandIcon, WireIcon } from './workbench-icons';
-import { WIRE_COLOR_NAMES, WIRE_COLORS } from './workbench-model';
+import { WIRE_COLOR_NAMES, QUICK_WIRE_COLORS, EXTRA_WIRE_COLORS } from './workbench-model';
 import {
   defaultResistanceUnit,
   RESISTANCE_UNITS,
@@ -669,6 +670,7 @@ export function WorkbenchInspector({
         .map((v) => v.variantId),
     );
   }, [controller.document, controller.selectedComponent, controller.selectedFamily]);
+  const selectedWireColor = (c.selectedWire?.color ?? DEFAULT_WIRE_COLOR).toLowerCase();
   const selectedIsArduino = c.selectedEntry?.key === 'arduino-uno';
   const selectedIsL298n = c.selectedEntry?.key === 'l298n-motor-driver';
   const holder = c.selectedComponent;
@@ -2551,16 +2553,16 @@ export function WorkbenchInspector({
               data-testid="wire-inspector-compact"
             >
               <div className="workbench-wire-swatches" aria-label="Цвет выбранного провода">
-                {WIRE_COLORS.map((color) => (
+                {QUICK_WIRE_COLORS.map((color) => (
                   <button
                     key={color}
                     type="button"
-                    className={(c.selectedWire?.color ?? '#e3212b') === color ? 'active' : ''}
+                    className={selectedWireColor === color ? 'active' : ''}
                     style={{ background: color }}
                     onClick={() => c.setWireColor(color)}
                     aria-label={`Цвет провода: ${WIRE_COLOR_NAMES[color]}`}
                     title={WIRE_COLOR_NAMES[color]}
-                    aria-pressed={(c.selectedWire?.color ?? '#e3212b') === color}
+                    aria-pressed={selectedWireColor === color}
                     disabled={c.simulationRunning}
                   />
                 ))}
@@ -2588,6 +2590,28 @@ export function WorkbenchInspector({
                     …
                   </summary>
                   <div className="workbench-wire-more-menu">
+                    <div className="workbench-extra-colors" role="group" aria-label="Другие цвета">
+                      {EXTRA_WIRE_COLORS.map((color) => (
+                        <button
+                          key={color}
+                          type="button"
+                          aria-label={`Цвет провода: ${WIRE_COLOR_NAMES[color]}`}
+                          title={WIRE_COLOR_NAMES[color]}
+                          disabled={c.simulationRunning}
+                          aria-pressed={selectedWireColor === color}
+                          onClick={(event) => {
+                            c.setWireColor(color);
+                            const details = event.currentTarget.closest('details');
+                            if (details) {
+                              details.open = false;
+                              details.querySelector('summary')?.focus({ preventScroll: true });
+                            }
+                          }}
+                        >
+                          <span style={{ background: color }} />
+                        </button>
+                      ))}
+                    </div>
                     <button type="button" onClick={() => c.beginReconnect('from')}>
                       Переподключить начало
                     </button>
