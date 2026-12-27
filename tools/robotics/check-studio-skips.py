@@ -210,7 +210,33 @@ def evaluate(report, enabled=()):
             'studio': sum(len(v) for (path, _), v in observed.items() if path == REGRESSION)}
 
 
+def current_summary(result):
+    checks = result['checks']
+    print('\n### Повторяемые измерения MuJoCo')
+    print(f"\nВыполнено {len(checks)} из 29, сборка npm {result['stock']}. "
+          f"Сохранено рядов — {result['streams']}, записей — {result['samples']}.")
+    print('\n| Трасса | Контакты вне допуска | Начало интервалов, мкс |')
+    print('| --- | ---: | --- |')
+    for key, title in [('five', 'Пять участков'), ('union', 'Объединённая')]:
+        run = result['contacts'][key + '-powered']
+        times = ', '.join(map(str, run['timesUs'])) or '—'
+        verdict = checks[key + '-drive']['facts']['powered']['surface']
+        print(f"| {title} · {verdict} | {run['rejected']} | {times} |")
+    sphere = checks['sphere-drive']['facts']
+    print(f"\nСдвиг мяча при включённом двигателе {sphere['powered']['displacement']:.4f} м, "
+          f"в контроле {sphere['control']['displacement']:.3g} м.")
+    lean = [v['angle'] for v in checks['tilt']['facts']['observations']]
+    print(f"\nЗапас опоры в 401 позе {result['supportMinM'] * 1000:.4f}–"
+          f"{result['supportMaxM'] * 1000:.4f} мм. Крен 45° при задании "
+          f"{lean[0]:.2f}° и {lean[1]:.2f}°. Порог статической модели "
+          f"{checks['tilt']['facts']['criticalDeg']:.2f}°.")
+    print('\nВыполнение измерения и соответствие физическому допуску учитываются отдельно. '
+          'Отчёт об исходных сборках и архивах приведён ниже.')
+
+
 def summary(audit):
+    if fresh := audit.get('fresh'):
+        current_summary(fresh)
     print('\n### Исходные 30 проверок физики №1071')
     counts = Counter(row['status'] for row in audit['checks'])
     print(f"\nПройдено {counts['PASS']}, без запуска {counts['NOT_RUN']}, "
@@ -232,10 +258,12 @@ def summary(audit):
         print(f"\nАрхив банки · {geometry['poses']} поз, запас опоры "
               f"{geometry['minimumMarginM'] * 1000:.4f}–{geometry['maximumMarginM'] * 1000:.4f} мм. "
               f"Кадров рампы — {geometry['rampProfiles']}.")
-    print('\n| Сценарий | Запуск | Условия и предыдущие результаты |')
-    print('| --- | --- | --- |')
+    links = {item['gate']: name for name, item in (fresh or {}).get('checks', {}).items()}
+    print('\n| Сценарий | Исходный запуск | Связанный новый тест | Условия и предыдущие результаты |')
+    print('| --- | --- | --- | --- |')
     for row in audit['checks']:
-        print(f"| {row['label']} | {row['status']} | {row['requirement']} |")
+        related = next((links[g] for g in reversed(row['gates'].split()) if g in links), '—')
+        print(f"| {row['label']} | {row['status']} | {related} | {row['requirement']} |")
     print('\nПропуски не засчитываются. Подробности и точные имена — в physics.json.')
     for error in audit['errors']:
         print(f'- {error}')
@@ -248,6 +276,7 @@ if __name__ == '__main__':
         result = evaluate(source)
     else:
         result = json.loads(source.read_text(encoding='utf-8'))
-        if len(result['checks']) != len(EXPECTED) or not result.get('drive'):
+        if (len(result['checks']) != len(EXPECTED) or not result.get('drive')
+                or len(result.get('fresh', {}).get('checks', {})) != 29):
             result['errors'].append('Нет полных результатов физики и измерений TT')
     raise SystemExit(summary(result))
