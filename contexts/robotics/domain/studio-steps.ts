@@ -4,7 +4,7 @@ export const studioSteps = {
   lesson_back: { label: 'Назад', unit: 'см', initial: 10 },
   lesson_left: { label: 'Повернуть влево', unit: '°', initial: 90 },
   lesson_right: { label: 'Повернуть вправо', unit: '°', initial: 90 },
-  lesson_power: { label: 'Мощность движения', unit: '%', initial: 35 },
+  lesson_power: { label: 'Мощность для поворота колеса', unit: '%', initial: 35 },
   lesson_go_s: { label: 'Вперёд', unit: 'с', initial: 1 },
   lesson_back_s: { label: 'Назад', unit: 'с', initial: 1 },
   lesson_left_s: { label: 'Влево', unit: 'с', initial: 1 },
@@ -81,4 +81,39 @@ export function* travel(
   }
   const brake = clock();
   while (clock() - brake < 0.5) yield [0, 0];
+}
+
+/** Relative angle, measured at the wheel. The other motor keeps its setpoint. */
+export function* rotateWheel(
+  angle: number,
+  maxRpm: number,
+  read: () => Feedback['left'],
+  clock: () => number,
+) {
+  if (!Number.isFinite(angle) || Math.abs(angle) > 36000)
+    throw Error('Задайте угол колеса в пределах 100 оборотов.');
+  const direction = Math.sign(angle);
+  const target = Math.abs(angle);
+  const origin = read().turns;
+  const start = clock();
+  let best = 0,
+    last = start;
+  while (true) {
+    const wheel = read();
+    const progress = (wheel.turns - origin) * 360 * direction;
+    const remaining = target - progress;
+    if (remaining <= 0.3) break;
+    if (progress - best > 0.1) {
+      best = progress;
+      last = clock();
+    }
+    if (clock() - last > 2 || clock() - start > 5 + (4 * target) / (6 * maxRpm))
+      throw Error(
+        'Колесо не повернулось на заданный угол. Проверьте мотор, нагрузку и препятствия.',
+      );
+    // One rpm is six degrees per second. Slow down before the target
+    // using the measured speed and the same coast interval as travel().
+    const coast = Math.max(0, wheel.rpm * direction) * 6 * 0.097;
+    yield direction * Math.min(maxRpm, Math.max(0.8, ((remaining - coast) * 7) / 6));
+  }
 }

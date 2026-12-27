@@ -187,6 +187,7 @@ const quickCalls = new Set([
   'byte',
   'light',
   'stop',
+  'wheel',
   'drive',
   'spin',
   'on',
@@ -805,6 +806,14 @@ export function parseStudioText(source: string, cpp: boolean) {
               : block('robot_stop'),
           );
           break;
+        case 'wheel': {
+          n(2);
+          const side = motor(choice(0));
+          if (side !== 'LEFT' && side !== 'RIGHT')
+            fail(line, 'Выберите левый (1) или правый (2) мотор.');
+          add(block('lesson_wheel', { ANGLE: arg(1) }, { MOTOR: side }));
+          break;
+        }
         case 'drive':
         case 'spin': {
           const both = args.length === 1;

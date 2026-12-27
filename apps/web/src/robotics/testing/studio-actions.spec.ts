@@ -12,6 +12,8 @@ import {
   blockTemplate,
   isValue,
   shortCommands,
+  simplePalette,
+  hardwareChoices,
   choices,
 } from '../studio-actions';
 import { parseStudioText, extendedStudioText } from '../studio-text';
@@ -19,7 +21,15 @@ import { parseArmText } from '../studio-arm-text';
 import { exampleWorkspace, studioExamples } from '../studio-lessons';
 import { toRoboticsWebProject, parseRoboticsProject } from '../robotics-project';
 import { createMechanicalSession } from '../use-mechanical-playback';
-import { createStudioEmptyField } from '../world';
+import {
+  createStudioEmptyField,
+  measureRoboticsDistance,
+  createRoboticsWorldState,
+} from '../world';
+import { studioArmConfig } from '../studio-arm-config';
+import { readArmSensor } from '../studio-arm-sensors';
+import { sensorBlocks } from '../studio-sensor-blocks';
+import { connectedPorts, sampleInstrument } from '../studio-simple';
 
 type Block = ReturnType<typeof createStudioBlockWorkspace>['blocks']['blocks'][number];
 const sensors = {
@@ -30,6 +40,197 @@ const sensors = {
   rpm: 160,
 };
 describe('Studio simple palette', () => {
+  const wheels = {
+    arm: false,
+    ev3: false,
+    tt: true,
+    ping: false,
+    lineCount: 2,
+    rear: 0,
+    distanceSensor: true,
+    colorSensor: false,
+    hasSerial: true,
+    axes: 0,
+  };
+  it('only offers motor primitives, current sensors and meaningful defaults', () => {
+    expect(simplePalette(wheels, 'Движение').flat()).toEqual([
+      'robot_motors',
+      'robot_motor',
+      'robot_wheels',
+      'robot_turn',
+      'robot_motor_stop',
+      'lesson_power',
+      'lesson_wheel',
+      'lesson_servo',
+    ]);
+    expect(
+      simplePalette({ ...wheels, ports: [] }, 'Датчики')
+        .flat()
+        .filter((t) => /range|distance|pin|available|read$/.test(t) && t !== 'lesson_servo_read'),
+    ).toEqual([]);
+    expect(simplePalette({ ...wheels, ports: [3] }, 'Датчики').flat()).toContain('lesson_range');
+    expect(simplePalette({ ...wheels, arm: true }, 'Движение').flat()).not.toContain(
+      'lesson_wheel',
+    );
+    for (const cpp of [true, false]) {
+      const keys = shortCommands({ ...wheels, ports: [3] }, cpp)
+        .map(([s]) => s)
+        .join(' ');
+      expect(keys).toContain('dist(3)');
+      expect(keys).not.toMatch(
+        /\b(?:go|back|left|right|go_s|back_s|left_s|right_s|pwm|pin|read|ready|adc)\(|dist\(1\)/,
+      );
+    }
+    for (const type of ['lesson_if', 'lesson_if_else', 'lesson_while'] as const)
+      expect(blockTemplate(type)).toMatchObject({
+        inputs: { CONDITION: { shadow: { type: 'lesson_boolean' } } },
+      });
+  });
+  it('only offers connected hardware while keeping numeric arguments editable', () => {
+    const h = { ...wheels, ports: [2, 4], rear: 1 };
+    const options = (code: string) =>
+      hardwareChoices(h, code, code.lastIndexOf('(') + 1)?.options.map(([value]) => value);
+    expect(options('wheel(1, 90)')).toEqual([1, 2]);
+    expect(options('drive(1, 40)')).toEqual([1, 2]);
+    expect(options('drive(40)')).toBeUndefined();
+    expect(options('show(line(1))')).toEqual([1, 2, 4]);
+    expect(options('show(dist(2))')).toEqual([2, 4]);
+    expect(shortCommands(h, false).filter(([code]) => code.includes('dist('))).toHaveLength(1);
+  });
+  it('samples the selected live socket and distinguishes unplugged sensors from zero', () => {
+    const base = createStudioRoboticsProject(createStudioEmptyField());
+    const left = {
+      owner: 'user',
+      port: 2 as const,
+      sensor: 'hc-sr04' as const,
+      forward: 0,
+      left: 0.07,
+      height: 0.08,
+      angle: Math.PI / 2,
+      enabled: true,
+    };
+    const world = {
+      ...base.world,
+      initialPose: { ...base.world.initialPose, headingRadians: 0, yMeters: 1.8 },
+      rangeMounts: [left, { ...left, port: 3 as const, enabled: false }],
+    };
+    const state = createRoboticsWorldState(world);
+    const live = {
+      world,
+      state,
+      assembly: { version: 1 as const, selected: 'user' as const, arms: {} },
+      distance: measureRoboticsDistance(world, state.pose),
+    };
+    expect(connectedPorts(live)).toEqual([1, 2]);
+    expect(sampleInstrument(live, 'lesson_range', () => '2', 0)).toBe('Д2 · 53 см');
+    expect(sampleInstrument(live, 'lesson_range', () => '3', 0)).toBe('Д3 · отключён');
+  });
+  it.each(['arm-parallel', 'arm-articulated', 'arm-articulated-long'] as const)(
+    'reads both wrist sensors from %s rather than a rover echo',
+    (selected) => {
+      const world = createStudioEmptyField(),
+        state = createRoboticsWorldState(world);
+      const initial = studioArmConfig(selected, undefined);
+      const saved = {
+        angles: initial.angles,
+        tool: 'gripper' as const,
+        gripper: 1,
+        toolActive: false,
+        sensors: { color: true, distance: true },
+      };
+      const live = {
+        world,
+        state,
+        assembly: { version: 1 as const, selected, arms: { [selected]: saved } },
+        distance: measureRoboticsDistance(world, state.pose),
+      };
+      const arm = studioArmConfig(selected, saved);
+      const d = readArmSensor(world, state, arm, 'distance'),
+        c = readArmSensor(world, state, arm, 'color');
+      expect(sampleInstrument(live, 'lesson_distance', () => '', 0)).toEqual(
+        d.cm === 999 ? 'Нет эха' : Number(d.cm.toFixed(1)).toLocaleString('ru') + ' см',
+      );
+      expect(sampleInstrument(live, 'lesson_color', () => 'G', 0)).toEqual(
+        c.cm === 999 ? 'Вне поля' : String(c.rgb[1]),
+      );
+      saved.sensors.distance = false;
+      expect(sampleInstrument(live, 'lesson_distance', () => '', 0)).toBe('Датчик отключён');
+    },
+  );
+  it('round-trips both editable stop examples through the two source languages', () => {
+    for (const cpp of [true, false])
+      for (const useMark of [true, false]) {
+        const text = generateStudioSimple(sensorBlocks(useMark, 3), cpp);
+        expect(text).toContain(useMark ? 'mark()' : 'dist(3) <= 60');
+        const restored = parseStudioText(text, cpp);
+        const run = createLessonMachine(restored, { ...sensors, mark: () => true });
+        expect(run.step(0).leftRpm).toBe(0);
+        const clear = createLessonMachine(restored, { ...sensors, distance: () => 90 });
+        expect(clear.step(0).leftRpm).toBeGreaterThan(0);
+      }
+  });
+  it('uses the selected encoder relative to its starting angle and stops a stalled motor', () => {
+    const ws = parseStudioText('drive(2, 20)\npower(50)\nwheel(1, -90)\nwait(1)', false);
+    const right = {
+        turns: 0,
+        rpm: 0,
+        torqueNm: 0,
+        powerW: 0,
+        slipping: false,
+        workJ: 0,
+        utilization: 0,
+        derated: false,
+        stalled: false,
+      },
+      left = { ...right, turns: 4 };
+    const run = createLessonMachine(ws, { ...sensors, drive: () => ({ left, right }) });
+    expect(run.step(0)).toMatchObject({ leftRpm: -80, rightRpm: 32 });
+    right.turns = 1;
+    expect(run.step(0.1).leftRpm).toBeLessThan(0);
+    left.turns = 3.75;
+    expect(run.step(0.1)).toMatchObject({ leftRpm: 0, rightRpm: 32 });
+    const stalled = createLessonMachine(ws, { ...sensors, drive: () => ({ left, right }) });
+    stalled.step(0);
+    expect(() => stalled.step(2.1)).toThrow(/Колесо/);
+    for (const invalid of ['wheel(3, 90)', 'wheel(1)', 'wheel(1, 90, 2)'])
+      expect(() => parseStudioText(invalid, false)).toThrow();
+  });
+  it.each(['user', 'round', 'ev3'] as const)(
+    'rotates a real wheel with power and braking on %s',
+    (selected) => {
+      const studioAssembly = { version: 1, selected, arms: {} } as const;
+      const robot = studioRobotGeometry(studioAssembly);
+      const base = toRoboticsWebProject(
+        createStudioRoboticsProject({
+          ...createStudioEmptyField(),
+          physicsProfile: 'rigid-body-3d-v1',
+          robot,
+          initialPose: { xMeters: 0.6, yMeters: 1.2, headingRadians: 0 },
+        }),
+      );
+      const source = 'power(35)\nwheel(2, 360)\nwait(1)';
+      const workspace = parseStudioText(source, false);
+      for (const mode of ['blocks', 'python', 'cpp'] as const) {
+        const run = createMechanicalSession({
+          ...base,
+          world: { ...base.world, robot },
+          studioAssembly,
+          studioDrive: {
+            mode,
+            active: true,
+            source,
+            cppSource: generateStudioSimple(workspace, true),
+            workspace,
+          },
+        });
+        const { state, finished } = run(8_000_000);
+        expect(finished).toBe(true);
+        expect(state.drive?.right.turns).toBeCloseTo(1, 1);
+        expect(Math.abs(state.drive!.left.turns)).toBeLessThan(0.05);
+      }
+    },
+    30000,
+  );
   for (const cpp of [true, false]) {
     it('every selectable block has a valid template and editable source ' + cpp, () => {
       const models = ['user', 'round', 'ev3', 'arm'];
@@ -230,7 +431,7 @@ describe('Studio simple palette', () => {
       },
     };
     const cppSource = generateStudioSimple(ws, true);
-    expect(cppSource.trim()).toBe('// Заметка\nwait(0.55);');
+    expect(cppSource.trim()).toBe('// Заметка\nwait(1);');
     const base = toRoboticsWebProject(createStudioRoboticsProject(createStudioEmptyField()));
     const run = createMechanicalSession({
       ...base,
@@ -238,7 +439,8 @@ describe('Studio simple palette', () => {
       studioDrive: { mode: 'cpp', active: true, source: '', cppSource },
     });
     expect(run(300_000).finished).toBe(false);
-    expect(run(650_000).finished).toBe(true);
+    expect(run(650_000).finished).toBe(false);
+    expect(run(1_100_000).finished).toBe(true);
     expect(parseArmText(cppSource, true).blocks.blocks[0]!.inputs?.DO?.block?.type).toBe(
       'asa_wait',
     );

@@ -38,12 +38,16 @@
 }
 @media (min-width: 901px) {
   .studio-v29
-    .robotics-studio-drive:has(.robotics-studio-blocks):has(.studio-code-dock:not([hidden])) {
+    .robotics-studio-drive:has(.robotics-studio-blocks):has(
+      .studio-code-dock:not([hidden], .studio-example-serial)
+    ) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) clamp(235px, 24vw, 420px);
     grid-template-rows: minmax(0, 1fr) auto;
   }
-  .studio-v29 .robotics-studio-drive:has(.robotics-studio-blocks) .studio-code-dock:not([hidden]) {
+  .studio-v29
+    .robotics-studio-drive:has(.robotics-studio-blocks)
+    .studio-code-dock:not([hidden], .studio-example-serial) {
     grid-area: 1/2/3/3;
     max-height: 100%;
     height: 100%;
@@ -408,10 +412,9 @@
   position: relative;
 }
 .studio-v29 .studio-code-font {
-  position: absolute;
-  right: 6px;
-  top: 6px;
-  max-width: calc(100% - 12px);
+  position: fixed;
+  overflow: auto;
+  max-width: calc(100vw - 12px);
   display: flex;
   align-items: center;
   gap: 5px;
@@ -420,7 +423,7 @@
   box-shadow: 0 4px 16px #25397120;
   border: 1px solid #cfdaf0;
   border-radius: 9px;
-  z-index: 8;
+  z-index: 140;
 }
 .studio-v29 .studio-code-font :is(button, select) {
   height: 30px;
@@ -646,15 +649,6 @@
   }
 }
 
-/* The insertion form must never intercept a pointer over an editable block. */
-.studio-v29 .robotics-studio-blocks:has(.studio-block-insert[open]) .robotics-studio-workspace {
-  margin-top: min(132px, 42%);
-}
-.studio-v29 .robotics-studio-blocks .studio-block-insert[open] .robotics-studio-block-tools {
-  width: calc(100% - 12px);
-  max-height: min(126px, calc(42% - 4px));
-  overflow: auto;
-}
 @media (max-width: 900px) {
   .studio-v29.robotics-lab[data-studio='true'][data-section='robot']
     .studio-context-toolbar
@@ -1120,8 +1114,7 @@
 .studio-window-layer .studio-window-list {
   max-height: calc(100% - 8px);
   overflow-y: auto;
-  right: 48px;
-  top: 4px;
+  max-width: calc(100vw - 12px);
   width: 184px;
   padding: 6px;
   display: grid;

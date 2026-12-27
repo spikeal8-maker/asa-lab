@@ -21,9 +21,19 @@ interface Props {
 
 /** Program-only opening preserves the project field, assembly and inactive text/blocks. */
 export function StudioExampleLibrary({ running, mode, onApply, model = 'user' }: Props) {
-  const examples = studioExamples.filter(
-    (e) => e.family === (model.startsWith('arm-') ? 'arm' : 'mobile'),
-  );
+  const first = ['drive-ramp', 'encoder-one-turn', 'distance-stop', 'keyboard-drive'];
+  const examples = studioExamples
+    .filter((e) => e.family === (model.startsWith('arm-') ? 'arm' : 'mobile'))
+    .map((example) => {
+      const algorithm = example.algorithm.split(' В Arduino')[0]!;
+      return {
+        ...example,
+        algorithm,
+        sensors: example.id === 'line' ? 'Два датчика линии' : example.sensors,
+        folder: first.includes(example.id) ? ['Первые шаги', 'Моторы и датчики'] : example.folder,
+      };
+    })
+    .sort((a, b) => Number(first.includes(b.id)) - Number(first.includes(a.id)));
   const folders = [...new Set(examples.map((e) => e.folder[0]))];
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<StudioExample | null>(null);

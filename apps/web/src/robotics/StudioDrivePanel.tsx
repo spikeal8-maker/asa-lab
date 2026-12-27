@@ -1,6 +1,8 @@
-import { StudioCommandBuilder } from './StudioCommandBuilder';
-import { shortCommands } from './studio-actions';
-import { armCommands } from './studio-arm-text';
+import { useAnchoredMenu } from './studio-code-ui';
+import { connectedPorts, type LiveInstruments } from './studio-simple';
+import { ValuePad } from './StudioCommandBuilder';
+import { shortCommands, commandGroup, hardwareChoices } from './studio-actions';
+
 import type { ArmConfig, ArmPresetId } from './studio-arm-model.js';
 import {
   forwardRef,
@@ -16,8 +18,6 @@ import {
   createStudioBlockWorkspace,
   generateStudioSimple,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
-  STUDIO_EV3_MARK_EXAMPLE,
-  STUDIO_SONAR_DRIVE_EXAMPLE,
   type StudioBlockWorkspace,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
@@ -28,37 +28,34 @@ import { StudioIcon } from './StudioIcon';
 import { sensorBlocks } from './studio-sensor-blocks';
 import './studio-program-tools.css';
 
-import {
-  commands,
-  studioTemplates,
-  insertStudioCommand,
-  studioCompletions,
-  cppCommands,
-  cppSerialCommands,
-  cppEv3Commands,
-  ev3Commands,
-} from './studio-command-library';
+import { insertStudioCommand, studioCompletions } from './studio-command-library';
 const blockCommands = [
   [
-    'Движение',
-    'У EV3 угол вилки меняется от 0 до 105°. Задайте направление и скорость моторов. Для остановки добавьте блок остановки.',
+    'Как начать',
+    'Нажмите на команду или перетащите её под «В начале». Внизу можно выбрать, куда добавить следующую команду.',
+  ],
+  [
+    'Повторение',
+    'Под «Повторять всегда» поместите команды, которые робот должен выполнять снова и снова.',
   ],
   [
     'Датчики',
-    'Если расстояние до препятствия в сантиметрах соответствует условию, выполняется первая ветвь. Иначе выполняется вторая.',
+    'Нажмите на датчик в палитре или дважды на датчик в программе. Чтобы использовать показание, подставьте его вместо числа.',
   ],
-  ['Управление', 'Повторите действия заданное число раз или добавьте ожидание.'],
   [
-    'Операторы',
-    'В сборщике нажмите ƒx рядом с числом и выберите вычисление. Можно сравнить числа, взять модуль или остаток и перевести значение в другой диапазон.',
+    'Условия',
+    'Перетащите сравнение на «да» в блоке «если». Вставьте датчик в левую часть и укажите порог справа.',
   ],
   [
     'Переменные',
-    'Задайте скорость, мощность, время или счётчик в начале программы, вне условий и циклов. В коде появятся имена переменных и выражения.',
+    'Откройте «Переменные» и нажмите «Создать переменную». Начальное значение задаётся при запуске.',
   ],
-  ['Комментарии', 'Подпишите замысел программы. Комментарии не влияют на движение.'],
+  [
+    'Блоки + код',
+    'Откройте код справа и выберите C++ или Python. Редактировать можно отдельную копию.',
+  ],
 ] as const;
-type Tool = 'preview' | 'reference' | 'serial';
+type Tool = 'reference';
 export interface StudioDrivePanelHandle {
   flush(): void;
   undo(): void;
@@ -82,6 +79,7 @@ export const StudioDrivePanel = forwardRef<
     readonly sendLesson?: (text: string) => boolean;
     readonly stepId?: string | undefined;
     readonly lessonOutput?: string | undefined;
+    readonly instruments?: LiveInstruments;
     readonly hasSerial?: boolean;
     readonly running: boolean;
     readonly toolsHost?: HTMLElement | null;
@@ -103,6 +101,7 @@ export const StudioDrivePanel = forwardRef<
     rear = 0,
     ev3,
     hasSerial = true,
+    instruments,
     stepId,
     lessonOutput,
     sendLesson,
@@ -129,6 +128,7 @@ export const StudioDrivePanel = forwardRef<
   const mode = program.mode ?? 'python';
   const showS3 = ev3 && mode === 'python';
   const hardware = {
+    ports: instruments ? connectedPorts(instruments) : undefined,
     arm: !!arm,
     axes: arm?.angles.length ?? 5,
     colorSensor: arm?.sensors.color,
@@ -141,47 +141,10 @@ export const StudioDrivePanel = forwardRef<
     hasSerial,
   };
   const quick = shortCommands(hardware, mode === 'cpp');
-  const [expanded, setExpanded] = useState(false);
+
   const [more, setMore] = useState(false);
-  const extras = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!more) return;
-    function outside(e: PointerEvent) {
-      if (!extras.current?.contains(e.target as Node)) setMore(false);
-    }
-    document.addEventListener('pointerdown', outside, true);
-    return () => document.removeEventListener('pointerdown', outside, true);
-  }, [more]);
-  const baseReference = arm
-    ? armCommands(arm.angles.length, mode === 'cpp', arm.sensors)
-    : mode === 'blocks'
-      ? blockCommands
-      : mode === 'cpp'
-        ? ev3
-          ? cppEv3Commands
-          : hasSerial
-            ? cppSerialCommands
-            : cppCommands
-        : showS3
-          ? ev3Commands
-          : commands;
-  const reference =
-    mode === 'blocks'
-      ? baseReference
-      : [
-          ...quick,
-          ...baseReference,
-          ...studioTemplates(
-            mode === 'cpp',
-            ev3 ? 'ev3' : model,
-            lineCount,
-            !!arm,
-            ping,
-            rear,
-          ).filter(
-            ([code]) => hasSerial || !/(?:Serial\.|serialRead|serialAvailable|print\()/.test(code),
-          ),
-        ];
+  const reference: ReadonlyArray<readonly [string, string]> =
+    mode === 'blocks' ? blockCommands : quick;
   const [completion, setCompletion] = useState<ReturnType<typeof studioCompletions>>();
   function completeCode(index: number) {
     const target = editor.current;
@@ -237,7 +200,9 @@ export const StudioDrivePanel = forwardRef<
   }
   function selectArgument(target: HTMLTextAreaElement, next: string, caret: number, code: string) {
     const start = next.lastIndexOf(code, caret);
-    const argument = quick.some(([s]) => s === code) ? /\b\d+(?:\.\d+)?\b/.exec(code) : null;
+    const argument = quick.some(([s]) => commandText(s) === code)
+      ? /\b\d+(?:\.\d+)?\b/.exec(code)
+      : null;
     const at = argument && start >= 0 ? start + argument.index : caret;
     const end = at + (argument && start >= 0 ? argument[0].length : 0);
     target.dataset['studioArgument'] = at + ':' + end;
@@ -270,6 +235,21 @@ export const StudioDrivePanel = forwardRef<
     selectArgument(target, next, caret, code);
   }
   const [query, setQuery] = useState('');
+  const [args, setArgs] = useState<{ code: string; index: number; value: string }>();
+  const keypad = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    if (args) keypad.current?.showModal();
+  }, [args]);
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  const commandText = (code: string) => (Object.hasOwn(chosen, code) ? chosen[code]! : code);
+
+  function setArgument(original: string, index: number, previous: string, next: string) {
+    const text = commandText(original);
+    setChosen({
+      ...chosen,
+      [original]: text.slice(0, index) + next + text.slice(index + previous.length),
+    });
+  }
   const dockId = useId();
   useLayoutEffect(() => {
     if (completion)
@@ -281,6 +261,16 @@ export const StudioDrivePanel = forwardRef<
   const [message, setMessage] = useState('');
   const [queueFull, setQueueFull] = useState(false);
   const [fontOpen, setFontOpen] = useState(false);
+  const fontButton = useRef<HTMLButtonElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const moreMenu = useAnchoredMenu<HTMLDivElement>(more, moreButton, () => setMore(false));
+  const [phoneFont, setPhoneFont] = useState(false);
+  const fontMenu = useAnchoredMenu<HTMLDivElement>(
+    fontOpen,
+    phoneFont ? moreButton : fontButton,
+    () => setFontOpen(false),
+  );
+  const [monitorOpen, setMonitorOpen] = useState(false);
   const [fontSize, setFontSize] = useState(() => {
     try {
       const size = Number(localStorage.getItem('asa-lab:studio:font-size'));
@@ -316,47 +306,134 @@ export const StudioDrivePanel = forwardRef<
     }
   }, [fontSize, family]);
   const codeStyle = { fontSize, fontFamily: family, lineHeight: 1.5 };
+  const hardwareKey = [model, hardware.axes, lineCount, rear, hardware.ports?.join(',')].join(':');
   useLayoutEffect(() => {
     setCompletion(undefined);
     setMore(false);
-    setExpanded(false);
+
     setQuery('');
+    setChosen({});
+    setArgs(undefined);
     setFontOpen(false);
-  }, [mode]);
-  const matches = reference.filter(
+  }, [mode, hardwareKey]);
+  const filtered = reference.filter(
     (entry) =>
       mode === 'blocks' ||
       entry.join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
   );
-  const compactList = mode !== 'blocks' && !expanded && !query.trim();
-  const currentTool =
-    (tool === 'preview' && mode !== 'blocks') || (tool === 'serial' && !hasSerial)
-      ? null
-      : (tool ?? (mode !== 'blocks' && commandsOpen ? 'reference' : null));
+
+  const groups =
+    mode === 'blocks'
+      ? [{ category: '', entries: filtered }]
+      : ['Движение', 'Датчики', 'Управление', 'Операторы', 'Переменные', 'Комментарии']
+          .map((category) => ({
+            category,
+            entries: filtered.filter(([code]) => commandGroup(code) === category),
+          }))
+          .filter((group) => group.entries.length);
+  const matches = groups.flatMap((group) => group.entries);
+  const renderCommands = (entries: typeof filtered) => (
+    <dl>
+      {entries.map(([original, description]) => {
+        const code = commandText(original);
+        const numbers = mode === 'blocks' ? [] : [...code.matchAll(/-?\b\d+(?:\.\d+)?\b/g)];
+        return (
+          <div key={original}>
+            <dt>
+              {mode === 'blocks' ? (
+                <code>{code}</code>
+              ) : (
+                <button
+                  type="button"
+                  disabled={running}
+                  draggable={!running}
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData('application/x-asa-command', code);
+                    event.dataTransfer.effectAllowed = 'copy';
+                  }}
+                  title={'Вставить в позицию курсора. ' + description}
+                  onClick={() => insertCommand(code)}
+                >
+                  <code>{code}</code>
+                </button>
+              )}
+            </dt>
+            <dd>
+              {description}
+              {numbers.length > 0 && (
+                <span className="studio-arguments">
+                  {numbers.map((m) => {
+                    const choices = hardwareChoices(hardware, code, m.index!);
+                    if (choices)
+                      return choices.options.length <= 1 ? (
+                        <span key={m.index}>{choices.options[0]?.[1]}</span>
+                      ) : (
+                        <select
+                          disabled={running}
+                          key={m.index}
+                          value={m[0]}
+                          aria-label={choices.name + ' в ' + code}
+                          onChange={(e) =>
+                            setArgument(original, m.index!, m[0], e.currentTarget.value)
+                          }
+                        >
+                          {choices.options.map(([value, name]) => (
+                            <option key={value} value={value}>
+                              {name}
+                            </option>
+                          ))}
+                        </select>
+                      );
+                    return (
+                      <button
+                        type="button"
+                        disabled={running}
+                        key={m.index}
+                        aria-label={'Изменить ' + m[0] + ' в ' + code}
+                        onClick={() => setArgs({ code: original, index: m.index!, value: m[0] })}
+                      >
+                        ✎ {m[0]}
+                      </button>
+                    );
+                  })}
+                </span>
+              )}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+  const currentTool = tool ?? (mode !== 'blocks' && commandsOpen ? 'reference' : null);
+  const primaryPort = hardware.ports?.[0] ?? 1;
+  const hasRange = hardware.ports === undefined || hardware.ports.length > 0;
   const monitor = useRef<HTMLPreElement>(null);
   const followOutput = useRef(true);
   useLayoutEffect(() => {
-    if (lessonOutput === undefined) return;
-    if (currentTool !== 'serial' || !lessonOutput) followOutput.current = true;
+    if (lessonOutput === undefined && !serial) return;
+    if (!monitorOpen || !lessonOutput) followOutput.current = true;
     const node = monitor.current;
-    if (node && currentTool === 'serial' && followOutput.current)
-      node.scrollTop = node.scrollHeight;
-  }, [currentTool, lessonOutput]);
+    if (node && monitorOpen && followOutput.current) node.scrollTop = node.scrollHeight;
+  }, [monitorOpen, lessonOutput, serial]);
   function closeTool() {
     if (mode !== 'blocks' && currentTool === 'reference') onCommandsOpen(false);
     setTool(null);
     lastTrigger.current?.focus({ preventScroll: true });
   }
-  function dockButton(name: Tool, label: string, icon: 'preview' | 'help' | 'terminal') {
+  function dockButton(name: Tool | 'serial', label: string, icon: 'help' | 'terminal' | 'code') {
     return (
       <button
         type="button"
         className="studio-code-tool"
         title={label}
         aria-label={label}
-        aria-expanded={currentTool === name}
+        aria-expanded={name === 'serial' ? monitorOpen : currentTool === name}
         aria-controls={dockId + '-' + name}
         onClick={(event) => {
+          if (name === 'serial') {
+            setMonitorOpen(!monitorOpen);
+            return;
+          }
           lastTrigger.current = event.currentTarget;
           if (currentTool === name) {
             closeTool();
@@ -392,50 +469,8 @@ export const StudioDrivePanel = forwardRef<
     }
   });
   const [combined, setCombined] = useState(false);
-  const [building, setBuilding] = useState<StudioBlockWorkspace>();
-  const showPreview = mode === 'blocks' && combined && (!currentTool || currentTool === 'preview');
-  const [manual, setManual] = useState(false);
-  function startBuilding() {
-    setManual(false);
-    if (running) return;
-    const current = blocks.current?.flush() ?? graph;
-    if (mode === 'blocks') {
-      setBuilding(current);
-      return;
-    }
-    const stored = mode === 'cpp' ? program.cppBlocks : program.pythonBlocks;
-    for (const ws of [stored, current]) {
-      if (!ws) continue;
-      try {
-        if (generateStudioSimple(ws, mode === 'cpp').trim() === source.trim()) {
-          setBuilding(ws);
-          return;
-        }
-      } catch {
-        continue;
-      }
-    }
-    setManual(!!source.trim());
-    setBuilding(createStudioBlockWorkspace());
-  }
-  function applyBuild(ws: StudioBlockWorkspace, code: string) {
-    if (running) return;
-    if (mode === 'blocks') {
-      onChange({ ...program, workspace: ws });
-      onCommandsOpen(false);
-      setTool(null);
-    } else {
-      if (manual && !window.confirm('Заменить написанный вручную код собранной программой?'))
-        return;
-      onChange({
-        ...program,
-        ...(mode === 'cpp'
-          ? { cppEdited: true, cppSource: code, cppBlocks: ws }
-          : { pythonEdited: true, source: code, pythonBlocks: ws }),
-      });
-    }
-    setBuilding(undefined);
-  }
+
+  const showPreview = mode === 'blocks' && combined && !currentTool;
   const previewLabel = preview === 'cpp' ? 'C++' : 'Python';
   const generate = useMemo(
     () => (ws: StudioBlockWorkspace) => generateStudioSimple(ws, preview === 'cpp'),
@@ -528,17 +563,6 @@ export const StudioDrivePanel = forwardRef<
 
   const toolbar = (
     <div className="studio-code-tools">
-      <button
-        type="button"
-        className="sa-build"
-        aria-label="Собрать программу"
-        title="Собрать программу без клавиатуры"
-        disabled={running}
-        onClick={startBuilding}
-      >
-        <StudioIcon name="code" />
-        <span>Собрать</span>
-      </button>
       {mode === 'blocks' && (
         <div className="sa-views" role="group" aria-label="Вид программы">
           <button
@@ -575,17 +599,9 @@ export const StudioDrivePanel = forwardRef<
           </button>
         </div>
       )}
-      <div
-        className="sa-extra"
-        ref={extras}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            setMore(false);
-            extras.current?.querySelector('button')?.focus();
-          }
-        }}
-      >
+      <div className="sa-extra">
         <button
+          ref={moreButton}
           className="sa-more studio-code-tool"
           type="button"
           aria-expanded={more}
@@ -595,25 +611,30 @@ export const StudioDrivePanel = forwardRef<
           •••
         </button>
         <div
+          ref={moreMenu}
           className="sa-menu"
           data-open={more}
           onClick={(e) => {
             if ((e.target as Element).closest('button')) setMore(false);
           }}
         >
-          <button
-            type="button"
-            className="studio-code-tool"
-            aria-label="Настройки шрифта кода"
-            title="Настройки шрифта кода"
-            aria-expanded={fontOpen}
-            onClick={() => {
-              setFontOpen(!fontOpen);
-            }}
-          >
-            <StudioIcon name="fontSize" />
-            <span className="sa-caption">Шрифт и размер</span>
-          </button>
+          {(mode !== 'blocks' || showPreview) && (
+            <button
+              type="button"
+              ref={fontButton}
+              className="studio-code-tool"
+              aria-label="Настройки шрифта кода"
+              title="Настройки шрифта кода"
+              aria-expanded={fontOpen}
+              onClick={() => {
+                setPhoneFont(more);
+                setFontOpen(!fontOpen);
+              }}
+            >
+              <StudioIcon name="fontSize" />
+              <span className="sa-caption">Шрифт и размер</span>
+            </button>
+          )}
           <StudioExampleLibrary
             model={model}
             mode={mode}
@@ -644,8 +665,8 @@ export const StudioDrivePanel = forwardRef<
               return true;
             }}
           />
-          {hasSerial && dockButton('serial', 'Последовательный монитор', 'terminal')}
-          {dockButton('reference', 'Справочник команд', 'help')}
+          {hasSerial && dockButton('serial', 'Монитор программы', 'terminal')}
+          {dockButton('reference', 'Справочник команд', mode === 'blocks' ? 'help' : 'code')}
         </div>
       </div>
     </div>
@@ -661,17 +682,18 @@ export const StudioDrivePanel = forwardRef<
         }
         if (
           event.key === 'Escape' &&
-          (currentTool || showPreview) &&
+          (currentTool || showPreview || monitorOpen) &&
           (event.target as Element).closest('.studio-code-dock')
         ) {
-          if (showPreview) setCombined(false);
+          if ((event.target as Element).closest('.studio-example-serial')) setMonitorOpen(false);
+          else if (showPreview) setCombined(false);
           else closeTool();
         }
       }}
     >
       {toolsHost ? createPortal(toolbar, toolsHost) : toolbar}
       {fontOpen && (
-        <div role="group" className="studio-code-font" aria-label="Настройки шрифта">
+        <div ref={fontMenu} role="group" className="studio-code-font" aria-label="Настройки шрифта">
           <select
             aria-label="Шрифт кода"
             value={family}
@@ -702,24 +724,10 @@ export const StudioDrivePanel = forwardRef<
           </button>
         </div>
       )}
-      {building && (
-        <StudioCommandBuilder
-          manual={manual}
-          fromBlocks={
-            mode !== 'blocks' && graph.blocks.blocks.some((b) => b.inputs?.DO?.block)
-              ? graph
-              : undefined
-          }
-          initial={building}
-          mode={mode}
-          hardware={hardware}
-          onCancel={() => setBuilding(undefined)}
-          onApply={applyBuild}
-        />
-      )}
       {mode === 'blocks' ? (
         <>
           <StudioDriveBlocks
+            instruments={instruments}
             stepId={stepId}
             arm={!!arm}
             axes={arm?.angles.length ?? 5}
@@ -807,7 +815,7 @@ export const StudioDrivePanel = forwardRef<
                 const code = event.dataTransfer.getData('application/x-asa-command');
                 if (!code) return;
                 event.preventDefault();
-                if (reference.some(([command]) => command === code)) {
+                if (reference.some(([command]) => commandText(command) === code)) {
                   const target = event.currentTarget;
                   const style = getComputedStyle(target);
                   const offset =
@@ -926,13 +934,15 @@ export const StudioDrivePanel = forwardRef<
         {dockTitle('Справочник команд')}
         {!arm && mode === 'blocks' && (
           <div className="studio-sensor-actions">
-            <button
-              type="button"
-              disabled={running}
-              onClick={() => applyBlocks(sensorBlocks(false))}
-            >
-              Остановиться перед препятствием
-            </button>
+            {hasRange && (
+              <button
+                type="button"
+                disabled={running}
+                onClick={() => applyBlocks(sensorBlocks(false, primaryPort))}
+              >
+                Остановиться перед препятствием
+              </button>
+            )}
             {ev3 && (
               <button
                 type="button"
@@ -954,54 +964,39 @@ export const StudioDrivePanel = forwardRef<
             onKeyDown={(e) => {
               if (e.key === 'Enter' && matches[0] && !running) {
                 e.preventDefault();
-                insertCommand(matches[0][0]);
+                insertCommand(commandText(matches[0][0]));
               }
             }}
             onChange={(event) => setQuery(event.currentTarget.value)}
           />
         )}
-        {mode !== 'blocks' && !query.trim() && (
-          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-            {expanded ? 'Только короткие команды' : 'Все команды и шаблоны'}
-          </button>
+        {!matches.length && (
+          <p>Команда не найдена. Попробуйте название мотора, датчика или действия.</p>
         )}
-        <dl>
-          {!matches.length && (
-            <div>
-              <dt>Команда не найдена</dt>
-              <dd>Попробуйте название мотора, датчика или действия.</dd>
-            </div>
-          )}
-          {matches.map(([code, description], index) => (
-            <div key={code + index} hidden={compactList && index >= quick.length}>
-              <dt>
-                {mode === 'blocks' ? (
-                  <code>{code}</code>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={running}
-                    draggable={!running}
-                    onDragStart={(event) => {
-                      event.dataTransfer.setData('application/x-asa-command', code);
-                      event.dataTransfer.effectAllowed = 'copy';
-                    }}
-                    title={'Вставить в позицию курсора. ' + description}
-                    onClick={() => insertCommand(code)}
-                  >
-                    <code>{code}</code>
-                  </button>
-                )}
-              </dt>
-              <dd>{description}</dd>
-            </div>
-          ))}
-        </dl>
-        {!arm && mode === 'python' && (
+        {groups.map(({ category, entries }, index) =>
+          category ? (
+            <details
+              className="studio-command-group"
+              key={mode + category + Boolean(query.trim())}
+              open={index === 0 || !!query.trim()}
+            >
+              <summary>{category}</summary>
+              {renderCommands(entries)}
+            </details>
+          ) : (
+            renderCommands(entries)
+          ),
+        )}
+        {!arm && hasRange && mode === 'python' && (
           <button
             type="button"
             disabled={running}
-            onClick={() => openPythonExample(STUDIO_SONAR_DRIVE_EXAMPLE, 'дальномером')}
+            onClick={() =>
+              openPythonExample(
+                generateStudioSimple(sensorBlocks(false, primaryPort), false),
+                'дальномером',
+              )
+            }
           >
             Открыть пример с дальномером
           </button>
@@ -1010,19 +1005,42 @@ export const StudioDrivePanel = forwardRef<
           <button
             type="button"
             disabled={running}
-            onClick={() => openPythonExample(STUDIO_EV3_MARK_EXAMPLE, 'датчиком цвета S3')}
+            onClick={() =>
+              openPythonExample(
+                generateStudioSimple(sensorBlocks(true), false),
+                'датчиком цвета S3',
+              )
+            }
           >
             Остановиться на разметке по S3
           </button>
         )}
       </section>
+      {args && (
+        <dialog
+          ref={keypad}
+          aria-label="Значение команды"
+          className="studio-actions"
+          onCancel={() => setArgs(undefined)}
+        >
+          <ValuePad
+            pad={{ text: false, value: args.value }}
+            onCancel={() => setArgs(undefined)}
+            onSet={(v) => {
+              const { code, index, value } = args;
+              setArgument(code, index, value, v);
+              setArgs(undefined);
+            }}
+          />
+        </dialog>
+      )}
       {hasSerial && (
         <section
-          hidden={currentTool !== 'serial'}
+          hidden={!monitorOpen}
           id={dockId + '-serial'}
-          className="studio-code-dock robotics-studio-commands studio-example-serial"
+          className="studio-code-dock studio-example-serial"
         >
-          {dockTitle('Последовательный монитор')}
+          {dockTitle('Монитор программы', () => setMonitorOpen(false))}
           <pre
             ref={monitor}
             role="log"
@@ -1039,39 +1057,42 @@ export const StudioDrivePanel = forwardRef<
                 : 'Запустите программу с командой вывода на монитор.'}
           </pre>
           {lessonOutput !== undefined && sendLesson && (
-            <form
-              className="studio-serial-input"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!running || !message) return;
-                const ok = sendLesson(message);
-                setQueueFull(!ok);
-                if (ok) setMessage('');
-              }}
-            >
-              <label htmlFor={dockId + '-input'}>Ввод для программы · UTF-8</label>
-              <input
-                id={dockId + '-input'}
-                type="text"
-                maxLength={256}
-                placeholder="Сообщение"
-                value={message}
-                onChange={(event) => {
-                  setMessage(event.target.value);
-                  setQueueFull(false);
+            <details>
+              <summary>Отправить данные программе</summary>
+              <form
+                className="studio-serial-input"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!running || !message) return;
+                  const ok = sendLesson(message);
+                  setQueueFull(!ok);
+                  if (ok) setMessage('');
                 }}
-              />
-              <button type="submit" disabled={!running || !message}>
-                Отправить
-              </button>
-              <small>
-                {queueFull
-                  ? 'В очереди нет места. Дождитесь чтения данных.'
-                  : running
-                    ? 'Без перевода строки. Если очередь пуста, чтение вернёт −1.'
-                    : 'Запустите программу, чтобы отправить сообщение.'}
-              </small>
-            </form>
+              >
+                <label htmlFor={dockId + '-input'}>Ввод для программы · UTF-8</label>
+                <input
+                  id={dockId + '-input'}
+                  type="text"
+                  maxLength={256}
+                  placeholder="Сообщение"
+                  value={message}
+                  onChange={(event) => {
+                    setMessage(event.target.value);
+                    setQueueFull(false);
+                  }}
+                />
+                <button type="submit" disabled={!running || !message}>
+                  Отправить
+                </button>
+                <small>
+                  {queueFull
+                    ? 'В очереди нет места. Дождитесь чтения данных.'
+                    : running
+                      ? 'Без перевода строки. Если очередь пуста, чтение вернёт −1.'
+                      : 'Запустите программу, чтобы отправить сообщение.'}
+                </small>
+              </form>
+            </details>
           )}
         </section>
       )}
