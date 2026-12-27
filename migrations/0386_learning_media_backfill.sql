@@ -69,17 +69,17 @@ ON CONFLICT DO NOTHING;
 -- 16-byte outline cache key to the same 58-byte descriptor. That historical
 -- key never controls integrity or authorization (the object still uses SHA-256).
 CREATE FUNCTION public.learning_legacy_outline_key(data bytea) RETURNS text
-LANGUAGE sql IMMUTABLE STRICT SET search_path=pg_catalog AS $
+LANGUAGE sql IMMUTABLE STRICT SET search_path=pg_catalog AS $$
  SELECT CASE WHEN octet_length(data)=74 AND NOT public.learning_media_inline(data)
    THEN encode(substring(data FROM 59 FOR 16),'hex')
    ELSE md5(encode(data,'base64')) END
-$;
+$$;
 
 CREATE FUNCTION public.learning_legacy_image_identity(data bytea) RETURNS bytea
-LANGUAGE sql IMMUTABLE STRICT SET search_path=pg_catalog AS $
+LANGUAGE sql IMMUTABLE STRICT SET search_path=pg_catalog AS $$
  SELECT CASE WHEN octet_length(data)=74 AND NOT public.learning_media_inline(data)
    THEN substring(data FROM 23 FOR 32) ELSE public.digest(data,'sha256') END
-$;
+$$;
 
 -- Keep the existing snapshot builder, publication logic and permissions
 -- intact. Fail the migration if their exact legacy expressions have changed.
@@ -109,7 +109,7 @@ END;
 $upgrade$;
 
 CREATE FUNCTION public.learning_legacy_image_enqueue() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE item uuid; scope_id uuid; slot uuid:='00000000-0000-0000-0000-000000000000';
         mime text; data bytea;
 BEGIN
@@ -129,7 +129,7 @@ BEGIN
   END IF;
   RETURN NULL;
 END;
-$;
+$$;
 REVOKE ALL ON FUNCTION public.learning_legacy_image_enqueue(),public.learning_legacy_outline_key(bytea),
  public.learning_legacy_image_identity(bytea) FROM PUBLIC;
 
@@ -221,7 +221,7 @@ $$;
 -- permitted is the exact descriptor of its own bytes, inside finish() below.
 CREATE FUNCTION public.learning_media_version_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
-DECLARE expected public.learning_activity_version_media%ROWTYPE;
+DECLARE expected record;
 BEGIN
   IF TG_OP='UPDATE' AND public.learning_media_inline(OLD.bytes) AND EXISTS (
     SELECT FROM public.learning_media_backfill j WHERE j.committing AND j.is_version

@@ -807,7 +807,7 @@ const upgradeArtifacts = [
   [
     '0386',
     '0386_learning_media_backfill.sql',
-    '17f8416537cdf673e3f76271ab356e4c2d5575d14dc7ac6a0edebec17a519b65',
+    '798e128526a95461e5b6a57724e8dc9f7126d3cd0ccdbf2c678ac3ecc654ed74',
   ],
 ] as const;
 
