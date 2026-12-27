@@ -19,6 +19,17 @@ function IconBase({ children, ...props }: IconProps): JSX.Element {
   );
 }
 
+// Share the renderer for single-path icons. Only the path data varies.
+function pathIcon(d: string) {
+  return function PathIcon(props: IconProps): JSX.Element {
+    return (
+      <IconBase {...props}>
+        <path d={d} />
+      </IconBase>
+    );
+  };
+}
+
 export function ArrowLeftIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
@@ -58,34 +69,12 @@ export function DeleteIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
-export function UndoIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m9 4-6 6 6 6M4 10h10a7 7 0 0 1 7 7v2" />
-    </IconBase>
-  );
-}
-export function RedoIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m15 4 6 6-6 6m5-6H10a7 7 0 0 0-7 7v2" />
-    </IconBase>
-  );
-}
-export function CommentIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M6 3.5h12a3 3 0 0 1 3 3V15a3 3 0 0 1-3 3h-8l-6 3v-4a3 3 0 0 1-1-2V6.5a3 3 0 0 1 3-3Z M7.5 9h9m-9 4h6" />
-    </IconBase>
-  );
-}
-export function TextIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M4 8V4h16v4M12 4v16m-4 0h8" />
-    </IconBase>
-  );
-}
+export const UndoIcon = pathIcon('m9 4-6 6 6 6M4 10h10a7 7 0 0 1 7 7v2');
+export const RedoIcon = pathIcon('m15 4 6 6-6 6m5-6H10a7 7 0 0 0-7 7v2');
+export const CommentIcon = pathIcon(
+  'M6 3.5h12a3 3 0 0 1 3 3V15a3 3 0 0 1-3 3h-8l-6 3v-4a3 3 0 0 1-1-2V6.5a3 3 0 0 1 3-3Z M7.5 9h9m-9 4h6',
+);
+export const TextIcon = pathIcon('M4 8V4h16v4M12 4v16m-4 0h8');
 export function AngleIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
@@ -154,13 +143,9 @@ export function StopIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
-export function SaveIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 3v6h7V3M7 21v-7h10v7" />
-    </IconBase>
-  );
-}
+export const SaveIcon = pathIcon(
+  'M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 3v6h7V3M7 21v-7h10v7',
+);
 export function ShareIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
@@ -171,13 +156,7 @@ export function ShareIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
-export function CodeIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" />
-    </IconBase>
-  );
-}
+export const CodeIcon = pathIcon('m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18');
 export function CircuitIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
@@ -186,13 +165,7 @@ export function CircuitIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
-export function SchematicIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M2 12h4l2-5 3 10 3-10 3 10 1.5-5H22" />
-    </IconBase>
-  );
-}
+export const SchematicIcon = pathIcon('M2 12h4l2-5 3 10 3-10 3 10 1.5-5H22');
 export function GridIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
@@ -221,34 +194,10 @@ export function SearchIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
-export function ChevronIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m8 10 4 4 4-4" />
-    </IconBase>
-  );
-}
-export function CollapseIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m14 6-6 6 6 6" />
-    </IconBase>
-  );
-}
-export function ExpandIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m10 6 6 6-6 6" />
-    </IconBase>
-  );
-}
-export function RotateIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M20 5v6h-6M20 11a8.5 8.5 0 1 0-2 7" />
-    </IconBase>
-  );
-}
+export const ChevronIcon = pathIcon('m8 10 4 4 4-4');
+export const CollapseIcon = pathIcon('m14 6-6 6 6 6');
+export const ExpandIcon = pathIcon('m10 6 6 6-6 6');
+export const RotateIcon = pathIcon('M20 5v6h-6M20 11a8.5 8.5 0 1 0-2 7');
 export function MirrorIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
@@ -266,13 +215,7 @@ export function WireIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
-export function FolderIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M3 6h7l2 2h9v11H3z" />
-    </IconBase>
-  );
-}
+export const FolderIcon = pathIcon('M3 6h7l2 2h9v11H3z');
 export function ClassesIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
@@ -290,13 +233,7 @@ export function UserIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
-export function CloseIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m6 6 12 12M18 6 6 18" />
-    </IconBase>
-  );
-}
+export const CloseIcon = pathIcon('m6 6 12 12M18 6 6 18');
 export function MoreIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
@@ -306,24 +243,6 @@ export function MoreIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
-export function CheckIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m5 12 4 4L19 6" />
-    </IconBase>
-  );
-}
-export function MinusIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M5 12h14" />
-    </IconBase>
-  );
-}
-export function PlusIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M12 5v14M5 12h14" />
-    </IconBase>
-  );
-}
+export const CheckIcon = pathIcon('m5 12 4 4L19 6');
+export const MinusIcon = pathIcon('M5 12h14');
+export const PlusIcon = pathIcon('M12 5v14M5 12h14');

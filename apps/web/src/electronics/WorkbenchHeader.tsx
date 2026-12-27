@@ -125,6 +125,8 @@ export function WorkbenchHeader({
   useEffect(() => {
     if (!toolsOpen && !projectOpen) return;
     const dismiss = (e: Event) => {
+      // A second finger cancels the command gesture without closing its menu.
+      if (e instanceof PointerEvent && e.pointerType === 'touch' && !e.isPrimary) return;
       if (
         !(e.target instanceof Element) ||
         !e.target.closest('.workbench-project-toggle,.workbench-header')
@@ -576,6 +578,8 @@ function WireTools({
     const root = menu.current;
     if (!root) return;
     const outside = (event: Event) => {
+      if (event instanceof PointerEvent && event.pointerType === 'touch' && !event.isPrimary)
+        return;
       if (event.target instanceof Node && !root.contains(event.target)) root.open = false;
     };
     document.addEventListener('pointerdown', outside, true);

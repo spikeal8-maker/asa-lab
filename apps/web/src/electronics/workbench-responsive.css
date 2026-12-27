@@ -1229,8 +1229,9 @@
   .workbench-toolbar
   .workbench-toolbar-group.right
   .workbench-pill.simulate.running {
-  background: #155475;
-  border-color: #155475;
+  background: #145476;
+  border-color: #145476;
+  font-weight: 700;
   color: white;
 }
 .workbench-shell .workbench-toolbar .workbench-toolbar-group.right .workbench-pill.simulate svg {
