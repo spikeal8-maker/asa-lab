@@ -701,6 +701,8 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
       await activate(disclosure);
       await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
       await expect(value).toBeHidden();
+      // The compatibility click must not retarget a part behind the heading.
+      await selected();
       const folded = await checkpoint('folded', initial);
       expect(folded.panel.width).toBeLessThanOrEqual(viewport.width - 68);
       expect(folded.panel.height).toBeLessThanOrEqual(48);

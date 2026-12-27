@@ -913,8 +913,6 @@ export function WorkbenchInspector({
               name={c.selectedComponent.name || c.selectedEntry?.label || 'Свойства'}
               propertiesId={propertiesId}
               disclosureRef={propertiesDisclosureRef}
-              // Wait for click before moving the hold control under a tapping finger.
-              touchCommand={!c.simulationRunning || c.selectedComponent.kind !== 'button'}
               mobileOpen={mobilePropertiesOpen}
               onToggle={() => setMobilePropertiesOpen((open) => !open)}
             >

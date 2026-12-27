@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { SchematicComponent } from '../api';
-import { ToolButton } from './WorkbenchToolButton';
 import { ChevronIcon } from './workbench-icons';
 
 export function TechnicalInfoIcon(): JSX.Element {
@@ -84,7 +83,6 @@ interface Props {
   name: string;
   propertiesId: string;
   disclosureRef: Ref<HTMLButtonElement>;
-  touchCommand: boolean;
   mobileOpen: boolean;
   onToggle: () => void;
   children: ReactNode;
@@ -96,7 +94,6 @@ export function WorkbenchInspectorHeading({
   name,
   propertiesId,
   disclosureRef,
-  touchCommand,
   mobileOpen,
   onToggle,
   children,
@@ -124,20 +121,21 @@ export function WorkbenchInspectorHeading({
   ]);
   return (
     <div className="workbench-inspector-heading" ref={heading} data-desktop-folded={folded}>
-      <ToolButton
-        touchCommand={touchCommand}
-        title=""
-        buttonRef={disclosureRef}
+      {/* Wait for native click. Moving the sheet on pointerup would let the
+          browser send that click to a different part underneath it. */}
+      <button
+        type="button"
+        ref={disclosureRef}
         className="workbench-properties-disclosure"
-        label={mobileOpen ? 'Свернуть параметры компонента' : 'Открыть параметры компонента'}
-        expanded={mobileOpen}
-        controls={propertiesId}
+        aria-label={mobileOpen ? 'Свернуть параметры компонента' : 'Открыть параметры компонента'}
+        aria-expanded={mobileOpen}
+        aria-controls={propertiesId}
         onClick={onToggle}
       >
         <PropertiesIcon />
         <span>{mobileOpen ? name : 'Свойства'}</span>
         <ChevronIcon className="properties-chevron" />
-      </ToolButton>
+      </button>
       <button
         type="button"
         className="workbench-inspector-title"

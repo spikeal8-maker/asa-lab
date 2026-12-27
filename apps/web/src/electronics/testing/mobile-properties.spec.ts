@@ -118,6 +118,25 @@ async function input(value: string) {
   });
 }
 describe('mobile component properties disclosure with the production controller', () => {
+  it('keeps the original touch target in place until the browser delivers click', async () => {
+    await mount();
+    const button = disclosure();
+    // If a sheet moves at pointerup, Chromium may send its follow-up click
+    // to the component or terminal that has just been uncovered.
+    for (const wasOpen of [false, true]) {
+      await act(async () => {
+        for (const type of ['pointerdown', 'pointerup']) {
+          const event = new MouseEvent(type, { bubbles: true });
+          Object.assign(event, { pointerType: 'touch', isPrimary: true, pointerId: 7 });
+          button.dispatchEvent(event);
+        }
+      });
+      expect(button.getAttribute('aria-expanded')).toBe(String(wasOpen));
+      await act(async () => button.click());
+      expect(button.getAttribute('aria-expanded')).toBe(String(!wasOpen));
+      expect(controller.selectedComponent?.id).toBe('r1');
+    }
+  });
   it('starts folded and retains the same editor, selection and resistance across fold, Save and Undo/Redo', async () => {
     await mount();
     const editor = resistance();
