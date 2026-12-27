@@ -7495,6 +7495,13 @@ test.describe('owner follow-up: edit mode, multi-select, clipboard and physical 
       await page.mouse.click(batteryPoint.x, batteryPoint.y);
       await expect(part(page, 'battery')).toHaveClass(/workbench-component-selected/);
       await expect(runningSimulation).toBeVisible();
+      // The next wire colour is a tool preference. It must not change any live connection.
+      const picker = page.locator('.workbench-wire-color');
+      await picker.locator('summary').click();
+      await picker.getByRole('menuitemradio', { name: 'Цвет провода: Голубой' }).click();
+      await expect(picker.locator('summary')).toHaveAttribute('aria-description', 'Голубой');
+      await expect(page.locator('.workbench-wire-style')).toBeDisabled();
+      expect(await readEditorDocument()).toEqual(baseline);
 
       const beforeDrag = await batteryPosition();
       await page.mouse.move(batteryPoint.x, batteryPoint.y);

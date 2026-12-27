@@ -6,6 +6,8 @@
   --arduino-flyout-width: 330px;
   min-width: 0;
   height: var(--wb-visible-height, 100dvh);
+  /* The visual viewport resize event can arrive one frame after rotation. */
+  max-height: 100dvh;
   overflow: hidden;
   background: #eef1f4;
   color: #304352;
@@ -474,7 +476,7 @@ svg[data-servo-angle-degrees] {
 .workbench-main {
   position: relative;
   width: 100%;
-  height: calc(100vh - var(--wb-header-height) - var(--wb-toolbar-height));
+  height: calc(100% - var(--wb-header-height) - var(--wb-toolbar-height));
   overflow: hidden;
 }
 .workbench-stage {
@@ -5014,11 +5016,6 @@ html.arduino-palette-resizing * {
 .workbench-shell.library-collapsed {
   --wb-library-width: 32px;
 }
-.workbench-main {
-  height: calc(
-    var(--wb-visible-height, 100dvh) - var(--wb-header-height) - var(--wb-toolbar-height)
-  );
-}
 .workbench-inspector {
   width: var(--wb-inspector-width);
   max-height: calc(100% - 24px);
@@ -5054,7 +5051,6 @@ html.arduino-palette-resizing * {
     --wb-library-closed-height: calc(44px + env(safe-area-inset-bottom));
     width: 100%;
     min-width: 0;
-    height: var(--wb-visible-height, 100dvh);
     overflow: hidden;
   }
   .workbench-header {

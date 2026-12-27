@@ -2434,8 +2434,13 @@ export function useElectronicsWorkbenchHost(
       );
   }
 
+  function clearWireAssist(): void {
+    wireAssistAxisRef.current = null;
+    setWireGuide(null);
+  }
+
   function setWireColor(color: string): void {
-    if (!structuralEditAllowed()) return;
+    if (selectedWire && !structuralEditAllowed()) return;
     setActiveWireColor(color);
     if (!document) return;
     const next = updateSelectedWireColor(document, selection, color);
@@ -2446,8 +2451,7 @@ export function useElectronicsWorkbenchHost(
     if (!structuralEditAllowed()) return;
     const nextMode = !orthogonalWireMode;
     setOrthogonalWireMode(nextMode);
-    wireAssistAxisRef.current = null;
-    setWireGuide(null);
+    clearWireAssist();
     if (pendingStart && wirePreviewEnd) {
       // A mode change while drawing is preview-only until a real terminal is chosen.
       setWirePreviewVertices(
@@ -2498,8 +2502,7 @@ export function useElectronicsWorkbenchHost(
     setWirePreviewVertices([]);
     setWirePreviewEnd(null);
     setReconnectHover(null);
-    wireAssistAxisRef.current = null;
-    setWireGuide(null);
+    clearWireAssist();
   }
 
   function beginWireAtTerminal(componentId: string, terminal: Terminal): void {
@@ -2511,8 +2514,7 @@ export function useElectronicsWorkbenchHost(
     setWireDraftVertices([]);
     setWirePreviewVertices([]);
     setReconnectHover(null);
-    wireAssistAxisRef.current = null;
-    setWireGuide(null);
+    clearWireAssist();
     setWirePreviewEnd(wireTerminalPoint(source));
     setNotice(
       'Ведите провод к цели. Щелчок добавляет точку, Shift фиксирует участок под 90°, Esc отменяет.',
@@ -2733,15 +2735,13 @@ export function useElectronicsWorkbenchHost(
     disableSoftAssist: boolean,
   ): Point {
     if (forceOrthogonal) {
-      wireAssistAxisRef.current = null;
-      setWireGuide(null);
+      clearWireAssist();
       return lockOrthogonalPoint(anchor, freeWirePoint(point));
     }
 
     const stage = stageRef.current;
     if (!stage || disableSoftAssist) {
-      wireAssistAxisRef.current = null;
-      setWireGuide(null);
+      clearWireAssist();
       return freeWirePoint(point);
     }
 
@@ -2930,8 +2930,7 @@ export function useElectronicsWorkbenchHost(
         const next = [...bends, point];
         setWirePreviewEnd(point);
         setWirePreviewVertices(next);
-        wireAssistAxisRef.current = null;
-        setWireGuide(null);
+        clearWireAssist();
         return next;
       });
       setNotice(
@@ -3064,8 +3063,7 @@ export function useElectronicsWorkbenchHost(
   ): void {
     const targetPoint = target ? wireTerminalPoint(target) : null;
     if (targetPoint) {
-      wireAssistAxisRef.current = null;
-      setWireGuide(null);
+      clearWireAssist();
       setWirePreviewEnd(targetPoint);
       setWirePreviewVertices(finishWireDraft(start, targetPoint, forceOrthogonal));
       return;
@@ -3454,8 +3452,7 @@ export function useElectronicsWorkbenchHost(
     setWireDraftVertices([]);
     setWirePreviewVertices([]);
     setWirePreviewEnd(null);
-    wireAssistAxisRef.current = null;
-    setWireGuide(null);
+    clearWireAssist();
     setReconnectEndpoint(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);

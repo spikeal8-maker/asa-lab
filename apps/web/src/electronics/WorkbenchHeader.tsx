@@ -542,11 +542,11 @@ function WireTools({
     (c.selectedWire ? c.selectedWire.color : c.activeWireColor) ?? DEFAULT_WIRE_COLOR
   ).toLowerCase();
   const colorName = WIRE_COLOR_NAMES[color] ?? color;
-  const locked = c.simulationRunning;
+  const locked = c.simulationRunning && Boolean(c.selectedWire);
   const lockHint = 'Остановите моделирование, чтобы изменить провод';
   useEffect(() => {
-    if (locked && menu.current) menu.current.open = false;
-  }, [locked]);
+    if (c.simulationRunning && menu.current) menu.current.open = false;
+  }, [c.simulationRunning, locked]);
   // The embedded host scrolls and clips the toolbar. Its picker must follow
   // the swatch in viewport coordinates, including when the strip scrolls.
   useLayoutEffect(() => {
@@ -642,7 +642,13 @@ function WireTools({
           onClick={(event) => {
             if (locked) event.preventDefault();
           }}
-          data-workbench-tooltip={locked ? lockHint : `Цвет провода · ${colorName}`}
+          data-workbench-tooltip={
+            locked
+              ? lockHint
+              : c.simulationRunning
+                ? `Цвет следующего провода · ${colorName}`
+                : `Цвет провода · ${colorName}`
+          }
         >
           <span style={{ background: color }} />
           <ChevronIcon />
@@ -678,9 +684,9 @@ function WireTools({
         className={`workbench-wire-style${c.orthogonalWireMode ? ' active' : ''}`}
         aria-label="Автоматическая прокладка провода под 90 градусов"
         aria-pressed={c.orthogonalWireMode}
-        disabled={locked}
+        disabled={c.simulationRunning}
         data-workbench-tooltip={
-          locked
+          c.simulationRunning
             ? lockHint
             : c.orthogonalWireMode
               ? 'Вернуть свободную прокладку · изгибы сохранятся'
