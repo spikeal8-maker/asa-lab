@@ -1,10 +1,13 @@
+import { trackedUploads } from '../session-fetch';
 // Track only a file explicitly registered by the authoring view. A retry
 // still goes through the normal session epoch, credentials and abort checks.
 const observers = new WeakMap<File, (percent: number) => void>();
 export function observeMaterial(file: File, listener: (percent: number) => void) {
   observers.set(file, listener);
+  trackedUploads.set(file, transferMaterial);
   return () => {
     observers.delete(file);
+    trackedUploads.delete(file);
   };
 }
 export function transferMaterial(path: string, init: RequestInit) {

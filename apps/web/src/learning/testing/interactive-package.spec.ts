@@ -47,9 +47,9 @@ describe('interactive lessons', () => {
       '</iframe><script>ASA.complete(42)</script>',
       JSON.stringify({ progress: '</script><img src="bad">' }),
     );
-    expect(html).toContain('sandbox="allow-scripts"');
+    expect(html).toContain("default-src 'none'");
     expect(html).not.toContain('allow-same-origin');
-    expect(html).not.toContain('<script>ASA.complete(42)');
+    expect(html).toContain('<script>ASA.complete(42)');
     expect(html).not.toContain('<img src="bad">');
     expect(html).toContain("frame-src 'none'");
     expect(html).toContain("connect-src 'none'");

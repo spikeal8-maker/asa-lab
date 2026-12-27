@@ -87,6 +87,12 @@ export function InteractiveLesson({
       )
         return;
       const { kind, value } = e.data;
+      if (kind === 'ready') {
+        // The fixed runner has an opaque origin. Only the exact registered
+        // window may receive the document; no account or credential is sent.
+        frame.current.contentWindow?.postMessage({ exercise: page }, '*');
+        return;
+      }
       if (kind === 'height' && Number.isFinite(value))
         setHeight(Math.max(160, Math.min(1400, value)));
       if (kind === 'problem') setNotice('Ошибка в коде упражнения. Обратитесь к автору материала.');
@@ -146,7 +152,7 @@ export function InteractiveLesson({
         <iframe
           ref={frame}
           title="Интерактивный HTML"
-          srcDoc={page}
+          src="/api/learning/activities/interactive-frame/runner"
           style={{ height }}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"

@@ -6,12 +6,6 @@ const head =
   '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
   policy +
   '"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">';
-const esc = (v: string) =>
-  v
-    .replaceAll('&', '&amp;')
-    .replaceAll('"', '&quot;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
 export function lessonDocument(source: string, initial: string) {
   const seed = JSON.stringify(initial).replaceAll('<', '\\u003c');
   const bridge =
@@ -51,12 +45,5 @@ export function lessonDocument(source: string, initial: string) {
     '<style>body{font:16px system-ui;color:#172b3a;background:#fff;margin:10px}img,canvas,svg,video{max-width:100%}*{box-sizing:border-box}</style>' +
     bridge +
     source;
-  return (
-    head +
-    '<style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block}</style></head><body>' +
-    '<script>addEventListener("message",e=>{if(e.source!==frames[0]||e.origin!=="null"||e.data?.lesson!==1)return;const {kind,value}=e.data;if((kind==="height"&&Number.isFinite(value))||(kind==="problem"&&value===true)||(kind==="state"&&typeof value==="string"&&value.length<=16384))parent.postMessage({lesson:1,kind,value},"*")})</script>' +
-    '<iframe title="Упражнение" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="' +
-    esc(inner) +
-    '"></iframe></body></html>'
-  );
+  return inner;
 }

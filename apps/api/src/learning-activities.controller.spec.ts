@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { PNG } from 'pngjs';
 import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import type { FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import type { AccountDirectoryPort, ActiveContextUseCase } from '@asa-lab/identity';
 import { createApiModuleRegistry } from './module-registry.js';
@@ -856,5 +856,29 @@ describe('canonical learning activity API', () => {
       }),
     ).rejects.toMatchObject({ status: 400 });
     expect(api.query).not.toHaveBeenCalled();
+  });
+});
+
+describe('isolated interactive lesson document', () => {
+  it('only serves a fixed opaque host with no network or same-origin privileges', () => {
+    const api = target();
+    const reply = { header: vi.fn().mockReturnThis(), send: vi.fn() };
+    api.value.lessonFrame(reply as unknown as FastifyReply);
+    expect(api.query).not.toHaveBeenCalled();
+    expect(reply.header).toHaveBeenCalledWith('x-frame-options', 'SAMEORIGIN');
+    const policy = reply.header.mock.calls.find(([key]) => key === 'content-security-policy')![1];
+    for (const directive of [
+      'sandbox allow-scripts',
+      "frame-ancestors 'self'",
+      "frame-src 'none'",
+      "connect-src 'none'",
+      "form-action 'none'",
+    ])
+      expect(policy).toContain(directive);
+    expect(policy).not.toContain('allow-same-origin');
+    const html = reply.send.mock.calls[0]![0];
+    expect(html).toContain('sandbox="allow-scripts"');
+    expect(html).toContain('e.origin===portal');
+    expect(html).toContain('e.source!==inner.contentWindow');
   });
 });

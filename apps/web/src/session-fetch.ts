@@ -1,4 +1,3 @@
-import { transferMaterial } from './learning/material-progress';
 const REFRESH_PATH = '/api/auth/refresh';
 const SESSION_CHANNEL = 'asa-lab-session';
 const LOCAL_LOGOUT_EVENT = 'asa-session-logout';
@@ -236,6 +235,12 @@ function mayReplay(path: string, init: SessionRequestInit): boolean {
   return false;
 }
 
+// Authoring views register progress-aware transport per File, without
+// loading the upload UI in the initial application bundle.
+export const trackedUploads = new WeakMap<
+  File,
+  (path: string, init: RequestInit) => Promise<Response> | undefined
+>();
 export async function fetchWithSessionRefresh(
   path: string,
   init: SessionRequestInit = {},
@@ -256,7 +261,9 @@ export async function fetchWithSessionRefresh(
       if (continuity() !== expected || portalSessionEpoch() !== dispatchScope)
         throw new DOMException('Request context changed', 'AbortError');
       return (
-        transferMaterial(path, transportInit) ??
+        (typeof File !== 'undefined' && transportInit.body instanceof File
+          ? trackedUploads.get(transportInit.body)?.(path, transportInit)
+          : undefined) ??
         fetch(path, { credentials: 'same-origin', ...transportInit, cache: 'no-store' })
       );
     }, init.signal);

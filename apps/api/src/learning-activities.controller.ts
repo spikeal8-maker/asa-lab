@@ -403,6 +403,42 @@ export class LearningActivitiesController {
     return new HttpException(error(code ?? 'version_sample_failed', message), 404);
   }
 
+  // Static shell only. No lesson data, credentials or user-controlled markup
+  // is interpolated into this response. The parent portal retains its own CSP.
+  @Get('interactive-frame/runner')
+  lessonFrame(@Res({ passthrough: false }) reply: FastifyReply) {
+    return reply
+      .header('content-type', 'text/html; charset=utf-8')
+      .header('x-frame-options', 'SAMEORIGIN')
+      .header('referrer-policy', 'no-referrer')
+      .header('cache-control', 'no-store')
+      .header('permissions-policy', 'camera=(), microphone=(), geolocation=(), payment=()')
+      .header(
+        'content-security-policy',
+        "sandbox allow-scripts; frame-ancestors 'self'; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      ).send(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Упражнение</title>
+<style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block}</style></head>
+<body><iframe title="Упражнение" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+<script>
+const inner=document.querySelector('iframe');
+const portal=new URL(location.href).origin;
+let started=false;
+addEventListener('message',e=>{
+  if(e.source===parent&&parent!==window&&e.origin===portal&&!started&&typeof e.data?.exercise==='string'&&e.data.exercise.length<=8100000){
+    started=true;
+    inner.srcdoc=e.data.exercise;
+    return;
+  }
+  if(!started||e.source!==inner.contentWindow||e.origin!=='null'||e.data?.lesson!==1)return;
+  const {kind,value}=e.data;
+  if((kind==='height'&&Number.isFinite(value))||(kind==='problem'&&value===true)||(kind==='state'&&typeof value==='string'&&value.length<=16384)){
+    parent.postMessage({lesson:1,kind,value},portal);
+  }
+});
+if(parent!==window)parent.postMessage({lesson:1,kind:'ready'},portal);
+</script></body></html>`);
+  }
+
   @Get('lifecycle/list')
   async listBins(@Req() request: FastifyRequest) {
     const context = await this.requireEducator(request);
