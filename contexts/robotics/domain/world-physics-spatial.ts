@@ -1,3 +1,4 @@
+import { addRoundBorder, isRoundTable } from './field-perimeter.js';
 import { graspSurface, bodyRotation, bodyExtents } from './world-tilt.js';
 import {
   Body,
@@ -160,8 +161,16 @@ export function createSpatialPhysics(
     engine.addBody(b);
     if (road) deck.add(b);
   }
-  for (const x of [-0.04, w + 0.04]) fixed(x, h / 2, 2, 0.08, h + 0.16, 4);
-  for (const y of [-0.04, h + 0.04]) fixed(w / 2, y, 2, w, 0.08, 4);
+  if (field.border !== false) {
+    if (isRoundTable(field))
+      addRoundBorder(field, 0.08, (x, y, width, depth, angle) =>
+        fixed(x, y, 2, width, depth, 4, angle),
+      );
+    else {
+      for (const x of [-0.04, w + 0.04]) fixed(x, h / 2, 2, 0.08, h + 0.16, 4);
+      for (const y of [-0.04, h + 0.04]) fixed(w / 2, y, 2, w, 0.08, 4);
+    }
+  }
   for (const o of spatialObstacles(field.obstacles)) {
     fixed(o.x, o.y, o.z, o.width, o.depth, o.height, o.angle, o.incline, o.road);
   }

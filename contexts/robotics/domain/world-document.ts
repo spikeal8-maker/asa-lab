@@ -22,6 +22,9 @@ export type RoboticsObjectMaterial = (typeof ROBOTICS_OBJECT_MATERIALS)[number];
 export interface RoboticsObjectAppearance {
   readonly variantId: string;
   readonly material: RoboticsObjectMaterial;
+  readonly massMode?: 'manual' | 'auto';
+  readonly infillPercent?: number;
+  readonly shellMm?: number;
   readonly color: string;
 }
 
@@ -62,6 +65,9 @@ export type RoboticsPhysicsAccuracy = 'balanced' | 'precise';
 export type RoboticsFieldSurface = 'smooth' | 'wood' | 'carpet';
 export interface RoboticsPhysicsParameters {
   readonly accuracy: RoboticsPhysicsAccuracy;
+  /** Studio motor pair only. Independent of chassis and contact model. */
+  readonly driveMode?: 'realistic' | 'ideal';
+  readonly driveMismatch?: number;
   readonly robotMassKg: number;
   /** Persist an explicit choice even when the weighed value equals the default. */
   readonly massSource?: 'assembly' | 'manual';
@@ -161,6 +167,10 @@ export interface RoboticsFieldDecoration extends RoboticsPoint {
   /** Browser-resized PNG/JPEG/WebP data only; small enough for account project saves. */
   readonly imageData?: string;
   readonly imageOpacity?: number;
+  /** Optional, deterministic RGB samples for line sensors. No DOM access in a physics tick. */
+  readonly imageProbe?: { readonly width: number; readonly height: number; readonly rgb: string };
+  readonly imageSensing?: boolean;
+  readonly imageAspect?: number;
 }
 export type RoboticsCurveMark = Extract<RoboticsFloorMark, { readonly kind: 'curve' }>;
 export type RoboticsObjectKey =
@@ -211,6 +221,10 @@ export interface RoboticsWorldDocument {
     readonly templateLabel?: string;
     readonly checkpointOrder?: boolean;
     readonly table?: 'circle';
+    /** Rigid-body profiles use the same perimeter for contacts and distance readings. */
+    readonly border?: boolean;
+    readonly snapEnabled?: boolean;
+    readonly snapDistance?: number;
     readonly floorColor?: string;
     readonly obstacles: readonly RoboticsRectObstacle[];
     readonly balls: readonly RoboticsBall[];
@@ -257,8 +271,8 @@ export function isRoboticsWorldV3(world: RoboticsWorldDocument): world is Roboti
 }
 
 export const ROBOTICS_FIELD_LIMITS = {
-  widthMeters: { min: 0.8, max: 10 },
-  heightMeters: { min: 0.8, max: 10 },
+  widthMeters: { min: 0.6, max: 12 },
+  heightMeters: { min: 0.6, max: 12 },
   gridMeters: { min: 0.02, max: 0.5 },
 } as const;
 
@@ -666,11 +680,21 @@ function appearance(value: unknown): { appearance?: RoboticsObjectAppearance } {
   const item = record(value, 'оформление предмета');
   const material = ROBOTICS_OBJECT_MATERIALS.find((name) => name === item.material);
   if (!material) throw new Error('Неизвестный материал предмета.');
+  const massMode = item.massMode;
+  if (massMode !== undefined && massMode !== 'auto' && massMode !== 'manual')
+    throw Error('Неизвестный способ расчёта массы.');
   return {
     appearance: {
       variantId: identifier(item.variantId, 'образец предмета'),
       material,
       color: colorValue(item.color),
+      ...(massMode === undefined ? {} : { massMode }),
+      ...(item.infillPercent === undefined
+        ? {}
+        : { infillPercent: bounded(item.infillPercent, 'заполнение', 0, 100) }),
+      ...(item.shellMm === undefined
+        ? {}
+        : { shellMm: bounded(item.shellMm, 'толщина стенки', 0.5, 30) }),
     },
   };
 }
@@ -779,16 +803,23 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
   const field = record(source.field, 'поле');
   const pose = record(source.initialPose, 'стартовая позиция');
   const bindings = record(source.bindings, 'привязки компонентов');
+  const sizeMin = extended
+    ? field.table === 'circle'
+      ? 0.5
+      : ROBOTICS_FIELD_LIMITS.widthMeters.min
+    : 0.8;
   const widthMeters = bounded(
     field.widthMeters,
     'ширина поля',
-    0.8,
+    sizeMin,
     extended ? ROBOTICS_FIELD_LIMITS.widthMeters.max : 2.4,
   );
   const heightMeters = limited(field.heightMeters, 'высота поля', {
-    min: 0.8,
+    min: sizeMin,
     max: extended ? ROBOTICS_FIELD_LIMITS.heightMeters.max : 2.4,
   });
+  if (field.table === 'circle' && widthMeters !== heightMeters)
+    throw Error('Для круга нужен один диаметр поля.');
   const diagonal = Math.hypot(widthMeters, heightMeters);
   const ids = new Set<string>();
   const objectId = (value: unknown): string => {
@@ -1006,8 +1037,40 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
                 )
               )
                 throw new Error('Картинка должна быть PNG, JPEG или WebP до 180 КБ.');
+              let imageProbe: RoboticsFieldDecoration['imageProbe'];
+              if (visual.imageProbe !== undefined) {
+                const probe = record(visual.imageProbe, 'разметка изображения');
+                const width = bounded(probe.width, 'ширина карты', 1, 256);
+                const height = bounded(probe.height, 'высота карты', 1, 256);
+                if (
+                  !Number.isInteger(width) ||
+                  !Number.isInteger(height) ||
+                  width * height > 24576 ||
+                  typeof probe.rgb !== 'string' ||
+                  probe.rgb.length !== 4 * width * height ||
+                  !/^[A-Za-z0-9+/]+$/.test(probe.rgb)
+                )
+                  throw Error('Некорректная карта цветов изображения.');
+                imageProbe = { width, height, rgb: probe.rgb };
+              }
+              if (objectFlag(visual.imageSensing, 'Датчики видят изображение') && !imageProbe)
+                throw Error('Не задана карта цветов изображения.');
               return {
                 ...shape,
+                ...(imageProbe ? { imageProbe } : {}),
+                ...(visual.imageSensing === undefined
+                  ? {}
+                  : { imageSensing: visual.imageSensing === true }),
+                ...(visual.imageAspect === undefined
+                  ? {}
+                  : {
+                      imageAspect: bounded(
+                        visual.imageAspect,
+                        'пропорции изображения',
+                        0.001,
+                        1000,
+                      ),
+                    }),
                 imageData: visual.imageData,
                 ...(visual.imageOpacity === undefined
                   ? {}
@@ -1025,7 +1088,10 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
           },
         );
   const embeddedImageLength =
-    visuals?.reduce((sum, visual) => sum + (visual.imageData?.length ?? 0), 0) ?? 0;
+    visuals?.reduce(
+      (sum, visual) => sum + (visual.imageData?.length ?? 0) + (visual.imageProbe?.rgb.length ?? 0),
+      0,
+    ) ?? 0;
   if (embeddedImageLength > 480_000)
     throw new Error('Общий размер картинок поля превышает 360 КБ. Уменьшите изображения.');
   function tilt(value: unknown, axis: string) {
@@ -1127,7 +1193,17 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       parameters.massSource !== 'manual'
     )
       throw new Error('Неизвестный источник массы робота.');
+    if (
+      parameters.driveMode !== undefined &&
+      parameters.driveMode !== 'realistic' &&
+      parameters.driveMode !== 'ideal'
+    )
+      throw new Error('Неизвестная модель привода.');
     physics = {
+      ...(parameters.driveMode === undefined ? {} : { driveMode: parameters.driveMode }),
+      ...(parameters.driveMismatch === undefined
+        ? {}
+        : { driveMismatch: bounded(parameters.driveMismatch, 'разброс пары', 0, 12) }),
       ...(parameters.massSource !== undefined ? { massSource: parameters.massSource } : {}),
       accuracy: parameters.accuracy,
       robotMassKg: limited(
@@ -1167,7 +1243,11 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
     field: {
       widthMeters,
       heightMeters,
-      gridMeters: limited(field.gridMeters, 'шаг сетки', ROBOTICS_FIELD_LIMITS.gridMeters),
+      gridMeters: limited(
+        field.gridMeters,
+        'шаг сетки',
+        extended ? { min: 0.02, max: 1 } : ROBOTICS_FIELD_LIMITS.gridMeters,
+      ),
       ...(field.checkpointOrder === undefined
         ? {}
         : { checkpointOrder: objectFlag(field.checkpointOrder, 'Зоны по порядку') }),
@@ -1175,6 +1255,13 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
         ? {}
         : { templateLabel: identifier(field.templateLabel, 'название поля') }),
       ...(field.table === 'circle' ? { table: 'circle' as const } : {}),
+      ...(field.border === undefined ? {} : { border: objectFlag(field.border, 'Бортики') }),
+      ...(field.snapEnabled === undefined
+        ? {}
+        : { snapEnabled: objectFlag(field.snapEnabled, 'Привязка') }),
+      ...(field.snapDistance === undefined
+        ? {}
+        : { snapDistance: bounded(field.snapDistance, 'радиус привязки', 0.001, 0.1) }),
       ...(field.floorColor === undefined ? {} : { floorColor: colorValue(field.floorColor) }),
       obstacles,
       balls,

@@ -7,6 +7,7 @@ import type {
   RoboticsWorldV3Document,
 } from './world-document.js';
 import {
+  ballBoundaryGap,
   circleRectangle,
   spatialBottom,
   rectangleBoundaryGap,
@@ -106,12 +107,7 @@ export function validateRoboticsWorldV3Geometry(
     const boundary =
       shape.kind === 'rect'
         ? rectangleBoundaryGap(world, shape.rectangle)
-        : Math.min(
-            body.xMeters - shape.radius,
-            body.yMeters - shape.radius,
-            world.field.widthMeters - body.xMeters - shape.radius,
-            world.field.heightMeters - body.yMeters - shape.radius,
-          );
+        : ballBoundaryGap(world, body, shape.radius);
     if (boundary < -1e-8) return `Предмет «${body.label ?? body.id}» выходит за границы поля.`;
     const bottom = spatialBottom(world, body),
       top = bottom + 2 * half.z;

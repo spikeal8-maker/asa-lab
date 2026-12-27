@@ -2011,8 +2011,10 @@ test('Studio drags calibrated objects as 3D meshes in top and perspective views'
       expect(revised.bodies).toContainEqual(
         expect.objectContaining({
           widthMeters: 0.1,
-          depthMeters: 0.12,
-          heightMeters: 0.06,
+          // A real rotation preserves local dimensions and changes the body pose.
+          depthMeters: 0.06,
+          heightMeters: 0.12,
+          tiltXRadians: Math.PI / 2,
           massKg: 0.0252,
           slidingFrictionCoefficient: 0.72,
           contactFrictionCoefficient: 0.72,
