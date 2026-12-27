@@ -19,6 +19,17 @@ function IconBase({ children, ...props }: IconProps): JSX.Element {
   );
 }
 
+// Share the renderer for single-path icons. Only the path data varies.
+function pathIcon(d: string) {
+  return function PathIcon(props: IconProps): JSX.Element {
+    return (
+      <IconBase {...props}>
+        <path d={d} />
+      </IconBase>
+    );
+  };
+}
+
 export function ArrowLeftIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
@@ -30,52 +41,45 @@ export function ArrowLeftIcon(props: IconProps): JSX.Element {
 export function DuplicateIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
-      <rect x="8" y="8" width="12" height="12" />
-      <path d="M16 8V4H4v12h4" />
+      <rect x="8" y="8" width="13" height="13" rx="2.5" />
+      <path d="M15.5 5V4.5a2 2 0 0 0-2-2H5a2.5 2.5 0 0 0-2.5 2.5v8.5a2 2 0 0 0 2 2H5" />
+    </IconBase>
+  );
+}
+export function CloneIcon(props: IconProps): JSX.Element {
+  return (
+    <IconBase {...props}>
+      <rect x="3" y="3" width="18" height="18" rx="4" />
+      <path d="M7.5 12h9M12 7.5v9" />
     </IconBase>
   );
 }
 export function PasteIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
-      <path d="M9 5V3h6v2" />
-      <rect x="7" y="4" width="10" height="5" rx="1" />
-      <path d="M7 7H5v14h14V7h-2" />
+      <path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 12h6M9 16h4" />
+      <rect x="8" y="2.5" width="8" height="5" rx="2" />
     </IconBase>
   );
 }
 export function DeleteIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
-      <path
-        d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM8 9h8v10H8V9zm7.5-5-1-1h-5l-1 1H5v2h14V4z"
-        fill="currentColor"
-        stroke="none"
-      />
+      <path d="M3 6h18M9 6V3h6v3M5.5 6l1 13a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7" />
     </IconBase>
   );
 }
-export function UndoIcon(props: IconProps): JSX.Element {
+export const UndoIcon = pathIcon('m9 4-6 6 6 6M4 10h10a7 7 0 0 1 7 7v2');
+export const RedoIcon = pathIcon('m15 4 6 6-6 6m5-6H10a7 7 0 0 0-7 7v2');
+export const CommentIcon = pathIcon(
+  'M6 3.5h12a3 3 0 0 1 3 3V15a3 3 0 0 1-3 3h-8l-6 3v-4a3 3 0 0 1-1-2V6.5a3 3 0 0 1 3-3Z M7.5 9h9m-9 4h6',
+);
+export const TextIcon = pathIcon('M4 8V4h16v4M12 4v16m-4 0h8');
+export function AngleIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
-      <path d="M9 7 4 12l5 5" />
-      <path d="M20 18a8 8 0 0 0-8-8H4" />
-    </IconBase>
-  );
-}
-export function RedoIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m15 7 5 5-5 5" />
-      <path d="M4 18a8 8 0 0 1 8-8h8" />
-    </IconBase>
-  );
-}
-export function CommentIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M4 3h16v14H9l-5 4z" />
-      <path d="M8 8h8M8 12h8" />
+      <path d="M4 4v16h16M4 14h6v6" />
+      <path d="M9 4a11 11 0 0 1 11 11" strokeDasharray="2 3" />
     </IconBase>
   );
 }
@@ -124,25 +128,24 @@ export function ZoomOutIcon(props: IconProps): JSX.Element {
 export function PlayIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
-      <path d="m8 5 11 7-11 7z" />
+      <path
+        d="M5.5 4.65A1.7 1.7 0 0 1 8.08 3.2l12.05 7.35a1.7 1.7 0 0 1 0 2.9L8.08 20.8a1.7 1.7 0 0 1-2.58-1.45Z"
+        fill="currentColor"
+        stroke="none"
+      />
     </IconBase>
   );
 }
 export function StopIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
-      <rect x="6" y="6" width="12" height="12" rx="1" />
+      <rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor" stroke="none" />
     </IconBase>
   );
 }
-export function SaveIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M5 3h12l2 2v16H5z" />
-      <path d="M8 3v6h8V3M8 21v-7h8v7" />
-    </IconBase>
-  );
-}
+export const SaveIcon = pathIcon(
+  'M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 3v6h7V3M7 21v-7h10v7',
+);
 export function ShareIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
@@ -153,29 +156,16 @@ export function ShareIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
-export function CodeIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m9 7-5 5 5 5M15 7l5 5-5 5M13 5l-2 14" />
-    </IconBase>
-  );
-}
+export const CodeIcon = pathIcon('m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18');
 export function CircuitIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
-      <path d="M4 6h5M15 6h5M9 3v6M15 3v6M4 18h16" />
-      <path d="M7 18v-4h10v4" />
+      <rect x="2.5" y="4" width="19" height="16" rx="3" />
+      <path d="M3 10h6V7m12 7h-6v3M7 15h2m6-6h2" />
     </IconBase>
   );
 }
-export function SchematicIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M3 12h4M17 12h4" />
-      <path d="M7 8v8l3-4 2 4 2-8 3 4" />
-    </IconBase>
-  );
-}
+export const SchematicIcon = pathIcon('M2 12h4l2-5 3 10 3-10 3 10 1.5-5H22');
 export function GridIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
@@ -204,40 +194,15 @@ export function SearchIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
-export function ChevronIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m8 10 4 4 4-4" />
-    </IconBase>
-  );
-}
-export function CollapseIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m14 6-6 6 6 6" />
-    </IconBase>
-  );
-}
-export function ExpandIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m10 6 6 6-6 6" />
-    </IconBase>
-  );
-}
-export function RotateIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M20 11a8 8 0 1 0-2.3 5.7" />
-      <path d="M20 4v7h-7" />
-    </IconBase>
-  );
-}
+export const ChevronIcon = pathIcon('m8 10 4 4 4-4');
+export const CollapseIcon = pathIcon('m14 6-6 6 6 6');
+export const ExpandIcon = pathIcon('m10 6 6 6-6 6');
+export const RotateIcon = pathIcon('M20 5v6h-6M20 11a8.5 8.5 0 1 0-2 7');
 export function MirrorIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
-      <path d="M12 3v18" strokeDasharray="2 2" />
-      <path d="M4 6h5v12H4zM20 6h-5v12h5z" />
+      <path d="M12 2v20" strokeDasharray="2 3" />
+      <path d="M3 6l6 4v9H3zM21 6l-6 4v9h6z" />
     </IconBase>
   );
 }
@@ -250,13 +215,7 @@ export function WireIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
-export function FolderIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M3 6h7l2 2h9v11H3z" />
-    </IconBase>
-  );
-}
+export const FolderIcon = pathIcon('M3 6h7l2 2h9v11H3z');
 export function ClassesIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
@@ -274,13 +233,7 @@ export function UserIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
-export function CloseIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m6 6 12 12M18 6 6 18" />
-    </IconBase>
-  );
-}
+export const CloseIcon = pathIcon('m6 6 12 12M18 6 6 18');
 export function MoreIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
@@ -290,24 +243,6 @@ export function MoreIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
-export function CheckIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="m5 12 4 4L19 6" />
-    </IconBase>
-  );
-}
-export function MinusIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M5 12h14" />
-    </IconBase>
-  );
-}
-export function PlusIcon(props: IconProps): JSX.Element {
-  return (
-    <IconBase {...props}>
-      <path d="M12 5v14M5 12h14" />
-    </IconBase>
-  );
-}
+export const CheckIcon = pathIcon('m5 12 4 4L19 6');
+export const MinusIcon = pathIcon('M5 12h14');
+export const PlusIcon = pathIcon('M12 5v14M5 12h14');

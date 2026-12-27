@@ -6655,7 +6655,34 @@ wireVideoTest.describe('interaction: natural precise wire routing', () => {
       await expect(page.getByTestId('schematic-wire')).toHaveCount(1);
       await expect(page.getByTestId('wire-vertex')).toHaveCount(1);
       await assertSavedRouteOrthogonal();
+      const geometry = await page.getByTestId('schematic-wire').getAttribute('d');
+      await mode.click();
+      await expect(mode).toHaveAttribute('aria-pressed', 'false');
+      await mode.click();
+      await expect(mode).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('schematic-wire')).toHaveAttribute('d', geometry!);
+      await assertSavedRouteOrthogonal();
       await page.screenshot({ path: 'reports/interactions/r1-mode90-orthogonal.png' });
+      await page.getByRole('button', { name: /Отменить/ }).click();
+      await expect(page.getByTestId('schematic-wire')).toHaveCount(0);
+
+      // Free, Shift, free: the temporary lock must not project the earlier diagonal.
+      await mode.click();
+      await expect(mode).toHaveAttribute('aria-pressed', 'false');
+      await page.mouse.click(sourcePoint.x, sourcePoint.y);
+      const bend = { x: sourcePoint.x + 108, y: sourcePoint.y - 66 };
+      await page.mouse.click(bend.x, bend.y);
+      await page.keyboard.down('Shift');
+      await page.mouse.click(bend.x + 76, bend.y - 25);
+      await page.keyboard.up('Shift');
+      await page.mouse.click(targetPoint.x, targetPoint.y);
+      const corners = page.getByTestId('wire-vertex');
+      await expect(corners).toHaveCount(2);
+      const first = await locatorCenter(corners.first());
+      const second = await locatorCenter(corners.last());
+      expect(Math.hypot(first.x - bend.x, first.y - bend.y)).toBeLessThan(2);
+      expect(Math.abs(second.y - first.y)).toBeLessThan(1);
+      expect(second.x - first.x).toBeGreaterThan(70);
     },
   );
 
@@ -6812,7 +6839,9 @@ wireVideoTest.describe('interaction: natural precise wire routing', () => {
     'R4 compact external wire panel keeps primary actions small and removes duplicate 90°',
     async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 1000 });
-      await openEditor(page, wiredDocument());
+      const fixture = wiredDocument();
+      fixture.connections[0] = { ...fixture.connections[0]!, color: '#E3212B' };
+      await openEditor(page, fixture);
 
       const wirePath = page.getByTestId('wire-hit').first();
       const wirePoint = await pathScreenPoint(wirePath, 0.5);
@@ -6900,7 +6929,13 @@ wireVideoTest.describe('interaction: natural precise wire routing', () => {
       expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(libraryBox.x - 4);
 
       const firstSwatch = compact.locator('.workbench-wire-swatches button').first();
+      await expect(firstSwatch).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('.workbench-wire-color summary')).toHaveAttribute(
+        'aria-description',
+        'Красный',
+      );
       await firstSwatch.click();
+      await expect(firstSwatch).toHaveAttribute('aria-pressed', 'true');
       await expect(firstSwatch).toBeFocused();
       expect(await page.evaluate(() => getSelection()?.toString() ?? '')).toBe('');
       await page.keyboard.press('Tab');
@@ -6922,6 +6957,29 @@ wireVideoTest.describe('interaction: natural precise wire routing', () => {
       await expect(compact.getByRole('button', { name: 'Переподключить конец' })).toBeVisible();
       await page.screenshot({ path: 'reports/interactions/r4-wire-panel-desktop.png' });
       await page.screenshot({ path: 'reports/interactions/d1-trash-desktop.png' });
+      await expect(compact.locator('.workbench-extra-colors button')).toHaveCount(6);
+      await compact.getByRole('button', { name: 'Цвет провода: Оранжевый' }).click();
+      await expect(selectedWire).toHaveAttribute('stroke', '#ed701c');
+      const picker = page.locator('.workbench-wire-color');
+      const summary = picker.locator('summary');
+      await expect(summary).toHaveAttribute('aria-description', 'Оранжевый');
+      await summary.click();
+      const colors = picker.getByRole('menuitemradio');
+      await expect(colors).toHaveCount(12);
+      await summary.press('ArrowDown');
+      await expect(picker.locator('[aria-checked=true]')).toBeFocused();
+      await page.keyboard.press('ArrowRight');
+      await expect(colors.nth(7)).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(summary).toBeFocused();
+      await expect(picker).not.toHaveAttribute('open', '');
+      await expect(selectedWire).toHaveAttribute('stroke', '#ed701c');
+      await summary.press('End');
+      await page.keyboard.press('Enter');
+      await expect(selectedWire).toHaveAttribute('stroke', '#ffffff');
+      await summary.click();
+      await page.locator('.workbench-wire-style').click();
+      await expect(picker).not.toHaveAttribute('open', '');
     },
   );
 
@@ -7437,6 +7495,13 @@ test.describe('owner follow-up: edit mode, multi-select, clipboard and physical 
       await page.mouse.click(batteryPoint.x, batteryPoint.y);
       await expect(part(page, 'battery')).toHaveClass(/workbench-component-selected/);
       await expect(runningSimulation).toBeVisible();
+      // The next wire colour is a tool preference. It must not change any live connection.
+      const picker = page.locator('.workbench-wire-color');
+      await picker.locator('summary').click();
+      await picker.getByRole('menuitemradio', { name: 'Цвет провода: Голубой' }).click();
+      await expect(picker.locator('summary')).toHaveAttribute('aria-description', 'Голубой');
+      await expect(page.locator('.workbench-wire-style')).toBeDisabled();
+      expect(await readEditorDocument()).toEqual(baseline);
 
       const beforeDrag = await batteryPosition();
       await page.mouse.move(batteryPoint.x, batteryPoint.y);
