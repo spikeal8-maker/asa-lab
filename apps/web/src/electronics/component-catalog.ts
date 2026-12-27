@@ -1,4 +1,4 @@
-import { lithiumGeometry } from './li-ion-holder';
+import { liIonHolders, lithiumGeometry } from './li-ion-holder';
 import { switchSelectedTerminal } from '@asa-lab/electronics/rendering';
 import type { ComponentKind, SchematicComponent, Terminal } from '../api';
 import {
@@ -343,12 +343,11 @@ export function familySearchText(family: ComponentFamily): string {
   return [
     family.familyId,
     family.familyLabel,
-    family.categoryId,
-    family.subcategoryId,
     ...family.searchAliases,
     ...family.variants.flatMap((variant) => [
       variant.variantId,
       variant.variantLabel,
+      VARIANT_TEXT[variant.variantId]?.label,
       variant.entry.label,
       variant.entry.description,
       ...variant.entry.keywords,
@@ -378,6 +377,7 @@ function normalizeCatalogText(text: string): string {
   return text
     .toLowerCase()
     .replaceAll('ё', 'е')
+    .replace(/(\d)\s*[×хx]\s*18650/gu, '$1 18650')
     .replace(/(\d)(?:\s*[×хx])?\s*[аa]{2}(?!\p{L})/gu, '$1 aa')
     .replace(/(^|\s)аа(?=\s|$)/gu, '$1aa')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
@@ -416,11 +416,185 @@ export function filterCatalog(
         [variantId, variantLabel].map((v) => normalizeCatalogText(v).replaceAll(' ', '')).join(' '),
       )
       .join(' ');
-    if (tokens.every((token) => text.includes(token) || models.includes(token))) {
+    // Internal category names can be searched by prefix. A substring in
+    // "prototyping" must not put breadboards in a PING model search.
+    if (
+      tokens.every(
+        (token) =>
+          text.includes(token) ||
+          models.includes(token) ||
+          family.categoryId.startsWith(token) ||
+          family.subcategoryId.startsWith(token),
+      )
+    ) {
       byDetails.push(family);
     }
   }
   return [...byName, ...byDetails];
+}
+
+// The overview shelves keep the established family order. A parts shelf, in
+// contrast, lets the user pick the actual device without editing it after drop.
+export interface CatalogCard {
+  readonly family: ComponentFamily;
+  readonly variant: CatalogVariant;
+  readonly label: string;
+  readonly caption: string;
+  readonly description: string;
+}
+
+const COMPACT_FAMILY_LABELS: Readonly<Record<string, string>> = {
+  'spdt-switch': 'Ползунковый SPDT',
+  'battery-holder-aa': 'Отсек AA',
+  'seven-segment': '7-сегментный индикатор',
+  'dc-motor': 'Двигатель DC',
+  'ultrasonic-sensor': 'Датчик расстояния',
+  'pir-sensor': 'Датчик движения',
+  'soil-moisture-sensor': 'Влажность почвы',
+  'regulated-power-supply': 'Источник питания',
+  'l298n-motor-driver': 'Драйвер L298N',
+};
+
+const VARIANT_TEXT: Readonly<
+  Record<string, { label?: string; caption?: string; description?: string }>
+> = {
+  'ultrasonic-sensor': {
+    label: 'Датчик расстояния PING · 3 вывода',
+    caption: 'PING\n3 вывода',
+    description: 'Питание, земля и один общий вывод SIG для запуска и приёма эха.',
+  },
+  'ultrasonic-hc-sr04': {
+    label: 'Датчик расстояния HC-SR04 · 4 вывода',
+    caption: 'HC-SR04\n4 вывода',
+    description: 'Питание, земля и отдельные выводы TRIG для запуска и ECHO для приёма эха.',
+  },
+  'transistor-npn': {
+    caption: 'Транзистор\nNPN',
+    description: 'Биполярный транзистор NPN. Выводы — коллектор, база и эмиттер.',
+  },
+  'transistor-pnp': {
+    caption: 'Транзистор\nPNP',
+    description: 'Биполярный транзистор PNP. Выводы — коллектор, база и эмиттер.',
+  },
+  'transistor-fet': {
+    caption: 'Полевой\nN-MOSFET',
+    description: 'Полевой транзистор с N-каналом. Выводы — сток, затвор и исток.',
+  },
+  'piezo-passive-buzzer': {
+    label: 'Пьезозуммер',
+    description: 'Пассивный излучатель в корпусе. Для звука подайте переменный сигнал.',
+  },
+};
+
+function shelfVariants(family: ComponentFamily): readonly CatalogVariant[] {
+  const variants = family.variants.filter((variant) => variant.enabled);
+  if (family.familyId !== 'battery-holder-aa') return variants;
+  const lithium = liIonHolders.flatMap((pack) => {
+    const base = variants.find((variant) => variant.componentTypeId === pack.holder);
+    if (!base) return [];
+    return [
+      { ...base, variantId: pack.id, variantLabel: pack.label, entry: lithiumGeometry(base.entry) },
+    ];
+  });
+  return [...variants, ...lithium];
+}
+
+function variantCard(family: ComponentFamily, variant: CatalogVariant): CatalogCard {
+  const { entry } = variant;
+  const text = VARIANT_TEXT[variant.variantId];
+  const label = text?.label ?? entry.label;
+  const caption =
+    family.familyId === 'battery-holder-aa'
+      ? 'Отсек ' + variant.variantLabel.split(' · ')[0]!.replaceAll(' ', '\u00a0')
+      : family.familyId === 'breadboard'
+        ? 'Макетка ' + variant.variantLabel.replace(' ', '\u00a0')
+        : (text?.caption ?? label);
+  const description =
+    family.familyId === 'battery-holder-aa'
+      ? 'Номинальное напряжение ' + entry.defaultValue.toLocaleString('ru-RU') + ' В.'
+      : (text?.description ?? entry.description);
+  return { family, variant, label, caption, description };
+}
+
+function matchesVariant(card: CatalogCard, tokens: readonly string[]): boolean {
+  const { family, label, caption, variant } = card;
+  const { entry } = variant;
+  const isHolder = family.familyId === 'battery-holder-aa';
+  const lithium = entry.defaultStateProperties['cellFormat'] === '18650';
+  const common = [
+    family.familyId,
+    family.familyLabel,
+    CATALOG_ALIASES[family.familyId],
+    CATEGORY_LABELS[family.categoryId],
+  ];
+  const text = normalizeCatalogText(
+    [
+      ...(lithium ? ['батарейный отсек li-ion аккумулятор питание'] : common),
+      label,
+      caption,
+      variant.variantId,
+      variant.variantLabel,
+      ...(isHolder ? [] : entry.keywords),
+    ].join(' '),
+  );
+  const models = [variant.variantId, variant.variantLabel].map((value) =>
+    normalizeCatalogText(value).replaceAll(' ', ''),
+  );
+  return tokens.every(
+    (token) => text.includes(token) || models.some((model) => model.includes(token)),
+  );
+}
+
+export function catalogCards(
+  families: readonly ComponentFamily[],
+  category: ComponentCategory,
+  query: string,
+): readonly CatalogCard[] {
+  const search = normalizeCatalogText(query);
+  const expanded = category !== 'all' && category !== 'basic' && category !== 'preview';
+  const matches = filterCatalog(families, category, query);
+  // Start the sensor shelf with both rangefinders. Group AA and lithium
+  // holders after the individual power sources, without changing search rank.
+  const ordered =
+    !search && (category === 'sensors' || category === 'power')
+      ? [...matches].sort((a, b) => {
+          const rank = (f: ComponentFamily) =>
+            f.familyId === 'ultrasonic-sensor' ? -1 : f.familyId === 'battery-holder-aa' ? 1 : 0;
+          return rank(a) - rank(b);
+        })
+      : matches;
+  return ordered.flatMap((family) => {
+    const variant = selectedFamilyVariant(family, null);
+    const grouped: CatalogCard = {
+      family,
+      variant,
+      label: family.familyLabel,
+      caption: COMPACT_FAMILY_LABELS[family.familyId] ?? family.familyLabel,
+      description:
+        family.familyId === 'pir-sensor'
+          ? 'ИК-датчик движения. При обнаружении движения на выходе появляется высокий уровень.'
+          : family.familyId === 'ultrasonic-sensor'
+            ? 'Выберите PING с общим выводом SIG или HC-SR04 с отдельными TRIG и ECHO.'
+            : variant.entry.description,
+    };
+    if (!family.enabled || family.variants.length < 2) return [grouped];
+    if (!expanded && (!search || search === normalizeCatalogText(family.familyLabel)))
+      return [grouped];
+    const cards = shelfVariants(family).map((item) => variantCard(family, item));
+    if (!search) return cards;
+    const tokens = search.split(' ');
+    const holderRequest =
+      family.familyId === 'battery-holder-aa' && search.match(/(?:^| )(\d+ (?:aa|18650))(?: |$)/u);
+    // Compare the cell count as a unit. The '1' in '18650' is not a request for one cell.
+    if (holderRequest)
+      return cards.filter(
+        (card) =>
+          normalizeCatalogText(card.variant.variantLabel).split(' ').slice(0, 2).join(' ') ===
+            holderRequest[1] && matchesVariant(card, tokens),
+      );
+    const hits = cards.filter((card) => matchesVariant(card, tokens));
+    return hits.length ? hits : expanded ? cards : [grouped];
+  });
 }
 
 export function catalogEntry(

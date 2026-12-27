@@ -36,7 +36,9 @@ import {
   catalogEntry,
   familyById,
   familyForVariant,
-  filterCatalog,
+  catalogCards,
+  type CatalogCard,
+  type CatalogEntry,
   renderedSize,
   selectedFamilyVariant,
   workbenchCatalog,
@@ -1661,14 +1663,9 @@ export function useElectronicsWorkbenchHost(
     setCatalogPlacement(next);
   }
 
-  function catalogPositionAtClient(
-    componentTypeId: string,
-    clientX: number,
-    clientY: number,
-  ): Point | null {
+  function catalogPositionAtClient(clientX: number, clientY: number): Point | null {
     const stage = stageRef.current;
-    const entry = catalogEntry(componentTypeId);
-    if (!stage || !entry) return null;
+    if (!stage) return null;
     const rect = stage.getBoundingClientRect();
     if (
       clientX < rect.left ||
@@ -1748,10 +1745,10 @@ export function useElectronicsWorkbenchHost(
     return () => window.clearTimeout(timeout);
   }, [notice, setNotice]);
 
-  function addComponent(componentTypeId: string, at?: Point): void {
+  function addComponent(part: string | CatalogEntry, at?: Point): void {
     if (!document || simulationRunning) return;
-    const family = familyForVariant(componentTypeId);
-    if (!family?.enabled) return;
+    const entry = typeof part === 'string' ? catalogEntry(part) : part;
+    if (!entry?.enabled) return;
     const placedCount = document.components.filter((component) => component.kind !== 'wire').length;
     const box = viewportViewBox(viewport, STAGE_WIDTH, STAGE_HEIGHT);
     const column = placedCount % 3;
@@ -1760,11 +1757,9 @@ export function useElectronicsWorkbenchHost(
       x: box.x + box.width * (0.17 + column * 0.22),
       y: box.y + 150 + row * 235,
     };
-    const entry = catalogEntry(componentTypeId);
-    if (!entry) return;
     const added = addComponentToDocument(
       document,
-      componentTypeId,
+      entry,
       at ?? catalogPosition,
       nextId(entry.kind),
     );
@@ -1791,16 +1786,14 @@ export function useElectronicsWorkbenchHost(
   }
 
   function beginFamilyPlacement(
-    familyId: string,
+    card: CatalogCard,
     pointer?: { readonly pointerId: number; readonly clientX: number; readonly clientY: number },
   ): void {
-    const family = familyById(familyId);
-    if (!family?.enabled) return;
+    if (!card.variant.enabled) return;
     stopSimulationForCatalogPlacement();
-    const variant = selectedFamilyVariant(family, null);
     cancelInteraction();
     const next: CatalogPlacement = {
-      componentTypeId: variant.componentTypeId,
+      entry: card.variant.entry,
       clientPoint: pointer ? { x: pointer.clientX, y: pointer.clientY } : null,
       startClientPoint: pointer ? { x: pointer.clientX, y: pointer.clientY } : null,
       pointerId: pointer?.pointerId ?? null,
@@ -1812,8 +1805,8 @@ export function useElectronicsWorkbenchHost(
     setWirePreviewEnd(null);
     setNotice(
       pointer
-        ? `${family.familyLabel}: удерживайте кнопку, перенесите и отпустите на рабочем поле.`
-        : `${family.familyLabel} прикреплён к указателю. Выберите место на рабочем поле.`,
+        ? `Перетащите «${card.label}» на рабочее поле и отпустите.`
+        : `Выберите на поле место для детали «${card.label}».`,
     );
   }
 
@@ -1834,8 +1827,7 @@ export function useElectronicsWorkbenchHost(
     if (!node || !placing || !stage) return;
     node.style.visibility = placing.clientPoint ? 'visible' : 'hidden';
     if (!placing.clientPoint) return;
-    const entry = catalogEntry(placing.componentTypeId);
-    if (!entry) return;
+    const entry = placing.entry;
     const size = renderedSize(entry, entry.defaultRotation);
     const rect = stage.getBoundingClientRect();
     const zoom = (panViewportRef.current ?? viewport).zoom;
@@ -1850,8 +1842,8 @@ export function useElectronicsWorkbenchHost(
       'px) translate(-50%, -50%)';
   }
 
-  function selectFamilyByTouch(familyId: string): void {
-    beginFamilyPlacement(familyId);
+  function selectFamilyByTouch(card: CatalogCard): void {
+    beginFamilyPlacement(card);
     setLibraryOpen(false);
     setNotice('Компонент выбран. Коснитесь места на рабочем поле, куда его поставить.');
   }
@@ -1859,7 +1851,7 @@ export function useElectronicsWorkbenchHost(
   function finishFamilyPlacement(pointerId: number, clientX: number, clientY: number): void {
     const current = catalogPlacementRef.current;
     if (current?.mode !== 'pointer' || current.pointerId !== pointerId) return;
-    const point = catalogPositionAtClient(current.componentTypeId, clientX, clientY);
+    const point = catalogPositionAtClient(clientX, clientY);
     const travel = current.startClientPoint
       ? Math.hypot(clientX - current.startClientPoint.x, clientY - current.startClientPoint.y)
       : Number.POSITIVE_INFINITY;
@@ -1884,7 +1876,7 @@ export function useElectronicsWorkbenchHost(
       return;
     }
     setCatalogPlacementState(null);
-    addComponent(current.componentTypeId, point);
+    addComponent(current.entry, point);
     if (compactWorkbench()) setLibraryOpen(false);
   }
 
@@ -1900,10 +1892,10 @@ export function useElectronicsWorkbenchHost(
     if (!catalogPlacement || catalogPlacement.mode !== 'keyboard' || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    const { componentTypeId } = catalogPlacement;
+    const { entry } = catalogPlacement;
     setCatalogPlacementState(null);
-    const point = catalogPositionAtClient(componentTypeId, event.clientX, event.clientY);
-    if (point) addComponent(componentTypeId, point);
+    const point = catalogPositionAtClient(event.clientX, event.clientY);
+    if (point) addComponent(entry, point);
   }
 
   function duplicateSelected(): void {
@@ -3674,7 +3666,7 @@ export function useElectronicsWorkbenchHost(
   }, [keyboardShortcutsEnabled]);
 
   const filteredCatalog = useMemo(
-    () => filterCatalog(workbenchCatalog(), category, libraryQuery),
+    () => catalogCards(workbenchCatalog(), category, libraryQuery),
     [category, libraryQuery],
   );
 
