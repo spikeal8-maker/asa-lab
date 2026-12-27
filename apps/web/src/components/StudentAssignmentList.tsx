@@ -1,3 +1,4 @@
+import { LessonAnswer } from './InteractiveLesson';
 import { effectiveDeadline, publishedMark } from '../learning/learner-next-action';
 import { EssayResponseEditor } from './EssayResponseEditor';
 import { QuizResponsePlayer } from './QuizResponsePlayer';
@@ -200,33 +201,37 @@ export function StudentAssignmentList({
               </header>
               {open && (
                 <div className="seat-assignment-full">
-                  <AssignmentView
-                    assignment={assignment}
-                    aside={
-                      assignment.projectId ? (
-                        <figure className="seat-assignment-work">
-                          {assignment.snapshotRevision === null ? (
-                            <span className="seat-assignment-work-empty">
-                              Работа открыта, но пока пустая.
-                            </span>
-                          ) : (
-                            <img
-                              src={`/api/projects/${encodeURIComponent(
-                                assignment.projectId,
-                              )}/snapshot?rev=${assignment.snapshotRevision}`}
-                              alt="Ваша работа"
-                              loading="lazy"
-                            />
-                          )}
-                          <figcaption>
-                            {assignment.updatedAt
-                              ? `Вы работали ${time.dateTime(assignment.updatedAt)}`
-                              : 'Ваша работа'}
-                          </figcaption>
-                        </figure>
-                      ) : null
-                    }
-                  />
+                  <LessonAnswer.Provider
+                    value={type === 'essay' ? (assignment.activityRunId ?? '') : ''}
+                  >
+                    <AssignmentView
+                      assignment={assignment}
+                      aside={
+                        assignment.projectId ? (
+                          <figure className="seat-assignment-work">
+                            {assignment.snapshotRevision === null ? (
+                              <span className="seat-assignment-work-empty">
+                                Работа открыта, но пока пустая.
+                              </span>
+                            ) : (
+                              <img
+                                src={`/api/projects/${encodeURIComponent(
+                                  assignment.projectId,
+                                )}/snapshot?rev=${assignment.snapshotRevision}`}
+                                alt="Ваша работа"
+                                loading="lazy"
+                              />
+                            )}
+                            <figcaption>
+                              {assignment.updatedAt
+                                ? `Вы работали ${time.dateTime(assignment.updatedAt)}`
+                                : 'Ваша работа'}
+                            </figcaption>
+                          </figure>
+                        ) : null
+                      }
+                    />
+                  </LessonAnswer.Provider>
 
                   {hasResponse && assignment.activityRunId && (
                     <div ref={response} className="student-response" tabIndex={-1}>

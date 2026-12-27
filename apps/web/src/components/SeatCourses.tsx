@@ -1,3 +1,4 @@
+import { LessonAnswer } from './InteractiveLesson';
 import {
   visiblePinnedOccurrence,
   directReading,
@@ -891,7 +892,15 @@ export function SeatCourses({
                           <small>{courseActivityStatus(occurrence)}</small>
                         </div>
                         <AssignmentGoal goal={occurrence.goal} />
-                        {occurrence.blocks ? <TaskBlocks blocks={occurrence.blocks} /> : null}
+                        {occurrence.blocks ? (
+                          <LessonAnswer.Provider
+                            value={
+                              occurrence.activityKind === 'essay' ? occurrence.activityRunId : ''
+                            }
+                          >
+                            <TaskBlocks blocks={occurrence.blocks} />
+                          </LessonAnswer.Provider>
+                        ) : null}
                         {occurrence.activityKind === 'quiz' ? (
                           <QuizResponsePlayer
                             key={occurrence.activityRunId}

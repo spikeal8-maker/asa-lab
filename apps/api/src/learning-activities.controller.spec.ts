@@ -15,6 +15,10 @@ const TENANT_ID = '123e4567-e89b-42d3-a456-426614174003';
 const ACTIVITY_ID = '123e4567-e89b-42d3-a456-426614174004';
 const VERSION_ID = '123e4567-e89b-42d3-a456-426614174005';
 
+vi.mock('./learning-media-objects.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./learning-media-objects.js')>()),
+  storeMaterial: async (_tenant: string, bytes: Buffer) => bytes,
+}));
 const policies = {
   attemptPolicy: { maxAttempts: 1 },
   resultSelectionPolicy: { mode: 'latest' },
@@ -29,7 +33,11 @@ function request(): FastifyRequest {
 }
 
 function target(options: { educator?: boolean; rows?: unknown[]; sourceRows?: unknown[] } = {}) {
-  const query = vi.fn(async () => ({ rows: options.rows ?? [] }));
+  const query = vi.fn(async (sql?: string) => ({
+    rows: sql?.includes('SELECT draft_revision FROM learning_activity_get')
+      ? [{ draft_revision: 1 }]
+      : (options.rows ?? []),
+  }));
   const sourceQuery = vi.fn(async (sql: string, params?: unknown[]) => {
     if (sql.includes('set_config') && params?.[0] !== TENANT_ID) {
       throw new Error('Unexpected tenant context');

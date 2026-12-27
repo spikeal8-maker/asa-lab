@@ -1,3 +1,4 @@
+import { transferMaterial } from './learning/material-progress';
 const REFRESH_PATH = '/api/auth/refresh';
 const SESSION_CHANNEL = 'asa-lab-session';
 const LOCAL_LOGOUT_EVENT = 'asa-session-logout';
@@ -254,7 +255,10 @@ export async function fetchWithSessionRefresh(
     return abortable(() => {
       if (continuity() !== expected || portalSessionEpoch() !== dispatchScope)
         throw new DOMException('Request context changed', 'AbortError');
-      return fetch(path, { credentials: 'same-origin', ...transportInit, cache: 'no-store' });
+      return (
+        transferMaterial(path, transportInit) ??
+        fetch(path, { credentials: 'same-origin', ...transportInit, cache: 'no-store' })
+      );
     }, init.signal);
   };
   const response = await request();

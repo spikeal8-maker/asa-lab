@@ -283,6 +283,29 @@ export function EssayResponseEditor({
     textRef.current = next;
     remember(next);
   }
+  useEffect(() => {
+    function insert(event: Event) {
+      const detail = (event as CustomEvent).detail;
+      if (
+        detail?.answer !== activityRunId ||
+        typeof detail.result !== 'string' ||
+        !detail.result ||
+        detail.result.length > 4000 ||
+        !active() ||
+        !response?.canEdit ||
+        busy ||
+        conflict ||
+        tool
+      )
+        return;
+      const next = [textRef.current, detail.result].filter(Boolean).join('\n');
+      if (next.length > 40000) return;
+      changeText(next);
+      event.preventDefault();
+    }
+    window.addEventListener('asa-insert-lesson-answer', insert);
+    return () => window.removeEventListener('asa-insert-lesson-answer', insert);
+  });
   return (
     <section
       className="essay-response"

@@ -981,6 +981,7 @@ export function AuthoredMaterialsPage({
       ? {
           ...emptyDraft,
           title: initialFile.name
+            .replace(/\.asa-html\.txt$/u, '.html')
             .replace(/\.[^.]+$/u, '')
             .trim()
             .slice(0, 255),

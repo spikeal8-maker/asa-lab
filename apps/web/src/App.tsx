@@ -1,3 +1,4 @@
+import { LessonActor } from './learning/lesson-actor';
 import { attachSchulteQueue } from './games/schulte-score';
 import { usePortalGameNotifications } from './games/game-notifications';
 import {
@@ -1337,7 +1338,7 @@ export function App(): JSX.Element {
 
   const active = sectionForView(view, hasTeachingCapability);
 
-  return (
+  const portal = (
     <PresentationProvider
       key={
         session.kind === 'student'
@@ -1689,4 +1690,5 @@ export function App(): JSX.Element {
       </SchoolTimeProvider>
     </PresentationProvider>
   );
+  return <LessonActor.Provider value={actorIdentity}>{portal}</LessonActor.Provider>;
 }

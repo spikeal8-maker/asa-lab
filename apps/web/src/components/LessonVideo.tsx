@@ -104,6 +104,65 @@ export function LocalLessonVideo({
   const { bind, tracker, resume, start } = useVideoProgress(blockId, 'local');
   const video = useRef<HTMLVideoElement | null>(null);
   const playing = useRef(false);
+  const [info, setInfo] = useState<{
+    qualities: number[];
+    poster: boolean;
+    state: string;
+    progress: number;
+  } | null>(null);
+  const [quality, setQuality] = useState('auto');
+  const switching = useRef<{ time: number; play: boolean } | null>(null);
+  const variant = (q: string) => src + (src.includes('?') ? '&' : '?') + 'rendition=' + q;
+  const [auto, setAuto] = useState('');
+  const selected = quality === 'auto' ? auto : quality;
+  function switchTo(q: string) {
+    const player = video.current;
+    if (player && Number.isFinite(player.duration))
+      switching.current = { time: player.currentTime, play: !player.paused };
+    setQuality(q);
+  }
+  useEffect(() => {
+    if (!src.startsWith('/api/')) return;
+    const controller = new AbortController();
+    let timeout: number | undefined;
+    async function check() {
+      try {
+        const response = await fetch(variant('info'), {
+          signal: controller.signal,
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (!response.ok || !response.headers.get('content-type')?.includes('application/json'))
+          return;
+        const data = await response.json();
+        if (controller.signal.aborted || !Array.isArray(data.qualities)) return;
+        setInfo(data);
+        if (data.state === 'processing') timeout = window.setTimeout(() => void check(), 4000);
+        if (data.qualities.length && !playing.current && !video.current?.currentTime) {
+          const connection = (
+            navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
+          ).connection;
+          const target =
+            connection?.saveData || connection?.effectiveType?.includes('2g')
+              ? 360
+              : connection?.effectiveType === '3g' || window.innerWidth < 700
+                ? 480
+                : 720;
+          setAuto(
+            String(data.qualities.filter((q: number) => q <= target).at(-1) ?? data.qualities[0]),
+          );
+        }
+      } catch {
+        /* Original remains playable. */
+      }
+    }
+    void check();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timeout);
+    };
+  }, [src]);
+
   const [duration, setDuration] = useState(Number.POSITIVE_INFINITY);
   function timeUpdate(player: HTMLVideoElement) {
     if (playing.current && !player.seeking && !player.paused) {
@@ -128,11 +187,24 @@ export function LocalLessonVideo({
         controls
         playsInline
         preload={resume > 0 ? 'metadata' : preload}
-        onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
-        src={src}
+        onLoadedMetadata={({ currentTarget: player }) => {
+          setDuration(player.duration);
+          if (switching.current) {
+            const { time, play } = switching.current;
+            switching.current = null;
+            player.currentTime = time;
+            if (play) void player.play().catch(() => player.focus());
+          }
+        }}
+        poster={info?.poster ? variant('poster') : undefined}
+        src={selected ? variant(selected) : src}
         aria-label={title}
         onError={() => {
           pause();
+          if (selected) {
+            switchTo('');
+            return;
+          }
           onError();
         }}
         onLoadedData={onLoadedData}
@@ -148,6 +220,32 @@ export function LocalLessonVideo({
         onEnded={(event) => stop(event.currentTarget)}
         onRateChange={tracker.interrupt}
       />
+      {info?.state === 'processing' ? (
+        <span role="status">
+          <progress max={100} value={info.progress || undefined} /> Готовим видео · доступен
+          оригинал
+        </span>
+      ) : info?.state === 'failed' ? (
+        <span role="status">Не удалось сжать видео. Доступен оригинал.</span>
+      ) : null}
+      {info && info.qualities.length > 0 && (
+        <label>
+          Качество видео{' '}
+          <select
+            aria-label="Качество видео"
+            value={quality}
+            onChange={(event) => switchTo(event.target.value)}
+          >
+            <option value="auto">Авто {auto ? auto + 'p' : '· оригинал'}</option>
+            {info.qualities.map((q) => (
+              <option key={q} value={q}>
+                {q}p
+              </option>
+            ))}
+            <option value="">Оригинал</option>
+          </select>
+        </label>
+      )}
       <span ref={bind} hidden />
       {resume > 0 && resume < Math.floor(duration) ? (
         <button

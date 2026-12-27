@@ -261,7 +261,7 @@ jobs:
           ASA_BLOCKS_UPSTREAM_ORIGIN: http://127.0.0.1:4613
         shell: bash
         run: |
-          if [[ "$LEARNING_E1_BATCH" == file ]]; then
+          (
             # Private, temporary storage for real browser file transfers in this runner.
             export ASA_OBJECT_STORAGE_ENDPOINT=http://127.0.0.1:19000
             export ASA_OBJECT_STORAGE_REGION=us-east-1
@@ -286,8 +286,8 @@ jobs:
             curl --fail --silent --show-error --max-time 2 "$ASA_OBJECT_STORAGE_ENDPOINT/minio/health/ready"
             docker exec -e MC_HOST_learning="http://${ASA_OBJECT_STORAGE_ACCESS_KEY}:${ASA_OBJECT_STORAGE_SECRET_KEY}@127.0.0.1:9000" \
               "$container" mc mb "learning/$ASA_OBJECT_STORAGE_BUCKET"
-          fi
-          node tools/testing/learning-e1-browser.mjs
+            node tools/testing/learning-e1-browser.mjs
+          )
       - name: Record the complete exact-source browser partition
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -1,3 +1,4 @@
+import { sendMaterial, resolveMedia } from './learning-media-objects.js';
 import { sendTaskImage } from './learning-task-image.js';
 import { isLearningTaskFileContentType } from './learning-file-transport.js';
 import {
@@ -365,7 +366,7 @@ export class AssignmentsController {
       .header('content-type', row.sample_content_type)
       .header('cache-control', 'private, max-age=31536000, immutable')
       .header('etag', `"${row.content_hash}"`)
-      .send(row.sample_bytes);
+      .send((await resolveMedia(row.sample_bytes)).bytes);
   }
 
   /** First-class task image bytes, visible only through a pinned readable run. */
@@ -408,12 +409,12 @@ export class AssignmentsController {
     const row = result.rows[0] as { file_bytes: Buffer; content_type: string } | undefined;
     if (!row || !isLearningTaskFileContentType(row.content_type))
       throw new HttpException(error('file_not_found', 'Файл недоступен.'), 404);
-    return reply
+    reply
       .header('content-type', row.content_type)
       .header('content-disposition', 'attachment')
       .header('x-content-type-options', 'nosniff')
-      .header('cache-control', 'private, no-store')
-      .send(row.file_bytes);
+      .header('cache-control', 'private, no-store');
+    return sendMaterial(request, reply, row.file_bytes, row.content_type, contentHash);
   }
 
   /** The picture itself, only for a viewer who may see this assignment. */
@@ -435,7 +436,7 @@ export class AssignmentsController {
     return reply
       .header('content-type', row.sample_content_type)
       .header('cache-control', 'private, max-age=60')
-      .send(row.sample_bytes);
+      .send((await resolveMedia(row.sample_bytes)).bytes);
   }
 
   // Папки.

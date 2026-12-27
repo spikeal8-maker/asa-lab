@@ -1,3 +1,4 @@
+import { sendMaterial } from './learning-media-objects.js';
 import { sendTaskImage } from './learning-task-image.js';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -302,7 +303,7 @@ export class LearningFileAnswersController implements OnModuleDestroy {
     if (role === 'file') void reply.header('Content-Disposition', 'attachment');
     if (role === 'image')
       return sendTaskImage(request, reply, row.media_bytes, row.content_type, contentHash);
-    return reply.send(row.media_bytes);
+    return sendMaterial(request, reply, row.media_bytes, row.content_type, contentHash);
   }
 
   private async sendDownload(row: DownloadRow | undefined, reply: FastifyReply) {

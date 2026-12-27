@@ -1,3 +1,4 @@
+import { makeInteractive } from '../learning/interactive-package';
 import { useRef, useState } from 'react';
 import type { LessonBlock, LibraryAssignment } from '../api';
 import { checkTaskImage, checkTaskFile } from '../learning/lesson-attachments';
@@ -292,6 +293,7 @@ export function LessonBlockEditor({
   const [issue, setIssue] = useState<string | null>(null);
   const attachment = useRef<HTMLInputElement>(null);
   const video = useRef<HTMLInputElement>(null);
+  const interactive = useRef<HTMLInputElement>(null);
   const limit = blocks.length >= MAX_LESSON_BLOCKS;
   const draggedBlock = useRef<string | null>(null);
   const [dropBlock, setDropBlock] = useState<string | null>(null);
@@ -354,6 +356,13 @@ export function LessonBlockEditor({
     if (mode === 'select') focusInput(block.id);
   }
 
+  async function importInteractive(file: File) {
+    try {
+      openPicker('manual-material', 'create', await makeInteractive(file));
+    } catch (error) {
+      setIssue(error instanceof Error ? error.message : 'Не удалось открыть HTML.');
+    }
+  }
   function addAttachment(files: FileList | null, target?: EventTarget | null, videoOnly = false) {
     if (!files?.length) return;
     if (limit) return setIssue('В уроке уже 40 блоков. Создайте ещё один урок.');
@@ -361,6 +370,7 @@ export function LessonBlockEditor({
     const file = files[0]!;
     if (videoOnly && !/\.mp4$/iu.test(file.name))
       return setIssue('Выберите видео MP4 (H.264) до 50 МБ.');
+    if (/\.html?$/iu.test(file.name)) return void importInteractive(file);
     const problem = file.type.startsWith('image/') ? checkTaskImage(file) : checkTaskFile(file);
     if (problem) return setIssue(problem);
     const id =
@@ -994,6 +1004,9 @@ export function LessonBlockEditor({
             <button type="button" onClick={() => add(createLessonBlock('paragraph'))}>
               Текст
             </button>
+            <button type="button" onClick={() => interactive.current?.click()}>
+              Интерактивный HTML
+            </button>
             <button type="button" onClick={() => attachment.current?.click()}>
               Загрузить вложение
             </button>
@@ -1010,17 +1023,30 @@ export function LessonBlockEditor({
               Создать материал в библиотеке
             </button>
             <small>
-              Изображения до 20 МБ, PDF до 25 МБ, видео MP4 (H.264), аудио и документы до 50 МБ. Для
-              внешних видео подойдут ссылки RUTUBE и VK Видео.
+              Интерактивный HTML до 1 МБ или ZIP с index.html до 5 МБ. Изображения до 20 МБ, PDF до
+              25 МБ, видео MP4 (H.264), аудио и документы до 50 МБ. Для внешних видео подойдут
+              ссылки RUTUBE и VK Видео.
             </small>
           </div>
         ) : null}
         <input
           hidden
+          ref={interactive}
+          type="file"
+          aria-label="Интерактивный HTML или ZIP"
+          accept=".html,.htm,.zip"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) void importInteractive(file);
+          }}
+        />
+        <input
+          hidden
           ref={attachment}
           type="file"
           aria-label="Файл материала"
-          accept=".png,.jpg,.jpeg,.webp,.mp4,.wav,.mp3,.pdf,.docx,.pptx,.xlsx,.txt,.csv,.sb3,.stl,.ino,.zip"
+          accept=".html,.htm,.png,.jpg,.jpeg,.webp,.mp4,.wav,.mp3,.pdf,.docx,.pptx,.xlsx,.txt,.csv,.sb3,.stl,.ino,.zip"
           onChange={(event) => {
             addAttachment(event.target.files);
             event.target.value = '';

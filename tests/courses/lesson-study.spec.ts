@@ -1,7 +1,9 @@
+import { createRequire } from 'node:module';
+import { Readable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { hashSessionToken } from '../../contexts/identity/dist/index.js';
 import type pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildTestApp, inject, type NestApp } from '../portal/app';
 import { seedTeacher, testAdminPool, testAppPool, type SeededTeacher } from '../portal/helpers';
 import { acquireLearningSubmissionSuiteLock } from './learning-submission-suite-lock';
@@ -42,7 +44,27 @@ async function actor(label: string): Promise<Actor> {
   };
 }
 
+// The isolated SQL suite uses the compiled API. Substitute only S3 transport,
+// keeping the same descriptors, database authorization and image renderer.
+const objects = new Map<string, Buffer>();
 beforeAll(async () => {
+  const fromApi = createRequire(new URL('../../apps/api/dist/app.factory.js', import.meta.url));
+  const sdk = fromApi('@aws-sdk/client-s3');
+  vi.stubEnv('ASA_OBJECT_STORAGE_ENDPOINT', 'http://127.0.0.1');
+  for (const name of ['REGION', 'BUCKET', 'ACCESS_KEY', 'SECRET_KEY'])
+    vi.stubEnv('ASA_OBJECT_STORAGE_' + name, 'test-only');
+  vi.stubEnv('ASA_OBJECT_STORAGE_FORCE_PATH_STYLE', 'true');
+  vi.spyOn(sdk.S3Client.prototype, 'send').mockImplementation(async (...args: unknown[]) => {
+    const command = args[0] as { input: { Key: string; Body?: Buffer } };
+    const { Key, Body } = command.input;
+    if (Body) {
+      objects.set(Key, Body);
+      return {};
+    }
+    const saved = objects.get(Key);
+    if (!saved) throw Object.assign(new Error('missing'), { $metadata: { httpStatusCode: 404 } });
+    return { ContentLength: saved.length, Body: Readable.from([saved]) };
+  });
   // Other existing suites temporarily install submission triggers. Use their
   // established coordination for the non-empty academic-history regression.
   releaseSubmissionSuiteLock = await acquireLearningSubmissionSuiteLock();
@@ -60,6 +82,8 @@ beforeAll(async () => {
 }, 90_000);
 
 afterAll(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   try {
     if (api) await api.close();
     else await runtime?.end();
@@ -371,6 +395,15 @@ describe('Материал без ответа и отчёт урока', () => 
           },
         });
         expect(uploaded.statusCode, uploaded.body).toBe(200);
+        const stored = await admin.query(
+          "SELECT octet_length(bytes) AS length,content_hash FROM learning_activity_draft_media WHERE activity_id=$1 AND role='task-image'",
+          [activity],
+        );
+        expect(stored.rows[0]).toMatchObject({
+          length: 58,
+          content_hash: uploaded.json().contentHash,
+        });
+        expect(Array.from(objects.values())).toContainEqual(image);
         const file = await runtime.query(
           "SELECT * FROM learning_activity_draft_task_file_set($1,$2,$3,2,$4,'video.mp4','video/mp4')",
           [teacher.principalId, teacher.seed.tenantId, activity, movie],

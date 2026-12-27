@@ -1,3 +1,4 @@
+import { sendMaterial, resolveMedia, storeMaterial } from './learning-media-objects.js';
 import { sendTaskImage } from './learning-task-image.js';
 import { Readable } from 'node:stream';
 import {
@@ -635,7 +636,7 @@ export class LearningActivitiesController {
       .header('content-type', String(row['content_type']))
       .header('cache-control', 'private, no-store')
       .header('etag', `"${String(row['content_hash'])}"`)
-      .send(row['bytes'] as Buffer);
+      .send((await resolveMedia(row['bytes'] as Buffer, String(row['content_hash']))).bytes);
   }
 
   @Get(':activityId/draft-task-image')
@@ -687,6 +688,7 @@ export class LearningActivitiesController {
     )
       throw new HttpException(error('validation_error', 'Проверьте изображение и редакцию.'), 400);
     const image = decodeDraftImage(shape.body['imageDataUrl']);
+    await this.writableMaterial(context, activityId, Number(revision));
     const result = await this.requirePool().query(
       `SELECT result_code, draft_revision, content_hash
          FROM learning_activity_draft_task_image_set($1,$2,$3,$4,$5,$6,$7)`,
@@ -695,7 +697,7 @@ export class LearningActivitiesController {
         context.tenantId,
         activityId,
         Number(revision),
-        image.bytes,
+        await storeMaterial(context.tenantId, image.bytes, image.contentType),
         image.contentType,
         taskMediaSlot(request),
       ],
@@ -730,12 +732,14 @@ export class LearningActivitiesController {
       Number(revision) > 2147483647
     )
       throw new HttpException(error('validation_error', 'Проверьте PDF и редакцию.'), 400);
+    const pdf = decodeTaskPdf(shape.body['fileDataUrl']);
+    await this.writableMaterial(context, activityId, Number(revision));
     return this.saveDraftTaskFile(
       context,
       activityId,
       Number(revision),
       name,
-      decodeTaskPdf(shape.body['fileDataUrl']),
+      pdf,
       taskMediaSlot(request),
     );
   }
@@ -762,6 +766,15 @@ export class LearningActivitiesController {
     return this.uploadTaskMedia(request, activityId, rawRevision, body, true);
   }
 
+  private async writableMaterial(context: ActiveContext, activityId: string, revision: number) {
+    const allowed = await this.requirePool().query(
+      'SELECT draft_revision FROM learning_activity_get($1,$2,$3) WHERE archived_at IS NULL',
+      [context.principalId, context.tenantId, activityId],
+    );
+    const current = allowed.rows[0]?.['draft_revision'];
+    if (current == null) throw this.draftSampleError('activity_not_found');
+    if (Number(current) !== revision) throw this.draftSampleError('revision_conflict');
+  }
   private async uploadTaskMedia(
     request: FastifyRequest,
     activityId: string,
@@ -804,13 +817,7 @@ export class LearningActivitiesController {
       );
     this.activeTaskUploads += 1;
     try {
-      const allowed = await this.requirePool().query(
-        `SELECT draft_revision FROM learning_activity_get($1,$2,$3) WHERE archived_at IS NULL`,
-        [context.principalId, context.tenantId, activityId],
-      );
-      const current = allowed.rows[0]?.['draft_revision'];
-      if (current == null) throw this.draftSampleError('activity_not_found');
-      if (Number(current) !== revision) throw this.draftSampleError('revision_conflict');
+      await this.writableMaterial(context, activityId, revision);
       let bytes: Buffer;
       try {
         bytes = await readExactLearningFile(body, length, AbortSignal.timeout(30_000));
@@ -837,7 +844,7 @@ export class LearningActivitiesController {
             context.tenantId,
             activityId,
             revision,
-            bytes,
+            await storeMaterial(context.tenantId, bytes, file.contentType),
             file.contentType,
             taskMediaSlot(request),
           ],
@@ -877,7 +884,16 @@ export class LearningActivitiesController {
     const result = await this.requirePool().query(
       `SELECT result_code,draft_revision,content_hash
          FROM learning_activity_draft_task_file_set($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [context.principalId, context.tenantId, activityId, revision, bytes, name, contentType, slot],
+      [
+        context.principalId,
+        context.tenantId,
+        activityId,
+        revision,
+        await storeMaterial(context.tenantId, bytes, contentType),
+        name,
+        contentType,
+        slot,
+      ],
     );
     const row = result.rows[0];
     if (!row || row['result_code'] !== 'ok' || !row['content_hash']) {
@@ -912,17 +928,19 @@ export class LearningActivitiesController {
     );
     const row = result.rows[0];
     if (!row) throw new HttpException(error('file_not_found', 'Файл недоступен.'), 404);
-    return reply
-      .header(
-        'content-type',
-        isLearningTaskFileContentType(String(row['content_type']))
-          ? String(row['content_type'])
-          : 'application/octet-stream',
-      )
+    reply
       .header('content-disposition', 'attachment')
       .header('x-content-type-options', 'nosniff')
-      .header('cache-control', 'private, no-store')
-      .send(row['file_bytes'] as Buffer);
+      .header('cache-control', 'private, no-store');
+    return sendMaterial(
+      request,
+      reply,
+      row['file_bytes'] as Buffer,
+      isLearningTaskFileContentType(String(row['content_type']))
+        ? String(row['content_type'])
+        : 'application/octet-stream',
+      contentHash,
+    );
   }
 
   @Put(':activityId/draft-sample')
@@ -946,6 +964,7 @@ export class LearningActivitiesController {
       throw new HttpException(error('validation_error', 'Проверьте изображение и редакцию.'), 400);
     }
     const image = decodeDraftImage(imageDataUrl);
+    await this.writableMaterial(context, activityId, Number(expectedRevision));
     const result = await this.requirePool().query(
       `SELECT result_code, draft_revision, content_hash
          FROM learning_activity_draft_sample_set($1,$2,$3,$4,$5,$6)`,
@@ -954,7 +973,7 @@ export class LearningActivitiesController {
         context.tenantId,
         activityId,
         Number(expectedRevision),
-        image.bytes,
+        await storeMaterial(context.tenantId, image.bytes, image.contentType),
         image.contentType,
       ],
     );
@@ -1022,7 +1041,7 @@ export class LearningActivitiesController {
       .header('content-type', String(row['content_type']))
       .header('cache-control', 'private, max-age=31536000, immutable')
       .header('etag', `"${String(row['content_hash'])}"`)
-      .send(row['bytes'] as Buffer);
+      .send((await resolveMedia(row['bytes'] as Buffer, String(row['content_hash']))).bytes);
   }
 
   @Get(':activityId/versions/:versionId/task-image')
@@ -1077,17 +1096,19 @@ export class LearningActivitiesController {
     );
     const row = result.rows[0];
     if (!row) throw new HttpException(error('file_not_found', 'Файл недоступен.'), 404);
-    return reply
-      .header(
-        'content-type',
-        isLearningTaskFileContentType(String(row['content_type']))
-          ? String(row['content_type'])
-          : 'application/octet-stream',
-      )
+    reply
       .header('content-disposition', 'attachment')
       .header('x-content-type-options', 'nosniff')
-      .header('cache-control', 'private, no-store')
-      .send(row['file_bytes'] as Buffer);
+      .header('cache-control', 'private, no-store');
+    return sendMaterial(
+      request,
+      reply,
+      row['file_bytes'] as Buffer,
+      isLearningTaskFileContentType(String(row['content_type']))
+        ? String(row['content_type'])
+        : 'application/octet-stream',
+      contentHash,
+    );
   }
 
   @Get(':activityId/preview')

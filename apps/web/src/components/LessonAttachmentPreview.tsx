@@ -1,3 +1,6 @@
+import { observeMaterial } from '../learning/material-progress';
+import { InteractiveLesson } from './InteractiveLesson';
+import { packageSuffix } from '../learning/interactive-package';
 import { useEffect, useState } from 'react';
 import './lesson-blocks.css';
 
@@ -57,6 +60,11 @@ export function LessonAttachmentPreview({
   readonly uploading: boolean;
 }) {
   const kind = previewKind(file);
+  const [percent, setPercent] = useState(0);
+  useEffect(() => {
+    setPercent(0);
+    return observeMaterial(file, setPercent);
+  }, [file]);
   const [preview, setPreview] = useState<{ file: File; url: string } | null>(null);
   const [failed, setFailed] = useState<File | null>(null);
   useEffect(() => {
@@ -65,13 +73,20 @@ export function LessonAttachmentPreview({
     setPreview({ file, url });
     return () => URL.revokeObjectURL(url);
   }, [file, kind]);
+  if (file.name.endsWith(packageSuffix))
+    return <InteractiveLesson key={file.lastModified} name={file.name} file={file} id="preview" />;
   const url = preview?.file === file ? preview.url : undefined;
   return (
     <figure className="lesson-pending-media">
       <figcaption>
         {uploading ? (
           <span role="status">
-            <progress aria-label="Сохранение вложения" /> Сохраняем вложение…
+            <progress aria-label="Сохранение вложения" value={percent || undefined} max={100} />{' '}
+            {percent === 100
+              ? 'Проверяем и сохраняем файл…'
+              : percent
+                ? 'Передано ' + percent + '%'
+                : 'Сохраняем вложение…'}
           </span>
         ) : (
           <span>
