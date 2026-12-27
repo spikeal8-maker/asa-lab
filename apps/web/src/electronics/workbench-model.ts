@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { SchematicComponent, SchematicDocument, Terminal } from '../api';
-import { catalogEntry, renderedSize } from './component-catalog';
+import { catalogEntry, renderedSize, type CatalogEntry } from './component-catalog';
 import type { Point, Viewport } from './workbench-geometry';
 
 export const STAGE_WIDTH = 1600;
@@ -73,7 +73,7 @@ export interface ComponentDrag {
 }
 
 export interface CatalogPlacement {
-  componentTypeId: string;
+  readonly entry: CatalogEntry;
   clientPoint: Point | null;
   startClientPoint: Point | null;
   pointerId: number | null;
