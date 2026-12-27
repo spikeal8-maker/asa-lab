@@ -7757,6 +7757,12 @@ for (const [width, height] of [
       if (!resistorId) throw new Error('Missing placed resistor identity');
       const grab = await pointOnBody(page, resistorId);
       const oldX = await resistor.getAttribute('data-x');
+      const beforeTap = await readEditorDocument();
+      const stageBefore = await page.locator('.workbench-canvas').getAttribute('viewBox');
+      await gesture(grab, { x: grab.x + 4, y: grab.y + 3 });
+      await frames(page);
+      expect(await readEditorDocument()).toEqual(beforeTap);
+      await expect(page.locator('.workbench-canvas')).toHaveAttribute('viewBox', stageBefore!);
       await gesture(grab, { x: grab.x + 18, y: grab.y + 20 });
       await expect(resistor).not.toHaveAttribute('data-x', oldX!);
       const movedX = await resistor.getAttribute('data-x');
@@ -7794,8 +7800,7 @@ for (const [width, height] of [
       });
       await page.touchscreen.tap(clearPoint.x, clearPoint.y);
       await expect(page.getByTestId('component-compact-properties')).toHaveCount(0);
-      // The inspector releases part of the stage on close. Measure both terminals
-      // against the final SVG viewBox after ResizeObserver has run.
+      // Verify that the exposed terminals still receive native gestures after deselection.
       await frames(page);
       const source = wireTerminal(page, 'battery', 'BAT+');
       const target = wireTerminal(page, 'led', 'cathode');
@@ -8273,6 +8278,15 @@ test.describe('owner D3-D6 acceptance', () => {
     await page.locator('.workbench-library-collapse').click();
     await expect(library).toHaveClass(/collapsed/);
 
+    const placement = async () => {
+      await frames(page);
+      return {
+        canvas: await page.locator('.workbench-canvas').boundingBox(),
+        viewBox: await page.locator('.workbench-canvas').getAttribute('viewBox'),
+        pin: await wireTerminal(page, 'battery', 'BAT+').boundingBox(),
+      };
+    };
+    const position = await placement();
     const selectedPoint = await pointOnBody(page, 'battery');
     await page.mouse.click(selectedPoint.x, selectedPoint.y);
 
@@ -8284,6 +8298,18 @@ test.describe('owner D3-D6 acceptance', () => {
     await disclosure.click();
     await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
     await expect(panel.getByTestId('component-compact-properties')).toBeVisible();
+    expect(await placement()).toEqual(position);
+    const readings = panel.getByRole('button', { name: /Техническое состояние/ });
+    const help = panel.getByRole('button', { name: /Справка о компоненте/ });
+    await readings.click();
+    await expect(readings).toHaveAttribute('aria-expanded', 'true');
+    expect(await placement()).toEqual(position);
+    await help.click();
+    await expect(readings).toHaveAttribute('aria-expanded', 'false');
+    await expect(panel.getByRole('region', { name: 'Справка' })).toBeVisible();
+    expect(await placement()).toEqual(position);
+    await help.click();
+    expect(await placement()).toEqual(position);
 
     const panelBox = await panel.boundingBox();
     const stageBox = await page.locator('.workbench-stage').boundingBox();

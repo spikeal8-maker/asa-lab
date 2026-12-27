@@ -204,6 +204,27 @@ describe('mobile component properties disclosure with the production controller'
     expect(states()).toEqual([false, false]);
     expect(api.saveDraft).not.toHaveBeenCalled();
   });
+  it('selects by touch without opening controls or carrying help and readings across parts', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('pointer: coarse'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    await mount();
+    const before = controller.document;
+    expect(disclosure().getAttribute('aria-expanded')).toBe('false');
+    await act(async () => disclosure().click());
+    const technical = () =>
+      host.querySelector<HTMLButtonElement>('[aria-label^="Техническое состояние"]')!;
+    await act(async () => technical().click());
+    expect(technical().getAttribute('aria-expanded')).toBe('true');
+    await act(async () => controller.selectComponent('r2'));
+    expect(disclosure().getAttribute('aria-expanded')).toBe('false');
+    expect(technical().getAttribute('aria-expanded')).toBe('false');
+    expect(controller.document).toBe(before);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
   it('does not commit an empty invalid value and folds on a different selection', async () => {
     await mount();
     await act(async () => disclosure().click());

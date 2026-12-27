@@ -39,13 +39,16 @@ export function L298nControls({
       <legend>Управление L298N</legend>
       {(
         [
-          ['enaJumperInstalled', 'ENA — разрешение канала A'],
-          ['enbJumperInstalled', 'ENB — разрешение канала B'],
-          ['regulatorJumperInstalled', '5V_EN — внутренние 5 В'],
+          ['enaJumperInstalled', 'ENA', 'Канал A'],
+          ['enbJumperInstalled', 'ENB', 'Канал B'],
+          ['regulatorJumperInstalled', '5V_EN', 'Внутренние 5 В'],
         ] as const
-      ).map(([property, caption]) => (
+      ).map(([property, pin, caption]) => (
         <label key={property} className="workbench-toggle-property">
-          <span>{caption}</span>
+          <span>
+            <b>{pin}</b>
+            {caption}
+          </span>
           <input
             type="checkbox"
             data-testid={'l298n-jumper-' + property}
@@ -68,7 +71,9 @@ export function L298nControls({
         </label>
       )}
       <label className="workbench-toggle-property">
-        <span>IN1–IN4 · подтяжка к GND по 10 кОм</span>
+        <span>
+          <b>IN1–IN4</b>Подтяжка к GND · 10 кОм
+        </span>
         <input
           type="checkbox"
           data-testid="l298n-input-pull-downs"

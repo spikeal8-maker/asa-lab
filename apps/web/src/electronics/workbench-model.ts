@@ -76,8 +76,8 @@ export interface ComponentDrag {
   startedDocument: SchematicDocument;
   startClient: Point;
   bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
-  startedInSimulation: boolean;
-  structuralEditStarted: boolean;
+  /** CSS pixels, independent of the current circuit zoom. */
+  dragThreshold: number;
 }
 
 export interface CatalogPlacement {

@@ -2,7 +2,11 @@ import { arduinoPinRuntimeLabel } from './arduino-pin-label';
 import { CatalogToolbar } from './CatalogToolbar';
 import { ComponentMeasurements } from './ComponentMeasurements';
 import { additionalMeasurements, currentText, metricText } from './component-measurements';
-import { ToolButton } from './WorkbenchToolButton';
+import {
+  WorkbenchInspectorHeading,
+  TechnicalInfoIcon,
+  InspectorHelpIcon,
+} from './WorkbenchInspectorHeading';
 import { MotorControls, MotorMotion, motorDirectionLabel } from './MotorControls';
 import {
   lazy,
@@ -608,7 +612,7 @@ function InspectorDiagnostics({
         aria-expanded={stateOpen}
         data-diagnostic-severity={selectedDiagnosticSeverity}
       >
-        i
+        <TechnicalInfoIcon />
       </button>
     );
   return stateOpen && selectedDiagnostics.length > 0 ? (
@@ -638,23 +642,6 @@ export function WorkbenchInspector({
   const [stateOpen, setStateOpen] = useState(false);
   const [mobilePropertiesOpen, setMobilePropertiesOpen] = useState(false);
   const propertiesId = useId();
-  // Reserve only the measured sheet height. Short variant pickers should
-  // leave as much of the circuit visible as possible.
-  useLayoutEffect(() => {
-    const panel = propertiesDisclosureRef.current?.parentElement;
-    const host = panel?.closest<HTMLElement>('.workbench-main');
-    if (!panel || !host || !mobilePropertiesOpen || typeof ResizeObserver === 'undefined') return;
-    // Set the new height before paint. An intermediate zero-height sheet
-    // moves the canvas underneath the finger when switching components.
-    const measure = () => host.style.setProperty('--wb-sheet-height', panel.offsetHeight + 'px');
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(panel);
-    return () => {
-      observer.disconnect();
-      host.style.removeProperty('--wb-sheet-height');
-    };
-  }, [mobilePropertiesOpen, c.selectedComponent?.id]);
   const propertiesDisclosureRef = useRef<HTMLButtonElement>(null);
   const [helpSections, setHelpSections] = useState<readonly HelpSection[] | null>(null);
   const measurement = c.selectedComponent
@@ -790,18 +777,20 @@ export function WorkbenchInspector({
     (selectedIsPotentiometer ||
       c.selectedComponent?.kind === 'button' ||
       c.selectedComponent?.kind === 'switch');
-  useEffect(() => {
+  // A tap selects a part. Opening its controls is an independent action.
+  useLayoutEffect(() => {
     setHelpSections(null);
-    setMobilePropertiesOpen(
-      Boolean(
-        c.selectedComponent &&
-        !directControl &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(max-width: 980px) and (pointer: coarse)').matches,
-      ),
-    );
-    propertiesDisclosureRef.current?.parentElement?.scrollTo?.(0, 0);
-  }, [c.selectedComponent?.id, directControl]);
+    setStateOpen(false);
+    setHelpOpen(false);
+    setMobilePropertiesOpen(false);
+  }, [c.selectedComponent?.id]);
+  useLayoutEffect(() => {
+    if (directControl) setMobilePropertiesOpen(false);
+  }, [directControl]);
+  useLayoutEffect(() => {
+    const panel = propertiesDisclosureRef.current?.closest('aside');
+    if (panel) panel.scrollTop = 0;
+  }, [c.selectedComponent?.id, helpOpen, stateOpen, mobilePropertiesOpen]);
   useEffect(() => {
     if (!helpOpen || !c.selectedComponent || !c.selectedEntry) return;
     let active = true;
@@ -908,77 +897,57 @@ export function WorkbenchInspector({
             event.preventDefault();
             event.stopPropagation();
             setMobilePropertiesOpen(false);
-            disclosure.focus();
+            disclosure.focus({ preventScroll: true });
           }}
           aria-label={c.selectedWire ? 'Параметры выбранного провода' : 'Параметры выделения'}
         >
           {c.selectedComponent ? (
-            <ToolButton
+            <WorkbenchInspectorHeading
+              key={c.selectedComponent.id}
+              title={
+                lithium
+                  ? 'Отсек 18650'
+                  : (c.selectedFamily?.familyLabel ?? c.selectedEntry?.label ?? 'Компонент')
+              }
+              name={c.selectedComponent.name || c.selectedEntry?.label || 'Свойства'}
+              propertiesId={propertiesId}
+              disclosureRef={propertiesDisclosureRef}
               // Wait for click before moving the hold control under a tapping finger.
               touchCommand={!c.simulationRunning || c.selectedComponent.kind !== 'button'}
-              title=""
-              buttonRef={propertiesDisclosureRef}
-              className="workbench-properties-disclosure"
-              label={
-                mobilePropertiesOpen
-                  ? 'Свернуть параметры компонента'
-                  : 'Открыть параметры компонента'
-              }
-              expanded={mobilePropertiesOpen}
-              controls={propertiesId}
-              onClick={() => setMobilePropertiesOpen((open) => !open)}
+              mobileOpen={mobilePropertiesOpen}
+              onToggle={() => setMobilePropertiesOpen((open) => !open)}
             >
-              <span>
-                {mobilePropertiesOpen
-                  ? (c.selectedComponent.name ?? c.selectedEntry?.label ?? 'Свойства')
-                  : 'Свойства · ' +
-                    (c.selectedComponent?.name ?? c.selectedEntry?.label ?? 'деталь')}
-              </span>
-              {mobilePropertiesOpen ? <CollapseIcon /> : <ExpandIcon />}
-            </ToolButton>
-          ) : null}
-          {c.selectedWire ? null : (
-            <div className="workbench-inspector-heading">
-              <div>
-                <span>
-                  {c.selection.kind === 'wire'
-                    ? 'Провод'
-                    : c.selection.ids.length > 1
-                      ? `Выбрано: ${c.selection.ids.length}`
-                      : lithium
-                        ? 'Отсек 18650'
-                        : (c.selectedFamily?.familyLabel ?? c.selectedEntry?.label ?? 'Компонент')}
-                </span>
+              <div className="workbench-inspector-information-actions">
+                <InspectorDiagnostics
+                  controller={controller}
+                  stateOpen={stateOpen}
+                  onClick={() => {
+                    setStateOpen((value) => !value);
+                    setHelpOpen(false);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="workbench-inspector-help"
+                  onClick={() => {
+                    setHelpOpen((value) => !value);
+                    setStateOpen(false);
+                  }}
+                  aria-label={`Справка о компоненте ${
+                    c.selectedFamily?.familyLabel ?? c.selectedEntry?.label ?? 'компонента'
+                  }`}
+                  aria-expanded={helpOpen}
+                  data-active={helpOpen}
+                >
+                  <InspectorHelpIcon />
+                </button>
               </div>
-              {c.selectedComponent ? (
-                <div className="workbench-inspector-information-actions">
-                  <InspectorDiagnostics
-                    controller={controller}
-                    stateOpen={stateOpen}
-                    onClick={() => {
-                      setStateOpen((value) => !value);
-                      setHelpOpen(false);
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="workbench-inspector-help"
-                    onClick={() => {
-                      setHelpOpen((value) => !value);
-                      setStateOpen(false);
-                    }}
-                    aria-label={`Справка о компоненте ${
-                      c.selectedFamily?.familyLabel ?? c.selectedEntry?.label ?? 'компонента'
-                    }`}
-                    aria-expanded={helpOpen}
-                    data-active={helpOpen}
-                  >
-                    ?
-                  </button>
-                </div>
-              ) : null}
+            </WorkbenchInspectorHeading>
+          ) : c.selection.kind === 'component' ? (
+            <div className="workbench-inspector-heading">
+              <span>{`Выбрано: ${c.selection.ids.length}`}</span>
             </div>
-          )}
+          ) : null}
 
           {helpOpen && c.selectedComponent && c.selectedEntry ? (
             <div className="workbench-inspector-help-popover" role="region" aria-label="Справка">
@@ -1003,6 +972,7 @@ export function WorkbenchInspector({
               id={propertiesId}
               className="workbench-inspector-body"
               data-testid="component-compact-properties"
+              data-show-readings={stateOpen}
             >
               {c.selectedComponent.componentTypeId === 'pir-sensor' ? (
                 <PirSensorControls

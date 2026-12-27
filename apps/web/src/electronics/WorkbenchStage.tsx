@@ -647,49 +647,8 @@ export function WorkbenchStage({
   }, []);
   const controllerRef = useRef(c);
   controllerRef.current = c;
-  // Fit the sliced viewBox when the properties sheet changes the canvas.
-  // A deferred fit can move a part between touch-down and touch-up, causing
-  // a tap on its body to start a wire on a nearby terminal instead.
-  useLayoutEffect(() => {
-    const stage = controllerRef.current.stageRef.current;
-    if (!stage || typeof ResizeObserver === 'undefined') return;
-    let wasOpen = false;
-    const observer = new ResizeObserver(() => {
-      const w = controllerRef.current;
-      const open = !!stage
-        .closest('.workbench-main')
-        ?.querySelector('[data-mobile-properties-open="true"]');
-      const fit = open || wasOpen;
-      wasOpen = open;
-      if (
-        !fit ||
-        w.draggingComponents ||
-        w.pendingTerminal ||
-        stage.closest('.code-open') ||
-        !window.matchMedia('(max-width:980px)').matches ||
-        !stage.clientWidth ||
-        !stage.clientHeight
-      )
-        return;
-      w.fitScene();
-    });
-    observer.observe(stage);
-    return () => observer.disconnect();
-  }, []);
-  const previousVariant = useRef(c.selectedComponent?.componentTypeId);
-  const previousSelection = useRef(c.selectedComponent?.id);
-  useEffect(() => {
-    const current = c.selectedComponent;
-    if (
-      current &&
-      previousSelection.current === current.id &&
-      previousVariant.current !== current.componentTypeId
-    ) {
-      controllerRef.current.fitScene();
-    }
-    previousSelection.current = current?.id;
-    previousVariant.current = current?.componentTypeId;
-  }, [c.selectedComponent?.id, c.selectedComponent?.componentTypeId]);
+  // Properties are an overlay. Neither selection nor a different variant owns
+  // the viewport. Only the explicit Fit command should reframe the circuit.
   // React delegates wheel passively. Navigation must cancel the native default
   // on this SVG only; rebind after each commit to cover a replaced stage node.
   useLayoutEffect(() => {
@@ -1136,8 +1095,8 @@ export function WorkbenchStage({
         viewBox={`${c.viewBox.x} ${c.viewBox.y} ${c.viewBox.width} ${c.viewBox.height}`}
         preserveAspectRatio="xMidYMid slice"
         onClickCapture={(event) => {
-          // A touch selects on pointerdown. The new inspector can resize the
-          // stage before the browser dispatches its compatibility click.
+          // A touch selects on pointerdown. Selection can change hit targets
+          // before the browser dispatches its compatibility click.
           // Never send that click to a different part, wire or terminal.
           const origin = touchedPart.current;
           touchedPart.current = null;
