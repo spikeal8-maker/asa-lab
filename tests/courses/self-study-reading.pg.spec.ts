@@ -182,7 +182,7 @@ async function fixture(hideManual = false, pinnedManual = manual) {
 }
 it('allows exactly one personal bookmark, never an assignment acknowledgement or another reader’s progress', async () => {
   const { save, view, list } = await fixture();
-  expect(await view(author)).toEqual([]);
+  expect((await view(author))[0]).toMatchObject({ enrolled: false, read_lesson_ids: [] });
   expect(await save(null, false, author)).toEqual([]);
   expect(await save(null, false, { ...reader, account: other.account })).toEqual([]);
   expect(await save(lesson, true)).toEqual([]);
@@ -264,4 +264,47 @@ it('blocks forged acknowledgements of a missing publication without losing other
   expect(await save()).toHaveLength(1);
   expect(await save(lesson, true)).toEqual([]);
   expect(await save(practice)).toHaveLength(1);
+});
+
+it('shows only a published edition to its owner and lets the owner close new enrollments without erasing progress', async () => {
+  const { course, version, save, view, list } = await fixture();
+  const cards = async (actor: Reader) =>
+    (await app.query('SELECT * FROM knowledge_catalogue($1,$2)', [actor.principal, course])).rows;
+  const setOpen = async (actor: Reader, open: boolean) =>
+    (
+      await app.query('SELECT knowledge_publish_access($1,$2,$3) AS ok', [
+        actor.principal,
+        course,
+        open,
+      ])
+    ).rows[0].ok;
+  expect(await cards(author)).toMatchObject([
+    { title: 'Курс', is_author: true, enrollment_open: true, item_count: 2 },
+  ]);
+  expect((await view(author))[0].version_id).toBe(version);
+  expect(JSON.stringify(await view(author))).not.toContain('secret');
+  expect(await save(null, false, author)).toEqual([]);
+  expect(await setOpen(other, false)).toBe(false);
+  expect(await save()).toHaveLength(1);
+  expect(await setOpen(author, false)).toBe(true);
+  expect(await cards(other)).toMatchObject([{ is_author: false, enrollment_open: false }]);
+  expect(await view(other)).toHaveLength(1);
+  expect(await save(null, false, other)).toEqual([]);
+  expect(await save(lesson, true)).toHaveLength(1);
+  expect((await list())[0].read_count).toBe(1);
+  expect(
+    (await app.query('SELECT * FROM knowledge_access($1,$2)', [other.principal, course])).rows,
+  ).toEqual([]);
+  expect(
+    (await app.query('SELECT * FROM knowledge_access($1,$2)', [author.principal, course])).rows,
+  ).toEqual([{ enrollment_open: false, published: true }]);
+  expect(await setOpen(author, true)).toBe(true);
+  expect(await save(null, false, other)).toHaveLength(1);
+  for (const level of ['teachers', 'school', 'private']) {
+    await app.query('SELECT course_visibility_set($1,$2,$3)', [author.principal, course, level]);
+    expect(await cards(author)).toEqual([]);
+    expect(await cards(reader)).toEqual([]);
+    expect(await view(author)).toEqual([]);
+    expect(await save(lesson, true)).toEqual([]);
+  }
 });

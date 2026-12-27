@@ -760,6 +760,8 @@ export interface PublicKnowledgeItem {
   authorName: string;
   publishedAt: string;
   lessonCount: number;
+  isAuthor?: boolean;
+  enrollmentOpen?: boolean;
 }
 
 export interface CatalogueCoursePreview {
@@ -3187,13 +3189,20 @@ export const api = {
     ),
 
   // Кому открыто.
-  setVisibility: (kind: 'assignment' | 'course', subjectId: string, visibility: Visibility) =>
+  setVisibility: (
+    kind: 'assignment' | 'course',
+    subjectId: string,
+    visibility: Visibility,
+    enrollmentOpen?: boolean,
+  ) =>
     call<{ ok: true }>(`/api/sharing/${kind}/${encodeURIComponent(subjectId)}/visibility`, {
       method: 'PUT',
-      body: JSON.stringify({ visibility }),
+      body: JSON.stringify({ visibility, enrollmentOpen }),
     }),
   listShares: (kind: 'assignment' | 'course', subjectId: string) =>
-    call<{ items: ContentShare[] }>(`/api/sharing/${kind}/${encodeURIComponent(subjectId)}`),
+    call<{ items: ContentShare[]; enrollmentOpen?: boolean; published?: boolean }>(
+      `/api/sharing/${kind}/${encodeURIComponent(subjectId)}`,
+    ),
   addShare: (kind: 'assignment' | 'course', subjectId: string, email: string) =>
     call<{ ok: true }>(`/api/sharing/${kind}/${encodeURIComponent(subjectId)}`, {
       method: 'POST',

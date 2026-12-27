@@ -112,7 +112,15 @@ function ReadingPin({
       <AssignmentView compact assignment={pin} />
       {practice ? (
         <p className="study-note">
-          Можно изучить условие и потренироваться. Для сдачи и проверки нужна выдача преподавателя.
+          Можно потренироваться самостоятельно. Для сдачи на проверку нужна выдача преподавателя.
+          {pin.moduleKey === 'electronics' ? (
+            <>
+              {' '}
+              <a href="/#/home" target="_blank" rel="noopener noreferrer">
+                Открыть мастерскую в соседней вкладке ↗
+              </a>
+            </>
+          ) : null}
         </p>
       ) : null}
     </section>
@@ -218,6 +226,7 @@ export function KnowledgeReader({
                 {lessons.every((l) => l.estimatedMinutes) ? 'Около' : 'От'} {minuteCount} мин
               </span>
             ) : null}
+            {study?.canEnroll && !study.enrolled ? <span>Бесплатно · в своём темпе</span> : null}
           </div>
           {modules.length ? <p>Инструменты · {modules.join(', ')}</p> : null}
           {practice ? (
@@ -226,7 +235,15 @@ export function KnowledgeReader({
               только по назначению преподавателя.
             </p>
           ) : null}
-          {study && !study.canEnroll ? (
+          {study?.isAuthor ? (
+            <p>
+              Ваш курс в «Знаниях».{' '}
+              {study.enrollmentOpen ? 'Бесплатная запись открыта.' : 'Запись закрыта.'} Вы видите
+              опубликованную версию.
+            </p>
+          ) : study?.enrollmentOpen === false && !study.enrolled ? (
+            <p>Запись закрыта. Материалы доступны для просмотра.</p>
+          ) : study && !study.canEnroll ? (
             <p>Вы можете смотреть уроки. Чтобы сохранять прогресс, войдите в личный аккаунт.</p>
           ) : null}
         </div>

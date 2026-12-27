@@ -2,6 +2,7 @@ import { PublicationCommentModeration } from './PublicationCommentModeration';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { call } from './admin-api';
 import './admin-publications.css';
+import { KnowledgePublications } from './KnowledgePublications';
 import { PublicationAcquisitionSettings } from './PublicationAcquisitionSettings';
 import { PublicationReactionSettings } from './PublicationReactionSettings';
 
@@ -344,6 +345,7 @@ export function AdminPublicationsPage({
       aria-busy={loading || saving}
     >
       <PublicationAcquisitionSettings onAccessDenied={onAccessDenied} />
+      {!denied ? <KnowledgePublications /> : null}
       <div className="admin-section-heading">
         <div>
           <h2 id="admin-publications-title">Публикации</h2>

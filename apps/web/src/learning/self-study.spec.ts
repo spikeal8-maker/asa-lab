@@ -182,3 +182,22 @@ it('links directly to the learner’s edition from My learning', async () => {
   expect(host.querySelector('a[href="/#/knowledge/c"]')?.textContent).toContain('Продолжение');
   expect(host.querySelector('progress')?.value).toBe(1);
 });
+
+it.each([true, false])(
+  'explains %s author preview or closed enrollment without an account prompt',
+  async (isAuthor) => {
+    const start = vi.spyOn(selfStudy, 'start');
+    await render({
+      ...course,
+      study: { ...course.study!, canEnroll: false, isAuthor, enrollmentOpen: false },
+    });
+    expect(host.textContent).toContain(
+      isAuthor ? 'Ваш курс в «Знаниях»' : 'Материалы доступны для просмотра',
+    );
+    expect(host.textContent).not.toContain('войдите в личный аккаунт');
+    expect(button('Начать курс')).toBeUndefined();
+    await click('Следующий урок →');
+    expect(start).not.toHaveBeenCalled();
+    expect(host.querySelector('a[href="/#/home"]')?.getAttribute('target')).toBe('_blank');
+  },
+);

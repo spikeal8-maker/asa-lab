@@ -100,3 +100,15 @@
   font-size: 14px;
   line-height: 1.5;
 }
+
+.modal.share-dialog {
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.share-public-note a {
+  display: inline-block;
+  color: #07577d;
+  font-weight: 700;
+  padding-bottom: 0.35rem;
+}
