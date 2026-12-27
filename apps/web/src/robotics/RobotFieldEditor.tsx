@@ -1,3 +1,4 @@
+import { StudioFieldHandles } from './StudioFieldHandles';
 import { CourseSummary, ZoneCard, TurnRobot, LegacyCourse } from './StudioCourse';
 import { isCourseMark } from '@asa-lab/robotics/world-document';
 import { driveAssembly, fittedDrive, rangeMount } from './studio-dynamics';
@@ -824,6 +825,7 @@ export function RobotFieldEditor({
     maxY: world.field.heightMeters,
   };
   const topMagnification = observation ? 1 : FIELD_CAMERA_NORMAL_MAGNIFICATION;
+  const emptyTap = useRef<{ id: number; x: number; y: number } | null>(null);
   const cameraControl = useFieldCamera(canvasRef, fieldBounds, {
     mode: observation ? 'observation' : 'workspace',
     onStart: (keepPointerCapture) => {
@@ -1039,6 +1041,7 @@ export function RobotFieldEditor({
   function presentSelection(key: RoboticsObjectKey | null, document = world) {
     setMoreObject(false);
     if (studioMode && !key) {
+      setPreviewItem(undefined);
       setObjectEditorOpen(false);
       return;
     }
@@ -1121,14 +1124,17 @@ export function RobotFieldEditor({
       return;
     }
     const step = placingTool === 'stamp' ? (world.field.tiles?.sizeMeters ?? 0.3) : 0.1;
-    const candidates: RoboticsPoint[] =
-      placingTool === 'stamp'
-        ? []
-        : [{ xMeters: world.field.widthMeters / 2, yMeters: world.field.heightMeters / 2 }];
-    for (let y = placingTool === 'stamp' ? 0 : step; y < world.field.heightMeters; y += step)
-      for (let x = placingTool === 'stamp' ? 0 : step; x < world.field.widthMeters; x += step)
-        candidates.push({ xMeters: rounded(x), yMeters: rounded(y) });
-    for (const point of candidates) {
+    // Usually the first location works. Avoid allocating the whole grid
+    // (especially a competition field) for each click in the palette.
+    function* candidates() {
+      if (placingTool !== 'stamp')
+        yield { xMeters: world.field.widthMeters / 2, yMeters: world.field.heightMeters / 2 };
+      const start = placingTool === 'stamp' ? 0 : step;
+      for (let y = start; y < world.field.heightMeters; y += step)
+        for (let x = start; x < world.field.widthMeters; x += step)
+          yield { xMeters: rounded(x), yMeters: rounded(y) };
+    }
+    for (const point of candidates()) {
       try {
         const next = sceneAt(world, placingTool, point, stamp, turns, catalogVariant);
         if (!parseRoboticsWorldDocument(next.world).ok) continue;
@@ -1434,22 +1440,18 @@ export function RobotFieldEditor({
       point.xMeters > current.world.field.widthMeters ||
       point.yMeters > current.world.field.heightMeters
     ) {
-      setDraft(null);
       return null;
     }
     let next: ReturnType<typeof moveFieldObject>;
     try {
       next = moveFieldObject(current, point, snap);
     } catch {
-      setDraft(null);
       return null;
     }
     if (!parseRoboticsWorldDocument(next.world).ok) {
-      setDraft(null);
       return null;
     }
     current.next = next.world;
-    setDraft(next.world);
     return { key: current.key, dxMeters: next.dxMeters, dyMeters: next.dyMeters };
   }
 
@@ -1461,6 +1463,15 @@ export function RobotFieldEditor({
       event.button === 0 &&
       event.pointerType !== 'touch' &&
       (observation || pan || (tool === 'select' && !object));
+    emptyTap.current =
+      studioMode &&
+      requestPan &&
+      event.isPrimary &&
+      !pan &&
+      !observation &&
+      !cameraControl.spacePressed
+        ? { id: event.pointerId, x: event.clientX, y: event.clientY }
+        : null;
     if (cameraControl.pointerDown(event, requestPan)) {
       suppressNextCanvasClick.current = true;
       return;
@@ -1511,6 +1522,7 @@ export function RobotFieldEditor({
     const inputKey = target?.getAttribute('data-scene-key') as RoboticsObjectKey | null;
     if (!inputKey) {
       setSelection(null);
+      if (studioMode) presentSelection(null);
       return;
     }
     const key = canonicalRoboticsObjectKey(world, inputKey);
@@ -1521,7 +1533,8 @@ export function RobotFieldEditor({
       presentSelection(key);
       return;
     }
-    setObjectEditorOpen(false);
+    if (studioMode) presentSelection(key);
+    else setObjectEditorOpen(false);
     drag.current = {
       pointerId: event.pointerId,
       svg: event.currentTarget,
@@ -1533,6 +1546,9 @@ export function RobotFieldEditor({
     event.currentTarget.setPointerCapture(event.pointerId);
   }
   function pointerMove(event: PointerEvent<SVGSVGElement>) {
+    const tap = emptyTap.current;
+    if (tap && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 5)
+      emptyTap.current = null;
     if (cameraControl.pointerMove(event)) {
       suppressNextCanvasClick.current = true;
       return;
@@ -1585,7 +1601,16 @@ export function RobotFieldEditor({
     }
   }
   function pointerUp(event: PointerEvent<SVGSVGElement>) {
+    const tap = emptyTap.current;
+    emptyTap.current = null;
     if (cameraControl.pointerUp(event)) {
+      if (
+        tap?.id === event.pointerId &&
+        Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= 5
+      ) {
+        setSelection(null);
+        presentSelection(null);
+      }
       pendingTouch.current = null;
       suppressNextCanvasClick.current = true;
       return;
@@ -2024,28 +2049,29 @@ export function RobotFieldEditor({
   );
   const scene = renderDraft ?? (topView ? ghost?.world : undefined) ?? world;
   const previewState = renderDraft ? createRoboticsWorldState(renderDraft) : state;
-  const previewDistance = renderDraft
-    ? studioRangeReading(
-        studioAssembly,
-        measureRoboticsDistance(
-          renderDraft,
-          renderDraft.initialPose,
-          previewState.balls,
-          previewState.bodies,
-          rangeMount(studioAssembly, fittedDrive(studioAssembly, renderDraft.robot)),
-          previewState.chassis,
-          circuitPing === undefined,
-        ),
-        circuitPing,
-      )
-    : distance;
+  const previewDistance =
+    renderDraft && guides.range !== 'off'
+      ? studioRangeReading(
+          studioAssembly,
+          measureRoboticsDistance(
+            renderDraft,
+            renderDraft.initialPose,
+            previewState.balls,
+            previewState.bodies,
+            rangeMount(studioAssembly, fittedDrive(studioAssembly, renderDraft.robot)),
+            previewState.chassis,
+            circuitPing === undefined,
+          ),
+          circuitPing,
+        )
+      : distance;
   const primaryInstalled =
     !studioAssembly ||
     studioAssembly.selected === 'ev3' ||
     ((studioAssembly.selected === 'user' || studioAssembly.selected === 'round') &&
       studioAssembly.rovers?.[studioAssembly.selected]?.parts?.sensor !== null);
   const auxiliary =
-    !primaryInstalled && (dockTab === 'field' || fieldSettingsOpen)
+    !primaryInstalled && (dockTab === 'field' || fieldSettingsOpen || selection === 'robot')
       ? rangeSockets(world, studioAssembly).find((m) => m.enabled)
       : undefined;
   const seenGroups = new Set<string>();
@@ -2881,7 +2907,7 @@ export function RobotFieldEditor({
                   }
                   projection={projection}
                   state={previewState}
-                  distance={previewDistance}
+                  {...(guides.range === 'always' ? { distance: previewDistance } : {})}
                   showGrid={showGrid}
                   selection={observation ? null : selection}
                   ghost={placementPreview && studioMode ? null : ghost}
@@ -2964,6 +2990,15 @@ export function RobotFieldEditor({
                       !robotCamera &&
                       fieldView === 'orbit'
                         ? {
+                            place:
+                              previewItem && isSpatialPlacementTool(previewItem.kind)
+                                ? (point) => add(point, previewItem.kind)
+                                : undefined,
+                            deselect: () => {
+                              if (!studioMode) return;
+                              setSelection(null);
+                              presentSelection(null);
+                            },
                             begin: (key, start) => {
                               if (
                                 !latestAuthoringRef.current ||
@@ -2976,7 +3011,8 @@ export function RobotFieldEditor({
                                 return false;
                               spatialDrag.current = { world, key: canonical, start, next: world };
                               setSelection(canonical);
-                              setObjectEditorOpen(false);
+                              if (studioMode) presentSelection(canonical);
+                              else setObjectEditorOpen(false);
                               return true;
                             },
                             preview: spatialMove,
@@ -3014,6 +3050,30 @@ export function RobotFieldEditor({
                 </Suspense>
               </div>
             ) : null}
+            {studioAssembly &&
+              spatialReady &&
+              active &&
+              !observation &&
+              !running &&
+              interactive &&
+              !pan &&
+              !robotCamera &&
+              !pointAction &&
+              !previewItem &&
+              !moreObject &&
+              tool === 'select' &&
+              selection &&
+              objectEditorOpen &&
+              (pickedItem || selection === 'robot') && (
+                <StudioFieldHandles
+                  selection={selection}
+                  world={world}
+                  view={fieldView}
+                  controls={spatialControls.current}
+                  snap={softSnap}
+                  commit={commit}
+                />
+              )}
             {topSvg && scaleMeters ? (
               <div
                 className="robotics-side-scale robotics-svg-scale"
@@ -3230,6 +3290,26 @@ export function RobotFieldEditor({
                       <button type="button" onClick={onReturn}>
                         <StudioIcon name="flag" />
                         На старт
+                      </button>
+                    )}
+                    {(primaryInstalled || auxiliary) && (
+                      <button
+                        type="button"
+                        aria-pressed={guides.range === 'always'}
+                        title={
+                          guides.range === 'always'
+                            ? 'Скрыть лучи датчиков'
+                            : 'Показать лучи датчиков'
+                        }
+                        onClick={() =>
+                          setGuides((current) => ({
+                            ...current,
+                            range: current.range === 'always' ? 'off' : 'always',
+                          }))
+                        }
+                      >
+                        <StudioIcon name="sensor" />
+                        Лучи датчиков
                       </button>
                     )}
                     <button type="button" onClick={openDockProperties}>
@@ -3683,7 +3763,9 @@ export function RobotFieldEditor({
                                     card.label,
                                     detail,
                                     draggable
-                                      ? 'Перетащите на поле или разместите нажатием в виде сверху'
+                                      ? variant?.studio && isSpatialPlacementTool(kind)
+                                        ? 'Перетащите на поле или выберите и нажмите на нужное место'
+                                        : 'Перетащите на поле или разместите нажатием в виде сверху'
                                       : 'Выберите предмет, чтобы разместить в виде сверху',
                                   ]
                                     .filter(Boolean)
@@ -3848,7 +3930,11 @@ export function RobotFieldEditor({
                   <StudioFieldOptions
                     guides={guides}
                     onGuides={setGuides}
-                    distance={auxiliary ? socketReading(world, auxiliary, state) : distance}
+                    distance={
+                      auxiliary && guides.range !== 'off'
+                        ? socketReading(world, auxiliary, state)
+                        : distance
+                    }
                     rangeInstalled={primaryInstalled || !!auxiliary}
                     rangePort={auxiliary?.port}
                     field={world.field}

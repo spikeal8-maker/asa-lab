@@ -1,3 +1,4 @@
+import { editableDimensions } from './studio-field-handles';
 import { StudioChoice } from './StudioObservation';
 import type { FieldGuides } from './field-spatial-scene';
 import type { RoboticsDistanceMeasurement } from './world';
@@ -481,7 +482,6 @@ export function StudioFieldOptions({
                 onGuides({ ...guides, range: e.currentTarget.value as FieldGuides['range'] })
               }
             >
-              <option value="auto">При выборе и запуске</option>
               <option value="always">Показывать всегда</option>
               <option value="off">Скрыть</option>
             </select>
@@ -1091,14 +1091,15 @@ export function StudioObjectCard({
         : [
             selected.widthMeters * 100,
             selected.heightMeters * 100,
-            (selected.verticalHeightMeters ?? height / 1000) * 100,
+            (selected.verticalHeightMeters ?? 0.087) * 100,
           ];
   const name = selected?.label ?? item.label;
   const finish = selected?.appearance ?? spec.appearance;
   const mass = selected?.massKg ?? spec.massKg;
-  const editable = item.id === 'block-wood' || item.id === 'wall-board';
+  const editable = editableDimensions(item.id);
   const canTip =
-    editable ||
+    item.id === 'block-wood' ||
+    item.id === 'wall-board' ||
     item.id.startsWith('foam-') ||
     item.id.startsWith('book-') ||
     item.id === 'brick-solid';
@@ -1327,9 +1328,11 @@ export function StudioObjectCard({
           <span>
             {locked
               ? 'Положение защищено'
-              : item.kind === 'ball'
-                ? 'Размер стандартного предмета'
-                : 'Поворот — кнопками 90°'}
+              : editable
+                ? 'Размеры — за маркеры'
+                : item.kind === 'ball'
+                  ? 'Размер стандартного предмета'
+                  : 'Поворот — кнопками 90°'}
           </span>
           <button
             type="button"
