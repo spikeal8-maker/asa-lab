@@ -257,7 +257,7 @@ export async function sendMaterial(
     if ((request.query as { download?: string } | undefined)?.download !== '1')
       reply.header('content-disposition', 'inline');
   }
-  reply.type(type);
+  reply.header('content-type', type);
   const range = mediaRange(request.headers?.range, size);
   if (range === null)
     return reply

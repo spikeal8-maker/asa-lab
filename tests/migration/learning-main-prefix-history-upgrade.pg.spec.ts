@@ -797,8 +797,12 @@ const upgradeArtifacts = [
   [
     '0384',
     '0384_games_pupil_seats.sql',
-    '0385_learning_media_objects.sql',
     '052876b2e80f635138389c6f11d1753431fe152898ea98fdedda3a3ea2138145',
+  ],
+  [
+    '0385',
+    '0385_learning_media_objects.sql',
+    'ec3dc4837bbd60f0f45e5a1aeda2c3c68af59503ebc111be96ab46698e4ba36d',
   ],
 ] as const;
 
