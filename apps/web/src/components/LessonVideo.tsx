@@ -111,6 +111,7 @@ export function LocalLessonVideo({
     progress: number;
   } | null>(null);
   const [quality, setQuality] = useState('auto');
+  const [loadSelection, setLoadSelection] = useState(false);
   const switching = useRef<{ time: number; play: boolean } | null>(null);
   const variant = (q: string) => src + (src.includes('?') ? '&' : '?') + 'rendition=' + q;
   const [auto, setAuto] = useState('');
@@ -119,6 +120,9 @@ export function LocalLessonVideo({
     const player = video.current;
     if (player && Number.isFinite(player.duration))
       switching.current = { time: player.currentTime, play: !player.paused };
+    // With preload=none the new source waits for another user gesture,
+    // so loadedmetadata never restores the position or resumes playback.
+    setLoadSelection(true);
     setQuality(q);
   }
   useEffect(() => {
@@ -186,7 +190,7 @@ export function LocalLessonVideo({
         }}
         controls
         playsInline
-        preload={resume > 0 ? 'metadata' : preload}
+        preload={resume > 0 || loadSelection ? 'metadata' : preload}
         onLoadedMetadata={({ currentTarget: player }) => {
           setDuration(player.duration);
           if (switching.current) {
