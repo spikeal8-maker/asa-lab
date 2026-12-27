@@ -63,7 +63,7 @@ interface Channel {
   retryAt: number;
   settledAt?: number;
   watchedAt?: number;
-  timer: Timer | undefined;
+  dueAt?: number;
   flight: Flight | undefined;
 }
 
@@ -89,13 +89,13 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
     incoming: [],
     failures: 0,
     retryAt: 0,
-    timer: undefined,
     flight: undefined,
   }));
   let activity = options.activity ?? 'paused';
   let stopped = false;
   let resumeAt = 0;
   const ready = new Set<Channel>();
+  const timers = new Map<number, Timer>();
   let playerId: string | undefined;
   let expiryTimer: Timer | undefined;
 
@@ -113,10 +113,19 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
     }
   }
 
-  function cancel(channel: Channel): void {
+  function unschedule(channel: Channel): void {
     ready.delete(channel);
-    clock.clearTimeout(channel.timer);
-    channel.timer = undefined;
+    const dueAt = channel.dueAt;
+    if (dueAt === undefined) return;
+    delete channel.dueAt;
+    if (!channels.some((other) => other.dueAt === dueAt)) {
+      clock.clearTimeout(timers.get(dueAt));
+      timers.delete(dueAt);
+    }
+  }
+
+  function cancel(channel: Channel): void {
+    unschedule(channel);
     const flight = channel.flight;
     if (flight) {
       flight.cancelled = true;
@@ -232,9 +241,7 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
   }
 
   function schedule(channel: Channel): void {
-    ready.delete(channel);
-    clock.clearTimeout(channel.timer);
-    channel.timer = undefined;
+    unschedule(channel);
     if (stopped || activity === 'paused' || channel.flight) return;
     const now = clock.now();
     const dueAt = Math.max(
@@ -247,10 +254,24 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
       ready.add(channel);
       return;
     }
-    channel.timer = clock.setTimeout(() => {
-      channel.timer = undefined;
-      void run(channel);
-    }, dueAt - now);
+    // A shared wake-up prevents unrelated browser tasks from getting between
+    // the two recoveries. Different retry deadlines remain independent.
+    channel.dueAt = dueAt;
+    if (timers.has(dueAt)) return;
+    timers.set(
+      dueAt,
+      clock.setTimeout(
+        () => {
+          timers.delete(dueAt);
+          for (const due of channels) {
+            if (due.dueAt !== dueAt) continue;
+            delete due.dueAt;
+            void run(due);
+          }
+        },
+        Math.ceil(dueAt - now),
+      ),
+    );
   }
 
   async function run(channel: Channel): Promise<void> {
@@ -321,7 +342,7 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
       // background recoveries, once per client and together for both games.
       // Focus changes cannot re-roll the delay or shorten a server cooldown.
       if (reconnected && activity === 'paused') {
-        resumeAt = clock.now() + Math.floor(120 * Math.min(1, Math.max(0, random())));
+        resumeAt = clock.now() + Math.floor(60 * Math.min(1, Math.max(0, random())));
       }
       activity = nextActivity;
       if (activity === 'paused') channels.forEach(cancel);

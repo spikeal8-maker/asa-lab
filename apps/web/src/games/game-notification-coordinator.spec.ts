@@ -447,10 +447,12 @@ it('spreads reconnects per browser, keeps the pair together, and upgrades to a w
     random,
   });
   c.setActivity('active', true);
-  await vi.advanceTimersByTimeAsync(60);
+  expect(vi.getTimerCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(30);
   c.setActivity('background');
   c.setActivity('active');
-  await vi.advanceTimersByTimeAsync(29);
+  expect(vi.getTimerCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(14);
   expect(request).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(request).toHaveBeenCalledTimes(2);
@@ -465,6 +467,7 @@ it('spreads reconnects per browser, keeps the pair together, and upgrades to a w
   await vi.advanceTimersByTimeAsync(500);
   expect(request).toHaveBeenCalledTimes(4);
   c.stop();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('keeps Retry-After across an offline/online recovery', async () => {

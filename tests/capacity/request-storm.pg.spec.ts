@@ -1,11 +1,11 @@
-import { Session } from 'node:inspector/promises';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createRequire } from 'node:module';
+import { on } from 'node:events';
+import { Worker } from 'node:worker_threads';
 import { availableParallelism, cpus, freemem, totalmem } from 'node:os';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
@@ -35,7 +35,12 @@ declare global {
   }
 }
 type Data = Record<string, unknown>;
-type ApiFactory = typeof import('../../apps/api/dist/app.factory.js');
+type ApiSample = {
+  probes: { tag: string; start: number; end: number; inbox: Data }[];
+  apiPoolWaiting: number;
+  analyticsPoolWaiting: number;
+  apiEventLoopP95Ms: number;
+};
 type Observation = {
   client: number;
   phase: string;
@@ -76,18 +81,6 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
     it('runs independent browser identities through the real API and PostgreSQL', async () => {
       const fixture = assertStormEnvironment(process.env);
       const sourceRoot = resolve(process.env.ASA_STORM_SOURCE_ROOT || '.');
-      // Load the compiled CommonJS factory and its request-scoped WeakMaps
-      // from one Node module cache, including in the Vitest runner.
-      const api = createRequire(resolve(sourceRoot, 'apps/api/dist/app.factory.js'));
-      const sourceFactory = api('./app.factory.js') as ApiFactory;
-      const runtime = new pg.Pool({
-        connectionString: process.env.APP_TEST_DATABASE_URL,
-        ...sourceFactory.poolSettings(),
-      });
-      const analytics = new pg.Pool({
-        connectionString: process.env.APP_TEST_DATABASE_URL,
-        ...sourceFactory.analyticsPoolSettings(),
-      });
       const observer = new pg.Pool({
         connectionString: process.env.TEST_DATABASE_URL,
         max: 1,
@@ -96,7 +89,29 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         query_timeout: 2000,
         options: '-c default_transaction_read_only=on',
       });
-      let app: Awaited<ReturnType<ApiFactory['createApiApp']>> | undefined;
+      const measuredRows = new Map<string, { row: Observation; began: number }>();
+      let worker: Worker | undefined;
+      let replies: ReturnType<typeof on> | undefined;
+      async function receive(type: 'ready' | 'sample' | 'close') {
+        const response = await replies!.next();
+        if (response.done || response.value[0]?.type !== type)
+          throw Error('Unexpected request-storm API worker exit or response');
+        return response.value[0].sample;
+      }
+      // Only one sample can be in flight. Node workers share the same
+      // process-relative performance clock, including across message delays.
+      async function sampleApi() {
+        worker!.postMessage('sample');
+        const { probes, ...pools }: ApiSample = await receive('sample');
+        for (const { tag, start, end, inbox } of probes) {
+          const hit = measuredRows.get(tag);
+          if (!hit?.row.relay || hit.row.inbox) throw Error('Unmatched or duplicate API probe');
+          hit.row.relay.apiStart = Math.round((start - hit.began) * 10) / 10;
+          hit.row.relay.apiEnd = Math.round((end - hit.began) * 10) / 10;
+          hit.row.inbox = inbox;
+        }
+        return pools;
+      }
       let proxy: Server | undefined;
       let browser: Browser | undefined;
       let clientSource: ReturnType<typeof stormClientProvenance> | undefined;
@@ -131,15 +146,6 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
       let samplePending: Promise<void> | undefined;
       let sampleErrors = 0;
       let success = false;
-      // Temporary diagnostic, local to the load generator. Count samples by
-      // process component only; no request payloads or source paths in output.
-      const probe = new Session();
-      const profile = fixture.variant === 'candidate';
-      const startup: Data = {};
-      const accepts = new WeakMap<object, { time: number; uses: number }>();
-      const activity: { at: number; pause: number }[] = [];
-      const handoffs: { at: number; age: number; fresh: boolean; notification: boolean }[] = [];
-      let watchdog: ReturnType<typeof setInterval> | undefined;
       const loop = monitorEventLoopDelay({ resolution: 20 });
       let cpu = process.cpuUsage();
       let previousHostCpu = hostCpu();
@@ -181,8 +187,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
               elapsedMs: Math.round(performance.now() - started),
               phase,
               ...data.rows[0],
-              apiPoolWaiting: runtime.waitingCount,
-              analyticsPoolWaiting: analytics.waitingCount,
+              ...(await sampleApi()),
               nodeRssBytes: process.memoryUsage().rss,
               hostBusyPercent,
               hostFreeMemoryBytes: freemem(),
@@ -253,18 +258,9 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         clientSource = stormClientProvenance(chunks, sourceRoot, fixture.source);
         const script = chunks.find((item) => item.isEntry);
         if (!script || chunks.length !== 1) throw Error('Expected one real client IIFE bundle');
-        app = await sourceFactory.createApiApp({
-          pool: runtime,
-          analyticsPool: analytics,
-          webDist: null,
-          allowedWebOrigin: STORM_ORIGIN,
-          localApiPort: 4611,
-          logRequests: false,
-        });
-        // Join the proxy duration to the exact API request in this disposable
-        // process. Never copy cookies, session IDs, learner IDs or raw URLs.
-        const pending = new Map<string, { row: Observation; elapsed: () => number }>();
-        const measuredRows = new Map<string, { row: Observation; arrivedAt: number }>();
+        worker = new Worker(resolve('tests/capacity/request-storm-api.mjs'));
+        replies = on(worker, 'message', { close: ['exit'] });
+        await receive('ready');
         const collectTimings = async (group: Page[]) => {
           const batches = await Promise.all(
             group.map((page) => page.evaluate(() => window.__asaStorm.timings())),
@@ -273,48 +269,12 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
             for (const { id, timing, sentAt } of batch) {
               const hit = measuredRows.get(id);
               if (!hit || hit.row.browser) throw Error('Unmatched or duplicate browser timing');
-              hit.row.estimatedIngressMs = Math.round((hit.arrivedAt - sentAt) * 10) / 10;
+              hit.row.estimatedIngressMs =
+                Math.round((performance.timeOrigin + hit.began - sentAt) * 10) / 10;
               hit.row.browser = timing;
             }
         };
         let sequence = 0;
-        if (fixture.variant === 'candidate') {
-          const { gameDatabase } = api(
-            './game-change.js',
-          ) as typeof import('../../apps/api/src/game-change');
-          app
-            .getHttpAdapter()
-            .getInstance()
-            .addHook('onRequest', async (req: { headers: Record<string, unknown> }) => {
-              const key = req.headers['x-storm-probe'];
-              const probe = typeof key === 'string' ? pending.get(key) : undefined;
-              if (probe?.row.relay) probe.row.relay.apiStart = probe.elapsed();
-            })
-            .addHook(
-              'onResponse',
-              async (req: { headers: Record<string, unknown> }, reply: { elapsedTime: number }) => {
-                const key = req.headers['x-storm-probe'];
-                if (typeof key !== 'string') return;
-                const probe = pending.get(key);
-                if (!probe) return;
-                const { row } = probe;
-                if (row.relay) row.relay.apiEnd = probe.elapsed();
-                row.inbox = {
-                  apiMs: Math.round(reply.elapsedTime),
-                  reads: gameDatabase
-                    .get(req)
-                    ?.map(({ times, shared, queries, reason, elapsedMs }) => ({
-                      times,
-                      shared,
-                      queries,
-                      reason,
-                      elapsedMs,
-                    })),
-                };
-              },
-            );
-        }
-        await app.listen(4611, '127.0.0.1');
         proxy = createServer((request, response) => {
           const url = new URL(request.url || '/', STORM_ORIGIN);
           if (url.pathname === '/__storm') {
@@ -349,21 +309,6 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           const notification = /^\/api\/games\/(chess|checkers)\/notifications$/.test(url.pathname);
           const key = `${client}:${url.pathname}`;
           const began = performance.now();
-          if (
-            profile &&
-            (phase === 'simultaneous-login' || phase === 'duplicate-portal-bootstrap')
-          ) {
-            const link = accepts.get(request.socket);
-            if (link)
-              handoffs.push({
-                at: Math.round(began - started),
-                age: Math.round(began - link.time),
-                fresh: link.uses === 0,
-                notification,
-              });
-          }
-          const connection = accepts.get(request.socket);
-          if (connection) connection.uses++;
           const record: Observation = {
             client,
             phase,
@@ -426,9 +371,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
             const relay: RelayTiming = { active: activeHttp };
             if (tag) {
               record.relay = relay;
-              measuredRows.set(tag, { row: record, arrivedAt: performance.timeOrigin + began });
-              pending.set(tag, { row: record, elapsed });
-              response.once('close', () => pending.delete(tag));
+              measuredRows.set(tag, { row: record, began });
             }
             const upstream = httpRequest(
               `${STORM_API_ORIGIN}${request.url}`,
@@ -465,7 +408,9 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
                 response.end();
               }
             });
-            response.on('close', () => upstream.destroy());
+            response.on('close', () => {
+              if (!response.writableFinished) upstream.destroy();
+            });
             request.pipe(upstream);
           };
           if (fault === 'slow-chess' && url.pathname === '/api/games/chess/notifications') {
@@ -474,9 +419,6 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           } else forward();
         });
         await new Promise<void>((done, fail) => {
-          proxy!.on('connection', (socket) =>
-            accepts.set(socket, { time: performance.now(), uses: 0 }),
-          );
           proxy!.once('error', fail);
           proxy!.listen(4612, '127.0.0.1', done);
         });
@@ -557,19 +499,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
             })),
           ).toEqual({ visible: 'visible', focused: true });
         }
-        if (profile) {
-          probe.connect();
-          await probe.post('Profiler.enable');
-          await probe.post('Profiler.start');
-        }
         started = performance.now();
-        let prior = started;
-        watchdog = setInterval(() => {
-          const now = performance.now();
-          if (now - prior > 25)
-            activity.push({ at: Math.round(now - started), pause: Math.round(now - prior) });
-          prior = now;
-        }, 5);
         cpu = process.cpuUsage();
         previousHostCpu = hostCpu();
         loop.enable();
@@ -593,67 +523,6 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
             pages.map((page) => page.evaluate(() => window.__asaStorm.bootstrap())),
           )),
         );
-        clearInterval(watchdog);
-        if (profile) {
-          const { profile: result } = await probe.post('Profiler.stop');
-          await probe.post('Profiler.disable');
-          probe.disconnect();
-          const byId = new Map(result.nodes.map((n) => [n.id, n]));
-          const parent = new Map<number, number>();
-          for (const node of result.nodes)
-            for (const child of node.children ?? []) parent.set(child, node.id);
-          const counts: Record<string, number> = {};
-          const buckets: Record<string, Record<string, number>> = {};
-          let t = 0;
-          for (const [i, id] of (result.samples ?? []).entries()) {
-            t += result.timeDeltas?.[i] ?? 0;
-            const key = String(Math.floor(t / 100000));
-            const bucket = (buckets[key] ??= {});
-            let area = 'other';
-            let current: number | undefined = id;
-            while (current !== undefined) {
-              const frame = byId.get(current)?.callFrame;
-              const url = frame?.url ?? '';
-              if (frame?.functionName === '(idle)') {
-                area = 'idle';
-                break;
-              }
-              if (frame?.functionName === '(garbage collector)') {
-                area = 'gc';
-                break;
-              }
-              if (url.includes('playwright')) {
-                area = 'driver';
-                break;
-              }
-              if (url.includes('/apps/api/')) {
-                area = 'api';
-                break;
-              }
-              if (url.includes('/contexts/')) {
-                area = 'contexts';
-                break;
-              }
-              if (url.includes('fastify')) {
-                area = 'fastify';
-                break;
-              }
-              if (url.includes('/pg')) {
-                area = 'postgres';
-                break;
-              }
-              if (url.includes('request-storm.pg.spec')) {
-                area = 'test';
-                break;
-              }
-              if (url.startsWith('node:')) area = 'node';
-              current = parent.get(current);
-            }
-            counts[area] = (counts[area] ?? 0) + 1;
-            bucket[area] = (bucket[area] ?? 0) + 1;
-          }
-          Object.assign(startup, { activity, handoffs, counts, buckets });
-        }
         startPhase('electronics-save-reopen');
         const expectedDocument = edit('electronics', 1);
         const saved = await Promise.all(
@@ -819,6 +688,10 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         await Promise.all(pages.map((page) => page.evaluate(() => window.__asaStorm.stop())));
         await wait(1500);
         await collectTimings(pages);
+        if (sampler) clearInterval(sampler);
+        sampler = undefined;
+        await samplePending;
+        await sampleApi(); // Drain all API events before checking individual browser responses.
         expect(javascriptErrors).toEqual([]);
         const measured = summarizeStorm(records, performance.now() - started, fixture.users);
         if (fixture.variant === 'candidate') {
@@ -852,15 +725,10 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           expect(peakBusinessPerInstance).toBeLessThanOrEqual(6);
         }
         expect(correctness.gameMatches).toBe(2);
-        if (sampler) clearInterval(sampler);
-        sampler = undefined;
-        await samplePending;
         expect(samples.length).toBeGreaterThan(0);
         expect(sampleErrors).toBe(0);
         success = true;
       } finally {
-        if (watchdog) clearInterval(watchdog);
-        if (profile) probe.disconnect();
         if (phaseTimes[phase]) phaseTimes[phase]!.endedMs = performance.now() - started;
         if (sampler) clearInterval(sampler);
         await samplePending;
@@ -892,7 +760,6 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           sampleErrors,
           samples,
           phaseTimes,
-          startup,
           process: {
             cpuUserMs: cpuUsed.user / 1000,
             cpuSystemMs: cpuUsed.system / 1000,
@@ -902,7 +769,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           limitations: [
             'lightweight client harness; full editor UI is verified separately',
             'loopback ingress; public FRP not loaded',
-            'Node CPU includes workload controller and API; PostgreSQL container usage is a separate artifact',
+            'Node CPU includes controller, relay and API worker; eventLoopP95Ms measures the controller/relay, apiEventLoopP95Ms the API worker',
             'Chromium RSS sums this workload process tree and may count shared pages more than once; ps CPU is lifetime average, host CPU is interval utilization',
             'Latency includes the deliberately slow notification phase; use per-phase records for healthy-only latency',
           ],
@@ -919,11 +786,15 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
             proxy!.closeAllConnections();
             proxy!.close(() => done());
           });
-        await app?.close();
-        // createApiApp owns the supplied API pools and closes them on shutdown or failure.
-        await Promise.all(
-          [runtime, analytics, observer].filter((pool) => !pool.ending).map((pool) => pool.end()),
-        );
+        try {
+          if (worker && worker.threadId !== -1) {
+            worker.postMessage('close');
+            await receive('close');
+          }
+        } finally {
+          await worker?.terminate();
+          await observer.end();
+        }
       }
     }, 600000);
   },
