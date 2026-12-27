@@ -468,6 +468,9 @@ test('Schulte retries after offline finish and lost receipt across a reload exac
   const db = e2eAdminPool();
   try {
     await loginWithOrganization(page, await seedTeacher(db, 'schulte-retry'));
+    await page.route('**/api/games/champions/schulte**', (route) =>
+      route.fulfill({ status: 503, json: { error: { code: 'UNAVAILABLE' } } }),
+    );
     await page.goto('/#/games');
     await page.getByRole('button', { name: /Таблица Шульте/ }).click();
     await page.getByRole('button', { name: '3×3' }).click();
@@ -478,9 +481,16 @@ test('Schulte retries after offline finish and lost receipt across a reload exac
           Object.keys(localStorage).filter((key) => key.startsWith('asa:pending-schulte:1:'))
             .length,
       );
+    let release!: () => void;
+    const slowStart = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     await page.route('**/api/games/schulte/round', async (route) => {
       const data = route.request().postDataJSON();
-      if (!data.token) return route.continue();
+      if (!data.token) {
+        await slowStart;
+        return route.continue();
+      }
       sent.push(route.request().postData()!);
       if (sent.length === 1) {
         const result = await route.fetch();
@@ -489,6 +499,11 @@ test('Schulte retries after offline finish and lost receipt across a reload exac
       } else await route.continue();
     });
     await page.getByRole('button', { name: 'Начать игру' }).click();
+    try {
+      await expect(page.getByRole('button', { name: 'Получаем поле…' })).toBeDisabled();
+    } finally {
+      release();
+    }
     await expect(page.getByText('На время', { exact: true })).toBeVisible();
     for (let i = 1; i <= 9; i++) {
       if (i === 9) await page.context().setOffline(true);

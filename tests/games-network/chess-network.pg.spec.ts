@@ -1,5 +1,6 @@
+import { latencyProbe } from './latency-probe';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
 import { planMigrations } from '../../tools/migrate.mjs';
 import { applyIsolatedTestPlan } from '../migration/isolated-postgres-plan';
@@ -50,6 +51,7 @@ describe.skipIf(!enabled)(
       }
     });
     const fixture = chessNetworkStorageContract(() => ({ admin, pool }));
+    latencyProbe(fixture, () => pool, true);
     it('shares a cold award snapshot only within one authorized classroom', async () => {
       const f = await fixture();
       const rooms = [f.classroomId, await f.classroom('Another room')];
@@ -96,6 +98,44 @@ describe.skipIf(!enabled)(
       await read();
       expect((await snapshots()).rows).toEqual(first.rows);
     }, 60000);
+    it('identifies an actual source lock timeout during authentication and recovers after rollback', async () => {
+      const f = await fixture();
+      const lock = await admin.connect();
+      const observe = vi.fn();
+      try {
+        await lock.query('BEGIN');
+        await lock.query('SELECT games.authenticate($1,$2)', [f.source.kind, f.source.sessionHash]);
+        const timeout = expect(
+          f.service.notifications({ ...f.source, observe }),
+        ).rejects.toMatchObject({
+          status: 503,
+          reason: 'lock_timeout',
+        });
+        // Only in the isolated database. Observe the actual lock wait separately
+        // from the duration of the entire authentication query. Never log PIDs.
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        const { rows } = await lock.query(`
+          SELECT max(extract(epoch FROM (clock_timestamp()-l.waitstart))*1000)::int AS ms
+          FROM pg_locks l
+          WHERE NOT l.granted AND pg_backend_pid()=ANY(pg_blocking_pids(l.pid))
+        `);
+        await timeout;
+        console.log(
+          'games-lock',
+          JSON.stringify({
+            observedWaitMs: rows[0]?.ms,
+            authMs: observe.mock.calls[0]?.[0].times.auth,
+          }),
+        );
+        expect(observe).toHaveBeenCalledWith(
+          expect.objectContaining({ reason: 'lock_timeout', phase: 'auth' }),
+        );
+      } finally {
+        await lock.query('ROLLBACK');
+        lock.release();
+      }
+      expect(await f.service.notifications(f.source)).toHaveProperty('incoming');
+    }, 15000);
     it('concurrent directed accepts admit only one live duel for the recipient', async () => {
       const f = await fixture();
       const a = await f.seat('Direct A');

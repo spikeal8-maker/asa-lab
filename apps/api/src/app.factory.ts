@@ -1,3 +1,4 @@
+import { gameDatabase } from './game-change.js';
 import { emitApplicationLog } from './application-log-store.js';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
@@ -472,6 +473,7 @@ export async function createApiApp(
                 errorCode: requestFailures.get(request),
                 reasonCode: requestValidationReasons.get(request),
                 sessionDatabase,
+                gameDatabase: gameDatabase.get(request),
                 addressResolution,
                 admission: requestAdmissionDiagnostics.get(request),
                 mutationAdmission: requestMutationAdmission.get(request),

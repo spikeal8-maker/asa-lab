@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { changed, readOnChange, readInbox } from './game-change';
+import { changed, readOnChange, readInbox, resolveGameSeat } from './game-change';
 
 afterEach(() => vi.useRealTimers());
 it('catches a commit during the initial authorized read and uses fresh state', async () => {
@@ -75,4 +75,57 @@ it('wakes the creator on PIN acceptance and drops unused PIN aliases', async () 
   await idle;
   expect(read).toHaveBeenCalledTimes(3);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('rechecks the authorized inbox on a signal during its initial read, even with no waiter yet', async () => {
+  vi.useFakeTimers();
+  const read = vi
+    .fn()
+    .mockImplementationOnce(async () => {
+      changed('checkers:player:one');
+      return { playerId: 'one', incoming: [] };
+    })
+    .mockRejectedValueOnce(new Error('revoked'));
+  await expect(readInbox('checkers', read)).rejects.toThrow('revoked');
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('shares only pending opposite-game seat checks and revalidates the next read', async () => {
+  const resolve = vi.fn().mockResolvedValue(null).mockResolvedValueOnce({ seatId: 'private' });
+  const seats = { resolve };
+  const first = resolveGameSeat(seats, 'seat', 'chess');
+  const same = resolveGameSeat(seats, 'seat', 'chess');
+  const action = resolveGameSeat(seats, 'seat');
+  const different = resolveGameSeat(seats, 'other', 'checkers');
+  const otherApp = resolveGameSeat({ resolve }, 'seat', 'checkers');
+  const second = resolveGameSeat(seats, 'seat', 'checkers');
+  const third = resolveGameSeat(seats, 'seat', 'checkers');
+  const hash = await first;
+  expect(hash).toEqual(expect.any(String));
+  expect(hash).not.toBe('seat');
+  expect(await second).toBe(hash);
+  expect(await Promise.all([same, action, different, otherApp, third])).toEqual([
+    null,
+    null,
+    null,
+    null,
+    null,
+  ]);
+  expect(resolve).toHaveBeenCalledTimes(6);
+  expect(await resolveGameSeat(seats, 'seat', 'chess')).toBeNull();
+  expect(resolve).toHaveBeenCalledTimes(7);
+});
+
+it('forgets failed or revoked seat checks even if no peer arrives', async () => {
+  const resolve = vi
+    .fn()
+    .mockRejectedValueOnce(Error('failed'))
+    .mockResolvedValueOnce(null)
+    .mockResolvedValue({ seatId: 'new' });
+  const seats = { resolve };
+  await expect(resolveGameSeat(seats, 'seat', 'chess')).rejects.toThrow('failed');
+  expect(await resolveGameSeat(seats, 'seat', 'checkers')).toBeNull();
+  expect(await resolveGameSeat(seats, 'seat', 'chess')).toEqual(expect.any(String));
+  expect(resolve).toHaveBeenCalledTimes(3);
 });

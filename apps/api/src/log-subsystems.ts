@@ -64,9 +64,20 @@ export function logModule(source: string, subsystem: string, reported = '', prev
 }
 
 export function safeLogPath(url = '/'): string {
-  return url
-    .split('?')[0]!
-    .replace(/^(\/api\/classroom-teacher-invitations\/)[^/]+.*$/, '$1[redacted]');
+  const path = url.split('?')[0]!;
+  if (path.startsWith('/api/games/')) {
+    // Emit only static segments. Unknown or malformed paths have no useful labels.
+    const normalized = path.replace(
+      /^(\/api\/games\/(?:chess|checkers)\/(?:players|invites|matches|challenges|policy)\/|\/api\/games\/(?:name-policy|match-honors\/(?:chess|checkers))\/)[^/]+/,
+      '$1:id',
+    );
+    return /^\/api\/games\/(?:(?:chess|checkers)\/(?:access|lobby|notifications|history|invites|(?:players|invites|matches|challenges|policy)\/:id(?:\/(?:challenge|commands|accept|cancel|decline|avatar))?)|profile\/(?:chess|checkers|schulte)|match-honors\/(?:chess|checkers)\/:id|champions\/(?:chess|checkers|chess-bots|checkers-bots|schulte)|name-policy\/:id|avatar-honors|bot-win|schulte\/round)$/.test(
+      normalized,
+    )
+      ? normalized
+      : '/api/games/other';
+  }
+  return path.replace(/^(\/api\/classroom-teacher-invitations\/)[^/]+.*$/, '$1[redacted]');
 }
 
 export function isHostLogSource(source: string): boolean {
