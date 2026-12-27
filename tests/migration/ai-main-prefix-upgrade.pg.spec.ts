@@ -202,7 +202,7 @@ async function legacySnapshot(db: pg.Pool) {
     ai_assistant_messages: ['owner_principal_id', 'ordinal', 'source_user_message_id'],
     ai_assistant_request_quota: ['owner_principal_id'],
     ai_paid_operation_quota: [],
-    courses: ['trashed_at'],
+    courses: ['trashed_at', 'enrollment_open'],
     course_sections: [],
     course_lessons: [],
     course_versions: [],
@@ -884,6 +884,10 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
         })),
       );
       expect(await legacySnapshot(db)).toEqual(before);
+      // Public editions predating the enrollment switch retain free enrollment.
+      expect(
+        (await db.query('SELECT id FROM courses WHERE enrollment_open IS DISTINCT FROM true')).rows,
+      ).toEqual([]);
       // The new trash marker must leave every historical item in its old state.
       expect(
         (
