@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, fork, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { on } from 'node:events';
-import { Worker } from 'node:worker_threads';
+import { on, once } from 'node:events';
 import { availableParallelism, cpus, freemem, totalmem } from 'node:os';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
@@ -40,6 +39,8 @@ type ApiSample = {
   apiPoolWaiting: number;
   analyticsPoolWaiting: number;
   apiEventLoopP95Ms: number;
+  apiCpu: NodeJS.CpuUsage;
+  apiRssBytes: number;
 };
 type Observation = {
   client: number;
@@ -90,29 +91,61 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         options: '-c default_transaction_read_only=on',
       });
       const measuredRows = new Map<string, { row: Observation; began: number }>();
-      let worker: Worker | undefined;
+      let child: ChildProcess | undefined;
+      let apiCpu = { user: 0, system: 0 };
+      let apiRssBytes = 0;
+      const monotonicOrigin = Number(process.hrtime.bigint()) / 1e6 - performance.now();
       let replies: ReturnType<typeof on> | undefined;
-      async function receive(type: 'ready' | 'sample' | 'close') {
+      async function receive(type: 'ready' | 'sample') {
         const response = await replies!.next();
         if (response.done || response.value[0]?.type !== type)
-          throw Error('Unexpected request-storm API worker exit or response');
+          throw Error(
+            `Request-storm API exited or returned an invalid response while awaiting ${type}`,
+          );
         return response.value[0].sample;
       }
-      // Only one sample can be in flight. Node workers share the same
-      // process-relative performance clock, including across message delays.
+      // One sample in flight. Convert relay times to the same host monotonic
+      // clock as the child so IPC delivery never enters request latency.
       async function sampleApi() {
-        worker!.postMessage('sample');
-        const { probes, ...pools }: ApiSample = await receive('sample');
+        child!.send('sample');
+        const {
+          probes,
+          apiCpu: used,
+          apiRssBytes: rss,
+          ...pools
+        }: ApiSample = await receive('sample');
+        apiCpu = used;
+        apiRssBytes = rss;
         for (const { tag, start, end, inbox } of probes) {
           const hit = measuredRows.get(tag);
           if (!hit?.row.relay || hit.row.inbox) throw Error('Unmatched or duplicate API probe');
-          hit.row.relay.apiStart = Math.round((start - hit.began) * 10) / 10;
-          hit.row.relay.apiEnd = Math.round((end - hit.began) * 10) / 10;
+          hit.row.relay.apiStart = Math.round((start - monotonicOrigin - hit.began) * 10) / 10;
+          hit.row.relay.apiEnd = Math.round((end - monotonicOrigin - hit.began) * 10) / 10;
           hit.row.inbox = inbox;
         }
         return pools;
       }
       let proxy: Server | undefined;
+      async function closeProxy() {
+        const server = proxy;
+        if (!server) return;
+        await new Promise<void>((done) => {
+          server.close(() => done());
+          server.closeAllConnections();
+        });
+      }
+      async function closeApi() {
+        if (!child) return;
+        try {
+          if (!child.connected) throw Error('Request-storm API disconnected prematurely');
+          const exited = once(child, 'exit', { signal: AbortSignal.timeout(25000) });
+          child.disconnect();
+          const [code] = await exited;
+          if (code !== 0) throw Error('Request-storm API shutdown failed');
+        } finally {
+          if (child.exitCode === null && !child.signalCode) child.kill();
+        }
+      }
       let browser: Browser | undefined;
       let clientSource: ReturnType<typeof stormClientProvenance> | undefined;
       const contexts: BrowserContext[] = [];
@@ -188,7 +221,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
               phase,
               ...data.rows[0],
               ...(await sampleApi()),
-              nodeRssBytes: process.memoryUsage().rss,
+              nodeRssBytes: process.memoryUsage().rss + apiRssBytes,
               hostBusyPercent,
               hostFreeMemoryBytes: freemem(),
               chromiumResources,
@@ -258,8 +291,10 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         clientSource = stormClientProvenance(chunks, sourceRoot, fixture.source);
         const script = chunks.find((item) => item.isEntry);
         if (!script || chunks.length !== 1) throw Error('Expected one real client IIFE bundle');
-        worker = new Worker(resolve('tests/capacity/request-storm-api.mjs'));
-        replies = on(worker, 'message', { close: ['exit'] });
+        // The API imports modules with worker-thread entry points. Run it in
+        // its own main thread, independent of Playwright and HTTP acceptance.
+        child = fork(resolve('tests/capacity/request-storm-api.mjs'), [], { execArgv: [] });
+        replies = on(child, 'message', { close: ['exit'] });
         await receive('ready');
         const collectTimings = async (group: Page[]) => {
           const batches = await Promise.all(
@@ -502,6 +537,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         started = performance.now();
         cpu = process.cpuUsage();
         previousHostCpu = hostCpu();
+        child.send('begin');
         loop.enable();
         sampler = setInterval(sample, 1000);
         sample();
@@ -761,39 +797,36 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           samples,
           phaseTimes,
           process: {
-            cpuUserMs: cpuUsed.user / 1000,
-            cpuSystemMs: cpuUsed.system / 1000,
-            rssBytes: process.memoryUsage().rss,
+            cpuUserMs: (cpuUsed.user + apiCpu.user) / 1000,
+            cpuSystemMs: (cpuUsed.system + apiCpu.system) / 1000,
+            rssBytes: process.memoryUsage().rss + apiRssBytes,
             eventLoopP95Ms: loop.percentile(95) / 1e6,
           },
           limitations: [
             'lightweight client harness; full editor UI is verified separately',
             'loopback ingress; public FRP not loaded',
-            'Node CPU includes controller, relay and API worker; eventLoopP95Ms measures the controller/relay, apiEventLoopP95Ms the API worker',
+            'Node CPU includes controller, relay and API child process. eventLoopP95Ms measures the controller/relay, apiEventLoopP95Ms the API process',
             'Chromium RSS sums this workload process tree and may count shared pages more than once; ps CPU is lifetime average, host CPU is interval utilization',
             'Latency includes the deliberately slow notification phase; use per-phase records for healthy-only latency',
           ],
           records,
         };
-        mkdirSync('reports/request-storm', { recursive: true });
-        writeFileSync(
-          `reports/request-storm/${fixture.variant}-${fixture.users}.json`,
-          JSON.stringify(report, null, 2),
-        );
-        await browser?.close();
-        if (proxy)
-          await new Promise<void>((done) => {
-            proxy!.closeAllConnections();
-            proxy!.close(() => done());
-          });
         try {
-          if (worker && worker.threadId !== -1) {
-            worker.postMessage('close');
-            await receive('close');
-          }
+          mkdirSync('reports/request-storm', { recursive: true });
+          writeFileSync(
+            `reports/request-storm/${fixture.variant}-${fixture.users}.json`,
+            JSON.stringify(report, null, 2),
+          );
         } finally {
-          await worker?.terminate();
-          await observer.end();
+          // A failed startup or report write must not mask its cause or
+          // prevent independent resources from being released.
+          const closed = await Promise.allSettled([
+            browser?.close(),
+            closeProxy(),
+            closeApi(),
+            observer.end(),
+          ]);
+          if (success) expect(closed.filter((result) => result.status === 'rejected')).toEqual([]);
         }
       }
     }, 600000);

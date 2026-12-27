@@ -1,17 +1,16 @@
 // The browser driver and relay must keep accepting connections while Nest and
 // the PostgreSQL driver handle a whole class signing in. Both revisions use
-// this worker, the same loopback HTTP path and their own compiled API.
+// this process, the same loopback HTTP path and their own compiled API.
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import process from 'node:process';
-import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
-import { parentPort } from 'node:worker_threads';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import {
   assertStormEnvironment,
   STORM_ORIGIN,
 } from '../../tools/capacity/request-storm-contracts.mjs';
 
-if (!parentPort) throw Error('Disposable request-storm worker only');
+if (!process.send) throw Error('Disposable request-storm child process only');
 const fixture = assertStormEnvironment(process.env);
 const root = resolve(process.env.ASA_STORM_SOURCE_ROOT || '.');
 // The factory and request-scoped WeakMaps must share a CommonJS module cache.
@@ -30,6 +29,8 @@ const app = await factory.createApiApp({
   logRequests: false,
 });
 
+// The monotonic OS clock is shared with the relay on the same host.
+const now = () => Number(process.hrtime.bigint()) / 1e6;
 const probes = [];
 if (fixture.variant === 'candidate') {
   const { gameDatabase } = api('./game-change.js');
@@ -38,7 +39,7 @@ if (fixture.variant === 'candidate') {
     .getHttpAdapter()
     .getInstance()
     .addHook('onRequest', async (req) => {
-      if (req.headers['x-storm-probe']) starts.set(req, performance.now());
+      if (req.headers['x-storm-probe']) starts.set(req, now());
     })
     .addHook('onResponse', async (req, reply) => {
       const tag = req.headers['x-storm-probe'];
@@ -47,7 +48,7 @@ if (fixture.variant === 'candidate') {
       probes.push({
         tag,
         start,
-        end: performance.now(),
+        end: now(),
         inbox: {
           apiMs: Math.round(reply.elapsedTime),
           reads: gameDatabase.get(req)?.map(({ times, shared, queries, reason, elapsedMs }) => ({
@@ -64,25 +65,32 @@ if (fixture.variant === 'candidate') {
 
 await app.listen(4611, '127.0.0.1');
 const loop = monitorEventLoopDelay({ resolution: 20 });
-loop.enable();
-parentPort.on('message', async (type) => {
-  if (type === 'sample') {
+let cpu = process.cpuUsage();
+process.on('message', (type) => {
+  if (type === 'begin') {
+    cpu = process.cpuUsage();
+    loop.enable();
+  } else if (type === 'sample') {
     // Batch measurements off the critical path. No cookies, URLs or seat IDs.
-    parentPort.postMessage({
+    process.send({
       type,
       sample: {
         probes: probes.splice(0),
         apiPoolWaiting: runtime.waitingCount,
         analyticsPoolWaiting: analytics.waitingCount,
         apiEventLoopP95Ms: loop.percentile(95) / 1e6,
+        apiCpu: process.cpuUsage(cpu),
+        apiRssBytes: process.memoryUsage().rss,
       },
     });
     loop.reset();
-  } else if (type === 'close') {
-    loop.disable();
-    await app.close(); // createApiApp owns both pools.
-    parentPort.postMessage({ type });
-    parentPort.close();
   }
 });
-parentPort.postMessage({ type: 'ready' });
+async function close() {
+  loop.disable();
+  await app.close(); // createApiApp owns both pools.
+}
+if (process.connected) {
+  process.once('disconnect', close);
+  process.send({ type: 'ready' });
+} else await close();
