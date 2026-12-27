@@ -1,3 +1,4 @@
+import { addRoundBorder, isRoundTable } from './field-perimeter.js';
 import {
   createStudioAxle,
   EV3_PARK,
@@ -177,10 +178,15 @@ export function createPlanckRoboticsPhysics(
   };
   const { widthMeters: width, heightMeters: height } = source.field;
   const thickness = 0.05;
-  wall(-thickness / 2, height / 2, thickness, height + thickness * 2);
-  wall(width + thickness / 2, height / 2, thickness, height + thickness * 2);
-  wall(width / 2, -thickness / 2, width + thickness * 2, thickness);
-  wall(width / 2, height + thickness / 2, width + thickness * 2, thickness);
+  if (source.field.border !== false) {
+    if (isRoundTable(source.field)) addRoundBorder(source.field, thickness, wall);
+    else {
+      wall(-thickness / 2, height / 2, thickness, height + thickness * 2);
+      wall(width + thickness / 2, height / 2, thickness, height + thickness * 2);
+      wall(width / 2, -thickness / 2, width + thickness * 2, thickness);
+      wall(width / 2, height + thickness / 2, width + thickness * 2, thickness);
+    }
+  }
   for (const item of obstacleFootprints(source.field.obstacles).sort(byId))
     wall(
       item.xMeters + item.widthMeters / 2,
@@ -192,7 +198,10 @@ export function createPlanckRoboticsPhysics(
 
   const axles =
     model && source.physicsProfile === 'rigid-body-2d-v1'
-      ? ([createStudioAxle(model, source), createStudioAxle(model, source)] as const)
+      ? ([
+          createStudioAxle(model, source, undefined, 1),
+          createStudioAxle(model, source, undefined, -1),
+        ] as const)
       : undefined;
   let sample: DriveSample | undefined;
   let degrees = EV3_PARK,

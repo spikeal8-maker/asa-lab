@@ -17,6 +17,7 @@ import {
 } from '@asa-lab/robotics/world-document';
 import { parseRoboticsWorldDocument } from './world';
 import { translateRoboticsObject } from '@asa-lab/robotics/world-authoring';
+import { editableDimensions, fieldMaterialMass } from './studio-field-handles';
 import { RoboticsNumberField } from './RoboticsNumberField';
 import {
   FIELD_CATALOG,
@@ -48,6 +49,56 @@ const materialNames = {
   paper: 'Картон',
 };
 const radians = (degrees: number) => (degrees * Math.PI) / 180;
+
+export function tiltFieldBody(
+  world: RoboticsWorldDocument,
+  body: RoboticsBody,
+  axis: 'tiltXRadians' | 'tiltYRadians',
+  angle: number,
+  onCommit: (world: RoboticsWorldDocument) => boolean,
+) {
+  if (body.editLocked || !isRoboticsWorldV3(world)) return false;
+  const bottom = (item: RoboticsBody | RoboticsBall) =>
+    item.baseHeightMeters ?? terrainHeight(world.field.obstacles, item.xMeters, item.yMeters);
+  const next = setRoboticsPhysicsMode(world, 'spatial');
+  const changed = { ...body, [axis]: Math.atan2(Math.sin(angle), Math.cos(angle)) };
+  const under = next.field.bodies.find(
+    (s) =>
+      s.id !== body.id &&
+      s.xMeters === body.xMeters &&
+      s.yMeters === body.yMeters &&
+      Math.abs(supportBottom(s, bottom(s), body) - bottom(body)) < 1e-7,
+  );
+  if (under) changed.baseHeightMeters = supportBottom(under, bottom(under), changed);
+  // Follow the existing centred stack, never pull unrelated neighbours up.
+  const pending: [RoboticsBody, RoboticsBody][] = [[body, changed]];
+  const revised = new Map<string, RoboticsBody>([[body.id, changed]]);
+  const balls = [...next.field.balls];
+  for (const [before, after] of pending) {
+    const rests = (item: RoboticsBody | RoboticsBall) =>
+      item.xMeters === before.xMeters &&
+      item.yMeters === before.yMeters &&
+      bottom(item) > bottom(before) &&
+      Math.abs(supportBottom(before, bottom(before), item) - bottom(item)) < 1e-7;
+    for (const child of next.field.bodies) {
+      if (revised.has(child.id) || !rests(child)) continue;
+      const raised = { ...child, baseHeightMeters: supportBottom(after, bottom(after), child) };
+      revised.set(child.id, raised);
+      pending.push([child, raised]);
+    }
+    for (const [i, ball] of balls.entries())
+      if (rests(ball))
+        balls[i] = { ...ball, baseHeightMeters: supportBottom(after, bottom(after), ball) };
+  }
+  return onCommit({
+    ...next,
+    field: {
+      ...next.field,
+      balls,
+      bodies: next.field.bodies.map((item) => revised.get(item.id) ?? item),
+    },
+  });
+}
 
 export function RobotObjectInspector({
   world,
@@ -81,18 +132,44 @@ export function RobotObjectInspector({
   const grouped = !!mark?.groupId;
   const selected = wall ?? ball ?? body ?? mark ?? decoration;
   const sample = (wall ?? body ?? ball)?.appearance;
-  // Studio supplies measured, fixed-size specimens. Only the wooden block and
-  // board expose dimensional edits in its original catalog.
-  const fixedSampleSize = Boolean(
-    sample && !['block-wood', 'wall-board'].includes(sample.variantId),
-  );
+  const fixedSampleSize = Boolean(sample && !editableDimensions(sample.variantId));
+  function resizedWall(item: RoboticsRectObstacle, patch: Partial<RoboticsRectObstacle>) {
+    const value = { ...item, ...patch },
+      a = value.appearance;
+    if (!a) return value;
+    if (patch.massKg !== undefined)
+      return { ...value, appearance: { ...a, massMode: 'manual' as const } };
+    return a.massMode === 'auto' && editableDimensions(a.variantId)
+      ? {
+          ...value,
+          massKg: fieldMaterialMass(
+            a,
+            value.widthMeters,
+            value.heightMeters,
+            value.verticalHeightMeters ?? 0.087,
+          ),
+        }
+      : value;
+  }
+  function resizedBody(item: RoboticsBody, next: RoboticsBody) {
+    const a = next.appearance;
+    if (!a) return next;
+    if (item.massKg !== next.massKg)
+      return { ...next, appearance: { ...a, massMode: 'manual' as const } };
+    return next.kind === 'box' && a.massMode === 'auto' && editableDimensions(a.variantId)
+      ? {
+          ...next,
+          massKg: fieldMaterialMass(a, next.widthMeters, next.depthMeters, next.heightMeters),
+        }
+      : next;
+  }
   const patchWall = (patch: Partial<RoboticsRectObstacle>) =>
     onCommit({
       ...world,
       field: {
         ...world.field,
         obstacles: world.field.obstacles.map((item) =>
-          item === wall ? { ...item, ...patch } : item,
+          item === wall ? resizedWall(item, patch) : item,
         ),
       },
     });
@@ -101,7 +178,17 @@ export function RobotObjectInspector({
       ...world,
       field: {
         ...world.field,
-        balls: world.field.balls.map((item) => (item === ball ? { ...item, ...patch } : item)),
+        balls: world.field.balls.map((item) =>
+          item === ball
+            ? {
+                ...item,
+                ...patch,
+                ...(patch.massKg !== undefined && item.appearance
+                  ? { appearance: { ...item.appearance, massMode: 'manual' as const } }
+                  : {}),
+              }
+            : item,
+        ),
       },
     });
   const patchBody = (next: RoboticsBody) =>
@@ -109,7 +196,7 @@ export function RobotObjectInspector({
       ...world,
       field: {
         ...world.field,
-        bodies: world.field.bodies!.map((item) => (item === body ? next : item)),
+        bodies: world.field.bodies!.map((item) => (item === body ? resizedBody(item, next) : item)),
       },
     });
   const spatial = world.physicsProfile === 'rigid-body-3d-v1';
@@ -119,45 +206,7 @@ export function RobotObjectInspector({
   const top = (item: RoboticsBody) =>
     load ? supportBottom(item, bottom(item), load) : bottom(item) + 2 * bodyExtents(item).z;
   function tilt(axis: 'tiltXRadians' | 'tiltYRadians', value: number) {
-    if (!body || !isRoboticsWorldV3(world)) return false;
-    const next = setRoboticsPhysicsMode(world, 'spatial');
-    const changed = { ...body, [axis]: radians(value) };
-    const under = next.field.bodies.find(
-      (s) =>
-        s.id !== body.id &&
-        s.xMeters === body.xMeters &&
-        s.yMeters === body.yMeters &&
-        Math.abs(top(s) - bottom(body)) < 1e-7,
-    );
-    if (under) changed.baseHeightMeters = supportBottom(under, bottom(under), changed);
-    // Follow the existing centred stack, never pull unrelated neighbours up.
-    const pending: [RoboticsBody, RoboticsBody][] = [[body, changed]];
-    const revised = new Map<string, RoboticsBody>([[body.id, changed]]);
-    const balls = [...next.field.balls];
-    for (const [before, after] of pending) {
-      const rests = (item: RoboticsBody | RoboticsBall) =>
-        item.xMeters === before.xMeters &&
-        item.yMeters === before.yMeters &&
-        bottom(item) > bottom(before) &&
-        Math.abs(supportBottom(before, bottom(before), item) - bottom(item)) < 1e-7;
-      for (const child of next.field.bodies) {
-        if (revised.has(child.id) || !rests(child)) continue;
-        const raised = { ...child, baseHeightMeters: supportBottom(after, bottom(after), child) };
-        revised.set(child.id, raised);
-        pending.push([child, raised]);
-      }
-      for (const [i, ball] of balls.entries())
-        if (rests(ball))
-          balls[i] = { ...ball, baseHeightMeters: supportBottom(after, bottom(after), ball) };
-    }
-    return onCommit({
-      ...next,
-      field: {
-        ...next.field,
-        balls,
-        bodies: next.field.bodies.map((item) => revised.get(item.id) ?? item),
-      },
-    });
+    return body ? tiltFieldBody(world, body, axis, radians(value), onCommit) : false;
   }
   function placeOn(support: RoboticsBody | undefined, baseHeightMeters: number, findFree = false) {
     if (!load || !isRoboticsWorldV3(world)) return false;

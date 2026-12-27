@@ -1,3 +1,4 @@
+import { isRoundTable, roundRay } from './field-perimeter.js';
 import { initialCourse, crossCourse, type CourseProgress } from './world-course.js';
 import { tilted, bodyTransform, bodyExtents } from './world-tilt.js';
 import { spatialBottom } from './world-physics.js';
@@ -454,10 +455,11 @@ export function measureRoboticsDistance(
   )
     return invalid('Некорректная геометрия датчика или поля.');
   if (
-    origin.xMeters < 0 ||
-    origin.xMeters > world.field.widthMeters ||
-    origin.yMeters < 0 ||
-    origin.yMeters > world.field.heightMeters
+    (world.field.border !== false || !isRoboticsWorldV3(world)) &&
+    (origin.xMeters < 0 ||
+      origin.xMeters > world.field.widthMeters ||
+      origin.yMeters < 0 ||
+      origin.yMeters > world.field.heightMeters)
   )
     return { status: 'invalid', message: 'Датчик находится за границей поля.', origin, hit: null };
   const beam = spatialMount && aperture ? ultrasound(ray, world.field.obstacles) : undefined;
@@ -466,10 +468,17 @@ export function measureRoboticsDistance(
     const z = height + dz * distance;
     if (!spatial || (z >= 0 && z <= 4)) candidates.push(distance);
   }
-  if (dx > 1e-12) boundary((world.field.widthMeters - origin.xMeters) / dx);
-  else if (dx < -1e-12) boundary(-origin.xMeters / dx);
-  if (dy > 1e-12) boundary((world.field.heightMeters - origin.yMeters) / dy);
-  else if (dy < -1e-12) boundary(-origin.yMeters / dy);
+  if (world.field.border !== false || !isRoboticsWorldV3(world)) {
+    if (isRoboticsWorldV3(world) && isRoundTable(world.field)) {
+      const hit = roundRay(world.field, origin.xMeters, origin.yMeters, dx, dy);
+      if (hit !== undefined) boundary(hit);
+    } else {
+      if (dx > 1e-12) boundary((world.field.widthMeters - origin.xMeters) / dx);
+      else if (dx < -1e-12) boundary(-origin.xMeters / dx);
+      if (dy > 1e-12) boundary((world.field.heightMeters - origin.yMeters) / dy);
+      else if (dy < -1e-12) boundary(-origin.yMeters / dy);
+    }
+  }
   if (spatial) {
     const echo = staticEcho(ray, world.field.obstacles);
     if (Number.isFinite(echo)) candidates.push(echo);
@@ -578,7 +587,7 @@ export function measureRoboticsDistance(
   const side = beam?.echo();
   const offAxis = side && side.length < Math.min(...candidates) ? side : undefined;
   if (offAxis) candidates.push(offAxis.length);
-  if (spatial && !candidates.length)
+  if (isRoboticsWorldV3(world) && !candidates.length)
     return { status: 'no-echo', message: 'Луч направлен за пределы поля.', origin, hit: null };
   const distanceMeters = Math.min(...candidates);
   if (!Number.isFinite(distanceMeters))

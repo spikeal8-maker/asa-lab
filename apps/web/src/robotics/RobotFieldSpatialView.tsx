@@ -244,13 +244,18 @@ export interface SpatialObjectPreview {
   key: RoboticsObjectKey;
   dxMeters: number;
   dyMeters: number;
+  yaw?: number;
+  pivot?: RoboticsPoint;
 }
 interface SpatialEdit {
   deselect?: () => void;
   place?: ((point: RoboticsPoint) => void) | undefined;
   begin: (key: RoboticsObjectKey, point: RoboticsPoint) => boolean;
-  preview: (point: RoboticsPoint) => SpatialObjectPreview | null;
-  finish: (point: RoboticsPoint) => void;
+  preview: (
+    point: RoboticsPoint,
+    gesture: { dx: number; alt: boolean; shift: boolean },
+  ) => SpatialObjectPreview | null;
+  finish: (point: RoboticsPoint, gesture: { dx: number; alt: boolean; shift: boolean }) => void;
   cancel: () => void;
 }
 
@@ -389,7 +394,13 @@ export function bindSpatialFieldGestures(
       clear(true);
       return;
     }
-    env.preview(press.edit.preview(point));
+    env.preview(
+      press.edit.preview(point, {
+        dx: event.clientX - press.x,
+        alt: event.altKey,
+        shift: event.shiftKey,
+      }),
+    );
   }
   function up(event: PointerEvent) {
     sync();
@@ -399,7 +410,12 @@ export function bindSpatialFieldGestures(
     // Evaluate final travel too: missing/coalesced pointermove must never turn a drag into a click.
     const moved = old.moved || Math.hypot(event.clientX - old.x, event.clientY - old.y) > 5;
     clear(false);
-    if (moved && point) old.edit.finish(point);
+    if (moved && point)
+      old.edit.finish(point, {
+        dx: event.clientX - old.x,
+        alt: event.altKey,
+        shift: event.shiftKey,
+      });
     else {
       old.edit.cancel();
       if (!moved && point) env.select(old.key);

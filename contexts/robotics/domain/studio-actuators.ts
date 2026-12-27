@@ -48,10 +48,13 @@ export function createStudioAxle(
   model: StudioChassis,
   world: RoboticsWorldV3Document,
   wheelInertia?: number,
+  side = 0,
 ) {
   const { rpm, stallNm } = profiles[model];
   const radius = world.robot.wheelRadiusMeters;
-  const free = (rpm * Math.PI) / 30;
+  const ideal = world.physics.driveMode === 'ideal';
+  const factor = ideal ? 1 : 1 + (Math.sign(side) * (world.physics.driveMismatch ?? 0)) / 200;
+  const free = ((rpm * Math.PI) / 30) * factor;
   const coldLimit = Math.min(stallNm, world.physics.maxWheelForceNewton * radius);
   // Effective inertia referred to a single wheel, including the reduction gear.
   const inertia =
@@ -86,7 +89,19 @@ export function createStudioAxle(
       startSpeed = contactSpeed;
       maxTorque = Math.min(coldLimit, stallNm / Math.max(1, heat));
       const slope = stallNm / free;
-      const desired = clamp(target / radius, free);
+      const desired = clamp((target / radius) * factor, free);
+      // An ideal velocity source has no rotor lag, droop or thermal foldback.
+      // Grounded contact and finite friction still constrain the chassis.
+      if (ideal) {
+        const effective = world.physics.robotMassKg / 2;
+        const requested = ((desired * radius - contactSpeed) * effective) / Math.max(0.02, seconds);
+        const transmitted = clamp(requested, traction);
+        slipping = Math.abs(requested) > traction + 1e-8;
+        omega = desired;
+        torque = transmitted * radius;
+        transmittedN = transmitted;
+        return transmitted;
+      }
       const hub = contactSpeed / radius;
       const available = clamp(slope * (desired - hub), maxTorque);
       const force = (available + (inertia * (omega - hub)) / seconds) / radius;
@@ -129,7 +144,7 @@ export function createStudioAxle(
       return transmitted;
     },
     observe(speed: number, seconds: number) {
-      if (!slipping) omega = speed / radius;
+      if (!ideal && !slipping) omega = speed / radius;
       if (Math.abs(omega) < 1e-6) omega = 0;
       const angle = (previousOmega + omega) * 0.5 * seconds;
       const work = torque * angle;
