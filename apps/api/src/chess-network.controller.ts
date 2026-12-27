@@ -1,4 +1,4 @@
-import { changed, readOnChange, readInbox } from './game-change';
+import { changed, readOnChange, readInbox, observeGame, resolveGameSeat } from './game-change';
 import {
   Body,
   Catch,
@@ -126,23 +126,29 @@ export class ChessNetworkController {
     this.service = pool ? new ChessNetworkService(pool) : null;
   }
 
-  private async source(request: FastifyRequest): Promise<ChessNetworkSource> {
+  private async source(request: FastifyRequest, inbox = false): Promise<ChessNetworkSource> {
     if (!this.service) reject(503, 'UNAVAILABLE', 'Сервер сетевых шахмат недоступен.');
     const hasSeat = Object.prototype.hasOwnProperty.call(request.cookies, STUDENT_SESSION_COOKIE);
     if (hasSeat && request.cookies[SESSION_COOKIE])
       reject(409, 'session_conflict', 'Обнаружены два входа. Войдите заново.');
     if (hasSeat) {
       const token = request.cookies[STUDENT_SESSION_COOKIE];
-      if (!token || !(await this.seats.resolve(token)))
-        reject(401, 'UNAUTHORIZED', 'Войдите в класс заново.');
+      const sessionHash = token
+        ? await resolveGameSeat(this.seats, token, inbox ? 'chess' : undefined)
+        : null;
+      if (!token || !sessionHash) reject(401, 'UNAUTHORIZED', 'Войдите в класс заново.');
       noteAuthoritativeMutationSession(request, 'seat-legacy', token);
-      return { kind: 'student_seat', sessionHash: hashSessionToken(token) };
+      return {
+        kind: 'student_seat',
+        sessionHash,
+        observe: observeGame(request),
+      };
     }
     const token = request.cookies[SESSION_COOKIE];
     if (!token || !(await this.accounts.resolve(token)))
       reject(401, 'UNAUTHORIZED', 'Войдите в ASA.');
     noteAuthoritativeMutationSession(request, 'account', token);
-    return { kind: 'account', sessionHash: hashSessionToken(token) };
+    return { kind: 'account', sessionHash: hashSessionToken(token), observe: observeGame(request) };
   }
   private async run<T>(operation: () => Promise<T>): Promise<T> {
     try {
@@ -314,7 +320,7 @@ export class ChessNetworkController {
     )
       reject(403, 'FORBIDDEN', 'Откройте уведомления на странице ASA Lab.');
     body(request.query ?? {}, []);
-    const source = await this.source(request);
+    const source = await this.source(request, true);
     if (request.headers['x-game-cards'] === 'wait')
       return this.run(() => readInbox('chess', () => this.service!.notifications(source, true)));
     return this.run(() =>

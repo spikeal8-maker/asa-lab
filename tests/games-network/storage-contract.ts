@@ -129,7 +129,13 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     const bid = (await f.service.access(b.source)).player.playerId;
     const cid = (await f.service.access(c.source)).player.playerId;
     await f.service.lobby(a.source, 'classroom');
-    await f.service.notifications(b.source);
+    expect((await f.service.notifications(b.source, true)).incoming).toEqual([]);
+    // An empty poll must renew the same lease used by directed invitations.
+    await f.admin.query(
+      "UPDATE games.chess_presence SET seen_at=now()-interval '1 minute' WHERE player_id=$1",
+      [bid],
+    );
+    expect((await f.service.notifications(b.source)).incoming).toEqual([]);
     await f.service.lobby(c.source, 'classroom');
     await f.service.lobby(d.source, 'classroom');
     await foreign.service.lobby(outsider.source, 'classroom');
@@ -547,12 +553,114 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     });
   }, 60000);
 
+  it.each([7, 30])(
+    'drops expired scores at the moving %i-day cutoff on a warm board',
+    async (days) => {
+      const f = await fixture();
+      const a = await f.seat('Rank edge');
+      await f.service.policy(
+        f.source,
+        f.classroomId,
+        { enabled: true, scope: 'classroom', expectedVersion: 0 },
+        randomUUID(),
+      );
+      const player = (await f.service.access(a.source)).player.playerId;
+      const board = () => f.service.champions(a.source, 'schulte', 'classroom', 5, days);
+      const bucket = 'classroom:' + f.classroomId + ':' + days;
+      const history = async () =>
+        (
+          await f.admin.query(
+            'SELECT computed_at::text stamp, totals FROM games.ranking_history WHERE bucket=$1',
+            [bucket],
+          )
+        ).rows;
+      // One timely finish, one offline receipt within the historical period and
+      // one live receipt. All three are in the first minute of the rolling window.
+      await f.admin.query(
+        `INSERT INTO games.schulte_times(player_id,size,elapsed,circle,affiliations,played_at,recorded_at)
+      SELECT $1,5,elapsed,'classroom',jsonb_build_array(jsonb_build_object('classroomId',$2::uuid)),
+        played,coalesce(receipt,played)
+      FROM (VALUES (18000,NULL::timestamptz),(15000,now()-interval '2 hours'),(16000,now())) s(elapsed,receipt)
+      CROSS JOIN (SELECT now()-make_interval(hours=>24*$3::int)+interval '45 seconds' played) edge`,
+        [player, f.classroomId, days],
+      );
+      expect(await board()).toMatchObject({
+        leaders: [{ games: 3, score: 15000 }],
+        self: { rank: 1, honors: ['schulte'] },
+        recent: 15000,
+      });
+      const first = await history();
+      // Move just the synthetic times over the cutoff instead of sleeping or
+      // invalidating the snapshot. Its stable middle must be reusable unchanged.
+      await f.admin.query(
+        "UPDATE games.schulte_times SET played_at=played_at-interval '1 minute' WHERE player_id=$1",
+        [player],
+      );
+      expect(await board()).toMatchObject({
+        leaders: [],
+        self: { games: 0, honors: [] },
+        recent: null,
+      });
+      expect(await history()).toEqual(first);
+      expect(first).toMatchObject([{ totals: [] }]);
+    },
+    30000,
+  );
+  it('reuses historical totals, merges a fresh finish once and rechecks access on warm reads', async () => {
+    const f = await fixture();
+    const a = await f.seat('Rank A');
+    const b = await f.seat('Rank B');
+    await f.service.policy(
+      f.source,
+      f.classroomId,
+      { enabled: true, scope: 'classroom', expectedVersion: 0 },
+      randomUUID(),
+    );
+    const player = (await f.service.access(a.source)).player.playerId;
+    const insert = (seconds: number, elapsed: number) =>
+      f.admin.query(
+        `INSERT INTO games.schulte_times(player_id,size,elapsed,circle,affiliations,played_at,recorded_at)
+      VALUES($1,5,$3,'classroom',jsonb_build_array(jsonb_build_object('classroomId',$2::uuid)),now()-interval '2 hours',now()-$4::int*interval '1 second')`,
+        [player, f.classroomId, elapsed, seconds],
+      );
+    await insert(3600, 18000);
+    const board = () => f.service.champions(b.source, 'schulte', 'classroom');
+    const stamp = async () =>
+      (
+        await f.admin.query(
+          'SELECT computed_at::text stamp,jsonb_array_length(totals) n FROM games.ranking_history WHERE bucket=$1',
+          ['classroom:' + f.classroomId + ':30'],
+        )
+      ).rows;
+    expect(await board()).toMatchObject({ leaders: [{ games: 1, score: 18000 }] });
+    const first = await stamp();
+    expect(first).toMatchObject([{ n: 1 }]);
+    await insert(0, 14000);
+    expect(await board()).toMatchObject({ leaders: [{ games: 2, score: 14000 }] });
+    expect(await stamp()).toEqual(first);
+    await f.admin.query(
+      "UPDATE games.ranking_history SET computed_at=now()-interval '2 minutes' WHERE bucket=$1",
+      ['classroom:' + f.classroomId + ':30'],
+    );
+    expect(await board()).toMatchObject({ leaders: [{ games: 2, score: 14000 }] });
+    expect(await stamp()).not.toEqual(first);
+    await f.service.policy(
+      f.source,
+      f.classroomId,
+      { enabled: false, scope: 'classroom', expectedVersion: 1 },
+      randomUUID(),
+    );
+    await expect(board()).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  }, 30000);
   it('runtime cannot read lobby tables or call unguarded avatar and legacy accept helpers', async () => {
     const client = await clients().pool.connect();
     try {
       for (const query of [
         'SELECT * FROM games.friend_pins',
         'SELECT * FROM games.award_snapshots',
+        'SELECT * FROM games.ranking_history',
+        "SELECT * FROM games.ranking_totals('platform',30,NULL)",
+        "SELECT * FROM games.ranking_window('platform',NULL,now(),NULL,now(),NULL)",
         'SELECT games.cached_awards(NULL,NULL)',
         "SELECT games.rank_for_circle('chess','platform',5,30,true,NULL)",
         'SELECT * FROM games.chess_presence',
@@ -962,6 +1070,15 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
       incrementMs: 0,
       colorPreference: 'white' as const,
     };
+    const verifyPupilSeats = async (ids: string[]) => {
+      const result = await f.admin.query(
+        `SELECT ARRAY(SELECT games.pupil_seats($1) ORDER BY 1) seats,
+          has_function_privilege('asalab_app','games.pupil_seats(uuid)','EXECUTE') exposed`,
+        [personal.player.playerId],
+      );
+      expect(result.rows).toEqual([{ seats: ids, exposed: false }]);
+    };
+    await verifyPupilSeats([]);
     const beforeLink = await f.service.create(seat.source, createKey, inviteInput);
     const collisionKey = randomUUID();
     await f.service.create(seat.source, collisionKey, inviteInput);
@@ -976,11 +1093,13 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
       seat.id,
       f.identity['account_id'],
     ]);
+    await verifyPupilSeats([seat.id]);
     await f.admin.query(
       "INSERT INTO learner_identity_links(id,tenant_id,school_id,learner_identity_id,link_kind,account_id) VALUES($1,$2,$3,$4,'account',$5)",
       [randomUUID(), f.teacher.tenantId, f.teacher.schoolId, learner, f.identity['account_id']],
     );
     const verifySeats = async () => {
+      await verifyPupilSeats([seat.id]);
       const result = await f.admin.query(
         "SELECT ARRAY(SELECT games.unique_seats_for_account($1)) seats, has_function_privilege('asalab_app','games.unique_seats_for_account(uuid)','EXECUTE') exposed",
         [f.identity['account_id']],
@@ -993,8 +1112,35 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
       seat.id,
     ]);
     await verifySeats();
+    // No direct player source has been merged yet. Keep the required school
+    // evidence during the update, then isolate the verified-link path again.
+    for (const active of [false, true]) {
+      await f.admin.query('UPDATE classroom_student_seats SET account_id=$2 WHERE id=$1', [
+        seat.id,
+        f.identity['account_id'],
+      ]);
+      await f.admin.query(
+        `UPDATE learner_identity_links SET status=CASE WHEN $2 THEN 'active' ELSE 'inactive' END,
+         disabled_at=CASE WHEN $2 THEN NULL ELSE now() END
+         WHERE learner_identity_id=$1 AND link_kind='account'`,
+        [learner, active],
+      );
+      await f.admin.query('UPDATE classroom_student_seats SET account_id=NULL WHERE id=$1', [
+        seat.id,
+      ]);
+      await verifyPupilSeats(active ? [seat.id] : []);
+    }
+    // This first authenticated read merges the two previously distinct players.
     expect(await f.service.legacyAllowed(f.source)).toBe(false);
     const linked = await f.service.access(seat.source);
+    await verifyPupilSeats([seat.id]);
+    expect(
+      (
+        await f.admin.query('SELECT ARRAY(SELECT games.pupil_seats($1)) seats', [
+          standalone.player.playerId,
+        ])
+      ).rows,
+    ).toEqual([{ seats: [seat.id] }]);
     expect(linked.player.playerId).toBe(personal.player.playerId);
     expect((await f.service.access(f.source)).player.playerId).toBe(linked.player.playerId);
     await f.service.lobby(seat.source, 'platform');
