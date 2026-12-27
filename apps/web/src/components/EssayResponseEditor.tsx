@@ -1,3 +1,4 @@
+import { useLessonResult } from './InteractiveLesson';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api, type EssayLearningResponse } from '../api';
 import { subscribeTelemetry, telemetryContext } from '../telemetry-context';
@@ -283,6 +284,28 @@ export function EssayResponseEditor({
     textRef.current = next;
     remember(next);
   }
+  useLessonResult(
+    activityRunId,
+    Boolean(response?.attempt && response.canEdit && !busy && !conflict && !tool),
+    (result) => {
+      if (
+        !active() ||
+        !response?.attempt ||
+        !response.canEdit ||
+        operation.current ||
+        busy ||
+        conflict ||
+        tool ||
+        !result ||
+        result.length > 4000
+      )
+        return false;
+      const next = [textRef.current, result].filter(Boolean).join('\n');
+      if (next.length > 40000) return false;
+      changeText(next);
+      return true;
+    },
+  );
   return (
     <section
       className="essay-response"

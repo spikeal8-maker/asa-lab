@@ -1,3 +1,4 @@
+import { LessonAnswer } from './InteractiveLesson';
 import { effectiveDeadline, publishedMark } from '../learning/learner-next-action';
 import { EssayResponseEditor } from './EssayResponseEditor';
 import { QuizResponsePlayer } from './QuizResponsePlayer';
@@ -200,63 +201,65 @@ export function StudentAssignmentList({
               </header>
               {open && (
                 <div className="seat-assignment-full">
-                  <AssignmentView
-                    assignment={assignment}
-                    aside={
-                      assignment.projectId ? (
-                        <figure className="seat-assignment-work">
-                          {assignment.snapshotRevision === null ? (
-                            <span className="seat-assignment-work-empty">
-                              Работа открыта, но пока пустая.
-                            </span>
-                          ) : (
-                            <img
-                              src={`/api/projects/${encodeURIComponent(
-                                assignment.projectId,
-                              )}/snapshot?rev=${assignment.snapshotRevision}`}
-                              alt="Ваша работа"
-                              loading="lazy"
-                            />
-                          )}
-                          <figcaption>
-                            {assignment.updatedAt
-                              ? `Вы работали ${time.dateTime(assignment.updatedAt)}`
-                              : 'Ваша работа'}
-                          </figcaption>
-                        </figure>
-                      ) : null
-                    }
-                  />
+                  <LessonAnswer run={type === 'essay' ? (assignment.activityRunId ?? '') : ''}>
+                    <AssignmentView
+                      assignment={assignment}
+                      aside={
+                        assignment.projectId ? (
+                          <figure className="seat-assignment-work">
+                            {assignment.snapshotRevision === null ? (
+                              <span className="seat-assignment-work-empty">
+                                Работа открыта, но пока пустая.
+                              </span>
+                            ) : (
+                              <img
+                                src={`/api/projects/${encodeURIComponent(
+                                  assignment.projectId,
+                                )}/snapshot?rev=${assignment.snapshotRevision}`}
+                                alt="Ваша работа"
+                                loading="lazy"
+                              />
+                            )}
+                            <figcaption>
+                              {assignment.updatedAt
+                                ? `Вы работали ${time.dateTime(assignment.updatedAt)}`
+                                : 'Ваша работа'}
+                            </figcaption>
+                          </figure>
+                        ) : null
+                      }
+                    />
 
-                  {hasResponse && assignment.activityRunId && (
-                    <div ref={response} className="student-response" tabIndex={-1}>
-                      <h4>{type === 'quiz' ? 'Вопросы теста' : 'Ответ на задание'}</h4>
-                      {type === 'essay' && assignment.activityVersionId ? (
-                        <EssayResponseEditor
-                          key={assignment.activityRunId}
-                          activityRunId={assignment.activityRunId}
-                          activityVersionId={assignment.activityVersionId ?? null}
-                          onChanged={reload}
-                          onRegisterLeaveGuard={registerResponseGuard}
-                        />
-                      ) : type === 'file' ? (
-                        <FileResponseEditor
-                          activityRunId={assignment.activityRunId}
-                          activityVersionId={assignment.activityVersionId ?? null}
-                          onChanged={reload}
-                          onRegisterLeaveGuard={registerResponseGuard}
-                        />
-                      ) : type === 'quiz' ? (
-                        <QuizResponsePlayer
-                          key={assignment.activityRunId}
-                          activityRunId={assignment.activityRunId}
-                          renderedTaskBlocks={assignment.blocks ?? null}
-                          onChanged={reload}
-                          onRegisterLeaveGuard={registerResponseGuard}
-                        />
-                      ) : null}
-                    </div>
-                  )}
+                    {hasResponse && assignment.activityRunId && (
+                      <div ref={response} className="student-response" tabIndex={-1}>
+                        <h4>{type === 'quiz' ? 'Вопросы теста' : 'Ответ на задание'}</h4>
+                        {type === 'essay' && assignment.activityVersionId ? (
+                          <EssayResponseEditor
+                            key={assignment.activityRunId}
+                            activityRunId={assignment.activityRunId}
+                            activityVersionId={assignment.activityVersionId ?? null}
+                            onChanged={reload}
+                            onRegisterLeaveGuard={registerResponseGuard}
+                          />
+                        ) : type === 'file' ? (
+                          <FileResponseEditor
+                            activityRunId={assignment.activityRunId}
+                            activityVersionId={assignment.activityVersionId ?? null}
+                            onChanged={reload}
+                            onRegisterLeaveGuard={registerResponseGuard}
+                          />
+                        ) : type === 'quiz' ? (
+                          <QuizResponsePlayer
+                            key={assignment.activityRunId}
+                            activityRunId={assignment.activityRunId}
+                            renderedTaskBlocks={assignment.blocks ?? null}
+                            onChanged={reload}
+                            onRegisterLeaveGuard={registerResponseGuard}
+                          />
+                        ) : null}
+                      </div>
+                    )}
+                  </LessonAnswer>
                 </div>
               )}
               {!hasResponse && (

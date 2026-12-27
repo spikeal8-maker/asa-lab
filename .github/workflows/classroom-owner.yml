@@ -109,7 +109,7 @@ jobs:
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: reports/playwright/classroom-learning-summary.json
         run: >-
-          pnpm exec playwright test e2e/learning-course-01.spec.ts
+          bash tools/testing/with-learning-store.sh pnpm exec playwright test e2e/learning-course-01.spec.ts
           --grep 'matrix 30|private authored course'
           --workers=1 --reporter=list,json
           --output=reports/playwright/classroom-learning

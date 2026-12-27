@@ -235,6 +235,12 @@ function mayReplay(path: string, init: SessionRequestInit): boolean {
   return false;
 }
 
+// Authoring views register progress-aware transport per File, without
+// loading the upload UI in the initial application bundle.
+export const trackedUploads = new WeakMap<
+  File,
+  (path: string, init: RequestInit) => Promise<Response> | undefined
+>();
 export async function fetchWithSessionRefresh(
   path: string,
   init: SessionRequestInit = {},
@@ -254,7 +260,12 @@ export async function fetchWithSessionRefresh(
     return abortable(() => {
       if (continuity() !== expected || portalSessionEpoch() !== dispatchScope)
         throw new DOMException('Request context changed', 'AbortError');
-      return fetch(path, { credentials: 'same-origin', ...transportInit, cache: 'no-store' });
+      return (
+        (typeof File !== 'undefined' && transportInit.body instanceof File
+          ? trackedUploads.get(transportInit.body)?.(path, transportInit)
+          : undefined) ??
+        fetch(path, { credentials: 'same-origin', ...transportInit, cache: 'no-store' })
+      );
     }, init.signal);
   };
   const response = await request();

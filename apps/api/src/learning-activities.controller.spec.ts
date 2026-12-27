@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { PNG } from 'pngjs';
 import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import type { FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import type { AccountDirectoryPort, ActiveContextUseCase } from '@asa-lab/identity';
 import { createApiModuleRegistry } from './module-registry.js';
@@ -15,6 +15,10 @@ const TENANT_ID = '123e4567-e89b-42d3-a456-426614174003';
 const ACTIVITY_ID = '123e4567-e89b-42d3-a456-426614174004';
 const VERSION_ID = '123e4567-e89b-42d3-a456-426614174005';
 
+vi.mock('./learning-media-objects.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./learning-media-objects.js')>()),
+  storeMaterial: async (_tenant: string, bytes: Buffer) => bytes,
+}));
 const policies = {
   attemptPolicy: { maxAttempts: 1 },
   resultSelectionPolicy: { mode: 'latest' },
@@ -29,7 +33,11 @@ function request(): FastifyRequest {
 }
 
 function target(options: { educator?: boolean; rows?: unknown[]; sourceRows?: unknown[] } = {}) {
-  const query = vi.fn(async () => ({ rows: options.rows ?? [] }));
+  const query = vi.fn(async (sql?: string) => ({
+    rows: sql?.includes('SELECT draft_revision FROM learning_activity_get')
+      ? [{ draft_revision: 1 }]
+      : (options.rows ?? []),
+  }));
   const sourceQuery = vi.fn(async (sql: string, params?: unknown[]) => {
     if (sql.includes('set_config') && params?.[0] !== TENANT_ID) {
       throw new Error('Unexpected tenant context');
@@ -848,5 +856,29 @@ describe('canonical learning activity API', () => {
       }),
     ).rejects.toMatchObject({ status: 400 });
     expect(api.query).not.toHaveBeenCalled();
+  });
+});
+
+describe('isolated interactive lesson document', () => {
+  it('only serves a fixed opaque host with no network or same-origin privileges', () => {
+    const api = target();
+    const reply = { header: vi.fn().mockReturnThis(), send: vi.fn() };
+    api.value.lessonFrame(reply as unknown as FastifyReply);
+    expect(api.query).not.toHaveBeenCalled();
+    expect(reply.header).toHaveBeenCalledWith('x-frame-options', 'SAMEORIGIN');
+    const policy = reply.header.mock.calls.find(([key]) => key === 'content-security-policy')![1];
+    for (const directive of [
+      'sandbox allow-scripts',
+      "frame-ancestors 'self'",
+      "frame-src 'none'",
+      "connect-src 'none'",
+      "form-action 'none'",
+    ])
+      expect(policy).toContain(directive);
+    expect(policy).not.toContain('allow-same-origin');
+    const html = reply.send.mock.calls[0]![0];
+    expect(html).toContain('sandbox="allow-scripts"');
+    expect(html).toContain('e.origin===portal');
+    expect(html).toContain('e.source!==inner.contentWindow');
   });
 });
