@@ -537,7 +537,7 @@ function WireTools({
   const trigger = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
   const color = (
-    c.selectedWire ? (c.selectedWire.color ?? DEFAULT_WIRE_COLOR) : c.activeWireColor
+    (c.selectedWire ? c.selectedWire.color : c.activeWireColor) ?? DEFAULT_WIRE_COLOR
   ).toLowerCase();
   const colorName = WIRE_COLOR_NAMES[color] ?? color;
   const locked = c.simulationRunning;
