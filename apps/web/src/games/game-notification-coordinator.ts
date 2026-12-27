@@ -63,7 +63,6 @@ interface Channel {
   retryAt: number;
   settledAt?: number;
   watchedAt?: number;
-  dueAt?: number;
   flight: Flight | undefined;
 }
 
@@ -94,8 +93,8 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
   let activity = options.activity ?? 'paused';
   let stopped = false;
   let resumeAt = 0;
-  const ready = new Set<Channel>();
-  const timers = new Map<number, Timer>();
+  let queued = false;
+  let wakeTimer: Timer | undefined;
   let playerId: string | undefined;
   let expiryTimer: Timer | undefined;
 
@@ -113,19 +112,7 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
     }
   }
 
-  function unschedule(channel: Channel): void {
-    ready.delete(channel);
-    const dueAt = channel.dueAt;
-    if (dueAt === undefined) return;
-    delete channel.dueAt;
-    if (!channels.some((other) => other.dueAt === dueAt)) {
-      clock.clearTimeout(timers.get(dueAt));
-      timers.delete(dueAt);
-    }
-  }
-
   function cancel(channel: Channel): void {
-    unschedule(channel);
     const flight = channel.flight;
     if (flight) {
       flight.cancelled = true;
@@ -138,6 +125,7 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
   function stop(): void {
     if (stopped) return;
     stopped = true;
+    clock.clearTimeout(wakeTimer);
     channels.forEach(cancel);
     clock.clearTimeout(expiryTimer);
     expiryTimer = undefined;
@@ -163,7 +151,7 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
       channel.retryAt = Math.max(channel.retryAt, retryAt);
     }
     publish();
-    channels.forEach(schedule);
+    schedule();
   }
 
   function failed(channel: Channel, status: number, retryAfterMs = 0): void {
@@ -231,47 +219,36 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
     publish();
   }
 
-  // Launch both due reads in the same turn. Separate zero-delay timers let
-  // a flood of portal bootstrap work run between them. Deferring one microtask
-  // still lets teardown/StrictMode cancel a new owner before either fetch.
-  function flushReady() {
-    for (const channel of [...ready]) {
-      if (ready.delete(channel)) void run(channel);
-    }
+  // The channels share a wake-up, never a transport or a retry deadline.
+  function dueAt(channel: Channel): number {
+    if (channel.flight) return Infinity;
+    return Math.max(
+      channel.retryAt,
+      channel.incoming.length || options.watch?.(channel.game) ? 0 : resumeAt,
+      channel.settledAt === undefined ? 0 : channel.settledAt + GAME_NOTIFICATION_INTERVAL_MS,
+    );
   }
 
-  function schedule(channel: Channel): void {
-    unschedule(channel);
-    if (stopped || activity === 'paused' || channel.flight) return;
+  function wake(): void {
+    queued = false;
+    if (stopped || activity === 'paused') return;
     const now = clock.now();
-    const dueAt = Math.max(
-      channel.retryAt,
-      resumeAt > now && !channel.incoming.length && !options.watch?.(channel.game) ? resumeAt : 0,
-      channel.settledAt === undefined ? now : channel.settledAt + GAME_NOTIFICATION_INTERVAL_MS,
-    );
-    if (dueAt <= now) {
-      if (!ready.size) void Promise.resolve().then(flushReady);
-      ready.add(channel);
-      return;
+    for (const channel of channels) if (dueAt(channel) <= now) void run(channel);
+    schedule();
+  }
+
+  function schedule(): void {
+    clock.clearTimeout(wakeTimer);
+    if (stopped || activity === 'paused') return;
+    const delay = Math.min(...channels.map(dueAt)) - clock.now();
+    if (delay === Infinity) return;
+    if (delay > 0) wakeTimer = clock.setTimeout(wake, Math.ceil(delay));
+    else if (!queued) {
+      // Let teardown cancel a new owner before either fetch, then dispatch
+      // both immediately without yielding to portal bootstrap between reads.
+      queued = true;
+      void Promise.resolve().then(wake);
     }
-    // A shared wake-up prevents unrelated browser tasks from getting between
-    // the two recoveries. Different retry deadlines remain independent.
-    channel.dueAt = dueAt;
-    if (timers.has(dueAt)) return;
-    timers.set(
-      dueAt,
-      clock.setTimeout(
-        () => {
-          timers.delete(dueAt);
-          for (const due of channels) {
-            if (due.dueAt !== dueAt) continue;
-            delete due.dueAt;
-            void run(due);
-          }
-        },
-        Math.ceil(dueAt - now),
-      ),
-    );
   }
 
   async function run(channel: Channel): Promise<void> {
@@ -315,11 +292,11 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
     } finally {
       clock.clearTimeout(flight.deadline);
       channel.flight = undefined;
-      schedule(channel);
+      schedule();
     }
   }
 
-  channels.forEach(schedule);
+  schedule();
   return {
     // At most one upgrade on entering the games area. Navigation must not
     // restart a watch, overlap a transport, or bypass a server backoff.
@@ -332,9 +309,9 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
           clock.now() - (channel.watchedAt ?? -Infinity) >= GAME_NOTIFICATION_INTERVAL_MS
         ) {
           delete channel.settledAt;
-          schedule(channel);
         }
       }
+      schedule();
     },
     setActivity(nextActivity, reconnected = false) {
       if (stopped || nextActivity === activity) return;
@@ -346,7 +323,7 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
       }
       activity = nextActivity;
       if (activity === 'paused') channels.forEach(cancel);
-      else channels.forEach(schedule);
+      schedule();
       // Normal freshness is recalculated, but retryAt and failure history stay
       // intact. Focus/online events cannot bypass backoff or Retry-After.
     },

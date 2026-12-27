@@ -470,6 +470,32 @@ it('spreads reconnects per browser, keeps the pair together, and upgrades to a w
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('rearms the shared timer for the next eligible channel without advancing a retry', async () => {
+  const request = vi.fn(async (game: GameKey) => (game === 'chess' ? failure(429, 45_000) : ok()));
+  const c = startGameNotificationCoordinator({
+    activity: 'active',
+    request,
+    publish: vi.fn(),
+    random: () => 0,
+  });
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(request.mock.calls.map(([game]) => game)).toEqual(['chess', 'checkers', 'checkers']);
+  expect(vi.getTimerCount()).toBe(1);
+  c.setActivity('paused');
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(14_999);
+  c.setActivity('active');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(request.mock.calls.map(([game]) => game)).toEqual([
+    'chess',
+    'checkers',
+    'checkers',
+    'chess',
+  ]);
+  c.stop();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it('keeps Retry-After across an offline/online recovery', async () => {
   const request = vi.fn(async () => failure(429, 45_000));
   const c = startGameNotificationCoordinator({
