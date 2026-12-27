@@ -176,6 +176,16 @@ export function SchematicIcon(props: IconProps): JSX.Element {
     </IconBase>
   );
 }
+export function GridIcon(props: IconProps): JSX.Element {
+  return (
+    <IconBase {...props}>
+      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+    </IconBase>
+  );
+}
 export function ListIcon(props: IconProps): JSX.Element {
   return (
     <IconBase {...props}>
