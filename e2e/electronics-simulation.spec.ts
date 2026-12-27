@@ -7314,6 +7314,7 @@ test('L298N stays on the workbench after catalog drag and real Save/reopen', asy
   await expect(stage).toBeVisible();
   await expect(page.getByTestId('schematic-component')).toHaveCount(0);
   await page.getByLabel('Категория компонентов').selectOption('motors');
+  await page.getByRole('button', { name: 'Поиск компонентов', exact: true }).click();
   await page.getByRole('textbox', { name: 'Поиск компонентов' }).fill('L298N');
 
   const stageBox = await stage.boundingBox();

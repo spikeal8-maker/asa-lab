@@ -131,7 +131,11 @@ async function capture(page: Page, name: string) {
   }
 }
 async function place(page: Page, name: string, x: number, y: number) {
-  await page.getByRole('textbox', { name: 'Поиск компонентов', exact: true }).fill(name);
+  const search = page.getByRole('textbox', { name: 'Поиск компонентов', exact: true });
+  if (!(await search.isVisible())) {
+    await page.getByRole('button', { name: 'Поиск компонентов', exact: true }).click();
+  }
+  await search.fill(name);
   const card = page.getByRole('button', { name, exact: true });
   await card.scrollIntoViewIfNeeded();
   const box = await card.boundingBox();

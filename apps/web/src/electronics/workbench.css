@@ -1082,195 +1082,240 @@ svg[data-servo-angle-degrees] {
 .workbench-library {
   position: absolute;
   z-index: 15;
-  right: 0;
-  top: 0;
-  bottom: 0;
+  inset: 0 0 0 auto;
   width: var(--wb-library-width);
-  border-left: 1px solid #d9dde1;
-  background: #f5f6f8;
-  transition: width 0.16s ease;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  border-left: 1px solid #d5e0e8;
+  background: #f3f6f9;
+  color: #23394b;
 }
 .workbench-library.collapsed {
-  width: 32px;
   background: #fff;
 }
-.workbench-library-collapse {
-  position: absolute;
-  z-index: 5;
-  left: -15px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 48px;
-  padding: 0;
-  border: 1px solid #d4d9dd;
-  border-radius: 4px 0 0 4px;
-  background: #fff;
-  color: #3d5464;
-  box-shadow: -2px 2px 7px rgba(29, 43, 54, 0.08);
-}
-.workbench-library-collapse svg {
-  width: 19px;
-  height: 19px;
-}
-.workbench-library-heading {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 48px;
-  min-height: 66px;
-  border-bottom: 1px solid #dfe3e7;
-  background: #f7f8fa;
-}
-.workbench-library-heading > div {
-  display: grid;
-  align-content: center;
-  gap: 0;
-  padding: 8px 15px;
-}
-.workbench-library-heading span {
-  margin-bottom: 2px;
-  font-size: 11px;
-  color: var(--ink-muted);
-}
-.workbench-library-heading select {
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink-muted);
-  font-size: 17px;
-  font-weight: 500;
-}
+.workbench-library-collapse,
 .workbench-library-heading button {
   display: grid;
   place-items: center;
-  border: 0;
-  border-left: 1px solid #dfe3e7;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid transparent;
   background: transparent;
-  color: var(--ink-muted);
+  color: #34566e;
+  cursor: pointer;
 }
-.workbench-library-heading svg {
-  width: 22px;
-  height: 22px;
+.workbench-library:not(.collapsed) {
+  container: component-library / inline-size;
 }
-.workbench-library-search {
-  position: relative;
-  display: block;
-  margin: 12px 10px;
-}
-.workbench-library-search input {
-  height: 46px;
-  padding: 7px 40px 7px 12px;
-  border: 1px solid #d6dce1;
-  border-radius: 2px;
+.workbench-library:not(.collapsed) .workbench-library-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px 8px 7px;
+  min-width: 0;
   background: #fff;
-  font-size: 16px;
+  border-radius: inherit;
+  border-bottom: 1px solid #dbe5ed;
 }
-.workbench-library-search svg {
+.workbench-library-heading {
+  display: contents;
+}
+.workbench-library-collapse {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #eaf0f5;
+}
+.workbench-library.collapsed .workbench-library-collapse {
   position: absolute;
-  right: 9px;
-  top: 13px;
-  width: 21px;
-  height: 21px;
-  color: var(--ink-muted);
+  top: 10px;
+  right: 0;
+  width: 100%;
+}
+.workbench-library-category,
+.workbench-library-heading .workbench-library-search {
+  flex: 1 1 0;
+  min-width: 0;
+  position: relative;
+}
+.workbench-library-category select,
+.workbench-library-heading .workbench-library-search {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  padding: 0 9px;
+  border: 1px solid #d6e1ea;
+  border-radius: 9px;
+  background: #f7f9fb;
+  color: #173c54;
+  font-family: inherit;
+  font-weight: 500;
+  font-size: 14px;
+}
+.workbench-library-category select {
+  appearance: none;
+  font-size: 13px;
+  padding-inline: 7px 23px;
+  cursor: pointer;
+}
+.workbench-library-category svg {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.workbench-library-heading button {
+  flex: none;
+  width: 32px;
+  height: 36px;
+  border-radius: 9px;
+}
+.workbench-library-heading svg,
+.workbench-library-collapse svg {
+  width: 20px;
+  height: 20px;
+}
+.workbench-library :is(button, input, select):focus-visible {
+  outline: 2px solid #007baa;
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .workbench-library :is(.workbench-library-collapse, .workbench-library-heading button):hover {
+    color: #006b97;
+    background: #e4f2f9;
+  }
 }
 .workbench-catalog-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  column-gap: 8px;
-  row-gap: 10px;
-  height: calc(100% - 136px);
-  padding: 0 10px 24px;
-  overflow-y: auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 108px;
   align-content: start;
+  gap: 6px;
+  min-height: 0;
+  min-width: 0;
+  padding: 8px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 .workbench-catalog-card {
   position: relative;
-  display: grid;
-  grid-template-rows: 1fr;
+  box-sizing: border-box;
   min-width: 0;
-  height: 126px;
-  min-height: 126px;
-  border: 1px solid #e3e6e9;
-  border-radius: 5px;
-  background: #f9fafb;
-  color: var(--ink-muted);
-  font-size: 11px;
-  line-height: 1.2;
-  text-align: center;
-  overflow: visible;
-}
-.workbench-catalog-card:not(.disabled):hover {
-  border-color: #bdd3dd;
-  box-shadow: 0 2px 7px rgba(32, 53, 66, 0.08);
-  transform: translateY(-1px);
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  content-visibility: auto;
+  touch-action: pan-y;
+  border: 1px solid #dce5ec;
+  border-radius: 11px;
+  background: #fff;
 }
 .workbench-catalog-card.disabled {
-  opacity: 0.52;
-  cursor: default;
+  opacity: 0.65;
 }
 .workbench-catalog-add {
+  box-sizing: border-box;
   display: grid;
-  grid-template-rows: 74px minmax(30px, auto);
-  justify-items: center;
-  gap: 4px;
-  width: 100%;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  gap: 5px;
   min-width: 0;
-  padding: 8px 4px 7px;
+  width: 100%;
+  height: 100%;
+  padding: 8px 5px;
   border: 0;
+  border-radius: inherit;
   background: transparent;
-  color: inherit;
   font: inherit;
-  line-height: inherit;
+  color: #19384e;
   text-align: center;
+  cursor: grab;
 }
 .workbench-catalog-add:disabled {
   cursor: default;
 }
-.workbench-catalog-name {
-  display: -webkit-box;
-  min-width: 0;
-  min-height: 29px;
-  overflow: hidden;
-  line-height: 1.2;
-  overflow-wrap: normal;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+@media (hover: hover) {
+  .workbench-catalog-card:not(.disabled):hover {
+    border-color: #71aac6;
+    background: #fbfdff;
+    box-shadow: 0 2px 5px #16394e12;
+  }
+}
+.workbench-catalog-card:not(.disabled):active .workbench-catalog-add {
+  cursor: grabbing;
+  background: #eaf5fa;
 }
 .workbench-catalog-art {
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
+  min-width: 0;
+  min-height: 0;
+}
+.workbench-catalog-art :is(.workbench-component-vector-preview, .workbench-component-preview) {
   width: 100%;
-  height: 74px;
+  height: 100%;
+  max-width: 88px;
+  max-height: 68px;
+}
+.workbench-catalog-art .workbench-component-vector-preview .workbench-production-visual {
+  max-width: 100%;
+  max-height: 100%;
+}
+.workbench-catalog-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workbench-catalog-name {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 15px;
+  text-wrap: balance;
 }
 .workbench-catalog-grid.list-view {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
 }
 .workbench-catalog-grid.list-view .workbench-catalog-card {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 78px;
-  min-height: 78px;
+  display: block;
+  contain-intrinsic-block-size: auto 78px;
 }
 .workbench-catalog-grid.list-view .workbench-catalog-add {
-  grid-template-columns: 76px minmax(0, 1fr);
-  grid-template-rows: 1fr;
+  height: auto;
+  grid-template: auto / 58px minmax(0, 1fr);
+  gap: 10px;
+  padding: 9px;
   align-items: center;
-  justify-items: start;
-  gap: 8px;
-  padding: 4px 8px;
   text-align: left;
 }
 .workbench-catalog-grid.list-view .workbench-catalog-art {
-  width: 72px;
-  height: 66px;
+  height: 58px;
+}
+.workbench-catalog-grid.list-view .workbench-catalog-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 16px;
+  text-wrap: pretty;
+}
+.workbench-catalog-copy small {
+  color: #526a7c;
+  font-size: 12px;
+  line-height: 15px;
 }
 .workbench-catalog-empty {
   grid-column: 1 / -1;
-  padding: 20px 8px;
-  color: var(--ink-muted);
+  margin: 0;
+  padding: 16px 8px;
+  color: #526a7c;
   text-align: center;
+  font-size: 14px;
 }
 .workbench-component-preview {
   display: block;
@@ -1735,69 +1780,6 @@ svg[data-servo-angle-degrees] {
 .workbench-empty-stage {
   color: var(--ink-muted);
 }
-.workbench-library {
-  background: #e6e7eb;
-}
-.workbench-library.collapsed {
-  width: 32px;
-}
-.workbench-library-heading {
-  grid-template-columns: minmax(0, 1fr) 45px;
-  min-height: 58px;
-  background: #f5f6f7;
-}
-.workbench-library-heading > div {
-  padding: 6px 13px;
-}
-.workbench-library-heading span {
-  margin: 0;
-  font-size: 10.5px;
-}
-.workbench-library-heading select {
-  font-size: 16px;
-}
-.workbench-library-search {
-  margin: 11px 10px;
-}
-.workbench-library-search input {
-  box-sizing: border-box;
-  height: 37px;
-  padding: 6px 37px 6px 10px;
-  font-size: 15px;
-}
-.workbench-library-search svg {
-  top: 8px;
-  width: 21px;
-  height: 21px;
-}
-.workbench-catalog-grid {
-  grid-template-columns: repeat(3, 74px);
-  justify-content: start;
-  column-gap: 8px;
-  row-gap: 12px;
-  height: calc(100% - 117px);
-  padding: 5px 10px 20px;
-  background: #e6e7eb;
-  overflow-x: clip;
-}
-.workbench-catalog-card {
-  width: 74px;
-  height: 99px;
-  min-height: 99px;
-  border: 0;
-  border-radius: 5px;
-  background: #f1f1f3;
-  font-size: 10.67px;
-  overflow: visible;
-}
-.workbench-catalog-card:not(.disabled):hover {
-  border: 0;
-  box-shadow: 0 2px 7px rgba(32, 53, 66, 0.16);
-  transform: none;
-}
-.workbench-catalog-card.disabled {
-  opacity: 0.72;
-}
 .workbench-catalog-model-warning {
   position: absolute;
   z-index: 2;
@@ -1816,23 +1798,6 @@ svg[data-servo-angle-degrees] {
   font-weight: 800;
   line-height: 1;
   pointer-events: none;
-}
-.workbench-catalog-add {
-  grid-template-rows: 65px 28px;
-  gap: 0;
-  padding: 4px 4px 2px;
-}
-.workbench-catalog-art {
-  width: 66px;
-  height: 65px;
-  cursor: grab;
-}
-.workbench-catalog-card:not(.disabled):active .workbench-catalog-art {
-  cursor: grabbing;
-}
-.workbench-catalog-name {
-  min-height: 26px;
-  line-height: 1.15;
 }
 .workbench-component-preview {
   max-width: 65px;
@@ -1853,27 +1818,6 @@ svg[data-servo-angle-degrees] {
   max-height: 61px;
   min-width: 0;
   min-height: 0;
-}
-.workbench-catalog-grid.list-view {
-  display: grid;
-  grid-template-columns: 1fr;
-  justify-content: stretch;
-  gap: 5px;
-}
-.workbench-catalog-grid.list-view .workbench-catalog-card {
-  width: 100%;
-  height: 54px;
-  min-height: 54px;
-}
-.workbench-catalog-grid.list-view .workbench-catalog-add {
-  grid-template-columns: 52px 1fr;
-  grid-template-rows: 1fr;
-  align-items: center;
-  text-align: left;
-}
-.workbench-catalog-grid.list-view .workbench-catalog-art {
-  width: 48px;
-  height: 48px;
 }
 .workbench-inspector {
   right: calc(var(--wb-library-width) + 10px);
@@ -3322,60 +3266,6 @@ svg[data-servo-angle-degrees] {
   line-height: 16px;
   text-align: center;
   text-shadow: 0 1px 2px rgba(255, 255, 255, 0.9);
-}
-
-/* Tinkercad-style detailed catalog rows contain useful component information. */
-.workbench-catalog-copy {
-  display: grid;
-  min-width: 0;
-}
-.workbench-catalog-grid.list-view {
-  gap: 7px;
-}
-.workbench-catalog-grid.list-view .workbench-catalog-card {
-  width: 100%;
-  height: 94px;
-  min-height: 94px;
-}
-.workbench-catalog-grid.list-view .workbench-catalog-add {
-  grid-template-columns: 62px minmax(0, 1fr) 12px;
-  grid-template-rows: 1fr;
-  gap: 9px;
-  padding: 7px 8px;
-  text-align: left;
-}
-.workbench-catalog-grid.list-view .workbench-catalog-art {
-  width: 60px;
-  height: 76px;
-}
-.workbench-catalog-grid.list-view .workbench-catalog-copy {
-  align-content: center;
-  gap: 4px;
-}
-.workbench-catalog-grid.list-view .workbench-catalog-name {
-  min-height: auto;
-  overflow: visible;
-  color: #354b5a;
-  font-size: 12px;
-  font-weight: 700;
-  -webkit-line-clamp: unset;
-}
-.workbench-catalog-grid.list-view .workbench-catalog-copy small {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--ink-muted);
-  font-size: 10px;
-  line-height: 1.25;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-.workbench-catalog-chevron {
-  color: var(--ink-muted);
-  font-size: 21px;
-  line-height: 1;
-}
-.workbench-catalog-card.disabled .workbench-catalog-chevron {
-  visibility: hidden;
 }
 
 .workbench-calculated-property {
@@ -4973,9 +4863,6 @@ html.arduino-palette-resizing * {
 .workbench-canvas[data-wire-dragging] .workbench-wire-segment-hit {
   visibility: hidden;
 }
-.workbench-catalog-card {
-  touch-action: pan-y;
-}
 .workbench-mobile-library-toggle,
 .workbench-library-handle-label,
 .arduino-mobile-panel-header {
@@ -5114,17 +5001,6 @@ html.arduino-palette-resizing * {
   max-height: calc(100% - 24px);
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-.workbench-catalog-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.workbench-catalog-card {
-  min-width: 0;
-  width: 100%;
-}
-.workbench-catalog-name {
-  font-size: max(12px, 0.85em);
-  line-height: 1.3;
 }
 .arduino-source-editor {
   --code-check-open-height: min(190px, 50%);
@@ -5324,127 +5200,80 @@ html.arduino-palette-resizing * {
   }
   .workbench-library,
   .workbench-library.collapsed {
-    position: absolute;
-    z-index: 40;
     top: auto;
-    right: 0;
     bottom: 0;
-    left: 0;
     width: 100%;
+    z-index: 40;
     height: var(--wb-library-open-height);
-    box-sizing: border-box;
     padding-bottom: env(safe-area-inset-bottom);
     border: 0;
-    border-top: 1px solid #cfd6dc;
-    border-radius: 10px 10px 0 0;
-    background: #f3f5f7;
-    transition: none;
+    border-top: 1px solid #d6e1ea;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -3px 14px #143d5712;
   }
   .workbench-library.collapsed {
     height: var(--wb-library-closed-height);
-    background: #fff;
   }
   .workbench-library-collapse {
-    left: 0;
-    right: 0;
-    top: 0;
-    transform: none;
-    width: 100%;
-    height: 40px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    border: 0;
-    border-radius: 10px 10px 0 0;
-    font-size: 14px;
-    box-shadow: none;
+    width: 36px;
+    border-radius: 16px;
+  }
+  .workbench-library.collapsed .workbench-library-collapse {
+    top: -16px;
+    right: 7px;
+    width: 36px;
+    border: 1px solid #d6e1ea;
+    background: #fff;
   }
   .workbench-library-collapse svg {
-    width: 18px;
-    height: 18px;
+    transform: rotate(90deg);
   }
-  .workbench-library-handle-label {
-    display: inline;
-    white-space: nowrap;
+  .workbench-library:not(.collapsed) .workbench-library-bar {
+    padding: 5px 7px 5px 8px;
+    gap: 4px;
   }
-  .workbench-library-heading {
-    position: absolute;
-    top: 40px;
-    left: 8px;
-    width: 40%;
-    min-height: 40px;
-    grid-template-columns: minmax(0, 1fr);
-    border: 0;
-    background: transparent;
+  .workbench-library-heading button {
+    width: 36px;
   }
-  .workbench-library-heading > div {
-    padding: 0;
+  .workbench-library-category select {
+    font-size: 14px;
   }
-  .workbench-library-heading span,
-  .workbench-library-heading > button {
-    display: none;
-  }
-  .workbench-library-heading select {
-    height: 40px;
-    font-size: 16px;
-  }
-  .workbench-library-search {
-    position: absolute;
-    top: 40px;
-    left: 44%;
-    right: 8px;
-    margin: 0;
-  }
-  .workbench-library-search input {
-    height: 40px;
+  .workbench-library-heading .workbench-library-search {
     font-size: 16px;
   }
   .workbench-catalog-grid,
   .workbench-catalog-grid.list-view {
-    position: absolute;
-    top: 86px;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: auto;
-    box-sizing: border-box;
-    display: grid;
+    grid-template: minmax(0, 1fr) / none;
     grid-auto-flow: column;
-    grid-auto-columns: 94px;
-    grid-template-columns: none;
-    grid-template-rows: 100px;
-    justify-content: start;
-    gap: 8px;
-    padding: 0 10px 8px;
-    margin: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
+    grid-auto-columns: clamp(120px, calc((100% - 12px) / 3), 132px);
+    padding: 6px 8px 8px;
+    overflow: auto hidden;
+    scroll-padding-inline: 8px;
+    scrollbar-width: none;
     touch-action: pan-x pinch-zoom;
   }
-  .workbench-catalog-card,
-  .workbench-catalog-grid.list-view .workbench-catalog-card {
-    width: 94px;
-    height: 100px;
-    min-height: 100px;
+  .workbench-catalog-card {
     touch-action: pan-x pinch-zoom;
   }
-  .workbench-catalog-add,
+  .workbench-catalog-add {
+    padding-block: 5px;
+    gap: 4px;
+  }
+  .workbench-catalog-grid.list-view {
+    grid-auto-columns: min(292px, 95%);
+  }
   .workbench-catalog-grid.list-view .workbench-catalog-add {
-    width: 100%;
     height: 100%;
-    grid-template-columns: 1fr;
-    grid-template-rows: 66px 28px;
-    justify-items: center;
-    gap: 0;
-    padding: 2px 4px;
-    text-align: center;
+    padding: 5px 8px;
   }
-  .workbench-catalog-art,
-  .workbench-catalog-grid.list-view .workbench-catalog-art {
-    width: 100%;
-    height: 66px;
+  .workbench-catalog-grid.list-view .workbench-catalog-copy small {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .workbench-catalog-grid:has(.workbench-catalog-empty) {
+    grid-auto-columns: 100%;
   }
   .workbench-shell:not(.library-collapsed) .workbench-inspector {
     display: none;
@@ -5689,42 +5518,6 @@ html.arduino-palette-resizing * {
   .workbench-inspector.library-hidden:not(.wire-selected) {
     width: min(200px, calc(100% - 80px));
   }
-  .workbench-library-heading,
-  .workbench-library-search {
-    top: 40px;
-  }
-  .workbench-catalog-grid,
-  .workbench-catalog-grid.list-view {
-    top: 84px;
-    grid-template-rows: 64px;
-  }
-  .workbench-catalog-card,
-  .workbench-catalog-grid.list-view .workbench-catalog-card {
-    height: 64px;
-    min-height: 64px;
-    width: 94px;
-  }
-  .workbench-catalog-add,
-  .workbench-catalog-grid.list-view .workbench-catalog-add {
-    grid-template-rows: 40px 20px;
-  }
-  .workbench-catalog-art,
-  .workbench-catalog-grid.list-view .workbench-catalog-art {
-    height: 40px;
-  }
-  .workbench-catalog-name {
-    min-height: 20px;
-    font-size: 11px;
-    line-height: 12px;
-  }
-  .workbench-catalog-art .workbench-component-vector-preview {
-    width: 40px;
-    height: 40px;
-  }
-  .workbench-catalog-art .workbench-component-preview {
-    max-width: 40px;
-    max-height: 40px;
-  }
   .workbench-shell.code-open .workbench-stage,
   .workbench-shell.code-open .workbench-alternate-view {
     bottom: 0;
@@ -5751,8 +5544,7 @@ html.arduino-palette-resizing * {
     min-height: 36px;
   }
   .workbench-inspector label,
-  .workbench-property-label,
-  .workbench-library-heading span {
+  .workbench-property-label {
     font-size: 14px;
   }
   .workbench-tool {
@@ -6019,122 +5811,11 @@ html.arduino-palette-resizing * {
   }
 }
 
-.workbench-library-search-toggle {
-  display: none;
-}
-
 /* Owner D5: compact mobile component shelf with an edge handle and opt-in search. */
 @media (max-width: 980px) {
   .workbench-shell {
     --wb-library-open-height: calc(156px + env(safe-area-inset-bottom));
     --wb-library-closed-height: calc(18px + env(safe-area-inset-bottom));
-  }
-  .workbench-library,
-  .workbench-library.collapsed {
-    border-radius: 8px 8px 0 0;
-  }
-  .workbench-library-collapse {
-    left: auto;
-    right: 8px;
-    top: -28px;
-    width: 36px;
-    height: 28px;
-    gap: 0;
-    border: 1px solid #cfd6dc;
-    border-bottom: 0;
-    border-radius: 8px 8px 0 0;
-    background: rgba(255, 255, 255, 0.98);
-    color: #3d5464;
-    box-shadow: 0 -1px 5px rgba(29, 43, 54, 0.06);
-  }
-  .workbench-library-collapse svg {
-    width: 16px;
-    height: 16px;
-    transform: rotate(90deg);
-  }
-  .workbench-library-handle-label {
-    display: none;
-  }
-  .workbench-library-heading {
-    top: 8px;
-    left: 8px;
-    right: 52px;
-    width: auto;
-    min-height: 36px;
-  }
-  .workbench-library-heading select {
-    height: 36px;
-    font-size: 15px;
-  }
-  .workbench-library-search-toggle {
-    position: absolute;
-    z-index: 8;
-    top: 8px;
-    right: 8px;
-    display: grid;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border: 1px solid #d3dbe1;
-    border-radius: 6px;
-    background: #fff;
-    color: #3d5464;
-  }
-  .workbench-library-search-toggle.active {
-    border-color: #168cc5;
-    background: #eaf5fa;
-    color: #126f99;
-  }
-  .workbench-library-search-toggle svg {
-    width: 18px;
-    height: 18px;
-  }
-  .workbench-library-search {
-    top: 8px;
-    left: 8px;
-    right: 52px;
-    z-index: 7;
-    display: none;
-    margin: 0;
-  }
-  .workbench-library-search.mobile-open {
-    display: block;
-  }
-  .workbench-library-search input {
-    box-sizing: border-box;
-    width: 100%;
-    height: 36px;
-    padding: 5px 34px 5px 10px;
-    font-size: 15px;
-  }
-  .workbench-library-search svg {
-    top: 8px;
-    width: 19px;
-    height: 19px;
-  }
-  .workbench-catalog-grid,
-  .workbench-catalog-grid.list-view {
-    top: 50px;
-    grid-auto-columns: 88px;
-    grid-template-rows: 92px;
-    gap: 7px;
-    padding: 0 8px 6px;
-  }
-  .workbench-catalog-card,
-  .workbench-catalog-grid.list-view .workbench-catalog-card {
-    width: 88px;
-    height: 92px;
-    min-height: 92px;
-  }
-  .workbench-catalog-add,
-  .workbench-catalog-grid.list-view .workbench-catalog-add {
-    grid-template-rows: 62px 26px;
-    padding: 1px 3px;
-  }
-  .workbench-catalog-art,
-  .workbench-catalog-grid.list-view .workbench-catalog-art {
-    height: 62px;
   }
 }
 
@@ -6409,5 +6090,28 @@ html.arduino-palette-resizing * {
   .workbench-toolbar > .workbench-simulation-pace .workbench-simulation-rate {
     min-width: 0;
     line-height: 14px;
+  }
+}
+
+/* The same catalogue can be embedded in a narrow robotics workspace on a wide screen. */
+@container component-library (max-width: 250px) {
+  .workbench-library:not(.collapsed) .workbench-library-bar {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px 6px;
+    padding: 4px;
+  }
+  .workbench-library-category,
+  .workbench-library-heading .workbench-library-search {
+    flex-basis: 100%;
+  }
+  .workbench-library-category select,
+  .workbench-library-heading .workbench-library-search,
+  .workbench-library-heading button {
+    height: 32px;
+    font-size: 13px;
+  }
+  .workbench-catalog-grid {
+    grid-auto-rows: max-content;
   }
 }
