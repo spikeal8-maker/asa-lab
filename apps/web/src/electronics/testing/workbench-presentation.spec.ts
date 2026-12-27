@@ -53,6 +53,7 @@ const persistenceIndicatorSource = readFileSync(
   resolve(electronicsRoot, '../components/editor-chrome/EditorPersistenceIndicator.tsx'),
   'utf8',
 );
+const responsiveCss = readFileSync(resolve(electronicsRoot, 'workbench-responsive.css'), 'utf8');
 const workbenchCss = readFileSync(resolve(electronicsRoot, 'workbench.css'), 'utf8');
 const geometrySource = readFileSync(resolve(electronicsRoot, 'workbench-geometry.ts'), 'utf8');
 const shortcutsSource = readFileSync(resolve(electronicsRoot, 'workbench-shortcuts.ts'), 'utf8');
@@ -479,8 +480,11 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(headerSource).toContain('workbench-wire-style');
     expect(headerSource).not.toContain('label="Подогнать под экран"');
     expect(workbenchCss).toContain('.workbench-toolbar-gap.rotate');
-    expect(workbenchCss).toMatch(/\.workbench-wire-color\s*\{[^}]*flex:\s*0 0 62px;/s);
-    expect(workbenchCss).toMatch(/\.workbench-wire-style\s*\{[^}]*flex:\s*0 0 67px;/s);
+    expect(responsiveCss).toContain('.workbench-wire-commands');
+    expect(responsiveCss).toMatch(
+      /\.workbench-wire-color-menu\s*\{[^}]*position:\s*absolute;[^}]*left:\s*50%/,
+    );
+    expect(responsiveCss).toMatch(/\.workbench-pill\.simulate svg\s*\{[^}]*color:\s*inherit/);
     expect(stageSource).toContain('c.zoomBy(1.18)');
     expect(stageSource).toContain('c.zoomBy(0.85)');
     expect(stageSource).toContain('Math.round(c.viewport.zoom * 100)');
@@ -521,9 +525,7 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(workbenchCss).toContain('caret-color: transparent;');
     expect(workbenchCss).toContain('.workbench-wire-inspector-compact button,');
     expect(sidebarSource).toContain('<DeleteIcon className="workbench-delete-icon" />');
-    expect(iconSource).toContain(
-      'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM8 9h8v10H8V9zm7.5-5-1-1h-5l-1 1H5v2h14V4z',
-    );
+    expect(iconSource).toMatch(/function DeleteIcon[\s\S]*?M3 6h18M9 6V3h6v3/);
     expect(iconSource).toContain('fill="currentColor"');
     expect(iconSource).toContain('stroke="none"');
     expect(iconSource).not.toContain('<path d="M10 11v5M14 11v5" />');
@@ -1057,9 +1059,8 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(stageSource).toContain('data-guide-axis={axis.orientation}');
     expect(stageSource).toContain('vectorEffect="non-scaling-stroke"');
     expect(workbenchCss).toMatch(/\.workbench-wire-guide\s*\{[^}]*stroke-width:\s*1px;/s);
-    expect(iconSource).toContain(
-      'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM8 9h8v10H8V9zm7.5-5-1-1h-5l-1 1H5v2h14V4z',
-    );
+    expect(iconSource).toContain('function AngleIcon');
+    expect(headerSource).toContain('aria-pressed={c.orthogonalWireMode}');
     expect(sidebarSource).toContain('className="workbench-wire-delete"');
     expect(controllerModuleSource).toContain(
       'nextComponentSelection(current, componentId, additive)',
