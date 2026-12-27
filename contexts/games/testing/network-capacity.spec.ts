@@ -239,25 +239,39 @@ it.each([
 });
 
 it('pairs only opposite queued inboxes for the same source, then forgets them', async () => {
+  const authenticate = vi.fn();
   const connect = vi.fn(async () => ({
-    query: vi.fn(async () => ({ rows: [{ data: { playerId: 'p', sourceId: 's' } }] })),
+    query: vi.fn(async (sql: string) => {
+      if (sql.includes('games.authenticate')) authenticate();
+      const data = sql.includes('jsonb_build_array')
+        ? sql.split(', ').map((part) => ({
+            playerId: part.includes('checkers') ? 'black' : 'white',
+            incoming: [],
+          }))
+        : { playerId: 'p', sourceId: 's' };
+      if (sql.endsWith('; COMMIT'))
+        return [{ command: 'SELECT', rows: [{ data }] }, { command: 'COMMIT' }];
+      return { rows: [{ data }] };
+    }),
     release: vi.fn(),
   }));
   const pool = { connect, options: { max: 10 } } as unknown as pg.Pool;
   const a = new PgChessNetworkRepository(pool);
   const b = new PgChessNetworkRepository(pool);
   const source = { kind: 'account' as const, sessionHash: 'one' };
-  const read = (id: string) => async () => ({ playerId: id, incoming: [] });
+  const read = (game: 'chess' | 'checkers') => ({ game, withCards: true, consume: vi.fn() });
   const result = await Promise.all([
-    a.inbox(source, 'chess', read('first')),
-    b.inbox(source, 'checkers', read('second')),
-    b.inbox({ ...source, sessionHash: 'two' }, 'checkers', read('other')),
-    a.inbox(source, 'chess', read('again')),
+    a.inbox(source, read('chess')),
+    b.inbox(source, read('checkers')),
+    b.inbox({ ...source, sessionHash: 'two' }, read('checkers')),
+    a.inbox(source, read('chess')),
   ]);
-  expect(result.map((r) => r.playerId)).toEqual(['first', 'second', 'other', 'again']);
+  expect(result.map((r) => r.playerId)).toEqual(['white', 'black', 'black', 'white']);
+  expect(authenticate).toHaveBeenCalledTimes(3);
+  expect(connect).toHaveBeenCalledTimes(2);
+  await b.inbox(source, read('checkers'));
+  expect(authenticate).toHaveBeenCalledTimes(4);
   expect(connect).toHaveBeenCalledTimes(3);
-  await b.inbox(source, 'checkers', read('fresh'));
-  expect(connect).toHaveBeenCalledTimes(4);
 });
 
 it.each(['setup', 'auth'] as const)(
@@ -279,6 +293,11 @@ it.each(['setup', 'auth'] as const)(
         await gate;
       }
       // A session revoked after the first authentication is never reusable.
+      if (sql.includes('jsonb_build_array')) {
+        const one = { playerId: 'p', incoming: [] };
+        const data = sql.includes('checkers_notifications') ? [one, one] : [one];
+        return [{ command: 'SELECT', rows: [{ data }] }, { command: 'COMMIT' }];
+      }
       const data = auth && ++checks === 1 ? { playerId: 'p', sourceId: 's' } : null;
       return { rows: [{ data }] };
     };
@@ -286,10 +305,10 @@ it.each(['setup', 'auth'] as const)(
     const pool = { connect, options: { max: 10 } } as unknown as pg.Pool;
     const repo = new PgChessNetworkRepository(pool);
     const source = { kind: 'student_seat' as const, sessionHash: 'one' };
-    const read = vi.fn(async () => ({ playerId: 'p', incoming: [] }));
-    const first = repo.inbox(source, 'chess', read);
+    const read = vi.fn();
+    const first = repo.inbox(source, { game: 'chess', withCards: false, consume: read });
     await started;
-    const second = repo.inbox(source, 'checkers', read);
+    const second = repo.inbox(source, { game: 'checkers', withCards: false, consume: read });
     resume();
     await first;
     if (phase === 'setup') {
@@ -298,7 +317,8 @@ it.each(['setup', 'auth'] as const)(
       expect(read).toHaveBeenCalledTimes(2);
     } else {
       await expect(second).rejects.toMatchObject({ status: 401 });
-      expect(connect).toHaveBeenCalledTimes(2);
+      expect(checks).toBe(2);
+      expect(connect).toHaveBeenCalledTimes(1);
       expect(read).toHaveBeenCalledTimes(1);
     }
   },

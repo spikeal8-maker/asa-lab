@@ -1,5 +1,5 @@
 import { GameTimer, type GameObservation, type GameOperation } from './game-observation.js';
-import { busy, networkCapacity } from './network-capacity.js';
+import { busy, networkCapacity, type GameSlot } from './network-capacity.js';
 import type pg from 'pg';
 import { ChessNetworkError } from '../domain/chess-network.js';
 
@@ -14,7 +14,56 @@ export interface ChessNetworkTransaction {
   query<T>(sql: string, values?: unknown[]): Promise<T>;
 }
 type Inbox = { playerId: string; incoming: { id: string; expiresAt: number }[] };
-type InboxRead = (tx: ChessNetworkTransaction) => Promise<Inbox>;
+const MAX_INBOX_TRANSACTIONS_PER_CHECKOUT = 4;
+const INBOX_HANDOFF_WINDOW_MS = 250;
+type InboxRead = {
+  game: 'chess' | 'checkers';
+  withCards: boolean;
+  consume: (actor: string) => void;
+};
+
+// SQL comes exclusively from these fixed expressions. A denied game must
+// not read its inbox or renew its presence on behalf of the other game.
+function inboxExpression(read: InboxRead) {
+  if (read.game === 'chess')
+    return read.withCards ? "games.inbox_cards('chess')" : 'games.chess_notifications()';
+  return read.withCards ? "games.inbox_cards('checkers')" : 'games.checkers_notifications()';
+}
+
+async function readInboxes(tx: ChessNetworkTransaction, first: InboxRead, second?: InboxRead) {
+  const results: (Inbox | ChessNetworkError)[] = [];
+  const allowed: number[] = [];
+  const expressions: string[] = [];
+  for (const [index, read] of [first, second].entries()) {
+    if (!read) continue;
+    try {
+      read.consume(tx.actorId);
+      allowed.push(index);
+      expressions.push(inboxExpression(read));
+    } catch (error) {
+      if (!(error instanceof ChessNetworkError) || error.status !== 429) throw error;
+      results[index] = error;
+    }
+  }
+  if (expressions.length) {
+    // One round trip even for two different inbox formats. Never carry a
+    // response or a prior permission check over to another transaction.
+    const rows = await tx.query<Inbox[]>(
+      `SELECT jsonb_build_array(${expressions.join(', ')}) data`,
+    );
+    if (rows.length !== allowed.length) throw Error('Incomplete inbox data');
+    for (const [position, index] of allowed.entries()) {
+      try {
+        results[index] = checkedNetworkResult(rows[position]!);
+      } catch (error) {
+        if (!(error instanceof ChessNetworkError) || error.status !== 429) throw error;
+        results[index] = error;
+      }
+    }
+  }
+  return results;
+}
+
 type InboxPair = {
   game: 'chess' | 'checkers';
   second?: InboxRead;
@@ -72,11 +121,8 @@ export class PgChessNetworkRepository {
   // Pool acquisition and BEGIN may overlap the second request. Close the pair
   // before issuing authentication. Never delay the first read to collect a pair
   // or reuse a previous authorization, and release the slot before polling.
-  async inbox(
-    source: ChessNetworkSource,
-    game: 'chess' | 'checkers',
-    read: InboxRead,
-  ): Promise<Inbox> {
+  async inbox(source: ChessNetworkSource, read: InboxRead): Promise<Inbox> {
+    const { game } = read;
     const pending = waitingInboxes.get(this.pool) ?? new Map<string, InboxPair>();
     waitingInboxes.set(this.pool, pending);
     const key = source.kind + ':' + source.sessionHash;
@@ -99,20 +145,7 @@ export class PgChessNetworkRepository {
         pair.observe?.({ ...event, shared: true });
       },
     };
-    const work = async (tx: ChessNetworkTransaction) => {
-      const results: (Inbox | ChessNetworkError)[] = [];
-      for (const request of [read, pair.second]) {
-        if (!request) continue;
-        try {
-          results.push(await request(tx));
-        } catch (error) {
-          // An application budget is per game. Database errors still roll back the batch.
-          if (!(error instanceof ChessNetworkError) || error.status !== 429) throw error;
-          results.push(error);
-        }
-      }
-      return results;
-    };
+    const work = (tx: ChessNetworkTransaction) => readInboxes(tx, read, pair.second);
     const pair: InboxPair = { game, result: this.run(observed, work, 'inbox', false, close) };
     if (!first) pending.set(key, pair);
     try {
@@ -140,16 +173,17 @@ export class PgChessNetworkRepository {
     operation: (tx: ChessNetworkTransaction) => Promise<T>,
     name: GameOperation,
     ranking: boolean,
-    beforeAuthenticate?: () => void,
+    closePair?: () => void,
   ) {
     const timer = new GameTimer(name, ranking);
     const background = ranking || ['inbox', 'lobby', 'avatar', 'history', 'access'].includes(name);
     const enter = () => {
       timer.enter('slot');
       return this.capacity.all.run(
-        () => this.execute(source, operation, ranking, timer, beforeAuthenticate),
+        (slot) => this.execute(source, operation, ranking, timer, slot, closePair),
         source.kind + ':' + source.sessionHash,
         background,
+        closePair !== undefined,
       );
     };
     try {
@@ -166,10 +200,18 @@ export class PgChessNetworkRepository {
     operation: (tx: ChessNetworkTransaction) => Promise<T>,
     ranking: boolean,
     timer: GameTimer,
-    beforeAuthenticate?: () => void,
+    slot: GameSlot,
+    closePair?: () => void,
   ) {
     timer.enter('pool');
-    const client = await this.pool.connect();
+    const lease = slot.inbox;
+    delete slot.inbox;
+    const client = lease?.client ?? (await this.pool.connect());
+    timer.reusedCheckout = !!lease;
+    const until = lease?.until ?? performance.now() + INBOX_HANDOFF_WINDOW_MS;
+    const remaining = lease ? lease.remaining - 1 : MAX_INBOX_TRANSACTIONS_PER_CHECKOUT - 1;
+    let discard = false;
+    let inboxCommitted = false;
     try {
       // These short interactive queries evaluate nested authorization predicates.
       // Avoid repeated JIT compilation while the source lock is held. The fixed
@@ -181,7 +223,7 @@ export class PgChessNetworkRepository {
           ? "BEGIN; SET LOCAL jit = off; SET LOCAL lock_timeout = '1000ms'; SET LOCAL statement_timeout = '1500ms'"
           : "BEGIN; SET LOCAL jit = off; SET LOCAL lock_timeout = '1000ms'; SET LOCAL statement_timeout = '5000ms'",
       );
-      beforeAuthenticate?.();
+      closePair?.();
       timer.enter('auth');
       timer.queries++;
       const authenticated = await client.query<{
@@ -195,26 +237,63 @@ export class PgChessNetworkRepository {
         owner: source.kind + ':' + actor.sourceId,
         query: async <TResult>(sql: string, values: unknown[] = []) => {
           timer.queries++;
+          if (closePair) {
+            // Only readInboxes uses this path. Its single, fixed SELECT has no
+            // parameters. Both application budgets and live authentication
+            // have completed. A PostgreSQL error stops the batch before COMMIT.
+            if (inboxCommitted || values.length) throw Error('Invalid inbox batch');
+            timer.enter('sqlCommit');
+            const batch: unknown = await client.query(sql + '; COMMIT');
+            if (
+              !Array.isArray(batch) ||
+              batch.length !== 2 ||
+              batch[0]?.command !== 'SELECT' ||
+              batch[1]?.command !== 'COMMIT' ||
+              !Array.isArray(batch[0]?.rows?.[0]?.data)
+            ) {
+              discard = true;
+              throw Error('Incomplete inbox transaction');
+            }
+            inboxCommitted = true;
+            return batch[0].rows[0].data as TResult;
+          }
           const response = await client.query<{ data: TResult }>(sql, values);
           return checkedNetworkResult(response.rows[0]?.data as TResult);
         },
       });
-      timer.enter('commit');
-      timer.queries++;
-      await client.query('COMMIT');
+      // A fully rate-limited pair has no SELECT. Commands and other reads
+      // retain their explicit commit after the application operation.
+      if (!inboxCommitted) {
+        timer.enter('commit');
+        timer.queries++;
+        const commit = await client.query('COMMIT');
+        inboxCommitted = !!closePair && commit.command === 'COMMIT';
+      }
+      // Release all locks and transaction-local identity first. Share only
+      // the physical checkout, for up to four consecutive inbox transactions
+      // and only while the original 250ms handoff window is open.
+      if (inboxCommitted && !this.pool.ending && remaining > 0 && performance.now() < until) {
+        slot.inbox = { client, remaining, until };
+      }
       return result;
     } catch (error) {
       timer.failedAt = timer.phase;
+      if (inboxCommitted) throw error;
       timer.enter('rollback');
       timer.queries++;
-      await client.query('ROLLBACK');
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // A broken connection must not re-enter the pool or mask the original failure.
+        discard = true;
+      }
       if (error && typeof error === 'object' && 'code' in error) {
         if (error.code === '55P03') throw busy('lock_timeout');
         if (error.code === '57014') throw busy('statement_timeout');
       }
       throw error;
     } finally {
-      client.release();
+      if (!slot.inbox) client.release(discard);
     }
   }
 }

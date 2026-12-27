@@ -1,3 +1,4 @@
+import type pg from 'pg';
 import { ChessNetworkError } from '../domain/chess-network.js';
 
 // Ordered by the start of each fixed window. Requests inside it never move the entry.
@@ -28,7 +29,17 @@ export function busy(reason: 'queue_full' | 'slot_timeout' | 'statement_timeout'
   );
 }
 
-type Waiter = { session: string | undefined; background: boolean; grant: () => void };
+// An offer lasts only until the synchronous grant below. No idle connection
+// or transaction is retained in the queue, including when a waiter expires.
+export type GameSlot = {
+  inbox?: { client: pg.PoolClient; remaining: number; until: number };
+};
+type Waiter = {
+  session: string | undefined;
+  background: boolean;
+  inbox: boolean;
+  grant: (slot: GameSlot) => void;
+};
 
 // Reserve both admission and queue space. A session is still exclusive across
 // games, so a command can pass queued work but cannot overtake an open transaction.
@@ -54,18 +65,26 @@ export class GameSlots {
     if (background) this.backgroundActive++;
     if (session !== undefined) this.sessions.add(session);
   }
-  private async enter(session: string | undefined, background: boolean) {
-    if (this.eligible(session, background)) return this.claim(session, background);
+  private async enter(
+    session: string | undefined,
+    background: boolean,
+    inbox: boolean,
+  ): Promise<GameSlot> {
+    if (this.eligible(session, background)) {
+      this.claim(session, background);
+      return {};
+    }
     const reserve = background ? Math.min(6, Math.floor(this.queueLimit / 4)) : 0;
     if (this.waiting.size >= this.queueLimit - reserve) throw busy('queue_full');
-    await new Promise<void>((resolve, reject) => {
+    return new Promise<GameSlot>((resolve, reject) => {
       const waiter: Waiter = {
         session,
         background,
-        grant: () => {
+        inbox,
+        grant: (slot) => {
           clearTimeout(timer);
           this.claim(session, background);
-          resolve();
+          resolve(slot);
         },
       };
       const timer = setTimeout(() => {
@@ -75,24 +94,44 @@ export class GameSlots {
       this.waiting.add(waiter);
     });
   }
-  async run<T>(operation: () => Promise<T>, session?: string, background = false): Promise<T> {
-    await this.enter(session, background);
+  async run<T>(
+    operation: (slot: GameSlot) => Promise<T>,
+    session?: string,
+    background = false,
+    inbox = false,
+  ): Promise<T> {
+    const slot = await this.enter(session, background, inbox);
     try {
-      return await operation();
+      return await operation(slot);
     } finally {
       if (session !== undefined) this.sessions.delete(session);
       this.active--;
       if (background) this.backgroundActive--;
       // Releasing one session can unblock both its waiting command and a
       // background job on a previously idle slot. Never awaken a waiter twice.
+      let firstGrant = true;
       for (const low of [false, true]) {
         for (const next of this.waiting) {
           if (this.active >= this.max) break;
           if (next.background !== low || !this.eligible(next.session, low)) continue;
           this.waiting.delete(next);
-          next.grant();
+          // A foreground request may already own a slot but still be waiting
+          // in pool.connect(). Give pg the connection back in that case too.
+          if (
+            firstGrant &&
+            this.active === this.backgroundActive &&
+            slot.inbox &&
+            next.inbox &&
+            next.background &&
+            performance.now() < slot.inbox.until
+          ) {
+            next.grant({ inbox: slot.inbox });
+            delete slot.inbox;
+          } else next.grant({});
+          firstGrant = false;
         }
       }
+      slot.inbox?.client.release();
     }
   }
 }

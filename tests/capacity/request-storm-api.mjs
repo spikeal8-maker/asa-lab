@@ -51,13 +51,16 @@ if (fixture.variant === 'candidate') {
         end: now(),
         inbox: {
           apiMs: Math.round(reply.elapsedTime),
-          reads: gameDatabase.get(req)?.map(({ times, shared, queries, reason, elapsedMs }) => ({
-            times,
-            shared,
-            queries,
-            reason,
-            elapsedMs,
-          })),
+          reads: gameDatabase
+            .get(req)
+            ?.map(({ times, shared, reusedCheckout, queries, reason, elapsedMs }) => ({
+              times,
+              shared,
+              reusedCheckout,
+              queries,
+              reason,
+              elapsedMs,
+            })),
         },
       });
     });
