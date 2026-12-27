@@ -1,3 +1,14 @@
+import {
+  simplifyFieldStroke,
+  editMarking,
+  fieldMarking,
+  pasteMarking,
+  type FieldMarking,
+} from './studio-marking';
+import { StudioMarkCard } from './StudioMarkCard';
+import { snapFieldPoint } from './studio-field-snap';
+import { useFieldAudio } from './studio-field-audio';
+import { fieldTurn, fieldPivot } from './studio-field-handles';
 import { StudioFieldHandles } from './StudioFieldHandles';
 import { CourseSummary, ZoneCard, TurnRobot, LegacyCourse } from './StudioCourse';
 import { isCourseMark } from '@asa-lab/robotics/world-document';
@@ -97,9 +108,10 @@ import {
   exportRoboticsField,
   importRoboticsField,
   MAX_FIELD_JSON_BYTES,
+  makeImageProbe,
   optimizeFieldImage,
 } from './field-files';
-import { RobotObjectInspector } from './RobotObjectInspector';
+import { RobotObjectInspector, tiltFieldBody } from './RobotObjectInspector';
 import {
   resizeRoboticsFieldHandle,
   type FieldResizeKind,
@@ -159,6 +171,7 @@ function placementPoint(
   tool: Exclude<Tool, 'select'>,
   point: RoboticsPoint,
   snap: boolean | number,
+  variant?: FieldCatalogItem,
 ): RoboticsPoint | null {
   if (
     point.xMeters < 0 ||
@@ -168,6 +181,17 @@ function placementPoint(
   )
     return null;
   if (!snap || tool === 'stamp') return point;
+  if (typeof snap === 'number') {
+    const moving =
+      tool === 'wall'
+        ? buildCatalogWall('', point, variant)
+        : tool === 'box' || tool === 'can'
+          ? buildCatalogBody(tool, '', point, variant)
+          : tool === 'ball'
+            ? buildCatalogBall('', point, variant)
+            : undefined;
+    return snapFieldPoint(world.field, point, snap, moving);
+  }
   const grid = world.field.gridMeters;
   return {
     xMeters: rounded(alignCoordinate(point.xMeters, grid, snap)),
@@ -540,8 +564,22 @@ export function moveFieldObject(
               ? mark
               : mark.start
             : current.start));
-  const dxMeters = rounded(alignCoordinate(anchor.xMeters + dx, step, snap) - anchor.xMeters);
-  const dyMeters = rounded(alignCoordinate(anchor.yMeters + dy, step, snap) - anchor.yMeters);
+  const raw = { xMeters: anchor.xMeters + dx, yMeters: anchor.yMeters + dy };
+  const aligned =
+    typeof snap === 'number'
+      ? snapFieldPoint(field, raw, snap, physicalItem(current.world, current.key), step)
+      : {
+          xMeters: alignCoordinate(raw.xMeters, step, snap),
+          yMeters: alignCoordinate(raw.yMeters, step, snap),
+        };
+  const dxMeters =
+    typeof snap === 'number'
+      ? aligned.xMeters - anchor.xMeters
+      : rounded(aligned.xMeters - anchor.xMeters);
+  const dyMeters =
+    typeof snap === 'number'
+      ? aligned.yMeters - anchor.yMeters
+      : rounded(aligned.yMeters - anchor.yMeters);
   return {
     world: translateRoboticsObject(current.world, current.key, dxMeters, dyMeters),
     dxMeters,
@@ -645,6 +683,10 @@ export function RobotFieldEditor({
   const [catalogVariant, setCatalogVariant] = useState<FieldCatalogItem>();
   const [previewItem, setPreviewItem] = useState<FieldCatalogItem>();
   const pickedItem = physicalItem(world, selection);
+  const marking = useMemo(
+    () => (studioMode ? fieldMarking(world, selection) : undefined),
+    [studioMode, world, selection],
+  );
   const selectedImage =
     studioMode && objectEditorOpen && !previewItem
       ? world.field.visuals?.find(
@@ -692,6 +734,16 @@ export function RobotFieldEditor({
     searchButton.current?.focus({ preventScroll: true });
   }
   const [fieldSettingsOpen, setFieldSettingsOpen] = useState(false);
+  const [freehand, setFreehand] = useState(false);
+  const strokeDrag = useRef<{
+    id: number;
+    mode: 'free' | 'start' | 'line';
+    x: number;
+    y: number;
+    samples: RoboticsPoint[];
+    moved: boolean;
+  }>();
+  const [startArrow, setStartArrow] = useState<RoboticsPoint[] | null>(null);
   const [drawingOptions, setDrawingOptions] = useState(false);
   const [penWidth, setPenWidth] = useState(20);
   const [penColor, setPenColor] = useState('#1e293b');
@@ -706,8 +758,14 @@ export function RobotFieldEditor({
   );
   const showCatalogArt = active && !observation && !mobileDock?.collapsed && !atlasUnavailable;
   const [fullSnap, setFullSnap] = useState(false);
-  const [softSnap, setSoftSnap] = useState(true);
-  const [snapRadius, setSnapRadius] = useState(0.015);
+  const softSnap = world.field.snapEnabled ?? true;
+  const snapRadius = world.field.snapDistance ?? 0.015;
+  function setSoftSnap(snapEnabled: boolean) {
+    commit({ ...world, field: { ...world.field, snapEnabled } });
+  }
+  function setSnapRadius(snapDistance: number) {
+    commit({ ...world, field: { ...world.field, snapDistance } });
+  }
   const [freePlacement, setFreePlacement] = useState(false);
   const snap = studioMode ? softSnap && !freePlacement && snapRadius : fullSnap;
   useEffect(() => {
@@ -744,9 +802,11 @@ export function RobotFieldEditor({
     start: RoboticsPoint;
     next: RoboticsWorldDocument;
   } | null>(null);
+  const [turnTool, setTurnTool] = useState(false);
+  const [turnAngle, setTurnAngle] = useState<number>();
   const [tracking, setTracking] = useState<RobotCamera>();
   const [pointAction, setPointAction] = useState<'start' | 'erase'>();
-  const [clipboard, setClipboard] = useState<typeof pickedItem>();
+  const [clipboard, setClipboard] = useState<typeof pickedItem | FieldMarking>();
   const [workspaceView, setWorkspaceView] = useState<FieldView>('orbit');
   const [observationView, setObservationView] = useState<FieldView>('top');
   const fieldView = observation ? observationView : workspaceView;
@@ -755,13 +815,20 @@ export function RobotFieldEditor({
   const robotCamera =
     studioMode && fieldView === 'orbit' ? (observation ? previewTracking : tracking) : undefined;
   function resetPointerMode() {
+    setFreehand(false);
+    setTurnTool(false);
+    setTurnAngle(undefined);
     setCloseView(false);
     if (observation) setPreviewTracking(undefined);
     else setTracking(undefined);
     setPointAction(undefined);
   }
   useEffect(() => {
-    if (!active || observation || running) setPointAction(undefined);
+    if (!active || observation || running) {
+      setPointAction(undefined);
+      setTurnTool(false);
+      setTurnAngle(undefined);
+    }
     if (!studioMode) resetPointerMode();
   }, [active, observation, running, studioMode]);
   const setFieldView = observation ? setObservationView : setWorkspaceView;
@@ -809,6 +876,7 @@ export function RobotFieldEditor({
     next: RoboticsWorldDocument;
   } | null>(null);
   const drag = useRef<{
+    originX: number;
     pointerId: number;
     svg: SVGSVGElement;
     start: RoboticsPoint;
@@ -882,12 +950,19 @@ export function RobotFieldEditor({
   const selectedTool = TOOLS.find((item) => item.id === tool)!;
 
   function releaseDrag(releaseCapture = true) {
+    if (strokeDrag.current) {
+      strokeDrag.current = undefined;
+      setStartArrow(null);
+      setTracePoints([]);
+      setTraceCursor(null);
+    }
     if (releaseCapture) {
       const owned = [...panePointers.current];
       panePointers.current.clear();
       for (const [id, target] of owned)
         if (target.hasPointerCapture?.(id)) target.releasePointerCapture(id);
     }
+    setTurnAngle(undefined);
     const current = drag.current;
     const resizing = resizeDrag.current;
     drag.current = null;
@@ -1017,6 +1092,7 @@ export function RobotFieldEditor({
     setError(null);
     return true;
   }
+  const audio = useFieldAudio(state, active && studioMode && !observation && running, setError);
   const [moreObject, setMoreObject] = useState(false);
   useEffect(() => {
     if (!active || observation || running) {
@@ -1049,6 +1125,7 @@ export function RobotFieldEditor({
       studioMode &&
       (key === 'robot' ||
         document.field.visuals?.some((v) => v.kind === 'image' && 'decoration:' + v.id === key) ||
+        fieldMarking(document, key) ||
         cardFor(physicalItem(document, key)) ||
         document.field.floorMarks.some((m) => isCourseMark(m) && 'mark:' + m.id === key))
     ) {
@@ -1062,7 +1139,7 @@ export function RobotFieldEditor({
   }
   function closeObjectDetails() {
     setMoreObject(false);
-    if (studioMode && (selection === 'robot' || currentCard)) return;
+    if (studioMode && (selection === 'robot' || currentCard || marking || courseMark)) return;
     if (!studioMode) setDockTab('objects');
     setObjectEditorOpen(false);
     if (studioMode) return;
@@ -1111,7 +1188,7 @@ export function RobotFieldEditor({
       return;
     if (position) {
       try {
-        const point = placementPoint(world, placingTool, position, snap);
+        const point = placementPoint(world, placingTool, position, snap, catalogVariant);
         if (!point) {
           setError('Перетащите предмет внутрь границ поля.');
           return;
@@ -1223,7 +1300,7 @@ export function RobotFieldEditor({
     drag.enteredOrbit = true;
     event.preventDefault();
     const position = spatialDropPoint(event);
-    const onField = position && placementPoint(world, kind, position, snap);
+    const onField = position && placementPoint(world, kind, position, snap, catalogVariant);
     event.dataTransfer.dropEffect = onField ? 'copy' : 'none';
     setPlacement(position && onField ? { tool: kind, position } : null);
   }
@@ -1242,20 +1319,30 @@ export function RobotFieldEditor({
     setTracePoints([]);
     setTraceCursor(null);
   };
-  function finishTrace() {
-    if (tool !== 'line' || tracePoints.length < 2) {
+  function finishTrace(samples: readonly RoboticsPoint[], drawn = false) {
+    if (tool !== 'line' || samples.length < 2) {
       clearTrace();
       return;
     }
-    const points = tracePoints.filter(
-      (point, index) =>
-        index === 0 ||
+    const points = drawn
+      ? simplifyFieldStroke(samples)
+      : samples.filter(
+          (point, index) =>
+            index === 0 ||
+            Math.hypot(
+              point.xMeters - samples[index - 1]!.xMeters,
+              point.yMeters - samples[index - 1]!.yMeters,
+            ) >= 0.02,
+        );
+    if (
+      points.length < 2 ||
+      (points.length === 2 &&
         Math.hypot(
-          point.xMeters - tracePoints[index - 1]!.xMeters,
-          point.yMeters - tracePoints[index - 1]!.yMeters,
-        ) >= 0.02,
-    );
-    if (points.length < 2) return clearTrace();
+          points[0]!.xMeters - points[1]!.xMeters,
+          points[0]!.yMeters - points[1]!.yMeters,
+        ) < 0.02)
+    )
+      return clearTrace();
     if (points.length - 1 + world.field.floorMarks.length > ROBOTICS_SCENE_LIMITS.floorMarks) {
       setError('Достигнут лимит линий. Удалите лишние элементы разметки.');
       return;
@@ -1285,8 +1372,10 @@ export function RobotFieldEditor({
       };
     }
     if (commit(next)) {
-      setSelection((groupId ? 'mark-group:' + groupId : 'mark:' + firstId) as RoboticsObjectKey);
-      openDockProperties();
+      const key: RoboticsObjectKey = groupId ? `mark-group:${groupId}` : `mark:${firstId}`;
+      setSelection(key);
+      if (studioMode) presentSelection(key, next);
+      else openDockProperties();
       setTool('select');
       clearTrace();
     }
@@ -1334,8 +1423,10 @@ export function RobotFieldEditor({
         },
       };
       if (commit(next)) {
-        setSelection(('mark:' + id) as RoboticsObjectKey);
-        openDockProperties();
+        const key: RoboticsObjectKey = `mark:${id}`;
+        setSelection(key);
+        if (studioMode) presentSelection(key, next);
+        else openDockProperties();
         setTool('select');
         clearTrace();
       }
@@ -1347,6 +1438,10 @@ export function RobotFieldEditor({
     const sourceWorld = world;
     try {
       const result = await optimizeFieldImage(file);
+      const old = replaceId
+        ? sourceWorld.field.visuals?.find((item) => item.id === replaceId)
+        : undefined;
+      const probe = old?.imageSensing ? await makeImageProbe(result.data) : undefined;
       if (latestWorldRef.current !== sourceWorld || latestRunningRef.current) {
         setError('Поле изменилось во время загрузки картинки. Выберите файл повторно.');
         return;
@@ -1369,7 +1464,19 @@ export function RobotFieldEditor({
           ...world.field,
           visuals: replaceId
             ? (sourceWorld.field.visuals ?? []).map((item) =>
-                item.id === replaceId ? { ...visual, id: replaceId } : item,
+                item.id === replaceId
+                  ? {
+                      ...visual,
+                      id: replaceId,
+                      xMeters: item.xMeters,
+                      yMeters: item.yMeters,
+                      widthMeters: item.widthMeters,
+                      heightMeters: item.heightMeters,
+                      rotationRadians: item.rotationRadians ?? 0,
+                      imageOpacity: item.imageOpacity ?? 1,
+                      ...(probe ? { imageSensing: true, imageProbe: probe } : {}),
+                    }
+                  : item,
               )
             : [...(world.field.visuals ?? []), visual],
         },
@@ -1425,10 +1532,20 @@ export function RobotFieldEditor({
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  function moved(current: NonNullable<typeof drag.current>, point: RoboticsPoint) {
-    return moveFieldObject(current, point, snap).world;
+  function turning(
+    current: { world: RoboticsWorldDocument; key: RoboticsObjectKey },
+    gesture: { dx: number; alt: boolean; shift: boolean },
+  ) {
+    const pivot = fieldPivot(current.world, current.key);
+    if (!pivot) throw Error('Для этого предмета поворот недоступен.');
+    const yaw = fieldTurn(gesture.dx, gesture.alt, gesture.shift);
+    const next = yaw ? rotateRoboticsObject(current.world, current.key, yaw) : current.world;
+    return { world: next, preview: { key: current.key, yaw, pivot, dxMeters: 0, dyMeters: 0 } };
   }
-  function spatialMove(point: RoboticsPoint) {
+  function spatialMove(
+    point: RoboticsPoint,
+    gesture: { dx: number; alt: boolean; shift: boolean },
+  ): SpatialObjectPreview | null {
     const current = spatialDrag.current;
     if (
       !current ||
@@ -1444,7 +1561,13 @@ export function RobotFieldEditor({
     }
     let next: ReturnType<typeof moveFieldObject>;
     try {
-      next = moveFieldObject(current, point, snap);
+      if (turnTool) {
+        const result = turning(current, gesture);
+        current.next = result.world;
+        setTurnAngle(result.preview.yaw);
+        return result.preview;
+      }
+      next = moveFieldObject(current, point, gesture.alt ? false : snap);
     } catch {
       return null;
     }
@@ -1479,6 +1602,22 @@ export function RobotFieldEditor({
     if (observation || running || pan || event.button !== 0 || !event.isPrimary) return;
     const point = pointerPosition(event);
     if (!point) return;
+    if (studioMode && (pointAction === 'start' || (tool === 'line' && !tracePoints.length))) {
+      event.preventDefault();
+      canvasRef.current?.focus({ preventScroll: true });
+      const mode = pointAction === 'start' ? 'start' : freehand ? 'free' : 'line';
+      strokeDrag.current = {
+        id: event.pointerId,
+        mode,
+        x: event.clientX,
+        y: event.clientY,
+        samples: [point],
+        moved: false,
+      };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      suppressNextCanvasClick.current = true;
+      return;
+    }
     if (pointAction) return;
     const handle = (event.target as Element).closest('[data-vector-handle]');
     if (handle && tool === 'select') {
@@ -1536,6 +1675,7 @@ export function RobotFieldEditor({
     if (studioMode) presentSelection(key);
     else setObjectEditorOpen(false);
     drag.current = {
+      originX: event.clientX,
       pointerId: event.pointerId,
       svg: event.currentTarget,
       start: point,
@@ -1551,6 +1691,30 @@ export function RobotFieldEditor({
       emptyTap.current = null;
     if (cameraControl.pointerMove(event)) {
       suppressNextCanvasClick.current = true;
+      return;
+    }
+    const stroke = strokeDrag.current;
+    if (stroke?.id === event.pointerId && !running && !observation) {
+      const point = pointerPosition(event);
+      if (
+        !point ||
+        (!stroke.moved && Math.hypot(stroke.x - event.clientX, stroke.y - event.clientY) < 4)
+      )
+        return;
+      stroke.moved = true;
+      if (stroke.mode === 'start') {
+        setStartArrow([stroke.samples[0]!, point]);
+      } else {
+        const last = stroke.samples.at(-1)!;
+        if (
+          stroke.mode === 'free' &&
+          stroke.samples.length < 1200 &&
+          Math.hypot(last.xMeters - point.xMeters, last.yMeters - point.yMeters) > 0.008
+        )
+          stroke.samples.push(point);
+        setTracePoints([...stroke.samples]);
+        setTraceCursor(point);
+      }
       return;
     }
     if (observation || pendingTouch.current?.pointerId === event.pointerId) return;
@@ -1587,7 +1751,20 @@ export function RobotFieldEditor({
     const point = pointerPosition(event);
     if (!point) return;
     try {
-      const movedObject = moveFieldObject(current, point, snap);
+      if (turnTool) {
+        const result = turning(current, {
+          dx: event.clientX - current.originX,
+          alt: event.altKey,
+          shift: event.shiftKey,
+        });
+        current.next = result.world;
+        setTurnAngle(result.preview.yaw);
+        setTopMove(result.preview);
+        setDraft(current.next);
+        setError(null);
+        return;
+      }
+      const movedObject = moveFieldObject(current, point, event.altKey ? false : snap);
       current.next = movedObject.world;
       setTopMove({
         key: current.key,
@@ -1616,6 +1793,32 @@ export function RobotFieldEditor({
       return;
     }
     if (observation) return;
+    const stroke = strokeDrag.current;
+    if (stroke?.id === event.pointerId) {
+      strokeDrag.current = undefined;
+      suppressNextCanvasClick.current = true;
+      setStartArrow(null);
+      clearTrace();
+      const a = stroke.samples[0]!,
+        b = pointerPosition(event);
+      if (!b || running) return;
+      const dx = b.xMeters - a.xMeters,
+        dy = b.yMeters - a.yMeters;
+      if (stroke.mode === 'start') {
+        const headingRadians =
+          Math.hypot(dx, dy) > 0.06 ? Math.atan2(dy, dx) : world.initialPose.headingRadians;
+        if (commit({ ...world, initialPose: { ...a, headingRadians } })) {
+          selectAdded('robot');
+          setPointAction(undefined);
+        }
+      } else if (
+        stroke.moved ||
+        Math.hypot(event.clientX - stroke.x, event.clientY - stroke.y) >= 4
+      ) {
+        finishTrace([...stroke.samples, b], stroke.mode === 'free');
+      } else if (stroke.mode === 'line') handleTracePoint(a);
+      return;
+    }
     const touch = pendingTouch.current;
     if (touch?.pointerId === event.pointerId) {
       pendingTouch.current = null;
@@ -1665,7 +1868,21 @@ export function RobotFieldEditor({
       return;
     }
     try {
-      if (commit(point ? moved(current, point) : current.next) && studioCatalog)
+      if (turnTool) {
+        const result = turning(current, {
+          dx: event.clientX - current.originX,
+          alt: event.altKey,
+          shift: event.shiftKey,
+        });
+        if (result.preview.yaw && commit(result.world)) presentSelection(current.key);
+        return;
+      }
+      if (
+        commit(
+          point ? moveFieldObject(current, point, event.altKey ? false : snap).world : current.next,
+        ) &&
+        studioCatalog
+      )
         presentSelection(current.key);
     } catch (error) {
       fail(error);
@@ -1699,12 +1916,19 @@ export function RobotFieldEditor({
     const editLocked = variant.editLocked ?? false;
     const previous = source.appearance ?? cardFor(source)?.studio?.appearance;
     const changedFinish = spec.appearance.material !== previous?.material;
+    const updatedFinish =
+      source.appearance ||
+      changedFinish ||
+      spec.appearance.massMode ||
+      spec.appearance.color !== previous?.color
+        ? { appearance: spec.appearance }
+        : {};
     if ('kind' in source && source.kind === spec.kind) {
       const preset = buildCatalogBody(source.kind, id, source, variant);
       const next = {
         ...source,
         editLocked,
-        ...(changedFinish ? { appearance: spec.appearance } : {}),
+        ...updatedFinish,
         massKg: spec.massKg,
         ...(changedFinish
           ? {
@@ -1737,9 +1961,10 @@ export function RobotFieldEditor({
       const next = {
         ...source,
         editLocked,
+        ...updatedFinish,
+        massKg: spec.massKg,
         ...(changedFinish
           ? {
-              appearance: spec.appearance,
               frictionCoefficient: preset.frictionCoefficient,
               rollingResistanceCoefficient: preset.rollingResistanceCoefficient,
               contactFrictionCoefficient: preset.contactFrictionCoefficient,
@@ -1786,6 +2011,15 @@ export function RobotFieldEditor({
   }
   function paste() {
     if (!clipboard || running) return;
+    if ('type' in clipboard) {
+      try {
+        const next = pasteMarking(world, clipboard);
+        if (commit(next.world)) selectAdded(next.key, next.world);
+      } catch (error) {
+        fail(error);
+      }
+      return;
+    }
     const field = world.field;
     let key: RoboticsObjectKey;
     let draft: RoboticsWorldDocument;
@@ -1848,9 +2082,34 @@ export function RobotFieldEditor({
       )
         return;
       if (event.key === 'Escape' || event.key === 'Home') resetPointerMode();
+      if (event.key === 'Escape') {
+        if (moreObject) closeObjectDetails();
+        else {
+          setSelection(null);
+          presentSelection(null);
+          setTool('select');
+          clearTrace();
+          releaseDrag();
+          setPan(false);
+          setDrawingOptions(false);
+        }
+        return;
+      }
+      if (
+        !running &&
+        event.key === 'Delete' &&
+        selection &&
+        selection !== 'robot' &&
+        !event.ctrlKey &&
+        !event.metaKey
+      ) {
+        event.preventDefault();
+        remove();
+        return;
+      }
       if (!(event.ctrlKey || event.metaKey) || running) return;
-      if (event.code === 'KeyC' && pickedItem && !window.getSelection()?.toString())
-        setClipboard(pickedItem);
+      if (event.code === 'KeyC' && (pickedItem || marking) && !window.getSelection()?.toString())
+        setClipboard(pickedItem ?? marking);
       else if (event.code === 'KeyV' && clipboard) paste();
       else if (event.code === 'KeyD' && selection && selection !== 'robot') duplicate();
       else return;
@@ -1861,7 +2120,7 @@ export function RobotFieldEditor({
   });
   function duplicate() {
     if (!selection || selection === 'robot' || running) return;
-    if (studioMode && pickedItem) setClipboard(pickedItem);
+    if (studioMode && (pickedItem || marking)) setClipboard(pickedItem ?? marking);
     const step = selection.startsWith('mark-group:') ? (world.field.tiles?.sizeMeters ?? 0.3) : 0.1;
     let lastError: unknown;
     for (const [dx, dy] of [
@@ -1974,7 +2233,7 @@ export function RobotFieldEditor({
     ) {
       return null;
     }
-    const point = placementPoint(world, placement.tool, placement.position, snap);
+    const point = placementPoint(world, placement.tool, placement.position, snap, catalogVariant);
     if (!point) return null;
     try {
       const next = sceneAt(world, placement.tool, point, stamp, turns, catalogVariant);
@@ -2028,19 +2287,31 @@ export function RobotFieldEditor({
   const spatialDraft = topView && studioAssembly && !topMove ? renderDraft : null;
   const drawingStroke = useMemo(
     () =>
-      !observation &&
-      studioMode &&
-      topView &&
-      (tool === 'line' || tool === 'curve') &&
-      tracePoints.length > 0
-        ? {
-            curve: tool === 'curve',
-            points: traceCursor ? [...tracePoints, traceCursor] : tracePoints,
-            width: penWidth / 1000,
-            color: penColor,
-          }
-        : null,
-    [observation, studioMode, topView, tool, tracePoints, traceCursor, penWidth, penColor],
+      startArrow
+        ? { curve: false, points: startArrow, width: 0.025, color: '#6385e9' }
+        : !observation &&
+            studioMode &&
+            topView &&
+            (tool === 'line' || tool === 'curve') &&
+            tracePoints.length > 0
+          ? {
+              curve: tool === 'curve',
+              points: traceCursor ? [...tracePoints, traceCursor] : tracePoints,
+              width: penWidth / 1000,
+              color: penColor,
+            }
+          : null,
+    [
+      startArrow,
+      observation,
+      studioMode,
+      topView,
+      tool,
+      tracePoints,
+      traceCursor,
+      penWidth,
+      penColor,
+    ],
   );
   const drawingTools = drawingOptions || tool === 'line' || tool === 'curve';
   const pixelsPerMeter = cameraControl.camera?.pixelsPerMeter ?? fitScale;
@@ -2478,7 +2749,7 @@ export function RobotFieldEditor({
             hidden={observation}
             title="Выбирать и перемещать предметы"
             aria-label="Выбирать предметы"
-            aria-pressed={tool === 'select' && !pan && !pointAction && !robotCamera}
+            aria-pressed={tool === 'select' && !turnTool && !pan && !pointAction && !robotCamera}
             disabled={running}
             onClick={() => {
               resetPointerMode();
@@ -2520,22 +2791,32 @@ export function RobotFieldEditor({
               <>
                 <button
                   type="button"
-                  title="Повернуть предмет"
+                  title="Повернуть предмет · тяните по горизонтали"
                   aria-label="Повернуть предмет"
-                  disabled={
-                    running || !selection || pickedItem?.editLocked || selection.startsWith('ball:')
-                  }
-                  onClick={() => rotate(Math.PI / 2)}
+                  aria-pressed={turnTool}
+                  disabled={running}
+                  onClick={() => {
+                    resetPointerMode();
+                    releaseDrag();
+                    clearTrace();
+                    setTool('select');
+                    setPan(false);
+                    setPreviewItem(undefined);
+                    setTurnTool(!turnTool);
+                  }}
                 >
                   <StudioIcon name="rotate" />
                 </button>
                 <button
                   type="button"
-                  title="Рисовать кривую по трём точкам"
-                  aria-label="Рисовать кривую"
-                  aria-pressed={tool === 'curve'}
-                  disabled={running || isMaxed('curve')}
-                  onClick={() => chooseDrawingTool('curve')}
+                  title="Рисовать линию от руки"
+                  aria-label="Рисовать линию от руки"
+                  aria-pressed={tool === 'line' && freehand}
+                  disabled={running || isMaxed('line')}
+                  onClick={() => {
+                    chooseDrawingTool('line');
+                    setFreehand(true);
+                  }}
                 >
                   <StudioIcon name="pencil" />
                 </button>
@@ -2545,7 +2826,7 @@ export function RobotFieldEditor({
               type="button"
               title="Прямой отрезок"
               aria-label="Начертить линию"
-              aria-pressed={tool === 'line'}
+              aria-pressed={tool === 'line' && !freehand}
               disabled={running || isMaxed('line')}
               onClick={() => chooseDrawingTool('line')}
             >
@@ -2761,6 +3042,16 @@ export function RobotFieldEditor({
                 >
                   T
                 </button>
+                <button
+                  type="button"
+                  title="Рисовать кривую по трём точкам"
+                  aria-label="Рисовать кривую"
+                  aria-pressed={tool === 'curve'}
+                  disabled={running || isMaxed('curve')}
+                  onClick={() => chooseDrawingTool('curve')}
+                >
+                  <StudioIcon name="pencil" />
+                </button>
                 {imageButton}
                 {!drawingStroke && (
                   <button
@@ -2777,7 +3068,9 @@ export function RobotFieldEditor({
               </div>
             )}
             {active && studioMode && !observation && !drawingTools && (
-              <CourseSummary state={state} world={world} running={running} />
+              <div className="studio-field-course" data-effects={guides.finishEffects}>
+                <CourseSummary state={state} world={world} running={running} />
+              </div>
             )}
             <div
               ref={canvasRef}
@@ -2866,6 +3159,8 @@ export function RobotFieldEditor({
                   event.preventDefault();
                   event.stopPropagation();
                   resetPointerMode();
+                  setSelection(null);
+                  presentSelection(null);
                   cameraControl.cancel();
                   pendingTouch.current = null;
                   setPlacement(null);
@@ -2877,7 +3172,7 @@ export function RobotFieldEditor({
                 }
                 if (!observation && event.key === 'Enter' && tool === 'line') {
                   event.preventDefault();
-                  finishTrace();
+                  finishTrace(tracePoints);
                   return;
                 }
                 if (event.key === 'Home') {
@@ -2909,6 +3204,8 @@ export function RobotFieldEditor({
                   state={previewState}
                   {...(guides.range === 'always' ? { distance: previewDistance } : {})}
                   showGrid={showGrid}
+                  showZones={guides.zones}
+                  showLabels={guides.labels}
                   selection={observation ? null : selection}
                   ghost={placementPreview && studioMode ? null : ghost}
                   editable={!observation && !running && !pan}
@@ -2926,6 +3223,7 @@ export function RobotFieldEditor({
                   onLostPointerCapture={(event) => {
                     cameraControl.lostPointerCapture(event);
                     if (
+                      strokeDrag.current?.id === event.pointerId ||
                       drag.current?.pointerId === event.pointerId ||
                       resizeDrag.current?.pointerId === event.pointerId
                     )
@@ -2934,7 +3232,7 @@ export function RobotFieldEditor({
                   onContextMenu={(event) => {
                     if (observation || (tool !== 'line' && tool !== 'curve')) return;
                     event.preventDefault();
-                    if (tool === 'line') finishTrace();
+                    if (tool === 'line') finishTrace(tracePoints);
                     else clearTrace();
                   }}
                   draftStroke={
@@ -3016,21 +3314,23 @@ export function RobotFieldEditor({
                               return true;
                             },
                             preview: spatialMove,
-                            finish: (point) => {
-                              const result = spatialMove(point);
+                            finish: (point, gesture) => {
+                              const result = spatialMove(point, gesture);
+                              setTurnAngle(undefined);
                               const current = spatialDrag.current;
                               spatialDrag.current = null;
                               setDraft(null);
                               if (
                                 result &&
                                 current &&
-                                (result.dxMeters !== 0 || result.dyMeters !== 0)
+                                (result.dxMeters !== 0 || result.dyMeters !== 0 || !!result.yaw)
                               ) {
                                 if (commit(current.next) && studioCatalog)
                                   presentSelection(current.key);
                               }
                             },
                             cancel: () => {
+                              setTurnAngle(undefined);
                               spatialDrag.current = null;
                               setDraft(null);
                             },
@@ -3059,12 +3359,17 @@ export function RobotFieldEditor({
               !pan &&
               !robotCamera &&
               !pointAction &&
+              !turnTool &&
               !previewItem &&
               !moreObject &&
               tool === 'select' &&
               selection &&
               objectEditorOpen &&
-              (pickedItem || selection === 'robot') && (
+              (pickedItem ||
+                selection === 'robot' ||
+                selection.startsWith('decoration:') ||
+                courseMark ||
+                marking) && (
                 <StudioFieldHandles
                   selection={selection}
                   world={world}
@@ -3101,10 +3406,38 @@ export function RobotFieldEditor({
             {active && studioMode && !drawingStroke && (!observation || running) && (
               <StudioFieldPad running={running} />
             )}
-            {active && !running && drawingStroke && (
+            {active && studioMode && !running && !observation && turnTool && (
+              <div className="studio-finish-stroke studio-rotate-status" role="status">
+                <span>
+                  {turnAngle !== undefined
+                    ? Math.round((turnAngle * 180) / Math.PI) + '°'
+                    : 'Тяните предмет влево или вправо'}
+                </span>
+                <button type="button" onClick={() => setTurnTool(false)}>
+                  Готово
+                </button>
+              </div>
+            )}
+            {active && studioMode && !running && !observation && pointAction && (
+              <div className="studio-finish-stroke" role="status">
+                <span>
+                  {pointAction === 'start'
+                    ? 'Точка старта · потяните для выбора курса'
+                    : 'Нажмите на линию'}
+                </span>
+                <button type="button" onClick={() => setPointAction(undefined)}>
+                  Отмена
+                </button>
+              </div>
+            )}
+            {active && !running && drawingStroke && !startArrow && !freehand && (
               <div className="studio-finish-stroke" role="group" aria-label="Рисование на поле">
                 {tool === 'line' && (
-                  <button type="button" disabled={tracePoints.length < 2} onClick={finishTrace}>
+                  <button
+                    type="button"
+                    disabled={tracePoints.length < 2}
+                    onClick={() => finishTrace(tracePoints)}
+                  >
                     Завершить линию
                   </button>
                 )}
@@ -3118,6 +3451,7 @@ export function RobotFieldEditor({
               !observation &&
               !running &&
               !previewItem &&
+              !turnTool &&
               moreObject &&
               detailCard && (
                 <aside className="studio-object-card studio-more-card">{detailCard}</aside>
@@ -3128,6 +3462,7 @@ export function RobotFieldEditor({
               !running &&
               !previewItem &&
               !moreObject &&
+              !turnTool &&
               courseMark &&
               objectEditorOpen && (
                 <ZoneCard
@@ -3142,7 +3477,32 @@ export function RobotFieldEditor({
                   duplicate={duplicate}
                 />
               )}
-            {active && !observation && !running && selectedImage && (
+            {active &&
+              studioMode &&
+              !observation &&
+              !running &&
+              !turnTool &&
+              !previewItem &&
+              !moreObject &&
+              marking &&
+              objectEditorOpen && (
+                <StudioMarkCard
+                  key={selection}
+                  marking={marking}
+                  onChange={(value) => commit(editMarking(world, value))}
+                  onMore={openDockProperties}
+                  onClose={() => {
+                    setSelection(null);
+                    presentSelection(null);
+                  }}
+                  onCopy={() => setClipboard(marking)}
+                  onPaste={clipboard ? paste : undefined}
+                  onDuplicate={duplicate}
+                  onRemove={remove}
+                  onRotate={() => rotate(Math.PI / 2)}
+                />
+              )}
+            {active && !observation && !running && !turnTool && selectedImage && (
               <StudioImageCard
                 key={selectedImage.id}
                 image={selectedImage}
@@ -3177,6 +3537,7 @@ export function RobotFieldEditor({
               studioMode &&
               !observation &&
               !running &&
+              !turnTool &&
               currentCard &&
               (previewItem || (!moreObject && dockTab !== 'properties')) && (
                 <StudioObjectCard
@@ -3193,6 +3554,20 @@ export function RobotFieldEditor({
                   onSettings={openDockProperties}
                   onPlace={() => add(undefined, currentCard.kind)}
                   onRotate={rotate}
+                  onTilt={
+                    !previewItem && pickedItem && 'kind' in pickedItem && extended
+                      ? (axis, delta) => {
+                          const tilt = axis === 'X' ? 'tiltXRadians' : 'tiltYRadians';
+                          return tiltFieldBody(
+                            world,
+                            pickedItem,
+                            tilt,
+                            (pickedItem[tilt] ?? 0) + delta,
+                            commit,
+                          );
+                        }
+                      : undefined
+                  }
                   onCopy={() => setClipboard(pickedItem)}
                   onChange={editCard}
                   onPaste={clipboard ? paste : undefined}
@@ -3938,17 +4313,51 @@ export function RobotFieldEditor({
                     rangeInstalled={primaryInstalled || !!auxiliary}
                     rangePort={auxiliary?.port}
                     field={world.field}
-                    onSize={(widthMeters, heightMeters) =>
-                      commit({
-                        ...world,
-                        field: { ...world.field, widthMeters, heightMeters },
-                        initialPose: {
-                          ...world.initialPose,
-                          xMeters: widthMeters / 2,
-                          yMeters: heightMeters / 2,
-                        },
-                      })
+                    extended={extended}
+                    start={world.initialPose}
+                    drive={
+                      studioAssembly &&
+                      ['user', 'round', 'ev3'].includes(studioAssembly.selected) &&
+                      world.physicsProfile.startsWith('rigid-body-')
+                        ? world.physics
+                        : undefined
                     }
+                    onDrive={(physics) => commit({ ...world, physics })}
+                    sound={audio.enabled}
+                    onSound={audio.setEnabled}
+                    onStart={(initialPose) => commit({ ...world, initialPose })}
+                    onPlaceStart={() => {
+                      chooseDrawingTool('select');
+                      setPointAction('start');
+                      if (mobileDock) mobileDock.setCollapsed(true);
+                    }}
+                    onSize={(widthMeters, heightMeters, circle) => {
+                      const { table, ...existing } = world.field;
+                      const field = {
+                        ...existing,
+                        widthMeters,
+                        heightMeters,
+                        ...(circle
+                          ? {
+                              table: 'circle' as const,
+                              ...(table !== 'circle' ? { border: false } : {}),
+                            }
+                          : {}),
+                      };
+                      return commit({
+                        ...world,
+                        field,
+                        initialPose:
+                          widthMeters === world.field.widthMeters &&
+                          heightMeters === world.field.heightMeters
+                            ? world.initialPose
+                            : {
+                                ...world.initialPose,
+                                xMeters: widthMeters / 2,
+                                yMeters: heightMeters / 2,
+                              },
+                      });
+                    }}
                     running={running}
                     showGrid={showGrid}
                     onGrid={onShowGridChange}

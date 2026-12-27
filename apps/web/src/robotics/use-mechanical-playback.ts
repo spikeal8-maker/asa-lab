@@ -1,13 +1,12 @@
 import { extendedStudioText, parseStudioText } from './studio-text';
 import { armExecutable, checkArmInputs } from './studio-program-dock';
 import { readArmSensor } from './studio-arm-sensors';
-import { rangeMount, projectDrive, driveAssembly } from './studio-dynamics';
+import { rangeMount, projectDrive } from './studio-dynamics';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   lessonKeys,
   rangeSockets,
   rearLineCount,
-  rearProbe,
   socketReading,
   createLessonMachine,
   type LessonInput,
@@ -22,11 +21,11 @@ import {
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
 import { createJointDrive, createRoboticsRuntime } from '@asa-lab/robotics/runtime';
-import { ev3SensorPoint, sampleEv3Floor } from './studio-ev3-preview';
+import { studioLineProbe } from './studio-line-probe';
+import { sampleEv3Floor } from './studio-ev3-preview';
 import {
   createRoboticsWorldState,
   measureRoboticsDistance,
-  floorProbe,
   ROBOTICS_RUN_LIMIT_MICROSECONDS,
   type RoboticsWorldState,
 } from './world';
@@ -173,51 +172,9 @@ export function studioLineReading(
   chassis?: RoboticsWorldState['chassis'],
   rear = 0,
 ) {
-  const model = assembly.selected;
-  if (model === 'ev3') {
-    if (index > 0 && (index !== 1 || assembly.ev3S2 === false)) return;
-    if (!chassis) return sampleEv3Floor(field, ev3SensorPoint(pose, index));
-    const mount = ev3SensorPoint({ xMeters: 0, yMeters: 0, headingRadians: 0 }, index);
-    const point = floorProbe(pose, chassis, 0.028, field.obstacles, {
-      x: mount.xMeters,
-      y: mount.yMeters,
-      z: 0.01,
-    });
-    return point ? sampleEv3Floor(field, point) : { kind: 'outside' as const };
-  }
-  if (model !== 'user' && model !== 'round') return;
-  const rover = assembly.rovers?.[model],
-    count = rover?.lineSensorCount ?? 2;
-  if (index >= 3) {
-    if (index >= 3 + rear) return;
-    const point = floorProbe(
-      pose,
-      chassis,
-      model === 'round' ? 0.021 : 0.0325,
-      field.obstacles,
-      rearProbe(rear, index, model === 'round'),
-    );
-    return point ? sampleEv3Floor(field, point) : { kind: 'outside' as const };
-  }
-  if (index >= count || rover?.parts?.lineSensor === null) return;
-  const mount = driveAssembly(assembly)?.line[index];
-  if (mount) {
-    const point = floorProbe(
-      pose,
-      chassis,
-      model === 'round' ? 0.021 : 0.0325,
-      field.obstacles,
-      mount,
-    );
-    return point ? sampleEv3Floor(field, point) : { kind: 'outside' as const };
-  }
-  const a = pose.headingRadians;
-  const forward = model === 'round' ? 0.066 : 0.082;
-  const side = (count - 1 - 2 * index) * 0.012;
-  return sampleEv3Floor(field, {
-    xMeters: pose.xMeters + Math.cos(a) * forward - Math.sin(a) * side,
-    yMeters: pose.yMeters + Math.sin(a) * forward + Math.cos(a) * side,
-  });
+  const point = studioLineProbe(assembly, pose, field, index, chassis, rear);
+  if (point === null) return { kind: 'outside' as const };
+  return point ? sampleEv3Floor(field, point) : undefined;
 }
 function reflectance(reading: ReturnType<typeof sampleEv3Floor>) {
   if (reading.kind === 'outside') return 1023;

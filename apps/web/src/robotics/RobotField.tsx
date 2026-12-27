@@ -51,6 +51,8 @@ export function RobotField({
   state,
   distance,
   showGrid,
+  showZones = true,
+  showLabels = true,
   selection = null,
   ghost = null,
   editable = false,
@@ -74,6 +76,8 @@ export function RobotField({
   state?: RoboticsWorldState;
   distance?: RoboticsDistanceMeasurement;
   showGrid: boolean;
+  showZones?: boolean;
+  showLabels?: boolean;
   selection?: RoboticsObjectKey | null;
   ghost?: { key: RoboticsObjectKey; valid: boolean } | null;
   editable?: boolean;
@@ -101,6 +105,7 @@ export function RobotField({
   const gridPitch = world.field.gridMeters * 1000 * detailStride;
   const tilePitch = (world.field.tiles?.sizeMeters ?? 0.3) * 1000;
   const viewStroke = pixelsPerMetre ? 1000 / pixelsPerMetre : 3;
+  const roundTable = world.field.table === 'circle' && width === height;
   const floor =
     world.field.surface === 'carpet'
       ? ['#e2e4e4', '#dbdede']
@@ -204,7 +209,11 @@ export function RobotField({
       </desc>
       <defs>
         <clipPath id={`robotics-floor-clip-${id}`}>
-          <rect width={width} height={height} />
+          {roundTable ? (
+            <circle cx={width / 2} cy={height / 2} r={width / 2} />
+          ) : (
+            <rect width={width} height={height} />
+          )}
         </clipPath>
         <linearGradient id={`robotics-floor-${id}`} x2="1" y2="1">
           <stop offset="0" stopColor={world.field.floorColor ?? floor[0]} />
@@ -280,38 +289,56 @@ export function RobotField({
       </defs>
       {view === 'field' ? (
         <>
-          {projection ? (
-            <rect
-              x={viewStroke * 2}
-              y={viewStroke * 5}
-              width={width}
-              height={height}
-              fill="#152b35"
-              opacity=".18"
-              pointerEvents="none"
-            />
-          ) : null}
-          <rect width={width} height={height} fill={`url(#robotics-floor-${id})`} />
-          {showGrid ? (
-            <rect width={width} height={height} fill={`url(#robotics-grid-${id})`} />
-          ) : null}
-          {world.field.tiles?.enabled ? (
-            <rect
-              data-testid={`${testIdPrefix}-tiles`}
-              width={width}
-              height={height}
-              fill={`url(#robotics-tiles-${id})`}
-              pointerEvents="none"
-            />
-          ) : null}
-          <rect
-            width={width}
-            height={height}
-            fill="none"
-            stroke="#505a68"
-            strokeWidth={Math.max(viewStroke * 2, Math.min(45, Math.max(width, height) * 0.008))}
-            pointerEvents="none"
-          />
+          <g clipPath={`url(#robotics-floor-clip-${id})`}>
+            {projection ? (
+              <rect
+                x={viewStroke * 2}
+                y={viewStroke * 5}
+                width={width}
+                height={height}
+                fill="#152b35"
+                opacity=".18"
+                pointerEvents="none"
+              />
+            ) : null}
+            <rect width={width} height={height} fill={`url(#robotics-floor-${id})`} />
+            {showGrid ? (
+              <rect width={width} height={height} fill={`url(#robotics-grid-${id})`} />
+            ) : null}
+            {world.field.tiles?.enabled ? (
+              <rect
+                data-testid={`${testIdPrefix}-tiles`}
+                width={width}
+                height={height}
+                fill={`url(#robotics-tiles-${id})`}
+                pointerEvents="none"
+              />
+            ) : null}
+          </g>
+          {world.field.border !== false &&
+            (roundTable ? (
+              <circle
+                cx={width / 2}
+                cy={height / 2}
+                r={width / 2}
+                fill="none"
+                stroke="#505a68"
+                strokeWidth={Math.max(viewStroke * 2, 9)}
+                pointerEvents="none"
+              />
+            ) : (
+              <rect
+                width={width}
+                height={height}
+                fill="none"
+                stroke="#505a68"
+                strokeWidth={Math.max(
+                  viewStroke * 2,
+                  Math.min(45, Math.max(width, height) * 0.008),
+                )}
+                pointerEvents="none"
+              />
+            ))}
           {!projection ? (
             <>
               <text x={width / 2} y="-22" textAnchor="middle" className="robotics-field-dimension">
@@ -327,151 +354,162 @@ export function RobotField({
             </>
           ) : null}
           <g clipPath={`url(#robotics-floor-clip-${id})`}>
-            {world.field.floorMarks.map((mark) => {
-              const key: RoboticsObjectKey = mark.groupId
-                ? `mark-group:${mark.groupId}`
-                : `mark:${mark.id}`;
-              return mark.kind !== 'area' ? (
-                <path
-                  key={mark.id}
-                  data-scene-key={key}
-                  data-object-kind={mark.kind}
-                  data-floor-mark-id={mark.id}
-                  data-field-ghost={ghostMarker(key)}
-                  d={`M${mark.start.xMeters * 1000} ${height - mark.start.yMeters * 1000} ${mark.kind === 'curve' ? `Q${mark.control.xMeters * 1000} ${height - mark.control.yMeters * 1000}` : 'L'} ${mark.end.xMeters * 1000} ${height - mark.end.yMeters * 1000}`}
-                  fill="none"
-                  stroke={mark.color}
-                  strokeWidth={mark.widthMeters * 1000}
-                  strokeLinecap="round"
-                  className={selection === key ? 'selected' : ''}
-                >
-                  <title>
-                    {mark.label ?? (mark.kind === 'curve' ? 'Плавный поворот' : 'Линия')}
-                  </title>
-                </path>
-              ) : (
-                <rect
-                  key={mark.id}
-                  data-scene-key={key}
-                  data-object-kind="area"
-                  rx={mark.zone?.role === 'checkpoint' ? mark.widthMeters * 500 : undefined}
-                  ry={mark.zone?.role === 'checkpoint' ? mark.heightMeters * 500 : undefined}
-                  data-floor-mark-id={mark.id}
-                  data-field-ghost={ghostMarker(key)}
-                  x={mark.xMeters * 1000}
-                  y={height - (mark.yMeters + mark.heightMeters) * 1000}
-                  width={mark.widthMeters * 1000}
-                  height={mark.heightMeters * 1000}
-                  fill={mark.color}
-                  fillOpacity=".42"
-                  stroke={selection === key ? '#087d9b' : mark.color}
-                  strokeWidth={selection === key ? 9 : 2}
-                >
-                  <title>{mark.label ?? 'Цветная зона'}</title>
-                </rect>
-              );
-            })}
-          </g>
-          <g clipPath={'url(#robotics-floor-clip-' + id + ')'}>
-            {(world.field.visuals ?? []).map((visual) => {
-              const x = visual.xMeters * 1000;
-              const y = height - (visual.yMeters + visual.heightMeters) * 1000;
-              const w = visual.widthMeters * 1000;
-              const h = visual.heightMeters * 1000;
-              const isSelected = selection === 'decoration:' + visual.id;
-              return (
-                <g
-                  key={visual.id}
-                  data-scene-key={'decoration:' + visual.id}
-                  data-object-kind={visual.kind}
-                  data-decoration-id={visual.id}
-                  data-field-ghost={ghostMarker(`decoration:${visual.id}`)}
-                  transform={
-                    'rotate(' +
-                    -((visual.rotationRadians ?? 0) * 180) / Math.PI +
-                    ' ' +
-                    (x + w / 2) +
-                    ' ' +
-                    (y + h / 2) +
-                    ')'
-                  }
-                >
-                  <title>{visual.label ?? visual.kind}</title>
-                  {visual.kind === 'rectangle' ? (
-                    <rect
-                      x={x}
-                      y={y}
-                      width={w}
-                      height={h}
-                      stroke={isSelected ? '#087d9b' : visual.strokeColor}
-                      fill={visual.fillEnabled ? visual.fillColor : 'none'}
-                      strokeWidth={isSelected ? 7 : 4}
-                    />
-                  ) : visual.kind === 'circle' ? (
-                    <circle
-                      cx={x + w / 2}
-                      cy={y + h / 2}
-                      r={w / 2}
-                      stroke={isSelected ? '#087d9b' : visual.strokeColor}
-                      fill={visual.fillEnabled ? visual.fillColor : 'none'}
-                      strokeWidth={isSelected ? 7 : 4}
-                    />
-                  ) : visual.kind === 'text' ? (
-                    <>
-                      <rect
-                        x={x}
-                        y={y}
-                        width={w}
-                        height={h}
-                        fill="transparent"
-                        stroke={isSelected ? '#087d9b' : 'none'}
-                        strokeDasharray="8 6"
-                        strokeWidth="3"
-                      />
-                      <text
-                        x={x + 7}
-                        y={y + Math.min(h * 0.78, 120)}
-                        fontSize={Math.min(h * 0.73, 110)}
-                        fontFamily="Arial, sans-serif"
-                        fontWeight="700"
-                        fill={visual.strokeColor}
-                        textLength={Math.max(8, w - 14)}
-                        lengthAdjust="spacingAndGlyphs"
-                        pointerEvents="none"
+            {(['background', 'paint', 'text'] as const).map((layer) =>
+              layer === 'paint' ? (
+                <g key={layer}>
+                  {world.field.floorMarks.map((mark) => {
+                    if (!showZones && mark.kind === 'area') return null;
+                    const key: RoboticsObjectKey = mark.groupId
+                      ? `mark-group:${mark.groupId}`
+                      : `mark:${mark.id}`;
+                    return mark.kind !== 'area' ? (
+                      <path
+                        key={mark.id}
+                        data-scene-key={key}
+                        data-object-kind={mark.kind}
+                        data-floor-mark-id={mark.id}
+                        data-field-ghost={ghostMarker(key)}
+                        d={`M${mark.start.xMeters * 1000} ${height - mark.start.yMeters * 1000} ${mark.kind === 'curve' ? `Q${mark.control.xMeters * 1000} ${height - mark.control.yMeters * 1000}` : 'L'} ${mark.end.xMeters * 1000} ${height - mark.end.yMeters * 1000}`}
+                        fill="none"
+                        stroke={mark.color}
+                        strokeWidth={mark.widthMeters * 1000}
+                        strokeLinecap="round"
+                        className={selection === key ? 'selected' : ''}
                       >
-                        {visual.text}
-                      </text>
-                    </>
-                  ) : (
-                    <>
-                      <image
-                        x={x}
-                        y={y}
-                        width={w}
-                        height={h}
-                        href={visual.imageData}
-                        opacity={visual.imageOpacity ?? 1}
-                        preserveAspectRatio="none"
-                      />
+                        <title>
+                          {mark.label ?? (mark.kind === 'curve' ? 'Плавный поворот' : 'Линия')}
+                        </title>
+                      </path>
+                    ) : (
                       <rect
-                        x={x}
-                        y={y}
-                        width={w}
-                        height={h}
-                        fill="transparent"
-                        stroke={isSelected ? '#087d9b' : '#9db3be'}
-                        strokeWidth={isSelected ? 7 : 3}
-                      />
-                    </>
-                  )}
+                        key={mark.id}
+                        data-scene-key={key}
+                        data-object-kind="area"
+                        rx={mark.zone?.role === 'checkpoint' ? mark.widthMeters * 500 : undefined}
+                        ry={mark.zone?.role === 'checkpoint' ? mark.heightMeters * 500 : undefined}
+                        data-floor-mark-id={mark.id}
+                        data-field-ghost={ghostMarker(key)}
+                        x={mark.xMeters * 1000}
+                        y={height - (mark.yMeters + mark.heightMeters) * 1000}
+                        width={mark.widthMeters * 1000}
+                        height={mark.heightMeters * 1000}
+                        fill={mark.color}
+                        fillOpacity=".42"
+                        stroke={selection === key ? '#087d9b' : mark.color}
+                        strokeWidth={selection === key ? 9 : 2}
+                      >
+                        <title>{mark.label ?? 'Цветная зона'}</title>
+                      </rect>
+                    );
+                  })}
                 </g>
-              );
-            })}
+              ) : (
+                <g key={layer}>
+                  {' '}
+                  {(world.field.visuals ?? []).map((visual) => {
+                    if ((layer === 'background') !== (visual.kind === 'image')) return null;
+                    const x = visual.xMeters * 1000;
+                    const y = height - (visual.yMeters + visual.heightMeters) * 1000;
+                    const w = visual.widthMeters * 1000;
+                    const h = visual.heightMeters * 1000;
+                    if (!showLabels && visual.kind === 'text') return null;
+                    const isSelected = selection === 'decoration:' + visual.id;
+                    return (
+                      <g
+                        key={visual.id}
+                        data-scene-key={'decoration:' + visual.id}
+                        data-object-kind={visual.kind}
+                        data-decoration-id={visual.id}
+                        data-field-ghost={ghostMarker(`decoration:${visual.id}`)}
+                        transform={
+                          'rotate(' +
+                          -((visual.rotationRadians ?? 0) * 180) / Math.PI +
+                          ' ' +
+                          (x + w / 2) +
+                          ' ' +
+                          (y + h / 2) +
+                          ')'
+                        }
+                      >
+                        <title>{visual.label ?? visual.kind}</title>
+                        {visual.kind === 'rectangle' ? (
+                          <rect
+                            x={x}
+                            y={y}
+                            width={w}
+                            height={h}
+                            stroke={isSelected ? '#087d9b' : visual.strokeColor}
+                            fill={visual.fillEnabled ? visual.fillColor : 'none'}
+                            strokeWidth={isSelected ? 7 : 4}
+                          />
+                        ) : visual.kind === 'circle' ? (
+                          <circle
+                            cx={x + w / 2}
+                            cy={y + h / 2}
+                            r={w / 2}
+                            stroke={isSelected ? '#087d9b' : visual.strokeColor}
+                            fill={visual.fillEnabled ? visual.fillColor : 'none'}
+                            strokeWidth={isSelected ? 7 : 4}
+                          />
+                        ) : visual.kind === 'text' ? (
+                          <>
+                            <rect
+                              x={x}
+                              y={y}
+                              width={w}
+                              height={h}
+                              fill="transparent"
+                              stroke={isSelected ? '#087d9b' : 'none'}
+                              strokeDasharray="8 6"
+                              strokeWidth="3"
+                            />
+                            <text
+                              x={x + 7}
+                              y={y + Math.min(h * 0.78, 120)}
+                              fontSize={Math.min(h * 0.73, 110)}
+                              fontFamily="Arial, sans-serif"
+                              fontWeight="700"
+                              fill={visual.strokeColor}
+                              textLength={Math.max(8, w - 14)}
+                              lengthAdjust="spacingAndGlyphs"
+                              pointerEvents="none"
+                            >
+                              {visual.text}
+                            </text>
+                          </>
+                        ) : (
+                          <>
+                            <image
+                              x={x}
+                              y={y}
+                              width={w}
+                              height={h}
+                              href={visual.imageData}
+                              opacity={visual.imageOpacity ?? 1}
+                              preserveAspectRatio="none"
+                            />
+                            <rect
+                              x={x}
+                              y={y}
+                              width={w}
+                              height={h}
+                              fill="transparent"
+                              stroke={isSelected ? '#087d9b' : '#9db3be'}
+                              strokeWidth={isSelected ? 7 : 3}
+                            />
+                          </>
+                        )}
+                      </g>
+                    );
+                  })}
+                </g>
+              ),
+            )}
             {selection && editable ? (
               <g className="robotics-field-selection-handles">
                 {world.field.floorMarks.flatMap((mark) => {
                   const key = mark.groupId ? 'mark-group:' + mark.groupId : 'mark:' + mark.id;
-                  if (selection !== key) return [];
+                  if (selection !== key || (!showZones && mark.kind === 'area')) return [];
                   return mark.kind === 'area'
                     ? [
                         vectorHandle('mark', mark.id, 'start', key, mark),
@@ -524,7 +562,7 @@ export function RobotField({
                     : [],
                 )}
                 {(world.field.visuals ?? []).flatMap((visual) =>
-                  selection === 'decoration:' + visual.id
+                  !studioAssembly && selection === 'decoration:' + visual.id
                     ? rectHandles(
                         'decoration',
                         visual.id,

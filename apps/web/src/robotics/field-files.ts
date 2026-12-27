@@ -18,6 +18,7 @@ export function exportRoboticsField(world: RoboticsWorldDocument): string {
         ? { physicsProfile: world.physicsProfile }
         : {}),
       field: world.field,
+      initialPose: world.initialPose,
       // The saved source has no runtime positions or simulation traces.
     },
     null,
@@ -54,6 +55,9 @@ export function importRoboticsField(
       ? extendRoboticsWorld(current, 'spatial')
       : current),
     field: field as RoboticsWorldDocument['field'],
+    ...(sourceWorld.initialPose === undefined
+      ? {}
+      : { initialPose: sourceWorld.initialPose as RoboticsWorldDocument['initialPose'] }),
   };
   const parsed = parseRoboticsWorldDocument(proposal);
   if (!parsed.ok) throw new Error(parsed.message);
@@ -124,6 +128,7 @@ export function createImageVisual(
     fillColor: '#ffffff',
     fillEnabled: false,
     imageData,
+    imageAspect: imageWidth / imageHeight,
   };
 }
 
@@ -159,4 +164,35 @@ export async function optimizeFieldImage(file: File): Promise<{
   } finally {
     bitmap.close();
   }
+}
+
+// Store a small sensor raster only after explicit opt-in. Three base64
+// bytes per pixel encode as four characters, so sampling needs no decoder.
+export async function makeImageProbe(data: string) {
+  if (
+    !/^data:image\/(?:png|jpeg|webp);base64,/.test(data) ||
+    data.length > MAX_EMBEDDED_IMAGE_LENGTH
+  )
+    throw Error('Некорректное изображение поля.');
+  const image = new Image();
+  image.src = data;
+  await image.decode();
+  const ratio = Math.min(
+    1,
+    Math.sqrt(24576 / (image.naturalWidth * image.naturalHeight)),
+    256 / Math.max(image.naturalWidth, image.naturalHeight),
+  );
+  const canvas = document.createElement('canvas');
+  const width = (canvas.width = Math.max(1, Math.floor(image.naturalWidth * ratio)));
+  const height = (canvas.height = Math.max(1, Math.floor(image.naturalHeight * ratio)));
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw Error('Не удалось прочитать изображение.');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(image, 0, 0, width, height);
+  const pixels = ctx.getImageData(0, 0, width, height).data;
+  let bytes = '';
+  for (let i = 0; i < pixels.length; i += 4)
+    bytes += String.fromCharCode(pixels[i]!, pixels[i + 1]!, pixels[i + 2]!);
+  return { width, height, rgb: btoa(bytes) };
 }

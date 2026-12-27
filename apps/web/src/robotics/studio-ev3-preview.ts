@@ -105,12 +105,51 @@ export function ev3FloorColor(field: RoboticsWorldDocument['field']): string {
   return field.floorColor ?? surfaces[field.surface ?? 'smooth'];
 }
 
+const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+export function imageFloorColor(field: RoboticsWorldDocument['field'], point: RoboticsPoint) {
+  let color = ev3FloorColor(field);
+  for (const image of field.visuals ?? []) {
+    const probe = image.imageProbe;
+    if (image.kind !== 'image' || !image.imageSensing || !probe) continue;
+    const dx = point.xMeters - image.xMeters - image.widthMeters / 2,
+      dy = point.yMeters - image.yMeters - image.heightMeters / 2;
+    const theta = image.rotationRadians ?? 0,
+      c = Math.cos(theta),
+      s = Math.sin(theta);
+    const x = 0.5 + (c * dx + s * dy) / image.widthMeters,
+      y = 0.5 + (s * dx - c * dy) / image.heightMeters;
+    if (x < 0 || x > 1 || y < 0 || y > 1) continue;
+    const offset =
+      4 *
+      (Math.min(probe.height - 1, Math.floor(y * probe.height)) * probe.width +
+        Math.min(probe.width - 1, Math.floor(x * probe.width)));
+    let rgb = 0;
+    for (let i = 0; i < 4; i++) rgb = rgb * 64 + alphabet.indexOf(probe.rgb[offset + i]!);
+    const base = parseInt(color.slice(1), 16),
+      opacity = image.imageOpacity ?? 1;
+    color =
+      '#' +
+      [16, 8, 0]
+        .map((shift) =>
+          Math.round(((base >> shift) & 255) * (1 - opacity) + ((rgb >> shift) & 255) * opacity)
+            .toString(16)
+            .padStart(2, '0'),
+        )
+        .join('');
+  }
+  return color;
+}
+
 export function sampleEv3Floor(field: RoboticsWorldDocument['field'], point: RoboticsPoint) {
   if (
     point.xMeters < 0 ||
     point.xMeters > field.widthMeters ||
     point.yMeters < 0 ||
-    point.yMeters > field.heightMeters
+    point.yMeters > field.heightMeters ||
+    (field.table === 'circle' &&
+      field.widthMeters === field.heightMeters &&
+      Math.hypot(point.xMeters - field.widthMeters / 2, point.yMeters - field.heightMeters / 2) >
+        field.widthMeters / 2)
   )
     return { kind: 'outside' } as const;
   for (let index = field.floorMarks.length - 1; index >= 0; index--) {
@@ -124,5 +163,9 @@ export function sampleEv3Floor(field: RoboticsWorldDocument['field'], point: Rob
     )
       return { kind: 'floor', color: '#27323d' } as const;
   }
-  return { kind: 'floor', color: ev3FloorColor(field) } as const;
+  const color = imageFloorColor(field, point);
+  const rgb = parseInt(color.slice(1), 16);
+  const dark = 0.299 * (rgb >> 16) + 0.587 * ((rgb >> 8) & 255) + 0.114 * (rgb & 255) < 128;
+  if (dark && color !== ev3FloorColor(field)) return { kind: 'mark', color } as const;
+  return { kind: 'floor', color } as const;
 }

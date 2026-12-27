@@ -1,3 +1,4 @@
+import { isRoundTable, roundGap } from './field-perimeter.js';
 import { bodyRotation, bodyExtents } from './world-tilt.js';
 import { obstacleFootprints, terrainHeight } from './world-terrain.js';
 import type {
@@ -124,6 +125,22 @@ export function rectangleGap(first: Rectangle, second: Rectangle): number {
 }
 
 export function rectangleBoundaryGap(world: RoboticsWorldDocument, rectangle: Rectangle): number {
+  if (
+    world.physicsProfile !== 'kinematic-rover-discs-v1' &&
+    isRoundTable(world.field) &&
+    world.field.border !== false
+  ) {
+    const c = Math.cos(rectangle.angle),
+      s = Math.sin(rectangle.angle);
+    let gap = Infinity;
+    for (const x of [-rectangle.halfX, rectangle.halfX])
+      for (const y of [-rectangle.halfY, rectangle.halfY])
+        gap = Math.min(
+          gap,
+          roundGap(world.field, rectangle.x + c * x - s * y, rectangle.y + s * x + c * y),
+        );
+    return gap;
+  }
   const ex = projectionRadius(rectangle, 1, 0);
   const ey = projectionRadius(rectangle, 0, 1);
   return Math.min(
@@ -187,11 +204,17 @@ export function findRoboticsCollision(
   return null;
 }
 
-function ballBoundaryGap(
+export function ballBoundaryGap(
   world: RoboticsWorldDocument,
   point: RoboticsPoint,
   radius: number,
 ): number {
+  if (
+    world.physicsProfile !== 'kinematic-rover-discs-v1' &&
+    isRoundTable(world.field) &&
+    world.field.border !== false
+  )
+    return roundGap(world.field, point.xMeters, point.yMeters) - radius;
   return Math.min(
     point.xMeters - radius,
     point.yMeters - radius,

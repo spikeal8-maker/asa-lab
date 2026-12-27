@@ -1,4 +1,5 @@
 import type { FieldResize } from './studio-field-handles';
+import { studioLineProbe } from './studio-line-probe';
 import { rangeHardware } from './studio-sensors';
 import { rearLineCount, rangeSockets, socketReading } from '@asa-lab/robotics/document';
 import type { RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
@@ -47,7 +48,9 @@ const GROUND = 0.002;
 const START_SIZE = 0.3;
 const TRAIL_CAPACITY = 800;
 const BODY_Z = new THREE.Vector3(0, 0, 1);
+// Up to 640 segments must all remain between background images and labels.
 const MARK_ORDER = 10;
+const markOrder = (index: number) => MARK_ORDER + index / 10;
 const DECORATION_ORDER = 100;
 const START_ORDER = 200;
 export const SPATIAL_FIELD_BACKGROUND = 0xeceff4;
@@ -114,15 +117,18 @@ function addGroundLines(
   step: number,
   material: THREE.LineBasicMaterial,
   z: number,
+  round = false,
 ): void {
   const positions: number[] = [];
   for (let column = 1; column * step < width; column++) {
     const x = column * step;
-    positions.push(x, 0, z, x, height, z);
+    const margin = round ? height / 2 - Math.sqrt(x * (width - x)) : 0;
+    positions.push(x, margin, z, x, height - margin, z);
   }
   for (let row = 1; row * step < height; row++) {
     const y = row * step;
-    positions.push(0, y, z, width, y, z);
+    const margin = round ? width / 2 - Math.sqrt(y * (height - y)) : 0;
+    positions.push(margin, y, z, width - margin, y, z);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -202,7 +208,11 @@ function createDecorations(
     const { widthMeters: width, heightMeters: height } = visual;
     const key: RoboticsObjectKey = `decoration:${visual.id}`;
     const group = new THREE.Group();
-    group.position.set(visual.xMeters + width / 2, visual.yMeters + height / 2, GROUND * 1.5);
+    group.position.set(
+      visual.xMeters + width / 2,
+      visual.yMeters + height / 2,
+      visual.kind === 'image' ? GROUND * 0.45 : GROUND * 1.5,
+    );
     group.rotation.z = visual.rotationRadians ?? 0;
     parent.add(group);
     if (visual.kind === 'text' || visual.kind === 'image') {
@@ -237,7 +247,7 @@ function createDecorations(
           clippingPlanes,
         }),
       );
-      item.renderOrder = DECORATION_ORDER + index * 2;
+      item.renderOrder = visual.kind === 'image' ? index / 100 + 1 : DECORATION_ORDER + index * 2;
     } else {
       const circle = visual.kind === 'circle';
       const bounds = circle
@@ -981,6 +991,9 @@ function placementGeometryKey(placement: SpatialPlacement): string {
 
 export interface FieldGuides {
   range: 'always' | 'off';
+  lineSensors: boolean;
+  zoneNumbers: boolean;
+  finishEffects: boolean;
   trail: boolean;
   start: boolean;
   labels: boolean;
@@ -988,6 +1001,9 @@ export interface FieldGuides {
 }
 export const defaultFieldGuides: FieldGuides = {
   range: 'off',
+  lineSensors: false,
+  zoneNumbers: true,
+  finishEffects: true,
   trail: true,
   start: true,
   labels: true,
@@ -1014,6 +1030,7 @@ export function createFieldSpatialScene(
   const objects = new Map<RoboticsObjectKey, THREE.Object3D>();
   const previewRoots = new Map<RoboticsObjectKey, Set<THREE.Object3D>>();
   const previewPositions = new Map<THREE.Object3D, THREE.Vector3>();
+  const previewRotations = new Map<THREE.Object3D, THREE.Quaternion>();
   const objectKeys = new WeakMap<THREE.Object3D, RoboticsObjectKey>();
   function addPickable(key: RoboticsObjectKey, item: THREE.Object3D): void {
     item.name ||= key;
@@ -1050,32 +1067,64 @@ export function createFieldSpatialScene(
     height / 2,
     -0.006,
   );
-  // Low visual perimeter only: outside canonical XY and absent from picking/physics.
-  const rimMaterial = assembly ? metal(0x69727d, 0.7, 0.04) : metal(0x47505b, 0.78);
+  // The visible rim sits outside the field. The simulation owns its contact planes.
+
   const rimWidth = assembly
     ? 0.035
     : Math.min(0.045, Math.max(0.018, Math.max(width, height) * 0.008));
   const rimHeight = assembly ? 0.0475 : rimWidth * 1.25;
-  if (roundTable) addMesh(scene, rim(width / 2, 0.005), rimMaterial, width / 2, height / 2);
-  else {
-    for (const y of [-rimWidth / 2, height + rimWidth / 2])
+  if (field.border !== false) {
+    const rimMaterial = assembly ? metal(0x69727d, 0.7, 0.04) : metal(0x47505b, 0.78);
+    if (roundTable) {
+      const radius = width / 2;
+      rimMaterial.side = THREE.DoubleSide;
+      const wall = new THREE.CylinderGeometry(
+        radius + 0.025,
+        radius + 0.025,
+        0.055,
+        128,
+        1,
+        true,
+      ).rotateX(Math.PI / 2);
+      addMesh(scene, wall, rimMaterial, radius, radius, 0.0275);
       addMesh(
         scene,
-        new THREE.BoxGeometry(width + rimWidth * 2, rimWidth, rimHeight),
-        rimMaterial,
-        width / 2,
-        y,
-        rimHeight / 2,
+        new THREE.RingGeometry(radius + 0.009, radius + 0.034, 128),
+        metal(0x7b8da7, 0.65),
+        radius,
+        radius,
+        0.055,
       );
-    for (const x of [-rimWidth / 2, width + rimWidth / 2])
-      addMesh(
-        scene,
-        new THREE.BoxGeometry(rimWidth, height, rimHeight),
-        rimMaterial,
-        x,
-        height / 2,
-        rimHeight / 2,
-      );
+    } else {
+      for (const y of [-rimWidth / 2, height + rimWidth / 2])
+        addMesh(
+          scene,
+          new THREE.BoxGeometry(width + rimWidth * 2, rimWidth, rimHeight),
+          rimMaterial,
+          width / 2,
+          y,
+          rimHeight / 2,
+        );
+      for (const x of [-rimWidth / 2, width + rimWidth / 2])
+        addMesh(
+          scene,
+          new THREE.BoxGeometry(rimWidth, height, rimHeight),
+          rimMaterial,
+          x,
+          height / 2,
+          rimHeight / 2,
+        );
+    }
+  } else {
+    // Match the flat surrounding floor used by the unbounded simulation.
+    addMesh(
+      scene,
+      new THREE.PlaneGeometry(Math.max(20, width + 4), Math.max(20, height + 4)),
+      metal(0xe8ecf1, 0.98),
+      width / 2,
+      height / 2,
+      -0.013,
+    );
   }
   accentEdges(scene);
   const metricGrid = new THREE.Group();
@@ -1093,6 +1142,7 @@ export function createFieldSpatialScene(
       depthWrite: false,
     }),
     GROUND / 4,
+    roundTable,
   );
   if (field.tiles?.enabled) {
     addGroundLines(
@@ -1107,6 +1157,7 @@ export function createFieldSpatialScene(
         depthWrite: false,
       }),
       GROUND / 3,
+      roundTable,
     );
   }
 
@@ -1149,6 +1200,52 @@ export function createFieldSpatialScene(
   );
   startText.renderOrder = START_ORDER + 2;
   const startGuides = [startFill, startBorder, startText];
+  // A centimetre-sized light patch, drawn through the sensor housing.
+  // Never pickable and never added to the physical field.
+  const spots: THREE.Mesh[] = [];
+  function showProbes(
+    pose: RoboticsWorldState['pose'],
+    chassis: RoboticsWorldState['chassis'],
+    enabled: boolean,
+  ) {
+    for (const spot of spots) if (spot) spot.visible = false;
+    if (!assembly || !enabled) return;
+    for (let i = 0; i < 3 + rear; i++) {
+      const point = studioLineProbe(assembly, pose, field, i, chassis, rear);
+      if (
+        !point ||
+        point.xMeters < 0 ||
+        point.yMeters < 0 ||
+        point.xMeters > width ||
+        point.yMeters > height
+      )
+        continue;
+      let spot = spots[i];
+      if (!spot) {
+        const ink = (color: number) =>
+          new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity: 0.93,
+            depthTest: false,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          });
+        spot = addMesh(scene, new THREE.CircleGeometry(0.007, 28), ink(0xfe4056));
+        spot.name = 'line-sensor-spot-' + i;
+        spot.renderOrder = 950;
+        const ring = addMesh(spot, new THREE.RingGeometry(0.007, 0.009, 28), ink(0xffffff));
+        ring.renderOrder = 951;
+        spots[i] = spot;
+      }
+      spot.visible = true;
+      spot.position.set(
+        point.xMeters,
+        point.yMeters,
+        GROUND * 2 + terrainHeight(field.obstacles, point.xMeters, point.yMeters),
+      );
+    }
+  }
   for (const guide of startGuides) guide.name = 'start-guide';
 
   const zones: THREE.Object3D[] = [];
@@ -1234,7 +1331,7 @@ export function createFieldSpatialScene(
           0.0009,
         );
         badge.name = 'course-label';
-        badge.renderOrder = rim.renderOrder = MARK_ORDER + field.floorMarks.length + 2;
+        badge.renderOrder = rim.renderOrder = markOrder(field.floorMarks.length + 2);
         if (zone.direction !== undefined) {
           const arrow = addMesh(
             item,
@@ -1259,7 +1356,7 @@ export function createFieldSpatialScene(
         });
       }
     }
-    item.renderOrder = MARK_ORDER + index;
+    item.renderOrder = markOrder(index);
     // A stamp can consist of several marks. All select its same authored group.
     const key: RoboticsObjectKey = mark.groupId ? `mark-group:${mark.groupId}` : `mark:${mark.id}`;
     if (mark.backingMeters && mark.groupPivot) {
@@ -1276,7 +1373,7 @@ export function createFieldSpatialScene(
         mark.groupPivot.yMeters,
         GROUND / 2,
       );
-      backing.renderOrder = MARK_ORDER + index - 0.5;
+      backing.renderOrder = markOrder(index - 0.5);
       addPickable(key, backing);
       markingObjects.push(backing);
     }
@@ -1499,8 +1596,43 @@ export function createFieldSpatialScene(
   });
   const axis = new THREE.Vector3(0, 0, 1);
   const delta = new THREE.Vector3();
-  // Keep the legacy wireframe for planar marks. Studio solids get a
-  // ground contact silhouette instead of an axis-aligned cage around the CAD.
+  // Only legacy fields use the wireframe. Studio highlights follow the
+  // authored shape, including rotated images and each segment of a tile.
+  const strokes = new THREE.Group();
+  scene.add(strokes);
+  const strokeInk = new THREE.MeshBasicMaterial({
+    color: 0x355cff,
+    transparent: true,
+    opacity: 0.45,
+    depthTest: false,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  let strokeKey: RoboticsObjectKey | null = null;
+  function highlightStroke(key: RoboticsObjectKey | null) {
+    if (key !== strokeKey) {
+      strokes.clear();
+      strokeKey = key;
+      if (key)
+        for (const root of previewRoots.get(key) ?? []) {
+          if (!(root instanceof THREE.Mesh)) continue;
+          // Reuse the precise stroke mesh including any terrain projection.
+          const selection = addMesh(strokes, root.geometry, strokeInk);
+          selection.renderOrder = 400;
+          selection.raycast = () => {};
+          selection.name = 'selected-stroke';
+        }
+    }
+    if (!key) return;
+    let index = 0;
+    for (const root of previewRoots.get(key) ?? []) {
+      if (!(root instanceof THREE.Mesh)) continue;
+      const selection = strokes.children[index++]!;
+      selection.position.copy(root.position);
+      selection.quaternion.copy(root.quaternion);
+      selection.visible = root.visible;
+    }
+  }
   const outline = new THREE.Box3Helper(new THREE.Box3(), assembly ? 0x4863ff : 0x00697e);
   outline.visible = false;
   const selectionFrame = new THREE.Group();
@@ -1657,6 +1789,7 @@ export function createFieldSpatialScene(
     if (!root) return;
     const position = root.position.clone(),
       scale = root.scale.clone();
+    const planar = value.key.startsWith('decoration:');
     const original = field.bodies?.find((b) => value.key === 'body:' + b.id);
     restoreSize = (restoreContact) => {
       root.position.copy(position);
@@ -1667,7 +1800,8 @@ export function createFieldSpatialScene(
           original,
           value.size[0] / value.scale.x / 2,
           value.size[1] / value.scale.y / 2,
-          false,
+          planar &&
+            field.visuals?.find((v) => value.key === 'decoration:' + v.id)?.kind === 'circle',
         );
     };
     root.scale.multiply(value.scale);
@@ -1675,7 +1809,13 @@ export function createFieldSpatialScene(
     const dz = (value.size[2] * (1 - 1 / value.scale.z)) / 2;
     root.position.add(new THREE.Vector3(0, 0, -dz).applyQuaternion(root.quaternion));
     const body = value.world.field.bodies?.find((b) => value.key === 'body:' + b.id);
-    contact(root, body, value.size[0] / 2, value.size[1] / 2, false);
+    contact(
+      root,
+      body,
+      value.size[0] / 2,
+      value.size[1] / 2,
+      planar && field.visuals?.find((v) => value.key === 'decoration:' + v.id)?.kind === 'circle',
+    );
   }
   footprint.visible = false;
   scene.add(footprint);
@@ -1701,13 +1841,15 @@ export function createFieldSpatialScene(
     distance: RoboticsDistanceMeasurement | undefined,
     grid: boolean,
     selection: RoboticsObjectKey | null,
-    preview?: { key: RoboticsObjectKey; dxMeters: number; dyMeters: number } | null,
+    preview?: import('./RobotFieldSpatialView').SpatialObjectPreview | null,
     guides: FieldGuides = defaultFieldGuides,
   ): void {
     previewResize(null);
     // Restore exact base transforms: drafts never accumulate deltas or rebuild resources.
     for (const [item, position] of previewPositions) item.position.copy(position);
     previewPositions.clear();
+    for (const [item, rotation] of previewRotations) item.quaternion.copy(rotation);
+    previewRotations.clear();
     updateStudioRobotWheels(robot, state);
     const pose = state?.pose ?? world.initialPose;
     const reference = state?.atMicroseconds ? robot.position.z : 0;
@@ -1781,6 +1923,18 @@ export function createFieldSpatialScene(
         );
       } else item.rotation.z = current.headingRadians;
     }
+    showProbes(
+      preview?.key === 'robot'
+        ? {
+            ...pose,
+            xMeters: pose.xMeters + preview.dxMeters,
+            yMeters: pose.yMeters + preview.dyMeters,
+            headingRadians: pose.headingRadians + (preview.yaw ?? 0),
+          }
+        : pose,
+      state?.chassis,
+      guides.lineSensors,
+    );
     path.visible = guides.trail;
     for (const zone of zones) zone.visible = guides.zones;
     for (const mark of courseSigns) {
@@ -1790,7 +1944,7 @@ export function createFieldSpatialScene(
           : mark.role === 'start'
             ? state?.course?.startedAt != null
             : state?.course?.passed.includes(mark.id);
-      mark.badge.visible = guides.labels;
+      mark.badge.visible = guides.zoneNumbers;
       if (visited) mark.ink.color.setHex(0x25c285);
       else mark.ink.color.copy(mark.color);
     }
@@ -1882,7 +2036,7 @@ export function createFieldSpatialScene(
       volume.quaternion.setFromUnitVectors(axis, delta.normalize());
       volume.visible = true;
     }
-    metricGrid.visible = grid && !roundTable;
+    metricGrid.visible = grid;
 
     if (preview && [preview.dxMeters, preview.dyMeters].every(Number.isFinite)) {
       const roots = new Set(previewRoots.get(preview.key));
@@ -1891,6 +2045,12 @@ export function createFieldSpatialScene(
         previewPositions.set(item, item.position.clone());
         item.position.x += preview.dxMeters;
         item.position.y += preview.dyMeters;
+        if (preview.yaw && preview.pivot) {
+          previewRotations.set(item, item.quaternion.clone());
+          const pivot = new THREE.Vector3(preview.pivot.xMeters, preview.pivot.yMeters, 0);
+          item.position.sub(pivot).applyAxisAngle(BODY_Z, preview.yaw).add(pivot);
+          item.rotateOnWorldAxis(BODY_Z, preview.yaw);
+        }
       }
     }
     const selected = selection ? objects.get(selection) : null;
@@ -1899,11 +2059,34 @@ export function createFieldSpatialScene(
         ? selected
         : undefined,
     );
-    outline.visible =
-      !!selected &&
-      (!assembly || !!selection?.startsWith('mark') || !!selection?.startsWith('decoration:'));
+    outline.visible = !!selected && !assembly;
     footprint.visible = false;
+    const planar = assembly && selection && selected?.visible;
+    const visual =
+      planar && selection.startsWith('decoration:')
+        ? field.visuals?.find((v) => selection === 'decoration:' + v.id)
+        : undefined;
+    const area =
+      planar && selection.startsWith('mark:')
+        ? field.floorMarks.find((m) => selection === 'mark:' + m.id)
+        : undefined;
+    highlightStroke(
+      planar && selection.startsWith('mark') && area?.kind !== 'area' ? selection : null,
+    );
     if (selected) {
+      if (visual || area?.kind === 'area') {
+        const shape = visual ?? (area?.kind === 'area' ? area : undefined);
+        if (shape) {
+          footprint.visible = true;
+          contact(
+            selected,
+            undefined,
+            shape.widthMeters / 2,
+            shape.heightMeters / 2,
+            shape.kind === 'circle' || (shape.kind === 'area' && shape.zone?.role === 'checkpoint'),
+          );
+        }
+      }
       const body = selection?.startsWith('body:')
         ? field.bodies?.find((item) => selection === 'body:' + item.id)
         : undefined;
@@ -2111,16 +2294,17 @@ export function createFieldSpatialScene(
       if (!(hit.object instanceof THREE.Mesh) || hit.object.material === shadowMaterial)
         return false;
       return (
-        hit.object.renderOrder < MARK_ORDER ||
+        hit.object.renderOrder < 1 ||
         (hit.point.x >= 0 && hit.point.x <= width && hit.point.y >= 0 && hit.point.y <= height)
       );
     });
     const closest = hits[0];
-    if (closest && closest.object.renderOrder >= MARK_ORDER) {
+    if (closest && closest.object.renderOrder >= 1 && closest.object.renderOrder < START_ORDER) {
       // Overlays are drawn in document order even if their planes differ by a few millimetres.
       // Solid objects still win by depth, in the same way they occlude paint in the renderer.
       const topOverlay = hits.reduce((best, hit) => {
-        return hit.distance - closest.distance < 0.004 &&
+        return Math.abs(hit.point.z - closest.point.z) < 0.004 &&
+          hit.object.renderOrder < START_ORDER &&
           hit.object.renderOrder > best.object.renderOrder
           ? hit
           : best;
@@ -2144,6 +2328,8 @@ export function createFieldSpatialScene(
 
   function dispose(): void {
     clearPlacementPreview();
+    strokes.clear();
+    strokeInk.dispose();
     disposeDecorations();
     highlight();
     disposeStudioRobotModel(robot);

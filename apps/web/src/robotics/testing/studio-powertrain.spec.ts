@@ -226,3 +226,30 @@ it('returns a reaction to upstream joints when a pad hits a loose object', () =>
   expect(first.jointReactionsNm?.some((torque) => Math.abs(torque) > 0.00001)).toBe(true);
   expect(first.jointReactionsNm).toHaveLength(4);
 });
+
+it.each(['user', 'round'] as const)(
+  'uses the v29 motor pair offset on every %s axle and keeps ideal motors matched',
+  (model) => {
+    const { world, drive } = scene(model, 2);
+    const run = (driveMode: 'ideal' | 'realistic', driveMismatch: number) => {
+      const source = { ...world, physics: { ...world.physics, driveMode, driveMismatch } };
+      const runtime = createRoboticsRuntime(source, model, drive);
+      runtime.advance(frame(0, 86));
+      return runtime.advance(frame(650, 86));
+    };
+    const balanced = run('realistic', 0),
+      skew = run('realistic', 12),
+      ideal = run('ideal', 12);
+    expect(skew.haltReason).toBeNull();
+    expect(skew.pose.headingRadians).toBeLessThan(balanced.pose.headingRadians - 0.02);
+    for (const pair of skew.drive!.axles!)
+      expect(pair.left.turns).toBeGreaterThan(pair.right.turns);
+    for (const pair of ideal.drive!.axles!) {
+      expect(pair.left.rpm).toBeCloseTo(86);
+      expect(pair.right.rpm).toBeCloseTo(86);
+      expect(pair.left.loadN).toBeGreaterThan(0);
+    }
+    expect(ideal.pose.xMeters).toBeGreaterThan(0.38);
+    expect(run('ideal', 0).pose).toEqual(ideal.pose);
+  },
+);
