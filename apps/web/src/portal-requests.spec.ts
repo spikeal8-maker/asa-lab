@@ -414,7 +414,41 @@ describe('interactive capacity and body lifecycle', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('does not strand portal reads behind a slow inbox or a changed session', async () => {
+  it('does not let a queued poll from a previous session consume the opening pair', async () => {
+    vi.useFakeTimers();
+    const pending = deferred<void>();
+    const mock = vi.fn<typeof fetch>(async () => {
+      await pending.promise;
+      return Response.json({});
+    });
+    vi.stubGlobal('fetch', mock);
+    const polls = {
+      priority: 'low' as const,
+      headers: { 'x-game-presence': '1', 'x-game-cards': '1' },
+    };
+    const chess = '/api/games/chess/notifications';
+    const old = Array.from({ length: 4 }, (_, i) => call('/api/modules?old=' + i));
+    const stale = call(chess, polls);
+    expect(mock).toHaveBeenCalledTimes(4);
+    invalidatePortalSession();
+    await Promise.all(old);
+    expect(await stale).toMatchObject({ ok: false, error: { code: 'request_cancelled' } });
+    expect(mock).toHaveBeenCalledTimes(4);
+    const next = [
+      call(chess, polls),
+      call('/api/games/checkers/notifications', polls),
+      call('/api/auth/me'),
+      call('/api/modules'),
+    ];
+    const count = mock.mock.calls.length;
+    pending.resolve();
+    await Promise.all(next);
+    expect(count).toBe(7);
+    expect(mock).toHaveBeenCalledTimes(8);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not strand portal reads behind a slow inbox', async () => {
     vi.useFakeTimers();
     const controllers = [new AbortController(), new AbortController()];
     const account = deferred<Response>();

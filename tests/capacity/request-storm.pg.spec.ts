@@ -784,7 +784,10 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
                 ]
               : [],
           );
-          expect(opening.length).toBeGreaterThan(0);
+          expect(opening).toHaveLength(fixture.users * 2);
+          expect(reads).toHaveLength(opening.length);
+          const outsideMs = stormQuantiles(opening.map((t) => t.outside));
+          expect(outsideMs.count).toBe(opening.length);
           console.log(
             '[request-storm] opening-browser',
             JSON.stringify({
@@ -792,7 +795,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
               measured: opening.length,
               deliveryMs: stormQuantiles(opening.map((t) => t.delivery)),
               browserMs: stormQuantiles(opening.map((t) => t.total)),
-              outsideMs: stormQuantiles(opening.map((t) => t.outside)),
+              outsideMs,
               beforeSendMs: stormQuantiles(opening.map((t) => t.beforeSend)),
               bodyMs: stormQuantiles(opening.map((t) => t.body)),
             }),

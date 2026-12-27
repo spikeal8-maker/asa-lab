@@ -8,7 +8,7 @@ import {
   type GameNotificationInbox,
   type GameNotificationSnapshot,
 } from './game-notification-coordinator';
-import { observeGameNotificationActivity } from './game-notification-tabs';
+import { listenForNotifications, observeGameNotificationActivity } from './game-notification-tabs';
 
 interface Invitation {
   card?: ChessNetworkLobby['incoming'][number];
@@ -199,9 +199,11 @@ function createOwner(actor: string): NotificationOwner {
     activity = next;
     updateCadence();
   });
-  window.addEventListener('hashchange', coordinator.enterGames);
-  window.addEventListener('pointerdown', unlockAudio);
-  window.addEventListener('keydown', unlockAudio);
+  const unbind = listenForNotifications(window, {
+    hashchange: coordinator.enterGames,
+    pointerdown: unlockAudio,
+    keydown: unlockAudio,
+  });
   const entry: NotificationOwner = {
     actor,
     subscribers: 0,
@@ -215,9 +217,7 @@ function createOwner(actor: string): NotificationOwner {
       lifetime.abort();
       coordinator.stop();
       unobserve();
-      window.removeEventListener('hashchange', coordinator.enterGames);
-      window.removeEventListener('pointerdown', unlockAudio);
-      window.removeEventListener('keydown', unlockAudio);
+      unbind();
       if (owner === entry) {
         owner = undefined;
         publish(empty);
