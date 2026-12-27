@@ -117,6 +117,7 @@ const schoolPendingFiles = [
   '0383_games_teacher_classes.sql',
   '0384_games_pupil_seats.sql',
   '0385_learning_media_objects.sql',
+  '0386_learning_media_backfill.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.

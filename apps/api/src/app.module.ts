@@ -101,6 +101,7 @@ import { LearningEssayAttemptsController } from './learning-essay-attempts.contr
 import { RoboticsEvidenceController } from './robotics-evidence.controller.js';
 import { LearningContentController } from './learning-content.controller.js';
 import { LearningQuizAttemptsController } from './learning-quiz-attempts.controller.js';
+import { LearningMediaBackfillService } from './learning-media-backfill.service.js';
 import { LearningRemindersService } from './learning-reminders.service.js';
 import { GalleryController } from './gallery.controller.js';
 import {
@@ -368,6 +369,7 @@ export class AppModule {
         { provide: APP_GUARD, useClass: AccountVerificationGuard },
         { provide: AdminLogsService, useFactory: () => new AdminLogsService() },
         LearningRemindersService,
+        LearningMediaBackfillService,
         { provide: TOKENS.pool, useValue: pool },
         {
           provide: TOKENS.presentationPreferences,
