@@ -804,6 +804,11 @@ const upgradeArtifacts = [
     '0385_learning_media_objects.sql',
     'ec3dc4837bbd60f0f45e5a1aeda2c3c68af59503ebc111be96ab46698e4ba36d',
   ],
+  [
+    '0386',
+    '0386_learning_media_backfill.sql',
+    '17f8416537cdf673e3f76271ab356e4c2d5575d14dc7ac6a0edebec17a519b65',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

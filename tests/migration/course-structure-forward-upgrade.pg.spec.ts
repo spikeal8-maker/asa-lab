@@ -255,6 +255,7 @@ describe('Course Builder structure forward upgrade', () => {
         '0383', // 0383_games_teacher_classes.sql
         '0384', // 0384_games_pupil_seats.sql
         '0385', // 0385_learning_media_objects.sql
+        '0386', // 0386_learning_media_backfill.sql
       ];
       const pre153 = plan.filter((item) => Number(item.version) <= 152);
       const upgradePlan = plan.filter((item) => Number(item.version) > 152);
@@ -669,6 +670,7 @@ describe('Course Builder structure forward upgrade', () => {
           '0383', // 0383_games_teacher_classes.sql
           '0384', // 0384_games_pupil_seats.sql
           '0385', // 0385_learning_media_objects.sql
+          '0386', // 0386_learning_media_backfill.sql
         ]);
         expect(
           await applyIsolatedTestPlan(

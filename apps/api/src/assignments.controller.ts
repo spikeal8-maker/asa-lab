@@ -679,7 +679,7 @@ export class AssignmentsController {
     return reply
       .header('content-type', row.content_type)
       .header('cache-control', 'private, max-age=300')
-      .send(row.bytes);
+      .send((await resolveMedia(row.bytes)).bytes);
   }
 
   /** Every class this teacher runs, and whether this task is in it. */
