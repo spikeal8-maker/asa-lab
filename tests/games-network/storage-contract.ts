@@ -553,6 +553,59 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     });
   }, 60000);
 
+  it.each([7, 30])(
+    'drops expired scores at the moving %i-day cutoff on a warm board',
+    async (days) => {
+      const f = await fixture();
+      const a = await f.seat('Rank edge');
+      await f.service.policy(
+        f.source,
+        f.classroomId,
+        { enabled: true, scope: 'classroom', expectedVersion: 0 },
+        randomUUID(),
+      );
+      const player = (await f.service.access(a.source)).player.playerId;
+      const board = () => f.service.champions(a.source, 'schulte', 'classroom', 5, days);
+      const bucket = 'classroom:' + f.classroomId + ':' + days;
+      const history = async () =>
+        (
+          await f.admin.query(
+            'SELECT computed_at::text stamp, totals FROM games.ranking_history WHERE bucket=$1',
+            [bucket],
+          )
+        ).rows;
+      // One timely finish, one offline receipt within the historical period and
+      // one live receipt. All three are in the first minute of the rolling window.
+      await f.admin.query(
+        `INSERT INTO games.schulte_times(player_id,size,elapsed,circle,affiliations,played_at,recorded_at)
+      SELECT $1,5,elapsed,'classroom',jsonb_build_array(jsonb_build_object('classroomId',$2::uuid)),
+        played,coalesce(receipt,played)
+      FROM (VALUES (18000,NULL::timestamptz),(15000,now()-interval '2 hours'),(16000,now())) s(elapsed,receipt)
+      CROSS JOIN (SELECT now()-make_interval(hours=>24*$3::int)+interval '45 seconds' played) edge`,
+        [player, f.classroomId, days],
+      );
+      expect(await board()).toMatchObject({
+        leaders: [{ games: 3, score: 15000 }],
+        self: { rank: 1, honors: ['schulte'] },
+        recent: 15000,
+      });
+      const first = await history();
+      // Move just the synthetic times over the cutoff instead of sleeping or
+      // invalidating the snapshot. Its stable middle must be reusable unchanged.
+      await f.admin.query(
+        "UPDATE games.schulte_times SET played_at=played_at-interval '1 minute' WHERE player_id=$1",
+        [player],
+      );
+      expect(await board()).toMatchObject({
+        leaders: [],
+        self: { games: 0, honors: [] },
+        recent: null,
+      });
+      expect(await history()).toEqual(first);
+      expect(first).toMatchObject([{ totals: [] }]);
+    },
+    30000,
+  );
   it('reuses historical totals, merges a fresh finish once and rechecks access on warm reads', async () => {
     const f = await fixture();
     const a = await f.seat('Rank A');
@@ -607,7 +660,7 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
         'SELECT * FROM games.award_snapshots',
         'SELECT * FROM games.ranking_history',
         "SELECT * FROM games.ranking_totals('platform',30,NULL)",
-        "SELECT * FROM games.ranking_window('platform',NULL,now(),NULL,now())",
+        "SELECT * FROM games.ranking_window('platform',NULL,now(),NULL,now(),NULL)",
         'SELECT games.cached_awards(NULL,NULL)',
         "SELECT games.rank_for_circle('chess','platform',5,30,true,NULL)",
         'SELECT * FROM games.chess_presence',

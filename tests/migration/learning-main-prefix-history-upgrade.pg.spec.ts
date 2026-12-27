@@ -777,7 +777,7 @@ const upgradeArtifacts = [
   [
     '0380',
     '0380_games_ranking_history.sql',
-    '7d4b70ac148ddeef1bb94c176653d27db5409f37166ffb0ba4dcbc44834c5145',
+    'c0a7b88b40d473fbed0868b74a27de3d72f34f6078f1a95bc22a056d66adbb41',
   ],
   [
     '0381',

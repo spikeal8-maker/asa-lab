@@ -15,9 +15,10 @@ REVOKE ALL ON games.ranking_history FROM PUBLIC,asalab_app;
 ALTER TABLE games.schulte_times ADD COLUMN recorded_at timestamptz;
 ALTER TABLE games.schulte_times ALTER COLUMN recorded_at SET DEFAULT clock_timestamp();
 CREATE INDEX games_schulte_delta ON games.schulte_times(circle,coalesce(recorded_at,played_at));
+CREATE INDEX games_schulte_expiry ON games.schulte_times(circle,played_at);
 CREATE INDEX games_bot_delta ON games.bot_wins(played_at);
 
-CREATE FUNCTION games.ranking_window(p_scope text,a jsonb,since_time timestamptz,until_time timestamptz,window_start timestamptz)
+CREATE FUNCTION games.ranking_window(p_scope text,a jsonb,since_time timestamptz,until_time timestamptz,window_start timestamptz,receipt_end timestamptz)
 RETURNS TABLE(category text,player_id uuid,score bigint,total bigint,wins bigint)
 LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
  WITH results AS (
@@ -35,7 +36,8 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
    UNION ALL
    SELECT 'schulte-'||size,player_id,affiliations,elapsed FROM games.schulte_times
    WHERE played_at>=window_start AND coalesce(recorded_at,played_at)>=since_time
-     AND (until_time IS NULL OR coalesce(recorded_at,played_at)<until_time) AND circle=p_scope
+     AND (until_time IS NULL OR played_at<until_time)
+     AND (receipt_end IS NULL OR coalesce(recorded_at,played_at)<receipt_end) AND circle=p_scope
    UNION ALL
    SELECT game||'-bots',player_id,affiliations,points FROM games.bot_wins
    WHERE played_at>=since_time AND (until_time IS NULL OR played_at<until_time) AND p_scope=ANY(circles)
@@ -49,7 +51,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
      WHERE CASE WHEN p_scope='classroom' THEN x->>'classroomId'=y->>'classroomId' ELSE x->>'schoolId'=y->>'schoolId' END
    ) GROUP BY 1,2
 $$;
-REVOKE ALL ON FUNCTION games.ranking_window(text,jsonb,timestamptz,timestamptz,timestamptz) FROM PUBLIC,asalab_app;
+REVOKE ALL ON FUNCTION games.ranking_window(text,jsonb,timestamptz,timestamptz,timestamptz,timestamptz) FROM PUBLIC,asalab_app;
 
 -- A single room, a single school or the platform. Composite views take the
 -- exact original path rather than caching arbitrary combinations of memberships.
@@ -59,6 +61,9 @@ LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
   key_name text; stamp timestamptz:=statement_timestamp();
   since_time timestamptz:=now()-make_interval(hours=>24*p_days);
+  -- Keep the first 90s live even when another transaction refreshes the
+  -- snapshot. No member of the cached interval can expire during its use.
+  edge_end timestamptz;
   snap games.ranking_history%ROWTYPE; guard bigint; refresh boolean;
 BEGIN
   IF p_scope='platform' THEN key_name:='platform';
@@ -67,7 +72,7 @@ BEGIN
                                  WHEN p_scope='school' THEN a#>>'{affiliations,0,schoolId}' END;
   END IF;
   IF key_name IS NULL THEN
-    RETURN QUERY SELECT * FROM games.ranking_window(p_scope,a,since_time,NULL,since_time);
+    RETURN QUERY SELECT * FROM games.ranking_window(p_scope,a,since_time,NULL,since_time,NULL);
     RETURN;
   END IF;
   key_name:=key_name||':'||p_days;
@@ -84,18 +89,24 @@ BEGIN
       SELECT * INTO snap FROM games.ranking_history WHERE bucket=key_name;
       IF snap.computed_at IS NULL OR snap.computed_at<=stamp-interval '60 seconds' THEN
         -- Keep a live tail for in-flight transactions and immediate read-after-score.
+        snap.computed_at:=stamp;
+        edge_end:=stamp-make_interval(hours=>24*p_days)+interval '90 seconds';
         snap.through_time:=date_trunc('milliseconds',stamp-interval '30 seconds');
         SELECT coalesce(jsonb_agg(t),'[]') INTO snap.totals
-          FROM games.ranking_window(p_scope,a,since_time,snap.through_time,since_time) t;
+          FROM games.ranking_window(p_scope,a,edge_end,snap.through_time,edge_end,snap.through_time) t;
         INSERT INTO games.ranking_history VALUES(key_name,stamp,snap.through_time,snap.totals)
         ON CONFLICT(bucket) DO UPDATE SET computed_at=excluded.computed_at,
           through_time=excluded.through_time,totals=excluded.totals;
       END IF;
     END IF;
   END IF;
+  -- Expiring results are selected by play time; receipts at/after through_time
+  -- belong only to the live tail, including delayed Schulte submissions.
+  edge_end:=snap.computed_at-make_interval(hours=>24*p_days)+interval '90 seconds';
   RETURN QUERY SELECT * FROM jsonb_to_recordset(snap.totals)
     AS h(category text,player_id uuid,score bigint,total bigint,wins bigint)
-    UNION ALL SELECT * FROM games.ranking_window(p_scope,a,snap.through_time,NULL,since_time);
+    UNION ALL SELECT * FROM games.ranking_window(p_scope,a,since_time,edge_end,since_time,snap.through_time)
+    UNION ALL SELECT * FROM games.ranking_window(p_scope,a,snap.through_time,NULL,since_time,NULL);
 END $$;
 REVOKE ALL ON FUNCTION games.ranking_totals(text,int,jsonb) FROM PUBLIC,asalab_app;
 
