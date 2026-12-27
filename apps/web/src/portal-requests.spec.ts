@@ -387,8 +387,9 @@ describe('interactive capacity and body lifecycle', () => {
       sources.get(path)!.enqueue(new TextEncoder().encode('}'));
       sources.get(path)!.close();
     };
-    const a = call('/api/games/chess/notifications', { priority: 'low' });
-    const b = call('/api/games/checkers/notifications', { priority: 'low' });
+    const poll = { priority: 'low' as const, headers: { 'x-game-presence': '1' } };
+    const a = call('/api/games/chess/notifications', poll);
+    const b = call('/api/games/checkers/notifications', poll);
     const c = call('/api/projects?foreground=1');
     const d = call('/api/projects?foreground=2');
     const background = call('/api/modules?background=1', { priority: 'low' });
@@ -399,6 +400,10 @@ describe('interactive capacity and body lifecycle', () => {
     expect(await queued).toMatchObject({ ok: false, error: { code: 'request_cancelled' } });
     await settle();
     expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock.mock.calls.slice(0, 2).map(([, init]) => init?.priority)).toEqual([
+      'auto',
+      'auto',
+    ]);
     complete('/api/games/chess/notifications');
     await a;
     await settle();

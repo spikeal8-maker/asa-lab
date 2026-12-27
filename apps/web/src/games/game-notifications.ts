@@ -185,8 +185,13 @@ function createOwner(actor: string): NotificationOwner {
       }),
     publish: deliver,
   });
-  const updateCadence = () =>
-    coordinator.setActivity(background && activity === 'active' ? 'background' : activity);
+  let disconnected = false;
+  const updateCadence = () => {
+    if (navigator.onLine === false) disconnected = true;
+    const resumed = disconnected && activity !== 'paused';
+    coordinator.setActivity(background && activity === 'active' ? 'background' : activity, resumed);
+    if (resumed) disconnected = false;
+  };
   const unobserve = observeGameNotificationActivity((next) => {
     activity = next;
     updateCadence();
