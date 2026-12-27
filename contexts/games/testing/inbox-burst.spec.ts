@@ -28,7 +28,10 @@ function setup() {
             playerId: actor,
             incoming: [{ id: part.includes('checkers') ? 'checkers' : 'chess', expiresAt: 1 }],
           }));
-          return { rows: [{ data }] };
+          expect(sql.endsWith('; COMMIT')).toBe(true);
+          const command = actor === 'bad-commit' ? 'ROLLBACK' : 'COMMIT';
+          actor = undefined;
+          return [{ command: 'SELECT', rows: [{ data }] }, { command }];
         } else if (sql === 'COMMIT' || sql === 'ROLLBACK') {
           if (sql === 'ROLLBACK' && rollbackFails) throw Error('failed rollback');
           actor = undefined;
@@ -69,9 +72,9 @@ it('bounds checkout reuse, authenticates every queued pupil, and never keeps an 
     ]),
   );
   expect(calls.filter((sql) => sql.includes('authenticate'))).toHaveLength(9);
-  expect(calls.filter((sql) => sql === 'COMMIT')).toHaveLength(9);
+  expect(calls.filter((sql) => sql.endsWith('; COMMIT'))).toHaveLength(9);
   expect(calls.filter((sql) => sql.includes('jsonb_build_array'))).toHaveLength(9);
-  expect(calls).toHaveLength(36);
+  expect(calls).toHaveLength(27);
   expect(connect).toHaveBeenCalledTimes(3);
   expect(release).toHaveBeenCalledTimes(3);
   await poll('next');
@@ -101,7 +104,7 @@ it.each(['chess', 'checkers'] as const)(
       value: { incoming: [{ id: other }] },
     });
     expect(calls.filter((sql) => sql.includes('inbox_cards'))).toEqual([
-      `SELECT jsonb_build_array(games.inbox_cards('${other}')) data`,
+      `SELECT jsonb_build_array(games.inbox_cards('${other}')) data; COMMIT`,
     ]);
     expect(consume).toHaveBeenCalledOnce();
   },
@@ -131,11 +134,20 @@ it('discards the connection when rollback fails and preserves the timeout outcom
   expect(connect).toHaveBeenCalledTimes(2);
 });
 
+it('refuses results without COMMIT confirmation and discards the checkout', async () => {
+  const { poll, connect, release } = setup();
+  const results = await Promise.allSettled([poll('bad-commit'), poll('next')]);
+  expect(results[0]).toMatchObject({ status: 'rejected' });
+  expect(results[1]).toMatchObject({ status: 'fulfilled', value: { playerId: 'next' } });
+  expect(release).toHaveBeenNthCalledWith(1, true);
+  expect(connect).toHaveBeenCalledTimes(2);
+});
+
 it('returns a checkout whose handoff window elapsed even if another inbox is waiting', async () => {
   const { poll, connect, release } = setup();
   const now = vi.spyOn(performance, 'now').mockReturnValue(0);
   try {
-    await Promise.all([poll('slow', 'chess', () => now.mockReturnValue(160)), poll('next')]);
+    await Promise.all([poll('slow', 'chess', () => now.mockReturnValue(260)), poll('next')]);
     expect(connect).toHaveBeenCalledTimes(2);
     expect(release).toHaveBeenCalledTimes(2);
   } finally {

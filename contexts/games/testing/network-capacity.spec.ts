@@ -239,14 +239,18 @@ it.each([
 });
 
 it('pairs only opposite queued inboxes for the same source, then forgets them', async () => {
+  const authenticate = vi.fn();
   const connect = vi.fn(async () => ({
     query: vi.fn(async (sql: string) => {
+      if (sql.includes('games.authenticate')) authenticate();
       const data = sql.includes('jsonb_build_array')
         ? sql.split(', ').map((part) => ({
             playerId: part.includes('checkers') ? 'black' : 'white',
             incoming: [],
           }))
         : { playerId: 'p', sourceId: 's' };
+      if (sql.endsWith('; COMMIT'))
+        return [{ command: 'SELECT', rows: [{ data }] }, { command: 'COMMIT' }];
       return { rows: [{ data }] };
     }),
     release: vi.fn(),
@@ -263,9 +267,11 @@ it('pairs only opposite queued inboxes for the same source, then forgets them', 
     a.inbox(source, read('chess')),
   ]);
   expect(result.map((r) => r.playerId)).toEqual(['white', 'black', 'black', 'white']);
-  expect(connect).toHaveBeenCalledTimes(3);
+  expect(authenticate).toHaveBeenCalledTimes(3);
+  expect(connect).toHaveBeenCalledTimes(2);
   await b.inbox(source, read('checkers'));
-  expect(connect).toHaveBeenCalledTimes(4);
+  expect(authenticate).toHaveBeenCalledTimes(4);
+  expect(connect).toHaveBeenCalledTimes(3);
 });
 
 it.each(['setup', 'auth'] as const)(
@@ -289,7 +295,8 @@ it.each(['setup', 'auth'] as const)(
       // A session revoked after the first authentication is never reusable.
       if (sql.includes('jsonb_build_array')) {
         const one = { playerId: 'p', incoming: [] };
-        return { rows: [{ data: [one, one] }] };
+        const data = sql.includes('checkers_notifications') ? [one, one] : [one];
+        return [{ command: 'SELECT', rows: [{ data }] }, { command: 'COMMIT' }];
       }
       const data = auth && ++checks === 1 ? { playerId: 'p', sourceId: 's' } : null;
       return { rows: [{ data }] };
@@ -310,7 +317,8 @@ it.each(['setup', 'auth'] as const)(
       expect(read).toHaveBeenCalledTimes(2);
     } else {
       await expect(second).rejects.toMatchObject({ status: 401 });
-      expect(connect).toHaveBeenCalledTimes(2);
+      expect(checks).toBe(2);
+      expect(connect).toHaveBeenCalledTimes(1);
       expect(read).toHaveBeenCalledTimes(1);
     }
   },

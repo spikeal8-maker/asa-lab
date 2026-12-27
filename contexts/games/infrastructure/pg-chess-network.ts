@@ -15,7 +15,7 @@ export interface ChessNetworkTransaction {
 }
 type Inbox = { playerId: string; incoming: { id: string; expiresAt: number }[] };
 const MAX_INBOX_TRANSACTIONS_PER_CHECKOUT = 4;
-const INBOX_HANDOFF_WINDOW_MS = 150;
+const INBOX_HANDOFF_WINDOW_MS = 250;
 type InboxRead = {
   game: 'chess' | 'checkers';
   withCards: boolean;
@@ -51,6 +51,7 @@ async function readInboxes(tx: ChessNetworkTransaction, first: InboxRead, second
     const rows = await tx.query<Inbox[]>(
       `SELECT jsonb_build_array(${expressions.join(', ')}) data`,
     );
+    if (rows.length !== allowed.length) throw Error('Incomplete inbox data');
     for (const [position, index] of allowed.entries()) {
       try {
         results[index] = checkedNetworkResult(rows[position]!);
@@ -210,6 +211,7 @@ export class PgChessNetworkRepository {
     const until = lease?.until ?? performance.now() + INBOX_HANDOFF_WINDOW_MS;
     const remaining = lease ? lease.remaining - 1 : MAX_INBOX_TRANSACTIONS_PER_CHECKOUT - 1;
     let discard = false;
+    let inboxCommitted = false;
     try {
       // These short interactive queries evaluate nested authorization predicates.
       // Avoid repeated JIT compilation while the source lock is held. The fixed
@@ -235,28 +237,48 @@ export class PgChessNetworkRepository {
         owner: source.kind + ':' + actor.sourceId,
         query: async <TResult>(sql: string, values: unknown[] = []) => {
           timer.queries++;
+          if (closePair) {
+            // Only readInboxes uses this path. Its single, fixed SELECT has no
+            // parameters. Both application budgets and live authentication
+            // have completed. A PostgreSQL error stops the batch before COMMIT.
+            if (inboxCommitted || values.length) throw Error('Invalid inbox batch');
+            timer.enter('sqlCommit');
+            const batch: unknown = await client.query(sql + '; COMMIT');
+            if (
+              !Array.isArray(batch) ||
+              batch.length !== 2 ||
+              batch[0]?.command !== 'SELECT' ||
+              batch[1]?.command !== 'COMMIT' ||
+              !Array.isArray(batch[0]?.rows?.[0]?.data)
+            ) {
+              discard = true;
+              throw Error('Incomplete inbox transaction');
+            }
+            inboxCommitted = true;
+            return batch[0].rows[0].data as TResult;
+          }
           const response = await client.query<{ data: TResult }>(sql, values);
           return checkedNetworkResult(response.rows[0]?.data as TResult);
         },
       });
-      timer.enter('commit');
-      timer.queries++;
-      const commit = await client.query('COMMIT');
+      // A fully rate-limited pair has no SELECT. Commands and other reads
+      // retain their explicit commit after the application operation.
+      if (!inboxCommitted) {
+        timer.enter('commit');
+        timer.queries++;
+        const commit = await client.query('COMMIT');
+        inboxCommitted = !!closePair && commit.command === 'COMMIT';
+      }
       // Release all locks and transaction-local identity first. Share only
       // the physical checkout, for up to four consecutive inbox transactions
-      // and only while the original 150ms handoff window is open.
-      if (
-        closePair &&
-        commit.command === 'COMMIT' &&
-        !this.pool.ending &&
-        remaining > 0 &&
-        performance.now() < until
-      ) {
+      // and only while the original 250ms handoff window is open.
+      if (inboxCommitted && !this.pool.ending && remaining > 0 && performance.now() < until) {
         slot.inbox = { client, remaining, until };
       }
       return result;
     } catch (error) {
       timer.failedAt = timer.phase;
+      if (inboxCommitted) throw error;
       timer.enter('rollback');
       timer.queries++;
       try {

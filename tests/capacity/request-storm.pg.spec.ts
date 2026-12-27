@@ -767,7 +767,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           );
           const transactions = reads.filter((read) => !read.shared);
           expect(transactions.length).toBeGreaterThan(0);
-          expect(transactions.every((read) => read.queries === 4 && read.reason === 'ok')).toBe(
+          expect(transactions.every((read) => read.queries === 3 && read.reason === 'ok')).toBe(
             true,
           );
           console.log(

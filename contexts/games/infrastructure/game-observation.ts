@@ -19,7 +19,7 @@ export type GameOperation =
   | 'schulte_finish'
   | 'bot_win';
 export type GamePhase =
-  'ranking' | 'slot' | 'pool' | 'setup' | 'auth' | 'sql' | 'commit' | 'rollback';
+  'ranking' | 'slot' | 'pool' | 'setup' | 'auth' | 'sql' | 'sqlCommit' | 'commit' | 'rollback';
 type Failure =
   | 'queue_full'
   | 'slot_timeout'
