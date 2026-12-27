@@ -1,3 +1,4 @@
+import { Session } from 'node:inspector/promises';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -130,6 +131,15 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
       let samplePending: Promise<void> | undefined;
       let sampleErrors = 0;
       let success = false;
+      // Temporary diagnostic, local to the load generator. Count samples by
+      // process component only; no request payloads or source paths in output.
+      const probe = new Session();
+      const profile = fixture.variant === 'candidate';
+      const startup: Data = {};
+      const accepts = new WeakMap<object, { time: number; uses: number }>();
+      const activity: { at: number; pause: number }[] = [];
+      const handoffs: { at: number; age: number; fresh: boolean; notification: boolean }[] = [];
+      let watchdog: ReturnType<typeof setInterval> | undefined;
       const loop = monitorEventLoopDelay({ resolution: 20 });
       let cpu = process.cpuUsage();
       let previousHostCpu = hostCpu();
@@ -339,6 +349,21 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           const notification = /^\/api\/games\/(chess|checkers)\/notifications$/.test(url.pathname);
           const key = `${client}:${url.pathname}`;
           const began = performance.now();
+          if (
+            profile &&
+            (phase === 'simultaneous-login' || phase === 'duplicate-portal-bootstrap')
+          ) {
+            const link = accepts.get(request.socket);
+            if (link)
+              handoffs.push({
+                at: Math.round(began - started),
+                age: Math.round(began - link.time),
+                fresh: link.uses === 0,
+                notification,
+              });
+          }
+          const connection = accepts.get(request.socket);
+          if (connection) connection.uses++;
           const record: Observation = {
             client,
             phase,
@@ -449,6 +474,9 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           } else forward();
         });
         await new Promise<void>((done, fail) => {
+          proxy!.on('connection', (socket) =>
+            accepts.set(socket, { time: performance.now(), uses: 0 }),
+          );
           proxy!.once('error', fail);
           proxy!.listen(4612, '127.0.0.1', done);
         });
@@ -529,7 +557,19 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
             })),
           ).toEqual({ visible: 'visible', focused: true });
         }
+        if (profile) {
+          probe.connect();
+          await probe.post('Profiler.enable');
+          await probe.post('Profiler.start');
+        }
         started = performance.now();
+        let prior = started;
+        watchdog = setInterval(() => {
+          const now = performance.now();
+          if (now - prior > 25)
+            activity.push({ at: Math.round(now - started), pause: Math.round(now - prior) });
+          prior = now;
+        }, 5);
         cpu = process.cpuUsage();
         previousHostCpu = hostCpu();
         loop.enable();
@@ -553,6 +593,67 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
             pages.map((page) => page.evaluate(() => window.__asaStorm.bootstrap())),
           )),
         );
+        clearInterval(watchdog);
+        if (profile) {
+          const { profile: result } = await probe.post('Profiler.stop');
+          await probe.post('Profiler.disable');
+          probe.disconnect();
+          const byId = new Map(result.nodes.map((n) => [n.id, n]));
+          const parent = new Map<number, number>();
+          for (const node of result.nodes)
+            for (const child of node.children ?? []) parent.set(child, node.id);
+          const counts: Record<string, number> = {};
+          const buckets: Record<string, Record<string, number>> = {};
+          let t = 0;
+          for (const [i, id] of (result.samples ?? []).entries()) {
+            t += result.timeDeltas?.[i] ?? 0;
+            const key = String(Math.floor(t / 100000));
+            const bucket = (buckets[key] ??= {});
+            let area = 'other';
+            let current: number | undefined = id;
+            while (current !== undefined) {
+              const frame = byId.get(current)?.callFrame;
+              const url = frame?.url ?? '';
+              if (frame?.functionName === '(idle)') {
+                area = 'idle';
+                break;
+              }
+              if (frame?.functionName === '(garbage collector)') {
+                area = 'gc';
+                break;
+              }
+              if (url.includes('playwright')) {
+                area = 'driver';
+                break;
+              }
+              if (url.includes('/apps/api/')) {
+                area = 'api';
+                break;
+              }
+              if (url.includes('/contexts/')) {
+                area = 'contexts';
+                break;
+              }
+              if (url.includes('fastify')) {
+                area = 'fastify';
+                break;
+              }
+              if (url.includes('/pg')) {
+                area = 'postgres';
+                break;
+              }
+              if (url.includes('request-storm.pg.spec')) {
+                area = 'test';
+                break;
+              }
+              if (url.startsWith('node:')) area = 'node';
+              current = parent.get(current);
+            }
+            counts[area] = (counts[area] ?? 0) + 1;
+            bucket[area] = (bucket[area] ?? 0) + 1;
+          }
+          Object.assign(startup, { activity, handoffs, counts, buckets });
+        }
         startPhase('electronics-save-reopen');
         const expectedDocument = edit('electronics', 1);
         const saved = await Promise.all(
@@ -758,6 +859,8 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         expect(sampleErrors).toBe(0);
         success = true;
       } finally {
+        if (watchdog) clearInterval(watchdog);
+        if (profile) probe.disconnect();
         if (phaseTimes[phase]) phaseTimes[phase]!.endedMs = performance.now() - started;
         if (sampler) clearInterval(sampler);
         await samplePending;
@@ -789,6 +892,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           sampleErrors,
           samples,
           phaseTimes,
+          startup,
           process: {
             cpuUserMs: cpuUsed.user / 1000,
             cpuSystemMs: cpuUsed.system / 1000,
