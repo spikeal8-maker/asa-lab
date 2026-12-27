@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
 import { availableParallelism, cpus, freemem, totalmem } from 'node:os';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
@@ -43,6 +43,7 @@ type Observation = {
   durationMs: number;
   injected: boolean;
   completed: boolean;
+  inbox?: Data;
 };
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const execute = promisify(execFile);
@@ -70,9 +71,10 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
     it('runs independent browser identities through the real API and PostgreSQL', async () => {
       const fixture = assertStormEnvironment(process.env);
       const sourceRoot = resolve(process.env.ASA_STORM_SOURCE_ROOT || '.');
-      const sourceFactory = (await import(
-        /* @vite-ignore */ pathToFileURL(resolve(sourceRoot, 'apps/api/dist/app.factory.js')).href
-      )) as ApiFactory;
+      // Load the compiled CommonJS factory and its request-scoped WeakMaps
+      // from one Node module cache, including in the Vitest runner.
+      const api = createRequire(resolve(sourceRoot, 'apps/api/dist/app.factory.js'));
+      const sourceFactory = api('./app.factory.js') as ApiFactory;
       const runtime = new pg.Pool({
         connectionString: process.env.APP_TEST_DATABASE_URL,
         ...sourceFactory.poolSettings(),
@@ -245,6 +247,39 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           localApiPort: 4611,
           logRequests: false,
         });
+        // Join the proxy duration to the exact API request in this disposable
+        // process. Never copy cookies, session IDs, learner IDs or raw URLs.
+        const pending = new Map<string, Observation>();
+        let sequence = 0;
+        if (fixture.variant === 'candidate') {
+          const { gameDatabase } = api(
+            './game-change.js',
+          ) as typeof import('../../apps/api/src/game-change');
+          app
+            .getHttpAdapter()
+            .getInstance()
+            .addHook(
+              'onResponse',
+              async (req: { headers: Record<string, unknown> }, reply: { elapsedTime: number }) => {
+                const key = req.headers['x-storm-probe'];
+                if (typeof key !== 'string') return;
+                const row = pending.get(key);
+                if (!row) return;
+                row.inbox = {
+                  apiMs: Math.round(reply.elapsedTime),
+                  reads: gameDatabase
+                    .get(req)
+                    ?.map(({ times, shared, queries, reason, elapsedMs }) => ({
+                      times,
+                      shared,
+                      queries,
+                      reason,
+                      elapsedMs,
+                    })),
+                };
+              },
+            );
+        }
         await app.listen(4611, '127.0.0.1');
         proxy = createServer((request, response) => {
           const url = new URL(request.url || '/', STORM_ORIGIN);
@@ -337,9 +372,17 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
           }
           const forward = () => {
             if (response.destroyed) return;
+            const tag = notification && fixture.variant === 'candidate' ? String(++sequence) : '';
+            if (tag) {
+              pending.set(tag, record);
+              response.once('close', () => pending.delete(tag));
+            }
             const upstream = httpRequest(
               `${STORM_API_ORIGIN}${request.url}`,
-              { method: request.method, headers: request.headers },
+              {
+                method: request.method,
+                headers: tag ? { ...request.headers, 'x-storm-probe': tag } : request.headers,
+              },
               (result) => {
                 response.writeHead(result.statusCode || 502, result.headers);
                 result.pipe(response);
@@ -629,6 +672,20 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         expect(javascriptErrors).toEqual([]);
         const measured = summarizeStorm(records, performance.now() - started, fixture.users);
         if (fixture.variant === 'candidate') {
+          for (const game of ['chess', 'checkers']) {
+            const successes = records.filter(
+              (row) =>
+                row.client >= 0 &&
+                row.route.endsWith('/' + game + '/notifications') &&
+                row.status === 200,
+            );
+            expect(successes.length).toBeGreaterThan(0);
+            expect(
+              successes.every(
+                ({ inbox }) => Array.isArray(inbox?.['reads']) && inbox['reads'].length > 0,
+              ),
+            ).toBe(true);
+          }
           expect(measured.unexpected5xx).toBe(0);
           expect(measured.unexpected429).toBe(0);
           expect(peakNotificationsPerChannel).toBeLessThanOrEqual(1);

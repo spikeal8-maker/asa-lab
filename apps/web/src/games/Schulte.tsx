@@ -259,7 +259,8 @@ export default function Schulte({ back }: { back: () => void }) {
                       className="st-play"
                       onClick={() => void begin(true)}
                     >
-                      {steps.length ? 'Ещё раз' : 'Начать игру'} <span aria-hidden="true">▶</span>
+                      {busy ? 'Получаем поле…' : steps.length ? 'Ещё раз' : 'Начать игру'}{' '}
+                      <span aria-hidden="true">▶</span>
                     </button>
                   )}
                   <button type="button" disabled={busy} onClick={() => void begin(false)}>

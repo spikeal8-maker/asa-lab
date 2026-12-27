@@ -34,6 +34,7 @@ const FIELDS = new Set([
   'firstOccurredAt',
   'lastOccurredAt',
   'sessionDatabase',
+  'gameDatabase',
   'runtime',
   'addressResolution',
   'pipeline',
@@ -89,6 +90,14 @@ const REQUEST_CONTEXT: Readonly<Record<string, (value: unknown) => boolean>> = {
       'game_invitations',
       'game_lobby',
       'game_access',
+      'game_command',
+      'game_state',
+      'game_accept',
+      'game_invite',
+      'game_awards',
+      'game_standings',
+      'game_schulte_round',
+
       'other_api',
     ].includes(value),
   failureKind: (value) =>

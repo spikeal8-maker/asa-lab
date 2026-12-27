@@ -178,8 +178,9 @@ function createOwner(actor: string): NotificationOwner {
         method: 'GET',
         headers: { 'x-game-presence': '1', 'x-game-cards': watch ? 'wait' : '1' },
         cache: 'no-store',
-        // Leave a background slot for assignment counts even with both games open.
-        priority: watch && game === 'chess' ? 'auto' : 'low',
+        // An open game or catalogue watches either inbox on equal terms.
+        // On unrelated screens both channels remain low-priority.
+        priority: watch ? 'auto' : 'low',
         signal,
       }),
     publish: deliver,

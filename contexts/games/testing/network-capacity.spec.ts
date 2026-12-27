@@ -171,3 +171,135 @@ it('keeps waiting bounded for one session and never revives expired work', async
     vi.useRealTimers();
   }
 });
+
+it('reserves admission and queue space for commands even across games, without concurrent work on one source', async () => {
+  const slots = new GameSlots(3, 8);
+  let release!: () => void;
+  const held = new Promise<void>((r) => {
+    release = r;
+  });
+  const order: string[] = [];
+  const jobs = Array.from({ length: 8 }, (_, i) =>
+    slots.run(
+      async () => {
+        order.push('bg' + i);
+        await held;
+      },
+      String(i),
+      true,
+    ),
+  );
+  await expect(slots.run(async () => 0, 'excess', true)).rejects.toMatchObject({
+    reason: 'queue_full',
+  });
+  const same = slots.run(async () => {
+    order.push('same');
+  }, '0');
+  await slots.run(async () => {
+    order.push('move');
+  }, 'free');
+  expect(order).toEqual(['bg0', 'bg1', 'move']);
+  release();
+  await Promise.all([...jobs, same]);
+  expect(order[3]).toBe('same');
+});
+it.each([
+  ['55P03', 'lock_timeout'],
+  ['57014', 'statement_timeout'],
+])('reports %s at the failing phase, without secrets', async (code, reason) => {
+  const observe = vi.fn();
+  const query = vi.fn(async (sql: string) => {
+    if (sql === 'private sql') throw { code, detail: 'sensitive' };
+    return { rows: [{ data: { playerId: 'hidden', sourceId: 'sensitive' } }] };
+  });
+  const pool = { connect: async () => ({ query, release: vi.fn() }) } as unknown as pg.Pool;
+  await expect(
+    new PgChessNetworkRepository(pool).perform(
+      { kind: 'account', sessionHash: 'private session', observe },
+      'inbox',
+      (tx) => tx.query('private sql', ['sensitive']),
+    ),
+  ).rejects.toMatchObject({ status: 503, reason });
+  expect(observe).toHaveBeenCalledWith(
+    expect.objectContaining({
+      operation: 'inbox',
+      phase: 'sql',
+      reason,
+      queries: 4,
+      times: expect.objectContaining({
+        auth: expect.any(Number),
+        pool: expect.any(Number),
+        slot: expect.any(Number),
+        sql: expect.any(Number),
+        rollback: expect.any(Number),
+      }),
+    }),
+  );
+  expect(JSON.stringify(observe.mock.calls)).not.toMatch(/hidden|sensitive|private/);
+});
+
+it('pairs only opposite queued inboxes for the same source, then forgets them', async () => {
+  const connect = vi.fn(async () => ({
+    query: vi.fn(async () => ({ rows: [{ data: { playerId: 'p', sourceId: 's' } }] })),
+    release: vi.fn(),
+  }));
+  const pool = { connect, options: { max: 10 } } as unknown as pg.Pool;
+  const a = new PgChessNetworkRepository(pool);
+  const b = new PgChessNetworkRepository(pool);
+  const source = { kind: 'account' as const, sessionHash: 'one' };
+  const read = (id: string) => async () => ({ playerId: id, incoming: [] });
+  const result = await Promise.all([
+    a.inbox(source, 'chess', read('first')),
+    b.inbox(source, 'checkers', read('second')),
+    b.inbox({ ...source, sessionHash: 'two' }, 'checkers', read('other')),
+    a.inbox(source, 'chess', read('again')),
+  ]);
+  expect(result.map((r) => r.playerId)).toEqual(['first', 'second', 'other', 'again']);
+  expect(connect).toHaveBeenCalledTimes(3);
+  await b.inbox(source, 'checkers', read('fresh'));
+  expect(connect).toHaveBeenCalledTimes(4);
+});
+
+it.each(['setup', 'auth'] as const)(
+  'closes pairing before the live authorization query (%s)',
+  async (phase) => {
+    let resume!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let checks = 0;
+    const query = async (sql: string) => {
+      const auth = sql.includes('games.authenticate');
+      if ((phase === 'auth' && auth) || (phase === 'setup' && sql.startsWith('BEGIN'))) {
+        entered();
+        await gate;
+      }
+      // A session revoked after the first authentication is never reusable.
+      const data = auth && ++checks === 1 ? { playerId: 'p', sourceId: 's' } : null;
+      return { rows: [{ data }] };
+    };
+    const connect = vi.fn(async () => ({ query, release: vi.fn() }));
+    const pool = { connect, options: { max: 10 } } as unknown as pg.Pool;
+    const repo = new PgChessNetworkRepository(pool);
+    const source = { kind: 'student_seat' as const, sessionHash: 'one' };
+    const read = vi.fn(async () => ({ playerId: 'p', incoming: [] }));
+    const first = repo.inbox(source, 'chess', read);
+    await started;
+    const second = repo.inbox(source, 'checkers', read);
+    resume();
+    await first;
+    if (phase === 'setup') {
+      await expect(second).resolves.toMatchObject({ playerId: 'p' });
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(read).toHaveBeenCalledTimes(2);
+    } else {
+      await expect(second).rejects.toMatchObject({ status: 401 });
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenCalledTimes(1);
+    }
+  },
+);

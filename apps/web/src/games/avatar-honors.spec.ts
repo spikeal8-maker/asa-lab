@@ -1,12 +1,22 @@
 // @vitest-environment jsdom
-import { act, StrictMode, createElement } from 'react';
+import { act, StrictMode, createElement, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { AvatarMedals, useAvatarHonors } from './AvatarHonors';
+import { invalidatePortalSession, pausePersonalReads } from '../portal-requests';
+import { setTelemetryContext } from '../telemetry-context';
+import { notifySessionLoggedOut } from '../session-fetch';
 import { orderedAwards } from './HonorRings';
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock('../api-call', () => ({ call: request }));
+
+function account(accountId: string) {
+  setTelemetryContext({ kind: 'account', accountId, workspaceId: 'personal' }, true, 'home');
+}
+function pupil(seatId: string) {
+  setTelemetryContext({ kind: 'student', seatId, classId: 'room' }, true, 'home');
+}
 
 function Face({ actor }: { actor: string }) {
   const awards = useAvatarHonors(actor);
@@ -34,10 +44,14 @@ it('shares a read across the portal, refreshes after a scored win, and fences a 
     }),
   );
   try {
+    account('former');
     await act(async () => root.render(render('account:former')));
     expect(request).toHaveBeenCalledTimes(1);
     request.mockResolvedValueOnce({ ok: true, data: { self: ['chess-10'] } });
-    await act(async () => root.render(render('seat:current')));
+    await act(async () => {
+      pupil('current');
+      root.render(render('seat:current'));
+    });
     await act(async () => finish({ ok: true, data: { self: ['schulte'] } }));
     expect(container.querySelectorAll('.honor-chess.honor-ten')).toHaveLength(2);
     expect(container.querySelectorAll('.honor-schulte')).toHaveLength(0);
@@ -55,5 +69,100 @@ it('shares a read across the portal, refreshes after a scored win, and fences a 
     expect(container.querySelectorAll('svg g')).toHaveLength(6);
   } finally {
     await act(async () => root.unmount());
+    setTelemetryContext(null, false, 'unknown');
+  }
+});
+
+it('shares only pending roster reads, clears the previous session and retries a failed header after cooldown', async () => {
+  (
+    globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  function Room() {
+    const data = useAvatarHonors('teacher', 'private');
+    return createElement('span', null, data?.seats['member']?.[0]);
+  }
+  const room = createElement(StrictMode, null, createElement(Room), createElement(Room));
+  request.mockReset();
+  vi.useFakeTimers();
+  try {
+    request.mockResolvedValueOnce({ ok: true, data: { seats: { member: ['chess'] } } });
+    account('owner');
+    await act(async () => root.render(room));
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toBe('chesschess');
+    request.mockResolvedValueOnce({ ok: false, status: 403 });
+    await act(async () => invalidatePortalSession());
+    expect(container.textContent).toBe('');
+    expect(request).toHaveBeenCalledTimes(2);
+    request.mockResolvedValueOnce({ ok: false, status: 503 });
+    await act(async () => root.render(null));
+    pupil('sample');
+    const face = createElement(Face, { actor: 'seat:sample' });
+    await act(async () => root.render(face));
+    await act(async () => root.render(null));
+    await act(async () => root.render(face));
+    expect(request).toHaveBeenCalledTimes(3);
+    await act(async () => root.render(null));
+    vi.advanceTimersByTime(10001);
+    request.mockResolvedValueOnce({ ok: true, data: { self: ['chess'] } });
+    await act(async () => root.render(face));
+    expect(request).toHaveBeenCalledTimes(4);
+  } finally {
+    await act(async () => root.unmount());
+    setTelemetryContext(null, false, 'unknown');
+    vi.useRealTimers();
+  }
+});
+
+it('does not reissue a header read when logout retires a still-mounted avatar', async () => {
+  (
+    globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  request.mockReset().mockResolvedValue({ ok: true, data: { self: ['chess'] } });
+  account('leaving');
+  try {
+    await act(async () => root.render(createElement(Face, { actor: 'account:leaving' })));
+    expect(container.querySelector('.honor-chess')).toBeTruthy();
+    await act(async () => {
+      const hold = pausePersonalReads();
+      notifySessionLoggedOut();
+      hold.resume();
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('.honor-chess')).toBeNull();
+    await act(async () => setTelemetryContext(null, true, 'home'));
+    await act(async () => account('next'));
+    expect(request).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(createElement(Face, { actor: 'account:next' })));
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    setTelemetryContext(null, false, 'unknown');
+  }
+});
+
+it('starts exactly one read when the portal binds its session after rendering the header', async () => {
+  (
+    globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  request.mockReset().mockResolvedValue({ ok: true, data: { self: ['checkers'] } });
+  function Portal() {
+    useLayoutEffect(() => account('current'), []);
+    return createElement(Face, { actor: 'account:current' });
+  }
+  try {
+    setTelemetryContext(null, false, 'unknown');
+    await act(async () => root.render(createElement(Portal)));
+    expect(container.querySelector('.honor-checkers')).toBeTruthy();
+    expect(request).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    setTelemetryContext(null, false, 'unknown');
   }
 });
