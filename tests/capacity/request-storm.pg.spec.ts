@@ -754,6 +754,34 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
               ),
             ).toBe(true);
           }
+          // Same opening wave as the browser report. Each HTTP response
+          // observes its wait, but a paired transaction checks out only once.
+          const reads = records.flatMap((row) =>
+            row.client >= 0 &&
+            row.status === 200 &&
+            !row.injected &&
+            ['simultaneous-login', 'duplicate-portal-bootstrap'].includes(row.phase) &&
+            Array.isArray(row.inbox?.['reads'])
+              ? row.inbox['reads'].slice(0, 1)
+              : [],
+          );
+          const transactions = reads.filter((read) => !read.shared);
+          expect(transactions.length).toBeGreaterThan(0);
+          expect(transactions.every((read) => read.queries === 3 && read.reason === 'ok')).toBe(
+            true,
+          );
+          console.log(
+            '[request-storm] opening-inboxes',
+            JSON.stringify({
+              users: fixture.users,
+              responses: reads.length,
+              transactions: transactions.length,
+              checkouts: transactions.filter((read) => !read.reusedCheckout).length,
+              slotMs: stormQuantiles(reads.map((read) => read.times.slot)),
+              transactionSlotMs: stormQuantiles(transactions.map((read) => read.times.slot)),
+              heldMs: stormQuantiles(transactions.map((read) => read.elapsedMs - read.times.slot)),
+            }),
+          );
           expect(measured.unexpected5xx).toBe(0);
           expect(measured.unexpected429).toBe(0);
           expect(peakNotificationsPerChannel).toBeLessThanOrEqual(1);

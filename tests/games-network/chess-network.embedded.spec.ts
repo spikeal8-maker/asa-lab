@@ -2,7 +2,7 @@ import { latencyProbe } from './latency-probe';
 import { beforeAll, afterAll, describe } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import type pg from 'pg';
-import { applyPlan, planMigrations } from '../../tools/migrate.mjs';
+import { embeddedPool } from './embedded-pool';
 import { chessNetworkStorageContract, type NetworkSql } from './storage-contract';
 describe('Chess network migrated SQL — disposable embedded PostgreSQL', () => {
   let db: PGlite;
@@ -10,24 +10,7 @@ describe('Chess network migrated SQL — disposable embedded PostgreSQL', () => 
   let pool: pg.Pool;
   beforeAll(async () => {
     db = new PGlite();
-    admin = {
-      query: async (sql, values) =>
-        values?.length
-          ? db.query(sql, values)
-          : { rows: ((await db.exec(sql)).at(-1)?.rows as Record<string, unknown>[]) ?? [] },
-    };
-    await applyPlan(admin, planMigrations());
-    pool = {
-      connect: async () => {
-        await admin.query('SET ROLE asalab_app');
-        return {
-          query: admin.query,
-          release: () => {
-            void admin.query('RESET ROLE');
-          },
-        };
-      },
-    } as unknown as pg.Pool;
+    ({ admin, pool } = await embeddedPool(db));
   }, 60_000);
   afterAll(async () => {
     await db?.close();

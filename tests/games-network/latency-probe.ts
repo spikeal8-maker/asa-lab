@@ -254,10 +254,9 @@ export function latencyProbe(fixture: Fixture, getPool: () => pg.Pool, concurren
             operation,
             n: row.length,
             times: Object.fromEntries(
-              (['ranking', 'slot', 'pool', 'auth', 'sql'] as const).map((key) => [
-                key,
-                distribution(row.map((t) => t.times[key] ?? 0)),
-              ]),
+              (
+                ['ranking', 'slot', 'pool', 'setup', 'auth', 'sql', 'sqlCommit', 'commit'] as const
+              ).map((key) => [key, distribution(row.map((t) => t.times[key] ?? 0))]),
             ),
             queries: row.reduce((n, t) => n + t.queries, 0),
           }),

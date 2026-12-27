@@ -19,7 +19,7 @@ export type GameOperation =
   | 'schulte_finish'
   | 'bot_win';
 export type GamePhase =
-  'ranking' | 'slot' | 'pool' | 'setup' | 'auth' | 'sql' | 'commit' | 'rollback';
+  'ranking' | 'slot' | 'pool' | 'setup' | 'auth' | 'sql' | 'sqlCommit' | 'commit' | 'rollback';
 type Failure =
   | 'queue_full'
   | 'slot_timeout'
@@ -35,6 +35,7 @@ export type GameObservation = {
   elapsedMs: number;
   times: Partial<Record<GamePhase, number>>;
   shared?: boolean;
+  reusedCheckout?: boolean;
   queries: number;
   poolWaiting: number;
 };
@@ -64,6 +65,7 @@ export class GameTimer {
   private since = this.start;
   private times: GameObservation['times'] = {};
   queries = 0;
+  reusedCheckout = false;
   phase: GamePhase;
   failedAt?: GamePhase;
   constructor(
@@ -90,6 +92,7 @@ export class GameTimer {
         elapsedMs: Math.round(performance.now() - this.start),
         times: this.times,
         queries: this.queries,
+        ...(this.reusedCheckout ? { reusedCheckout: true } : {}),
         poolWaiting: pool.waitingCount ?? 0,
       });
     } catch {
