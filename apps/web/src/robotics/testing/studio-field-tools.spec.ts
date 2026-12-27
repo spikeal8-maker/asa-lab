@@ -148,7 +148,26 @@ it.each(imageGrips)('resizes against an invariant opposite corner for $label', (
   const snapped = resizeFromCorner(target, grip, delta, true, true)!;
   expect(snapped.size[0] / snapped.size[1]).toBeCloseTo(2);
   expect(parseRoboticsWorldDocument(snapped.world).ok).toBe(true);
+  for (const delta of [new Vector3(-0.1 * grip.x, 0, 0), new Vector3(0, -0.05 * grip.y, 0)]) {
+    const smaller = resizeFromCorner(
+      target,
+      grip,
+      delta.applyQuaternion(target.orientation),
+      false,
+      true,
+    )!;
+    expect(smaller.size[0]).toBeCloseTo(0.9);
+    expect(smaller.size[1]).toBeCloseTo(0.45);
+    expect(corner(image).distanceTo(corner(smaller.world.field.visuals![0]!))).toBeLessThan(1e-8);
+  }
   expect(world.field.visuals![0]).toEqual(image);
+});
+it('can shrink a circle with a single horizontal arrow', () => {
+  const circle = { ...image, rotationRadians: 0, kind: 'circle' as const, heightMeters: 1 };
+  const target = fieldResizeTarget({ ...world, field: { ...field, visuals: [circle] } }, key)!;
+  const grip = imageGrips.find((g) => g.x === 1)!;
+  const result = resizeFromCorner(target, grip, new Vector3(-0.01, 0, 0), false, false)!;
+  expect(result.size.slice(0, 2)).toEqual([0.99, 0.99]);
 });
 it('copies a polyline as one unit and preserves the clipboard after deletion', () => {
   const a = { ...stroke, groupId: 'g', groupPivot: point(1, 1.25) };

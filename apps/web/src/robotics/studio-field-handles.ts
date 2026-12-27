@@ -279,10 +279,13 @@ export function resizeFromCorner(
   let width = Math.max(min, Math.min(field.widthMeters, step(w + grip.x * local.x)));
   let height = Math.max(min, Math.min(field.heightMeters, step(h + grip.y * local.y)));
   if (aspect || image.kind === 'circle') {
+    // A stationary axis must not prevent a proportional shrink. Pick the
+    // dominant relative drag before snapping, including keyboard nudges.
+    const ratio = Math.abs(local.x / w) >= Math.abs(local.y / h) ? width / w : height / h;
     const scale = Math.min(
       field.widthMeters / w,
       field.heightMeters / h,
-      Math.max(width / w, height / h),
+      Math.max(min / w, min / h, ratio),
     );
     width = w * scale;
     height = h * scale;
