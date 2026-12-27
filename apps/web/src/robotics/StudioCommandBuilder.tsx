@@ -1,11 +1,12 @@
 import { useState } from 'react';
+import type { NumberRule } from './studio-actions';
 import './studio-actions.css';
 export function ValuePad({
   pad,
   onCancel,
   onSet,
 }: {
-  pad: { text: boolean; value: string };
+  pad: { text: boolean; value: string; rule?: NumberRule | undefined };
   onCancel: () => void;
   onSet: (s: string) => void;
 }) {
@@ -17,9 +18,15 @@ export function ValuePad({
     setFresh(false);
   }
   const digits = '1234567890';
+  const { rule } = pad;
+  const allowed = (n: number) =>
+    !rule || (n >= rule.min && n <= rule.max && (!rule.integer || Number.isInteger(n)));
   const valid = pad.text
     ? value.length <= 512
-    : /^-?\d+(\.\d+)?$/.test(value) && value.length <= 24 && Number.isFinite(Number(value));
+    : /^-?\d+(\.\d+)?$/.test(value) &&
+      value.length <= 24 &&
+      Number.isFinite(Number(value)) &&
+      allowed(Number(value));
   return (
     <div className="sa-pad" role="group" aria-label="Изменить значение">
       <div>
@@ -33,9 +40,14 @@ export function ValuePad({
           Готово
         </button>
       </div>
+      {rule && (
+        <p className="sa-limits" role="status" data-error={!valid}>
+          {rule.label} · {rule.integer ? 'целое ' : ''}от {rule.min} до {rule.max}
+        </p>
+      )}
       {pad.text ? (
         <div>
-          {['Старт', 'Стоп', 'Готово', 'Да', 'Нет', 'Привет!'].map((s) => (
+          {['Старт', 'Стоп', 'Финиш', 'Да', 'Нет', 'Привет!'].map((s) => (
             <button
               type="button"
               key={s}
@@ -48,20 +60,28 @@ export function ValuePad({
         </div>
       ) : (
         <div>
-          {[0, 0.5, 1, 2, 5, 10, 20, 45, 50, 90, 100, 180].map((n) => (
-            <button
-              type="button"
-              key={n}
-              aria-label={'Значение ' + n}
-              onClick={() => choose(String(n))}
-            >
-              {n}
-            </button>
-          ))}
+          {[0, 0.5, 1, 2, 5, 10, 20, 45, 50, 85, 90, 100, 105, 180, 360]
+            .filter(
+              (n) =>
+                allowed(n) &&
+                (![85, 105, 360].includes(n) ||
+                  n === rule?.max ||
+                  (n === 360 && rule?.max === 36000)),
+            )
+            .map((n) => (
+              <button
+                type="button"
+                key={n}
+                aria-label={'Значение ' + n}
+                onClick={() => choose(String(n))}
+              >
+                {n}
+              </button>
+            ))}
         </div>
       )}
       <div className={pad.text ? 'sa-alpha' : 'sa-digits'}>
-        {Array.from(pad.text ? letters : digits + '.').map((s) => (
+        {Array.from(pad.text ? letters : rule?.integer ? digits : digits + '.').map((s) => (
           <button
             type="button"
             key={s}
@@ -112,6 +132,7 @@ export function ValuePad({
           <>
             <button
               type="button"
+              disabled={!!rule && rule.min >= 0}
               onClick={() => choose(value.startsWith('-') ? value.slice(1) : '-' + value)}
             >
               ±
