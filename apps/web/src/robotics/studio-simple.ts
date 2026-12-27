@@ -28,7 +28,7 @@ export function sampleInstrument(
 ) {
   const model = assembly?.selected;
   const arm =
-    model === 'arm-parallel' || model === 'arm-articulated'
+    model === 'arm-parallel' || model === 'arm-articulated' || model === 'arm-articulated-long'
       ? studioArmConfig(model, assembly?.arms[model])
       : undefined;
   const motor = state.drive?.[field('MOTOR') === 'RIGHT' ? 'right' : 'left'];

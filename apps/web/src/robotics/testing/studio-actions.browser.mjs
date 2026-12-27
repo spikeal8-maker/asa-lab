@@ -241,6 +241,28 @@ try {
       assert(er.y + er.height <= mr.y + 1 && er.height > 60, JSON.stringify({ er, mr }));
       await press(terminal.locator('header button'));
     }
+    if (!phone) {
+      // ScratchFieldDropdown accepts names that are not in its initial menu.
+      // Check the real saved fields and generated code on a fresh page.
+      await lang.selectOption('blocks');
+      await category('Переменные');
+      await click('Создать переменную');
+      await workspace.getByRole('textbox', { name: 'Имя переменной' }).fill('SPEED');
+      await click('Создать');
+      await click('Сохранить');
+      await page.reload({ timeout: 90000 });
+      await press(page.getByRole('tab', { name: 'Код', exact: true }));
+      await palette('robot_motors').waitFor();
+      await click('Блоки + код');
+      await page
+        .getByRole('combobox', { name: 'Язык кода рядом с блоками' })
+        .selectOption('python');
+      const restored = await py.inputValue();
+      assert.match(restored, /v1 = 1/);
+      assert.match(restored, /v1 \+= 1/);
+      assert.match(restored, /SPEED = 1/);
+      assert.doesNotMatch(restored, /\ba = 1/);
+    }
     assert.deepEqual(errors, []);
     console.log('PASS', width, 'touch', phone);
     await page.close();

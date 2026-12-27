@@ -26,6 +26,8 @@ import {
   measureRoboticsDistance,
   createRoboticsWorldState,
 } from '../world';
+import { studioArmConfig } from '../studio-arm-config';
+import { readArmSensor } from '../studio-arm-sensors';
 import { sensorBlocks } from '../studio-sensor-blocks';
 import { connectedPorts, sampleInstrument } from '../studio-simple';
 
@@ -123,6 +125,38 @@ describe('Studio simple palette', () => {
     expect(sampleInstrument(live, 'lesson_range', () => '2', 0)).toBe('Д2 · 53 см');
     expect(sampleInstrument(live, 'lesson_range', () => '3', 0)).toBe('Д3 · отключён');
   });
+  it.each(['arm-parallel', 'arm-articulated', 'arm-articulated-long'] as const)(
+    'reads both wrist sensors from %s rather than a rover echo',
+    (selected) => {
+      const world = createStudioEmptyField(),
+        state = createRoboticsWorldState(world);
+      const initial = studioArmConfig(selected, undefined);
+      const saved = {
+        angles: initial.angles,
+        tool: 'gripper' as const,
+        gripper: 1,
+        toolActive: false,
+        sensors: { color: true, distance: true },
+      };
+      const live = {
+        world,
+        state,
+        assembly: { version: 1 as const, selected, arms: { [selected]: saved } },
+        distance: measureRoboticsDistance(world, state.pose),
+      };
+      const arm = studioArmConfig(selected, saved);
+      const d = readArmSensor(world, state, arm, 'distance'),
+        c = readArmSensor(world, state, arm, 'color');
+      expect(sampleInstrument(live, 'lesson_distance', () => '', 0)).toEqual(
+        d.cm === 999 ? 'Нет эха' : Number(d.cm.toFixed(1)).toLocaleString('ru') + ' см',
+      );
+      expect(sampleInstrument(live, 'lesson_color', () => 'G', 0)).toEqual(
+        c.cm === 999 ? 'Вне поля' : String(c.rgb[1]),
+      );
+      saved.sensors.distance = false;
+      expect(sampleInstrument(live, 'lesson_distance', () => '', 0)).toBe('Датчик отключён');
+    },
+  );
   it('round-trips both editable stop examples through the two source languages', () => {
     for (const cpp of [true, false])
       for (const useMark of [true, false]) {
