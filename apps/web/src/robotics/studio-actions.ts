@@ -1,5 +1,6 @@
+import { MANIPULATOR_LIMITS } from './studio-arm-model.js';
 import type * as Scratch from 'scratch-blocks';
-import { studioSteps, isStudioStep } from '@asa-lab/robotics/document';
+import { lessonKeys, studioSteps, isStudioStep } from '@asa-lab/robotics/document';
 // The robot_* types, field names and DO inputs are Studio's simple drive vocabulary.
 export const choices = [
   ...Object.entries(studioSteps).map(
@@ -22,7 +23,7 @@ export const choices = [
   ['robot_turn', 'Разворот', 'Движение'],
   ['robot_wheels', 'Скорость колёс', 'Движение'],
   ['robot_motor_stop', 'Остановка', 'Движение'],
-  ['lesson_servo', 'Верхний толкатель TT', 'Движение'],
+  ['lesson_servo', 'Толкатель TT', 'Движение'],
   ['lesson_lift', 'Подъёмник EV3', 'Движение'],
   ['studio_if_distance', 'Если расстояние', 'Датчики'],
   ['studio_if_mark', 'Если S3 над разметкой', 'Датчики'],
@@ -361,6 +362,7 @@ export interface Hardware {
   hasSerial: boolean;
   axes: number;
   ports?: readonly number[] | undefined;
+  pusher?: boolean;
 }
 export function availableCommands({
   arm,
@@ -405,6 +407,139 @@ export function availableCommands({
             type,
           )),
   );
+}
+
+export type NumberRule = { label: string; min: number; max: number; integer?: boolean };
+export function numberRule(command: string, option?: string): NumberRule | undefined {
+  switch (command) {
+    case 'robot_motors':
+    case 'robot_motor':
+    case 'robot_turn':
+      return { label: 'Мощность, %', min: 0, max: 100 };
+    case 'drive':
+    case 'spin':
+    case 'wheels':
+    case 'robot_wheels':
+      return { label: 'Мощность, %', min: -100, max: 100 };
+    case 'power':
+    case 'lesson_power':
+      return { label: 'Мощность, %', min: 1, max: 100 };
+    case 'push':
+    case 'lesson_servo':
+      return { label: 'Толкатель, °', min: 0, max: 180 };
+    case 'lift':
+    case 'lesson_lift':
+      return { label: 'Подъёмник, °', min: 0, max: 105 };
+    case 'wheel':
+    case 'lesson_wheel':
+      return { label: 'Угол колеса, °', min: -36000, max: 36000 };
+    case 'open':
+    case 'lesson_gripper':
+      return { label: 'Раскрытие, %', min: 0, max: 100 };
+    case 'joint':
+    case 'lesson_joint_set': {
+      const limits = MANIPULATOR_LIMITS[Number(option) - 1];
+      if (limits) return { label: 'Ось ' + option + ', °', min: limits[0], max: limits[1] };
+      return;
+    }
+    case 'repeat':
+    case 'range':
+    case 'asa_repeat':
+      return { label: 'Повторения', min: 0, max: 1000, integer: true };
+    case 'wait':
+    case 'asa_wait': {
+      const [unit, factor] =
+        option === 'MICROSECONDS'
+          ? (['мкс', 1e6] as const)
+          : option === 'MILLISECONDS'
+            ? (['мс', 1000] as const)
+            : (['с', 1] as const);
+      return { label: 'Ожидание, ' + unit, min: 0, max: 40 * factor };
+    }
+    default:
+      return;
+  }
+}
+export function argumentRule(code: string, index: number) {
+  const call = /(\w+)\((?:(-?\d+(?:\.\d+)?), )?$/.exec(code.slice(0, index));
+  return call ? numberRule(call[1]!, call[2]) : undefined;
+}
+const keyLabels: Record<string, string> = {
+  up: '↑ Вверх',
+  down: '↓ Вниз',
+  left: '← Влево',
+  right: '→ Вправо',
+  space: 'Пробел',
+  enter: 'Ввод',
+  escape: 'Esc',
+};
+export function keyLabel(key: string) {
+  const short = key.replace(/^(Arrow|Key|Digit)/, '').toLowerCase();
+  return keyLabels[short] ?? short.toUpperCase();
+}
+const keys = lessonKeys.map((key) => {
+  const short = key.replace(/^(Arrow|Key|Digit)/, '').toLowerCase();
+  return [short, keyLabel(key)] as const;
+});
+type Argument = {
+  index: number;
+  value: string;
+  text?: boolean;
+  choices?: { name: string; options: readonly (readonly [string | number, string])[] } | undefined;
+};
+const operators = ['+', '-', '*', '/', '%', '<', '<=', '==', '!=', '>=', '>'].map(
+  (op) => [op, op] as const,
+);
+// Offsets always refer to the current card. A digit in key("1") or a message
+// is not a numeric argument.
+export function commandArguments(h: Hardware, code: string): Argument[] {
+  const note = /^(?:# |\/\/ )/.exec(code);
+  if (note) return [{ index: note[0].length, value: code.slice(note[0].length), text: true }];
+  const args: Argument[] = [];
+  const condition = /^if (?:\()?((?:dist\(\d*\) < -?\d+(?:\.\d+)?)|(?:key\("\w+"\)))/.exec(code);
+  const port = (h.ports ?? [1])[0];
+  if (condition && (h.arm ? h.distanceSensor : port !== undefined)) {
+    const current = condition[1]!;
+    const distance = 'dist(' + (h.arm || h.ev3 ? '' : port) + ') < 20';
+    args.push({
+      value: current,
+      index: code.indexOf(current),
+      choices: {
+        name: 'Условие',
+        options: [
+          [current.startsWith('key') ? current : 'key("up")', 'Клавиша нажата'],
+          [current.startsWith('dist') ? current : distance, 'Расстояние меньше, см'],
+        ],
+      },
+    });
+  }
+
+  for (const m of code.matchAll(/"([^"]*)"|-?\b\d+(?:\.\d+)?\b/g)) {
+    if (m[1] !== undefined) {
+      const before = code.slice(0, m.index);
+      const choices = before.endsWith('key(')
+        ? { name: 'Клавиша', options: keys }
+        : before.endsWith('color(')
+          ? {
+              name: 'Канал',
+              options: [
+                ['R', 'Красный'],
+                ['G', 'Зелёный'],
+                ['B', 'Синий'],
+              ] as const,
+            }
+          : undefined;
+      args.push({ value: m[1], index: m.index! + 1, text: !choices, choices });
+    } else args.push({ value: m[0], index: m.index!, choices: hardwareChoices(h, code, m.index!) });
+  }
+  const operator = /^show\(-?\d+(?:\.\d+)? (\S+) /.exec(code);
+  if (operator)
+    args.splice(1, 0, {
+      value: operator[1]!,
+      index: code.indexOf(' ') + 1,
+      choices: { name: 'Оператор', options: operators },
+    });
+  return args;
 }
 
 // The first argument of these calls is a hardware selector, not a free number.
@@ -458,7 +593,7 @@ export function shortCommands(h: Hardware, cpp: boolean) {
   const add = (code: string, label: string) => list.push([code + (cpp ? ';' : ''), label]);
   const read = (code: string, label: string) => add('show(' + code + ')', label);
   if (!h.arm) {
-    add('drive(40)', 'Оба мотора · мощность в %, минус для заднего хода');
+    add('drive(40)', 'Оба мотора · %. Добавьте wait(1) и stop(). Минус для заднего хода.');
     add('drive(1, 40)', 'Один мотор · 1 левый, 2 правый');
     add('wheels(40, 30)', 'Левое и правое колесо · %');
     add('spin(35)', 'Разворот на месте · минус влево');
@@ -466,7 +601,7 @@ export function shortCommands(h: Hardware, cpp: boolean) {
     add('stop(1)', 'Остановить один мотор · 1 левый, 2 правый');
     add('power(35)', 'Мощность мотора для команды wheel · %');
     add('wheel(1, 360)', 'Повернуть колесо на угол · 1 левое, 2 правое, минус назад');
-    if (h.tt) {
+    if (h.tt && h.pusher !== false) {
       add('push(90)', 'Толкатель · °');
       read('push_pos()', 'Угол толкателя · °');
     }
@@ -488,21 +623,19 @@ export function shortCommands(h: Hardware, cpp: boolean) {
     add('suction()', 'Выбрать присоску');
     add('on()', 'Включить инструмент');
     add('off()', 'Выключить инструмент');
-    if (h.colorSensor) read('color("R")', 'Красный канал датчика');
+    if (h.colorSensor) read('color("R")', 'Канал датчика цвета');
   }
   add('wait(1)', 'Ждать · с');
   const action = h.arm ? 'joint(1, 30)' : 'wheel(1, 90)';
   list.push(
     cpp
       ? ['repeat(4) {\n  ' + action + ';\n}', 'Повторить несколько раз']
-      : ['for i in range(4):\n    ' + action, 'Повторить четыре раза'],
+      : ['for i in range(4):\n    ' + action, 'Повторить несколько раз'],
   );
   const ports = h.ports ?? [1];
   if (h.arm ? h.distanceSensor : ports.length) {
-    read(
-      h.arm || h.ev3 ? 'dist()' : 'dist(' + ports[0] + ')',
-      h.arm ? 'Дальномер на кисти · см' : 'Расстояние до препятствия · см',
-    );
+    const distance = h.arm || h.ev3 ? 'dist()' : 'dist(' + ports[0] + ')';
+    read(distance, h.arm ? 'Дальномер на кисти · см' : 'Расстояние до препятствия · см');
   }
   if (!h.arm) {
     if (h.lineCount || h.rear) {
@@ -521,12 +654,13 @@ export function shortCommands(h: Hardware, cpp: boolean) {
     add('show("Старт")', 'Сообщение с новой строки');
     add('show(1)', 'Число на монитор');
   }
-  read('key("up")', 'Нажата стрелка вверх');
+  read('key("up")', 'Нажата ли выбранная клавиша');
   read('millis()', 'Время · мс');
   read('rand(1, 6)', 'Случайное число');
   add(cpp ? 'int a = 1' : 'a = 1', 'Задать переменную');
-  add('a += 1', 'Увеличить переменную на один');
+  add('a += 1', 'Прибавить к переменной');
   read('a', 'Вывести значение переменной');
+  read('2 + 3', 'Действие или сравнение двух чисел');
   read('abs(-5)', 'Модуль числа');
   read('min(2, 5)', 'Меньшее число');
   read('max(2, 5)', 'Большее число');
@@ -536,11 +670,11 @@ export function shortCommands(h: Hardware, cpp: boolean) {
     cpp
       ? 'if (key("up")) {\n  ' + action + ';\n} else {\n  ' + action2 + ';\n}'
       : 'if key("up"):\n    ' + action + '\nelse:\n    ' + action2,
-    'Стрелка вверх · две ветки',
+    'Выполнить при условии · иначе',
   ]);
   list.push([
     cpp ? 'while (key("up")) {\n  ' + action + ';\n}' : 'while key("up"):\n    ' + action,
-    'Повторять, пока нажата стрелка вверх',
+    'Повторять, пока нажата клавиша. Перед циклом добавьте wait(1), чтобы успеть нажать.',
   ]);
   list.push([cpp ? '// Заметка' : '# Заметка', 'Комментарий']);
   return list;
@@ -549,7 +683,7 @@ export function commandGroup(code: string): Category {
   if (code.startsWith('//') || code.startsWith('#')) return 'Комментарии';
   if (/^(?:wait|repeat|for|if|while|break|continue|return)\b/.test(code)) return 'Управление';
   if (/^(?:int a |a |show\(a\))/.test(code)) return 'Переменные';
-  if (/^show\((?:abs|min|max|int|rand)\(/.test(code)) return 'Операторы';
+  if (/^show\((?:-?\d+(?:\.\d+)? |(?:abs|min|max|int|rand)\()/.test(code)) return 'Операторы';
   if (code.startsWith('show(')) return 'Датчики';
   return 'Движение';
 }
@@ -620,6 +754,7 @@ export function simplePalette(hw: Hardware, category: Category) {
     .map((items) =>
       items.filter((type) => {
         if (type === 'lesson_write' || type === 'lesson_serial_print') return hw.hasSerial;
+        if (type.startsWith('lesson_servo') && hw.pusher === false) return false;
         if (type === 'lesson_distance' && !hw.arm && !hw.ev3) return false;
         if (type === 'lesson_range' && hw.ports?.length === 0) return false;
         return available.has(type);

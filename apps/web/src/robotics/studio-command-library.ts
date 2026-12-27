@@ -149,13 +149,24 @@ export function insertStudioCommand(
   if (cpp && /^\s*}/.test(row)) padding += unit;
   else if (first >= 0 && !padding && line > first) padding = unit;
   const selected = dropLine === undefined && to > from && from >= base;
-  const start = selected ? from : Math.min(base, source.length);
-  const end = selected ? to : start;
+  const placeholder = !selected && !cpp && row.trim() === 'pass' && !code.startsWith('#');
+  const after =
+    dropLine === undefined &&
+    to === from &&
+    from === base + row.length &&
+    !placeholder &&
+    row.trim() !== '' &&
+    !/^\s*}/.test(row) &&
+    !header.test(row);
+  if (after && /[:{]\s*$/.test(row) && !/^\s*(?:#|\/\/)/.test(row)) padding += unit;
+  const start = selected || after ? from : Math.min(base, source.length);
+  const end = selected ? to : placeholder ? Math.min(source.length, start + row.length + 1) : start;
   const snippet = code.endsWith(':') ? code + '\n    motors.stop()' : code;
-  const prefix = selected ? '' : (base > source.length ? '\n' : '') + padding;
+  const prefix = selected ? '' : (after || base > source.length ? '\n' : '') + padding;
   const addition = prefix + snippet.replaceAll('\n', '\n' + padding) + (selected ? '' : '\n');
+  const suffix = after && source[end] === '\n' ? end + 1 : end;
   return {
-    text: source.slice(0, start) + addition + source.slice(end),
+    text: source.slice(0, start) + addition + source.slice(suffix),
     caret: start + addition.length,
   };
 }
@@ -196,7 +207,7 @@ export function studioCompletions(
         code,
       )?.[1];
     if (expr && expr.toLowerCase().startsWith(match) && (inline || prefix.length >= 2))
-      suggestions.set(expr, help);
+      suggestions.set(inline ? expr : code, help);
   }
   const options = Array.from(suggestions).slice(0, 6);
   if (!options.length) return;
