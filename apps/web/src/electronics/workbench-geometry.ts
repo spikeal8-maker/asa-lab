@@ -535,8 +535,9 @@ export function completeOrthogonalRoute(
   start: Point,
   target: Point,
   vertices: readonly Point[],
+  scope: 'whole' | 'last' = 'whole',
 ): readonly Point[] {
-  const routed = orthogonalDraftBends(start, vertices);
+  const routed = scope === 'whole' ? orthogonalDraftBends(start, vertices) : [...vertices];
   let anchor = routed.at(-1) ?? start;
   if (target.x === anchor.x || target.y === anchor.y) return routed;
   // The document has room for 48 bends. Reserve the last one for the

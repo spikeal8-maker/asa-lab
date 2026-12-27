@@ -2519,6 +2519,13 @@ export function useElectronicsWorkbenchHost(
     );
   }
 
+  function finishWireDraft(start: Point, targetPoint: Point, forceOrthogonal: boolean) {
+    if (orthogonalWireMode) return completeOrthogonalRoute(start, targetPoint, wireDraftVertices);
+    return forceOrthogonal
+      ? completeOrthogonalRoute(start, targetPoint, wireDraftVertices, 'last')
+      : wireDraftVertices;
+  }
+
   function commitPendingWireTo(
     target: TerminalRef,
     forceOrthogonal = false,
@@ -2538,10 +2545,7 @@ export function useElectronicsWorkbenchHost(
     const sourcePoint = wireTerminalPoint(source);
     const targetPoint = wireTerminalPoint(target);
     if (!sourcePoint || !targetPoint) return false;
-    const finalVertices =
-      orthogonalWireMode || forceOrthogonal
-        ? completeOrthogonalRoute(sourcePoint, targetPoint, wireDraftVertices)
-        : wireDraftVertices;
+    const finalVertices = finishWireDraft(sourcePoint, targetPoint, forceOrthogonal);
     const connected = connectTerminals(
       document,
       source,
@@ -2913,10 +2917,8 @@ export function useElectronicsWorkbenchHost(
       const rawPoint = toWorld(event);
       setWireDraftVertices((current) => {
         if (current.length >= 48 || !pendingStart) return current;
-        const bends =
-          orthogonalWireMode || event.shiftKey
-            ? orthogonalDraftBends(pendingStart, current)
-            : current;
+        // Shift locks just the new segment. Earlier free bends belong to the user.
+        const bends = orthogonalWireMode ? orthogonalDraftBends(pendingStart, current) : current;
         const anchor = bends.at(-1) ?? pendingStart;
         const point = wireDraftPoint(
           anchor,
@@ -3065,15 +3067,11 @@ export function useElectronicsWorkbenchHost(
       wireAssistAxisRef.current = null;
       setWireGuide(null);
       setWirePreviewEnd(targetPoint);
-      setWirePreviewVertices(
-        forceOrthogonal
-          ? completeOrthogonalRoute(start, targetPoint, wireDraftVertices)
-          : wireDraftVertices,
-      );
+      setWirePreviewVertices(finishWireDraft(start, targetPoint, forceOrthogonal));
       return;
     }
 
-    const bends = forceOrthogonal
+    const bends = orthogonalWireMode
       ? orthogonalDraftBends(start, wireDraftVertices)
       : wireDraftVertices;
     const anchor = bends.at(-1) ?? start;

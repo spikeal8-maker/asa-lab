@@ -4935,11 +4935,12 @@ html.arduino-palette-resizing * {
   .workbench-simulation-time {
     flex-shrink: 0;
   }
-  .workbench-breadboard-tools .workbench-wire-color-menu {
-    position: fixed;
-    top: calc(var(--wb-header-height) + var(--wb-toolbar-height));
-    left: 8px;
-  }
+}
+.workbench-breadboard-tools .workbench-wire-color-menu {
+  position: fixed;
+  max-height: calc(100dvh - 8px);
+  overflow-y: auto;
+  box-sizing: border-box;
 }
 
 /* Compact desktop: spend the row on controls and complete labels, not gaps. */

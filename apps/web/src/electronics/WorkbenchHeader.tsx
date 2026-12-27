@@ -1,6 +1,7 @@
 import { ToolButton } from './WorkbenchToolButton';
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -495,7 +496,7 @@ export function WorkbenchEditingTools({
           Текст
         </span>
       </ToolButton>
-      {includeWireTools && <WireTools controller={c} />}
+      {includeWireTools && <WireTools controller={c} embedded />}
       <span className="workbench-toolbar-gap rotate" />
       <ToolButton
         label="Повернуть на 45° (R)"
@@ -524,7 +525,14 @@ export function WorkbenchEditingTools({
 
 /** One picker for the editor and the embedded electronics toolbar. The selected
  * connection takes precedence over the drawing colour, including after Undo. */
-function WireTools({ controller: c }: { controller: ElectronicsWorkbenchController }) {
+function WireTools({
+  controller: c,
+  embedded = false,
+}: {
+  controller: ElectronicsWorkbenchController;
+  embedded?: boolean;
+}) {
+  const palette = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
@@ -537,6 +545,32 @@ function WireTools({ controller: c }: { controller: ElectronicsWorkbenchControll
   useEffect(() => {
     if (locked && menu.current) menu.current.open = false;
   }, [locked]);
+  // The embedded host scrolls and clips the toolbar. Its picker must follow
+  // the swatch in viewport coordinates, including when the strip scrolls.
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    const panel = palette.current;
+    if (!embedded || !open || !button || !panel) return;
+    const position = () => {
+      const anchor = button.getBoundingClientRect();
+      const width = panel.offsetWidth;
+      const height = panel.offsetHeight;
+      const left = anchor.left + (anchor.width - width) / 2;
+      panel.style.left =
+        Math.max(4, Math.min(left, document.documentElement.clientWidth - width - 4)) + 'px';
+      const below = anchor.bottom + 4;
+      const above = anchor.top - height - 4;
+      const top = below + height > window.innerHeight - 4 && above >= 4 ? above : below;
+      panel.style.top = Math.max(4, Math.min(top, window.innerHeight - height - 4)) + 'px';
+    };
+    position();
+    window.addEventListener('resize', position);
+    document.addEventListener('scroll', position, true);
+    return () => {
+      window.removeEventListener('resize', position);
+      document.removeEventListener('scroll', position, true);
+    };
+  }, [open, embedded]);
   useEffect(() => {
     if (!open) return;
     const root = menu.current;
@@ -609,7 +643,12 @@ function WireTools({ controller: c }: { controller: ElectronicsWorkbenchControll
           <span style={{ background: color }} />
           <ChevronIcon />
         </summary>
-        <div className="workbench-wire-color-menu" role="menu" aria-label="Цвет провода">
+        <div
+          ref={palette}
+          className="workbench-wire-color-menu"
+          role="menu"
+          aria-label="Цвет провода"
+        >
           {WIRE_COLORS.map((value, i) => (
             <button
               key={value}

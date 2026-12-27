@@ -6665,6 +6665,24 @@ wireVideoTest.describe('interaction: natural precise wire routing', () => {
       await page.screenshot({ path: 'reports/interactions/r1-mode90-orthogonal.png' });
       await page.getByRole('button', { name: /Отменить/ }).click();
       await expect(page.getByTestId('schematic-wire')).toHaveCount(0);
+
+      // Free, Shift, free: the temporary lock must not project the earlier diagonal.
+      await mode.click();
+      await expect(mode).toHaveAttribute('aria-pressed', 'false');
+      await page.mouse.click(sourcePoint.x, sourcePoint.y);
+      const bend = { x: sourcePoint.x + 108, y: sourcePoint.y - 66 };
+      await page.mouse.click(bend.x, bend.y);
+      await page.keyboard.down('Shift');
+      await page.mouse.click(bend.x + 76, bend.y - 25);
+      await page.keyboard.up('Shift');
+      await page.mouse.click(targetPoint.x, targetPoint.y);
+      const corners = page.getByTestId('wire-vertex');
+      await expect(corners).toHaveCount(2);
+      const first = await locatorCenter(corners.first());
+      const second = await locatorCenter(corners.last());
+      expect(Math.hypot(first.x - bend.x, first.y - bend.y)).toBeLessThan(2);
+      expect(Math.abs(second.y - first.y)).toBeLessThan(1);
+      expect(second.x - first.x).toBeGreaterThan(70);
     },
   );
 
@@ -6821,7 +6839,9 @@ wireVideoTest.describe('interaction: natural precise wire routing', () => {
     'R4 compact external wire panel keeps primary actions small and removes duplicate 90°',
     async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 1000 });
-      await openEditor(page, wiredDocument());
+      const fixture = wiredDocument();
+      fixture.connections[0] = { ...fixture.connections[0]!, color: '#E3212B' };
+      await openEditor(page, fixture);
 
       const wirePath = page.getByTestId('wire-hit').first();
       const wirePoint = await pathScreenPoint(wirePath, 0.5);
@@ -6909,7 +6929,13 @@ wireVideoTest.describe('interaction: natural precise wire routing', () => {
       expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(libraryBox.x - 4);
 
       const firstSwatch = compact.locator('.workbench-wire-swatches button').first();
+      await expect(firstSwatch).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('.workbench-wire-color summary')).toHaveAttribute(
+        'aria-description',
+        'Красный',
+      );
       await firstSwatch.click();
+      await expect(firstSwatch).toHaveAttribute('aria-pressed', 'true');
       await expect(firstSwatch).toBeFocused();
       expect(await page.evaluate(() => getSelection()?.toString() ?? '')).toBe('');
       await page.keyboard.press('Tab');

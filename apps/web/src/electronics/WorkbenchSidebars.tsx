@@ -33,6 +33,7 @@ import {
   type ComponentResult,
 } from '@asa-lab/electronics';
 import { visualAsset } from './component-catalog';
+import { DEFAULT_WIRE_COLOR } from './circuit-presentation';
 import { ComponentPreview as ProductionPreview } from './component-preview';
 import {
   aaPackOptions,
@@ -669,6 +670,7 @@ export function WorkbenchInspector({
         .map((v) => v.variantId),
     );
   }, [controller.document, controller.selectedComponent, controller.selectedFamily]);
+  const selectedWireColor = (c.selectedWire?.color ?? DEFAULT_WIRE_COLOR).toLowerCase();
   const selectedIsArduino = c.selectedEntry?.key === 'arduino-uno';
   const selectedIsL298n = c.selectedEntry?.key === 'l298n-motor-driver';
   const holder = c.selectedComponent;
@@ -2555,12 +2557,12 @@ export function WorkbenchInspector({
                   <button
                     key={color}
                     type="button"
-                    className={(c.selectedWire?.color ?? '#e3212b') === color ? 'active' : ''}
+                    className={selectedWireColor === color ? 'active' : ''}
                     style={{ background: color }}
                     onClick={() => c.setWireColor(color)}
                     aria-label={`Цвет провода: ${WIRE_COLOR_NAMES[color]}`}
                     title={WIRE_COLOR_NAMES[color]}
-                    aria-pressed={(c.selectedWire?.color ?? '#e3212b') === color}
+                    aria-pressed={selectedWireColor === color}
                     disabled={c.simulationRunning}
                   />
                 ))}
@@ -2596,7 +2598,7 @@ export function WorkbenchInspector({
                           aria-label={`Цвет провода: ${WIRE_COLOR_NAMES[color]}`}
                           title={WIRE_COLOR_NAMES[color]}
                           disabled={c.simulationRunning}
-                          aria-pressed={c.selectedWire?.color?.toLowerCase() === color}
+                          aria-pressed={selectedWireColor === color}
                           onClick={(event) => {
                             c.setWireColor(color);
                             const details = event.currentTarget.closest('details');

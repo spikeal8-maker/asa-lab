@@ -371,6 +371,11 @@ describe('what the canvas is allowed to move', () => {
     ]);
     expect(completeOrthogonalRoute(start, { x: 115, y: 130 }, draft)).toEqual(projected);
     expect(draft[0]).toEqual({ x: 40, y: 8 });
+    // Temporary Shift constrains only the last segment, even on a terminal click.
+    expect(completeOrthogonalRoute(start, { x: 115, y: 140 }, draft, 'last')).toEqual([
+      ...draft,
+      { x: 115, y: 130 },
+    ]);
   });
 
   it('leaves room for an exact terminal elbow at the 48-bend document limit', () => {
