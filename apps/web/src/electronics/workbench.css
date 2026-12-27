@@ -1192,7 +1192,7 @@ svg[data-servo-angle-degrees] {
 }
 .workbench-catalog-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-auto-rows: 108px;
   align-content: start;
   gap: 6px;
@@ -1222,12 +1222,12 @@ svg[data-servo-angle-degrees] {
 .workbench-catalog-add {
   box-sizing: border-box;
   display: grid;
-  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
-  gap: 5px;
+  grid-template: minmax(0, 1fr) minmax(30px, auto) / minmax(0, 1fr);
+  gap: 4px;
   min-width: 0;
   width: 100%;
   height: 100%;
-  padding: 8px 5px;
+  padding: 7px 3px 8px;
   border: 0;
   border-radius: inherit;
   background: transparent;
@@ -1273,10 +1273,29 @@ svg[data-servo-angle-degrees] {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.workbench-catalog-grid:not(.list-view)
+  [data-selected-variant='breadboard-small']
+  .workbench-component-vector-preview {
+  max-width: 56px;
+}
+.workbench-catalog-grid:not(.list-view)
+  [data-selected-variant='breadboard-medium']
+  .workbench-component-vector-preview {
+  max-width: 74px;
+}
+.workbench-catalog-grid:not(.list-view)
+  [data-family-id='ultrasonic-sensor']
+  .workbench-component-vector-preview {
+  max-width: 82px;
+}
+.workbench-catalog-grid:not(.list-view) .workbench-catalog-copy {
+  align-self: end;
+}
 .workbench-catalog-name {
   font-size: 12px;
   font-weight: 500;
   line-height: 15px;
+  white-space: pre-line;
   text-wrap: balance;
 }
 .workbench-catalog-grid.list-view {
@@ -4984,7 +5003,7 @@ html.arduino-palette-resizing * {
 /* UI text is independent of circuit zoom; larger desktops have comfortable panels. */
 .workbench-shell {
   --wb-ui-font-size: clamp(14px, 0.35vw + 8px, 18px);
-  --wb-library-width: clamp(276px, 19vw, 360px);
+  --wb-library-width: clamp(304px, 22vw, 360px);
   --wb-inspector-width: clamp(258px, 18vw, 340px);
   font-size: var(--wb-ui-font-size);
 }
@@ -5256,8 +5275,14 @@ html.arduino-palette-resizing * {
     touch-action: pan-x pinch-zoom;
   }
   .workbench-catalog-add {
-    padding-block: 5px;
+    grid-template-rows: minmax(0, 1fr) auto;
+    padding: 5px;
     gap: 4px;
+  }
+  .workbench-catalog-grid:not(.list-view)
+    [data-family-id='ultrasonic-sensor']
+    .workbench-component-vector-preview {
+    max-width: 78px;
   }
   .workbench-catalog-grid.list-view {
     grid-auto-columns: min(292px, 95%);
@@ -6113,5 +6138,11 @@ html.arduino-palette-resizing * {
   }
   .workbench-catalog-grid {
     grid-auto-rows: max-content;
+  }
+  /* Mobile uses a horizontal strip with implicit columns, even inside a narrow panel. */
+  @media (min-width: 981px) {
+    .workbench-catalog-grid:not(.list-view) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 }

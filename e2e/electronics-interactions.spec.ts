@@ -4669,7 +4669,10 @@ test.describe('asset recovery in the built editor', () => {
     const aImage = await a.locator('image[href="' + asset + '"]').elementHandle();
     if (!aImage) throw new Error('Missing retained stage image');
     const category = page.getByRole('combobox', { name: 'Категория компонентов' });
-    const card = page.locator('.workbench-catalog-card[data-family-id="battery-holder-aa"]');
+    // The power shelf includes every holder. Observe the same physical asset on both shelves.
+    const card = page.locator(
+      '.workbench-catalog-card[data-family-id="battery-holder-aa"][data-selected-variant="battery-holder-aa-2"]',
+    );
     const oldCatalogImage = await card.locator('image').elementHandle();
     if (!oldCatalogImage) throw new Error('Missing original catalog image');
     await expect(a.getByRole('status', { name: 'Изображение детали не загрузилось' })).toBeVisible({
@@ -8142,6 +8145,32 @@ test.describe('owner D3-D6 acceptance', () => {
     if (!openBox) throw new Error('Missing open mobile library');
     expect(openBox.height).toBeLessThanOrEqual(170);
     await expectAlignedCatalogCards(page);
+    // A compact host can narrow the same mobile library to 192px.
+    const narrow = await page.addStyleTag({
+      content: '.workbench-library { width: 192px !important; }',
+    });
+    try {
+      await expect(library).toHaveCSS('width', '192px');
+      const firstThree = await library.locator('.workbench-catalog-add').evaluateAll((buttons) =>
+        buttons.slice(0, 3).map((button) => {
+          button.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+          const box = button.getBoundingClientRect();
+          return button.contains(
+            document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2),
+          );
+        }),
+      );
+      expect(firstThree).toEqual([true, true, true]);
+    } finally {
+      await narrow.evaluate((style) => style.remove());
+      await library.locator('.workbench-catalog-grid').evaluate((grid) => grid.scrollTo(0, 0));
+    }
+    await category.selectOption('sensors');
+    const sensors = library.locator('[data-family-id="ultrasonic-sensor"]');
+    await expect(sensors).toHaveCount(2);
+    await expect(sensors.nth(0)).toHaveAttribute('data-selected-variant', 'ultrasonic-sensor');
+    await expect(sensors.nth(1)).toHaveAttribute('data-selected-variant', 'ultrasonic-hc-sr04');
+    await category.selectOption('all');
     const openRotation = await handle.locator('svg').evaluate((element) => {
       const matrix = new DOMMatrixReadOnly(getComputedStyle(element).transform);
       return { a: Math.round(matrix.a), b: Math.round(matrix.b) };
@@ -8267,6 +8296,27 @@ test.describe('owner D3-D6 acceptance', () => {
     expect(allCount).toBeGreaterThan(10);
     await expectAlignedCatalogCards(page);
 
+    const types = () =>
+      cards.evaluateAll((items) => items.map((item) => item.getAttribute('data-selected-variant')));
+    await category.selectOption('prototyping');
+    await expect(cards).toHaveCount(3);
+    expect(await types()).toEqual(['breadboard-small', 'breadboard-medium', 'breadboard-large']);
+    const boards = await cards.evaluateAll((items) =>
+      items.map((item) => item.getBoundingClientRect()),
+    );
+    expect(new Set(boards.map((box) => box.top)).size).toBe(1);
+    expect(boards[0]!.right).toBeLessThan(boards[1]!.left);
+    expect(boards[1]!.right).toBeLessThan(boards[2]!.left);
+    await category.selectOption('semiconductors');
+    expect(await types()).toEqual(
+      expect.arrayContaining([
+        'transistor-npn',
+        'transistor-pnp',
+        'transistor-fet',
+        'diode-do35',
+        'diode-do41',
+      ]),
+    );
     await category.selectOption('basic');
     await expect(category).toHaveValue('basic');
     const basicCount = await cards.count();
@@ -8288,6 +8338,7 @@ test.describe('owner D3-D6 acceptance', () => {
     await search.fill('HC SR04');
     await expect(cards).toHaveCount(1);
     await expect(cards.first()).toHaveAttribute('data-family-id', 'ultrasonic-sensor');
+    await expect(cards.first()).toHaveAttribute('data-selected-variant', 'ultrasonic-hc-sr04');
     const parts = page.getByTestId('schematic-component');
     const before = await parts.count();
     const start = await locatorCenter(cards.first());
@@ -8297,6 +8348,7 @@ test.describe('owner D3-D6 acceptance', () => {
     await page.mouse.move(drop.x, drop.y, { steps: 10 });
     await page.mouse.up();
     await expect(parts).toHaveCount(before + 1);
+    await expect(parts.last()).toHaveAttribute('data-component-type', 'ultrasonic-hc-sr04');
     await page.keyboard.press('Control+z');
     await expect(parts).toHaveCount(before);
     await expect(search).toHaveValue('HC SR04');
