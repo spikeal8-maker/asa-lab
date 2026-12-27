@@ -713,6 +713,13 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
     } else {
       await expect(disclosure).toBeHidden();
       await expect(value).toBeVisible();
+      const stage = await stagePosition(page);
+      await inspector.getByRole('button', { name: 'Свернуть свойства' }).click();
+      await expect(value).toBeHidden();
+      expect(await stagePosition(page)).toEqual(stage);
+      await inspector.getByRole('button', { name: 'Развернуть свойства' }).click();
+      await expect(value).toBeVisible();
+      expect(await stagePosition(page)).toEqual(stage);
     }
     await selected();
     for (const name of ['Увеличить масштаб', 'Уменьшить масштаб']) {

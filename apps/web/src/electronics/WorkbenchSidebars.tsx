@@ -904,6 +904,7 @@ export function WorkbenchInspector({
           {c.selectedComponent ? (
             <WorkbenchInspectorHeading
               key={c.selectedComponent.id}
+              component={c.selectedComponent}
               title={
                 lithium
                   ? 'Отсек 18650'

@@ -2606,7 +2606,10 @@ svg[data-servo-angle-degrees] {
     transform: rotate(180deg);
   }
   .workbench-inspector-heading[data-desktop-folded='true'] .workbench-inspector-information-actions,
-  .workbench-inspector-heading[data-desktop-folded='true'] ~ * {
+  .workbench-shell
+    .workbench-inspector.component-selected
+    > .workbench-inspector-heading[data-desktop-folded='true']
+    ~ * {
     display: none;
   }
 }

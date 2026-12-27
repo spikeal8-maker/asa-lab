@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import type { SchematicComponent } from '../api';
 import { ToolButton } from './WorkbenchToolButton';
 import { ChevronIcon } from './workbench-icons';
 
@@ -78,6 +79,7 @@ function placeInspector(panel: HTMLElement, stage: Element) {
 }
 
 interface Props {
+  component: SchematicComponent;
   title: string;
   name: string;
   propertiesId: string;
@@ -89,6 +91,7 @@ interface Props {
 }
 
 export function WorkbenchInspectorHeading({
+  component,
   title,
   name,
   propertiesId,
@@ -112,7 +115,13 @@ export function WorkbenchInspectorHeading({
     const observer = new ResizeObserver(position);
     observer.observe(stage);
     return () => observer.disconnect();
-  }, []);
+  }, [
+    component.position.x,
+    component.position.y,
+    component.rotation,
+    component.componentTypeId,
+    component.variantId,
+  ]);
   return (
     <div className="workbench-inspector-heading" ref={heading} data-desktop-folded={folded}>
       <ToolButton

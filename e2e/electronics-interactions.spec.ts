@@ -8043,6 +8043,31 @@ test.describe('owner D3-D6 acceptance', () => {
 
     await selectBody('battery');
     const batteryStart = await position('battery');
+    // Drag the selected part under its own panel. Only the panel may move aside.
+    const inspector = page.locator('.workbench-inspector.component-selected');
+    const panel = await inspector.boundingBox();
+    if (!panel) throw new Error('Inspector missing');
+    const canvas = page.locator('.workbench-canvas');
+    const beforeDrag = await canvas.getAttribute('viewBox');
+    const body = await pointOnBody(page, 'battery');
+    const drop = { x: panel.x + panel.width / 2, y: panel.y + panel.height / 2 };
+    await page.mouse.move(body.x, body.y);
+    await page.mouse.down();
+    await page.mouse.move(drop.x, drop.y, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(() => position('battery')).not.toEqual(batteryStart);
+    await expect(inspector).toBeVisible();
+    await expect
+      .poll(() =>
+        inspector.evaluate((element, p) => {
+          const area = element.getBoundingClientRect();
+          return p.x < area.left || p.x > area.right || p.y < area.top || p.y > area.bottom;
+        }, drop),
+      )
+      .toBe(true);
+    expect(await canvas.getAttribute('viewBox')).toBe(beforeDrag);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => position('battery')).toEqual(batteryStart);
     await page.keyboard.press('ArrowRight');
     await expect
       .poll(async () => position('battery'))
