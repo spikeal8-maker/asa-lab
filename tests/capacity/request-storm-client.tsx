@@ -18,6 +18,10 @@ const client = Number(params.get('client'));
 // requests, cookies, user data or Playwright events on the measured path.
 performance.setResourceTimingBufferSize(2000);
 let activatedAt = 0;
+let onlineAt: number | undefined;
+window.addEventListener('online', (event) => {
+  if (event.isTrusted) onlineAt = performance.now();
+});
 const nativeFetch = window.fetch.bind(window);
 // Observation only: one synthetic integer. Cookies and user identifiers are never logged.
 window.fetch = (input, init) => {
@@ -73,8 +77,11 @@ export const storm = {
   ready: true,
   timings: () =>
     performance.getEntriesByType('resource').flatMap((resource) => {
-      const event = browserTiming(resource as PerformanceResourceTiming, activatedAt);
-      return event ? [event] : [];
+      const entry = resource as PerformanceResourceTiming;
+      const event = browserTiming(entry, activatedAt, onlineAt);
+      // A same-host clock estimate for diagnosing which side of the proxy
+      // stalled. Keep official durations entirely within each process.
+      return event ? [{ ...event, sentAt: performance.timeOrigin + entry.requestStart }] : [];
     }),
   login: async (code: string, studentCode: string) => {
     const started = performance.now();

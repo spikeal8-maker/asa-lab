@@ -47,6 +47,7 @@ type Observation = {
   inbox?: Data;
   relay?: RelayTiming;
   browser?: BrowserTiming;
+  estimatedIngressMs?: number;
 };
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const execute = promisify(execFile);
@@ -253,16 +254,17 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
         // Join the proxy duration to the exact API request in this disposable
         // process. Never copy cookies, session IDs, learner IDs or raw URLs.
         const pending = new Map<string, { row: Observation; elapsed: () => number }>();
-        const measuredRows = new Map<string, Observation>();
+        const measuredRows = new Map<string, { row: Observation; arrivedAt: number }>();
         const collectTimings = async (group: Page[]) => {
           const batches = await Promise.all(
             group.map((page) => page.evaluate(() => window.__asaStorm.timings())),
           );
           for (const batch of batches)
-            for (const { id, timing } of batch) {
-              const row = measuredRows.get(id);
-              if (!row || row.browser) throw Error('Unmatched or duplicate browser timing');
-              row.browser = timing;
+            for (const { id, timing, sentAt } of batch) {
+              const hit = measuredRows.get(id);
+              if (!hit || hit.row.browser) throw Error('Unmatched or duplicate browser timing');
+              hit.row.estimatedIngressMs = Math.round((hit.arrivedAt - sentAt) * 10) / 10;
+              hit.row.browser = timing;
             }
         };
         let sequence = 0;
@@ -399,7 +401,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
             const relay: RelayTiming = { active: activeHttp };
             if (tag) {
               record.relay = relay;
-              measuredRows.set(tag, record);
+              measuredRows.set(tag, { row: record, arrivedAt: performance.timeOrigin + began });
               pending.set(tag, { row: record, elapsed });
               response.once('close', () => pending.delete(tag));
             }

@@ -355,6 +355,8 @@ it('separates Chromium dispatch, time to first byte and body without exposing re
     id: '42',
     timing: { sinceActivation: 23.2, beforeSend: 18, firstByte: 41.1, body: 3.4, total: 62.5 },
   });
+  expect(browserTiming(entry, 100, 103.2)?.timing.sinceOnline).toBe(20);
+  expect(browserTiming(entry, 100, 124)?.timing.sinceOnline).toBeUndefined();
   expect(browserTiming({ ...entry, requestStart: 0 }, 100)).toBeUndefined();
   expect(browserTiming({ ...entry, serverTiming: [] }, 100)).toBeUndefined();
   entry.serverTiming = [

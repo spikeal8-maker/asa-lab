@@ -17,6 +17,7 @@ export function browserTiming(
     'startTime' | 'requestStart' | 'responseStart' | 'responseEnd' | 'serverTiming'
   >,
   activatedAt: number,
+  onlineAt?: number,
 ) {
   const id = entry.serverTiming.find((metric) => metric.name === 'storm')?.description;
   if (!id || !/^[1-9]\d{0,8}$/.test(id)) return;
@@ -29,6 +30,9 @@ export function browserTiming(
     timing: {
       ...(activatedAt > 0 && startTime >= activatedAt
         ? { sinceActivation: tenth(startTime - activatedAt) }
+        : {}),
+      ...(onlineAt !== undefined && startTime >= onlineAt
+        ? { sinceOnline: tenth(startTime - onlineAt) }
         : {}),
       beforeSend: tenth(requestStart - startTime),
       firstByte: tenth(responseStart - requestStart),

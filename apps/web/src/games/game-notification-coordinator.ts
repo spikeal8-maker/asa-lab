@@ -75,7 +75,7 @@ interface Channel {
  */
 export function startGameNotificationCoordinator(options: GameNotificationCoordinatorOptions): {
   enterGames(): void;
-  setActivity(activity: GameNotificationActivity): void;
+  setActivity(activity: GameNotificationActivity, reconnected?: boolean): void;
   stop(): void;
 } {
   const clock: Clock = options.clock ?? {
@@ -94,6 +94,8 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
   }));
   let activity = options.activity ?? 'paused';
   let stopped = false;
+  let resumeAt = 0;
+  const ready = new Set<Channel>();
   let playerId: string | undefined;
   let expiryTimer: Timer | undefined;
 
@@ -112,6 +114,7 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
   }
 
   function cancel(channel: Channel): void {
+    ready.delete(channel);
     clock.clearTimeout(channel.timer);
     channel.timer = undefined;
     const flight = channel.flight;
@@ -219,23 +222,35 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
     publish();
   }
 
+  // Launch both due reads in the same turn. Separate zero-delay timers let
+  // a flood of portal bootstrap work run between them. Deferring one microtask
+  // still lets teardown/StrictMode cancel a new owner before either fetch.
+  function flushReady() {
+    for (const channel of [...ready]) {
+      if (ready.delete(channel)) void run(channel);
+    }
+  }
+
   function schedule(channel: Channel): void {
+    ready.delete(channel);
     clock.clearTimeout(channel.timer);
     channel.timer = undefined;
     if (stopped || activity === 'paused' || channel.flight) return;
+    const now = clock.now();
     const dueAt = Math.max(
       channel.retryAt,
-      channel.settledAt === undefined
-        ? clock.now()
-        : channel.settledAt + GAME_NOTIFICATION_INTERVAL_MS,
+      resumeAt > now && !channel.incoming.length && !options.watch?.(channel.game) ? resumeAt : 0,
+      channel.settledAt === undefined ? now : channel.settledAt + GAME_NOTIFICATION_INTERVAL_MS,
     );
-    channel.timer = clock.setTimeout(
-      () => {
-        channel.timer = undefined;
-        void run(channel);
-      },
-      Math.max(0, dueAt - clock.now()),
-    );
+    if (dueAt <= now) {
+      if (!ready.size) void Promise.resolve().then(flushReady);
+      ready.add(channel);
+      return;
+    }
+    channel.timer = clock.setTimeout(() => {
+      channel.timer = undefined;
+      void run(channel);
+    }, dueAt - now);
   }
 
   async function run(channel: Channel): Promise<void> {
@@ -300,8 +315,14 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
         }
       }
     },
-    setActivity(nextActivity) {
+    setActivity(nextActivity, reconnected = false) {
       if (stopped || nextActivity === activity) return;
+      // A class returning online shares one network event. Spread only due
+      // background recoveries, once per client and together for both games.
+      // Focus changes cannot re-roll the delay or shorten a server cooldown.
+      if (reconnected && activity === 'paused') {
+        resumeAt = clock.now() + Math.floor(120 * Math.min(1, Math.max(0, random())));
+      }
       activity = nextActivity;
       if (activity === 'paused') channels.forEach(cancel);
       else channels.forEach(schedule);
