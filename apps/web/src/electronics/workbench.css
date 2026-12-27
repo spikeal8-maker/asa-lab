@@ -1105,28 +1105,34 @@ svg[data-servo-angle-degrees] {
   color: #34566e;
   cursor: pointer;
 }
+.workbench-library:not(.collapsed) {
+  container: component-library / inline-size;
+}
+.workbench-library:not(.collapsed) .workbench-library-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px 8px 7px;
+  min-width: 0;
+  background: #fff;
+  border-radius: inherit;
+  border-bottom: 1px solid #dbe5ed;
+}
+.workbench-library-heading {
+  display: contents;
+}
 .workbench-library-collapse {
-  position: absolute;
-  z-index: 5;
-  top: 10px;
-  right: 6px;
+  flex: none;
   width: 32px;
   height: 32px;
   border-radius: 50%;
   background: #eaf0f5;
 }
 .workbench-library.collapsed .workbench-library-collapse {
+  position: absolute;
+  top: 10px;
   right: 0;
   width: 100%;
-}
-.workbench-library-heading {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 8px 40px 8px 7px;
-  min-width: 0;
-  background: #fff;
-  border-bottom: 1px solid #dbe5ed;
 }
 .workbench-library-category,
 .workbench-library-heading .workbench-library-search {
@@ -5208,25 +5214,23 @@ html.arduino-palette-resizing * {
   .workbench-library.collapsed {
     height: var(--wb-library-closed-height);
   }
-  .workbench-library-collapse,
-  .workbench-library.collapsed .workbench-library-collapse {
-    top: 7px;
-    right: 7px;
+  .workbench-library-collapse {
     width: 36px;
     border-radius: 16px;
   }
   .workbench-library.collapsed .workbench-library-collapse {
     top: -16px;
+    right: 7px;
+    width: 36px;
     border: 1px solid #d6e1ea;
     background: #fff;
   }
   .workbench-library-collapse svg {
     transform: rotate(90deg);
   }
-  .workbench-library-heading {
-    padding: 5px 48px 5px 8px;
+  .workbench-library:not(.collapsed) .workbench-library-bar {
+    padding: 5px 7px 5px 8px;
     gap: 4px;
-    border-radius: inherit;
   }
   .workbench-library-heading button {
     width: 36px;
@@ -6086,5 +6090,28 @@ html.arduino-palette-resizing * {
   .workbench-toolbar > .workbench-simulation-pace .workbench-simulation-rate {
     min-width: 0;
     line-height: 14px;
+  }
+}
+
+/* The same catalogue can be embedded in a narrow robotics workspace on a wide screen. */
+@container component-library (max-width: 250px) {
+  .workbench-library:not(.collapsed) .workbench-library-bar {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px 6px;
+    padding: 4px;
+  }
+  .workbench-library-category,
+  .workbench-library-heading .workbench-library-search {
+    flex-basis: 100%;
+  }
+  .workbench-library-category select,
+  .workbench-library-heading .workbench-library-search,
+  .workbench-library-heading button {
+    height: 32px;
+    font-size: 13px;
+  }
+  .workbench-catalog-grid {
+    grid-auto-rows: max-content;
   }
 }

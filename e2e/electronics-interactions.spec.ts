@@ -8230,6 +8230,34 @@ test.describe('owner D3-D6 acceptance', () => {
     await expect(panel).toHaveCount(0);
   });
 
+  test('landscape search remains clickable next to expanded component properties', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await openEditor(page, documentFixture());
+    const handle = page.locator('.workbench-library-collapse');
+    await handle.click();
+    await expect(handle).toHaveAttribute('aria-expanded', 'false');
+    const battery = await pointOnBody(page, 'battery');
+    await page.mouse.click(battery.x, battery.y);
+    const disclosure = page.locator('.workbench-properties-disclosure');
+    await expect(disclosure).toBeVisible();
+    if ((await disclosure.getAttribute('aria-expanded')) === 'false') await disclosure.click();
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    await handle.click();
+    await page.getByRole('button', { name: 'Поиск компонентов', exact: true }).click();
+    const search = page.getByRole('textbox', { name: 'Поиск компонентов', exact: true });
+    // The collapse button used to cover the text caret in landscape only.
+    await search.click({ position: { x: 12, y: 14 } });
+    await expect(search).toBeFocused();
+    await expect(handle).toHaveAttribute('aria-expanded', 'true');
+    await page.getByRole('button', { name: 'Переключить на список' }).click();
+    await expect(page.locator('.workbench-catalog-grid')).toHaveAttribute(
+      'data-library-view',
+      'list',
+    );
+  });
+
   test('D6 component shelf opens on All and search/categories remain functional', async ({
     page,
   }) => {
