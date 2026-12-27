@@ -78,6 +78,13 @@ export function lithiumGeometry(base: ProductionCatalogItem): ProductionCatalogI
     ...base,
     label: 'Батарейный отсек ' + pack.label,
     variantLabel: pack.label,
+    defaultValue: pack.value,
+    defaultStateProperties: {
+      ...base.defaultStateProperties,
+      cellFormat: '18650',
+      internalResistanceOhm: pack.resistance,
+      maxContinuousCurrentAmp: 2.55,
+    },
     asset: image(width, pair, terminals['BAT-']!.xMm, terminals['BAT+']!.xMm),
     physicalSizeMm: { width, height },
     viewBox: { x: 0, y: 0, width, height },

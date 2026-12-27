@@ -209,14 +209,14 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(sidebarSource).not.toContain('workbench-led-electrical-state');
   });
 
-  it('keeps the shelf width, aligns card captions and offers a detailed list', () => {
+  it('fits three columns, aligns card captions and offers a detailed list', () => {
     expect(existsSync(resolve(electronicsRoot, 'workbench-tinkercad-parity.css'))).toBe(false);
-    expect(workbenchCss).toContain('--wb-library-width: 276px');
+    expect(workbenchCss).toContain('--wb-library-width: clamp(304px, 22vw, 360px)');
     expect(workbenchCss).toMatch(
-      /\.workbench-catalog-grid\s*\{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);[^}]*gap: 6px;/,
+      /\.workbench-catalog-grid\s*\{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);[^}]*gap: 6px;/,
     );
     expect(workbenchCss).toMatch(
-      /\.workbench-catalog-add\s*\{[^}]*grid-template: minmax\(0, 1fr\) auto/,
+      /\.workbench-catalog-add\s*\{[^}]*grid-template: minmax\(0, 1fr\) minmax\(30px, auto\)/,
     );
     expect(sidebarSource).not.toContain('workbench-catalog-chevron');
     expect(catalogToolbarSource).toContain('<GridIcon />');
@@ -229,8 +229,8 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(sidebarSource).toContain('c.selectedFamily.variants.length > 1');
     expect(sidebarSource).toContain('c.setSelectedVariant(event.target.value)');
     expect(sidebarSource).toContain('workbench-catalog-copy');
-    expect(sidebarSource).toContain('selectedVariant.entry.description');
-    expect(sidebarSource).toContain('c.beginFamilyPlacement(family.familyId)');
+    expect(sidebarSource).toContain('card.description');
+    expect(sidebarSource).toContain('c.beginFamilyPlacement(card)');
     expect(sidebarSource).toContain('entry={selectedVariant.entry}');
     expect(previewSource).toContain('<ProductionComponentVisual');
     expect(workbenchCss).toContain('.workbench-component-vector-preview');

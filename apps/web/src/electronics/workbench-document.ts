@@ -7,12 +7,13 @@ import type {
 } from '../api';
 import { photoresistorLightSourceId } from '@asa-lab/electronics';
 import { resolveElectricalModelIdentity } from '@asa-lab/electronics/simulation';
-import { liIonHolders } from './li-ion-holder';
+import { liIonHolders, lithiumGeometry } from './li-ion-holder';
 import { newClientId } from '../client-id';
 import { terminalPositionInDocument } from './circuit-presentation';
 export { terminalPositionInDocument };
 import {
   catalogEntry,
+  type CatalogEntry,
   physicalTerminalOrder,
   renderedSize,
   terminalPosition,
@@ -109,12 +110,15 @@ function variantTerminalReplacementMap(
 
 export function addComponentToDocument(
   document: SchematicDocument,
-  componentTypeId: string,
+  part: string | CatalogEntry,
   center: Point,
   id: string,
 ): { document: SchematicDocument; component: SchematicComponent } {
-  const entry = catalogEntry(componentTypeId);
-  if (!entry) throw new Error(`Unknown production component: ${componentTypeId}`);
+  const entry = typeof part === 'string' ? catalogEntry(part) : part;
+  if (!entry) throw new Error('Unknown production component: ' + part);
+  // A preset can share a component type with a different default geometry and state.
+  // Persist only the canonical model identity, never the transient shelf identifier.
+  const componentTypeId = entry.key;
   const rotation = entry.defaultRotation;
   const size = renderedSize(entry, rotation);
   const internalConnections = internalConnectionsForType(componentTypeId);
@@ -248,12 +252,7 @@ export function updateSelectionVariant(
       ? {}
       : { wiperPosition: entry.defaultWiperPosition }),
     stateProperties: pack
-      ? {
-          ...entry.defaultStateProperties,
-          cellFormat: '18650',
-          internalResistanceOhm: pack.resistance,
-          maxContinuousCurrentAmp: 2.55,
-        }
+      ? { ...lithiumGeometry(entry).defaultStateProperties }
       : currentEntry.familyId === 'piezo' && entry.familyId === 'piezo'
         ? {
             ...entry.defaultStateProperties,

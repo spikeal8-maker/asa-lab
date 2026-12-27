@@ -32,7 +32,7 @@ import {
   spdtThrowFromState,
   type ComponentResult,
 } from '@asa-lab/electronics';
-import { selectedFamilyVariant, visualAsset } from './component-catalog';
+import { visualAsset } from './component-catalog';
 import { ComponentPreview as ProductionPreview } from './component-preview';
 import {
   aaPackOptions,
@@ -386,11 +386,11 @@ export function WorkbenchSidebars({
               </Suspense>
             ) : null}
             {!showAssemblies &&
-              c.filteredCatalog.map((family) => {
-                const selectedVariant = selectedFamilyVariant(family, null);
+              c.filteredCatalog.map((card) => {
+                const { family, variant: selectedVariant } = card;
                 return (
                   <article
-                    key={family.familyId}
+                    key={selectedVariant.variantId}
                     className={`workbench-catalog-card${family.enabled ? '' : ' disabled'}`}
                     aria-disabled={!family.enabled}
                     // Pressing a card picks the part up. It used to start the
@@ -426,7 +426,7 @@ export function WorkbenchSidebars({
                       // back to the editor so Undo after a drop does not edit the search query.
                       event.currentTarget.querySelector('button')?.focus({ preventScroll: true });
                       event.currentTarget.setPointerCapture(event.pointerId);
-                      c.beginFamilyPlacement(family.familyId, {
+                      c.beginFamilyPlacement(card, {
                         pointerId: event.pointerId,
                         clientX: event.clientX,
                         clientY: event.clientY,
@@ -451,7 +451,7 @@ export function WorkbenchSidebars({
                         }
                         touch.mode = 'dragging';
                         event.currentTarget.setPointerCapture(event.pointerId);
-                        c.beginFamilyPlacement(family.familyId, {
+                        c.beginFamilyPlacement(card, {
                           pointerId: event.pointerId,
                           clientX: touch.x,
                           clientY: touch.y,
@@ -472,7 +472,7 @@ export function WorkbenchSidebars({
                           touch?.mode === 'pending' &&
                           Math.hypot(event.clientX - touch.x, event.clientY - touch.y) < 10
                         ) {
-                          c.selectFamilyByTouch(family.familyId);
+                          c.selectFamilyByTouch(card);
                         }
                         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                           event.currentTarget.releasePointerCapture(event.pointerId);
@@ -530,14 +530,14 @@ export function WorkbenchSidebars({
                       // where there is no pointer to press.
                       onClick={(event) => {
                         if (event.detail !== 0) return;
-                        c.beginFamilyPlacement(family.familyId);
+                        c.beginFamilyPlacement(card);
                       }}
                       title={
                         family.enabled
-                          ? `Добавить: ${family.familyLabel}`
+                          ? `Добавить: ${card.label}`
                           : (family.blockReason ?? 'Недоступно')
                       }
-                      aria-label={family.familyLabel}
+                      aria-label={card.label}
                     >
                       <span className="workbench-catalog-art">
                         <ComponentPreview
@@ -547,8 +547,10 @@ export function WorkbenchSidebars({
                         />
                       </span>
                       <span className="workbench-catalog-copy">
-                        <span className="workbench-catalog-name">{family.familyLabel}</span>
-                        {listView ? <small>{selectedVariant.entry.description}</small> : null}
+                        <span className="workbench-catalog-name">
+                          {listView ? card.label : card.caption}
+                        </span>
+                        {listView ? <small>{card.description}</small> : null}
                       </span>
                     </button>
                   </article>

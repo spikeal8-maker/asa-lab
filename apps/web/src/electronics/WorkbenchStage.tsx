@@ -82,8 +82,7 @@ function PickedUpPart({
   const placing = c.catalogPlacement;
   useLayoutEffect(() => c.syncCatalogPreview());
   if (!placing) return null;
-  const entry = catalogEntry(placing.componentTypeId);
-  if (!entry) return null;
+  const entry = placing.entry;
   const size = renderedSize(entry, 0);
   const bounds = renderedSize(entry, entry.defaultRotation);
   const component: SchematicComponent = {
@@ -1124,10 +1123,7 @@ export function WorkbenchStage({
   }
 
   const alignmentGuideAxes = c.wireGuide ? wireGuideAxes(c.wireGuide) : [];
-  const placementEntry =
-    c.catalogPlacement?.mode === 'keyboard'
-      ? catalogEntry(c.catalogPlacement.componentTypeId)
-      : null;
+  const placementEntry = c.catalogPlacement?.mode === 'keyboard' ? c.catalogPlacement.entry : null;
 
   return (
     <section className="workbench-stage" aria-label="Рабочее поле электронной схемы">
