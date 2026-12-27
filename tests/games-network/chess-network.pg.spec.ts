@@ -86,7 +86,13 @@ describe.skipIf(!enabled)(
       expect(observe).toHaveBeenCalledTimes(pupils.length * 2);
       expect(observe.mock.calls.filter(([event]) => event.shared)).toHaveLength(pupils.length);
       expect(
-        observe.mock.calls.every(([event]) => event.reason === 'ok' && event.queries === 3),
+        observe.mock.calls.every(
+          ([event]) =>
+            event.reason === 'ok' &&
+            event.queries === 3 &&
+            typeof event.times.sqlCommit === 'number' &&
+            event.times.commit === undefined,
+        ),
       ).toBe(true);
       expect(observe.mock.calls.some(([event]) => event.reusedCheckout)).toBe(true);
       expect(pool.waitingCount).toBe(0);
