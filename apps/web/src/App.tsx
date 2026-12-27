@@ -1196,21 +1196,16 @@ export function App(): JSX.Element {
   const canAuthor = portalSession.navigation.contentAuthoring === true && !isSeatLearner;
 
   const navigate = (section: CreatorPortalSection): void => {
-    if (section === 'home') setView({ kind: 'home' });
-    else if (section === 'projects') setView({ kind: 'my-projects' });
-    else if (section === 'games') setView({ kind: 'games' });
-    else if (section === 'ai') setView({ kind: 'ai' });
-    else if (section === 'learning') setView({ kind: 'learning' });
-    else if (section === 'knowledge') setView({ kind: 'knowledge' });
-    else if (section === 'collections') setView({ kind: 'collections' });
-    else if (section === 'gallery') setView({ kind: 'public-projects' });
-    else if (section === 'challenges') setView({ kind: 'challenges' });
-    else if (section === 'classes') setView({ kind: 'classrooms' });
-    else if (section === 'help') setView({ kind: 'help' });
-    else {
-      setAccountPanel(maxVerificationDue ? 'security' : 'profile');
-      setView({ kind: 'account' });
-    }
+    if (section === 'account') setAccountPanel(maxVerificationDue ? 'security' : 'profile');
+    const kind =
+      section === 'projects'
+        ? 'my-projects'
+        : section === 'gallery'
+          ? 'public-projects'
+          : section === 'classes'
+            ? 'classrooms'
+            : section;
+    setView({ kind });
   };
 
   const renderPortalHeader = (active: CreatorPortalSection): JSX.Element => (

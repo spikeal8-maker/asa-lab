@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 
 // Two one-second H.264 colour bars generated for these tests. No external player
@@ -104,6 +105,33 @@ type Delivery = {
   classroom: string;
 };
 
+// Reading imports an archive, while the written assignment exercises a standalone HTML file.
+function deferredLesson() {
+  const { zipSync } = createRequire(join(process.cwd(), 'apps/web/package.json'))(
+    'three/addons/libs/fflate.module.js',
+  ) as { zipSync: (files: Record<string, Uint8Array>) => Uint8Array };
+  return {
+    name: 'lab.zip',
+    mimeType: 'application/zip',
+    buffer: Buffer.from(
+      zipSync({
+        'index.html': Buffer.from(
+          '<!doctype html><head><script defer src="init.js"></script><script defer src="logic.js"></script></head>' +
+            '<body><button id="measure">Измерить</button><output id="saved"></output></body>',
+        ),
+        'init.js': Buffer.from(
+          'const measure = document.getElementById("measure"); measure.dataset.value = "42";',
+        ),
+        'logic.js': Buffer.from(
+          'const value = Number(measure.dataset.value);' +
+            'measure.onclick = () => { ASA.complete(value); ASA.saveProgress(value); };' +
+            'document.addEventListener("DOMContentLoaded", () => { document.getElementById("saved").textContent = ASA.progress || 0; });',
+        ),
+      }),
+    ),
+  };
+}
+
 async function compose(page: Page, { mode, title, body, classroom }: Delivery) {
   const reading = mode === 'reading';
   await openPortalSection(page, 'Курсы и задания');
@@ -162,13 +190,17 @@ async function compose(page: Page, { mode, title, body, classroom }: Delivery) {
   await page.getByLabel('Загрузить видео MP4', { exact: true }).setInputFiles(clips);
   await tools.getByRole('button', { name: '+ Добавить содержимое', exact: true }).click();
   await tools.getByRole('menuitem', { name: 'Интерактивный HTML', exact: true }).click();
-  await page.getByLabel('Интерактивный HTML или ZIP').setInputFiles({
-    name: 'lab.html',
-    mimeType: 'text/html',
-    buffer: Buffer.from(
-      '<button onclick="ASA.complete(42);ASA.saveProgress(42)">Измерить</button><output id="saved"></output><script>document.getElementById("saved").textContent=ASA.progress||0</script>',
-    ),
-  });
+  await page.getByLabel('Интерактивный HTML или ZIP').setInputFiles(
+    reading
+      ? deferredLesson()
+      : {
+          name: 'lab.html',
+          mimeType: 'text/html',
+          buffer: Buffer.from(
+            '<button onclick="ASA.complete(42);ASA.saveProgress(42)">Измерить</button><output id="saved"></output><script>document.getElementById("saved").textContent=ASA.progress||0</script>',
+          ),
+        },
+  );
   await expect(page.getByRole('button', { name: 'Запустить упражнение' }).first()).toBeVisible();
   await expect(page.getByText(/yellow\.mp4/).first()).toBeVisible();
   await expect(page.getByText(/light\.png/).first()).toBeVisible();
