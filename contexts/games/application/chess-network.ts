@@ -242,13 +242,10 @@ export class ChessNetworkService {
     source: ChessNetworkSource,
     withCards = false,
   ): Promise<{ playerId: string; incoming: { id: string; expiresAt: number }[] }> {
-    return this.repository.inbox(source, 'chess', async (tx) => {
-      this.consumeRead(tx.actorId);
-      return tx.query(
-        withCards
-          ? "SELECT games.inbox_cards('chess') data"
-          : 'SELECT games.chess_notifications() data',
-      );
+    return this.repository.inbox(source, {
+      game: 'chess',
+      withCards,
+      consume: (actor) => this.consumeRead(actor),
     });
   }
   async lobby(source: ChessNetworkSource, scope: ChessNetworkScope): Promise<ChessNetworkLobby> {
