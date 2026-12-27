@@ -93,7 +93,7 @@ export const CATEGORY_OPTIONS: readonly {
   { id: 'sensors', label: 'Датчики' },
   { id: 'motors', label: 'Двигатели и приводы' },
   { id: 'controllers', label: 'Контроллеры' },
-  { id: 'instruments', label: 'Измерительные приборы' },
+  { id: 'instruments', label: 'Приборы' },
   { id: 'preview', label: 'В разработке' },
 ];
 
@@ -356,6 +356,71 @@ export function familySearchText(family: ComponentFamily): string {
   ]
     .join(' ')
     .toLocaleLowerCase('ru');
+}
+
+// Classroom names that do not appear in the model numbers or the manifest.
+const CATALOG_ALIASES: Readonly<Record<string, string>> = {
+  'arduino-uno': 'ардуино уно',
+  'battery-9v': 'крона',
+  'battery-3v': 'таблетка CR2032',
+  'battery-holder-aa': 'батарейки батарейка пальчиковые',
+  breadboard: 'макетка',
+  'dc-motor': 'мотор',
+  gearmotor: 'двигатель жёлтый мотор редуктор',
+  servo: 'сервопривод серводвигатель',
+  'seven-segment': '7 сегментный дисплей',
+  'pir-sensor': 'датчик движения',
+  'ultrasonic-sensor': 'дальномер',
+  piezo: 'пищалка',
+};
+
+function normalizeCatalogText(text: string): string {
+  return text
+    .toLowerCase()
+    .replaceAll('ё', 'е')
+    .replace(/(\d)(?:\s*[×хx])?\s*[аa]{2}(?!\p{L})/gu, '$1 aa')
+    .replace(/(^|\s)аа(?=\s|$)/gu, '$1aa')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+export function filterCatalog(
+  families: readonly ComponentFamily[],
+  category: ComponentCategory,
+  query: string,
+): readonly ComponentFamily[] {
+  if (!query.trim()) return families.filter((family) => familyMatchesCategory(family, category));
+  const search = normalizeCatalogText(query);
+  if (!search) return [];
+  const tokens = search.split(' ');
+  // While the search field replaces the selector, search across all categories.
+  // Keep the catalogue order within a rank and return one card per family.
+  const byName: ComponentFamily[] = [];
+  const byDetails: ComponentFamily[] = [];
+  for (const family of families) {
+    const name = normalizeCatalogText(family.familyLabel);
+    if (name.startsWith(search)) {
+      byName.push(family);
+      continue;
+    }
+    const text = normalizeCatalogText(
+      [
+        familySearchText(family),
+        CATALOG_ALIASES[family.familyId],
+        CATEGORY_LABELS[family.categoryId],
+      ].join(' '),
+    );
+    // Accept compact model numbers (HC-SR04 → hcsr04) without joining unrelated words.
+    const models = family.variants
+      .map(({ variantId, variantLabel }) =>
+        [variantId, variantLabel].map((v) => normalizeCatalogText(v).replaceAll(' ', '')).join(' '),
+      )
+      .join(' ');
+    if (tokens.every((token) => text.includes(token) || models.includes(token))) {
+      byDetails.push(family);
+    }
+  }
+  return [...byName, ...byDetails];
 }
 
 export function catalogEntry(

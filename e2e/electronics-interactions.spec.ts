@@ -2675,6 +2675,30 @@ function documentFixture(): SchematicDocument {
 }
 
 /** UI-only fixture: all API traffic intercepted. The real-API simulation suite is separate. */
+async function expectAlignedCatalogCards(page: Page) {
+  const metrics = await page.locator('.workbench-catalog-card').evaluateAll((cards) =>
+    cards.map((card) => {
+      const bounds = card.getBoundingClientRect();
+      const label = card.querySelector<HTMLElement>('.workbench-catalog-name')!;
+      const text = label.getBoundingClientRect();
+      const art = card.querySelector('.workbench-catalog-art')!.getBoundingClientRect();
+      return {
+        bottom: Math.round(bounds.bottom - text.bottom),
+        fits:
+          text.height > 0 &&
+          text.left >= bounds.left &&
+          text.right <= bounds.right &&
+          label.scrollWidth <= label.clientWidth + 1 &&
+          text.top >= art.bottom + 2 &&
+          art.height >= 24,
+      };
+    }),
+  );
+  expect(metrics.length).toBeGreaterThan(10);
+  expect(metrics.every((item) => item.fits && item.bottom >= 4)).toBe(true);
+  expect(new Set(metrics.map((item) => item.bottom)).size).toBe(1);
+}
+
 async function openEditor(
   page: Page,
   initial = documentFixture(),
@@ -8117,6 +8141,7 @@ test.describe('owner D3-D6 acceptance', () => {
     const openBox = await library.boundingBox();
     if (!openBox) throw new Error('Missing open mobile library');
     expect(openBox.height).toBeLessThanOrEqual(170);
+    await expectAlignedCatalogCards(page);
     const openRotation = await handle.locator('svg').evaluate((element) => {
       const matrix = new DOMMatrixReadOnly(getComputedStyle(element).transform);
       return { a: Math.round(matrix.a), b: Math.round(matrix.b) };
@@ -8216,6 +8241,7 @@ test.describe('owner D3-D6 acceptance', () => {
     const cards = page.locator('.workbench-catalog-card');
     const allCount = await cards.count();
     expect(allCount).toBeGreaterThan(10);
+    await expectAlignedCatalogCards(page);
 
     await category.selectOption('basic');
     await expect(category).toHaveValue('basic');
@@ -8227,11 +8253,48 @@ test.describe('owner D3-D6 acceptance', () => {
     await expect(category).toHaveValue('power');
     expect(await cards.count()).toBeGreaterThan(0);
 
-    await category.selectOption('all');
-    const search = page.getByPlaceholder('Поиск');
+    const toggle = page.getByRole('button', { name: 'Поиск компонентов', exact: true });
+    const search = page.getByRole('textbox', { name: 'Поиск компонентов', exact: true });
+    await expect(search).toBeHidden();
+    await toggle.click();
+    await expect(search).toBeFocused();
     await search.fill('резистор');
     await expect(page.getByRole('button', { name: 'Резистор', exact: true })).toBeVisible();
     expect(await cards.count()).toBeGreaterThan(0);
+    await search.fill('HC SR04');
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first()).toHaveAttribute('data-family-id', 'ultrasonic-sensor');
+    const parts = page.getByTestId('schematic-component');
+    const before = await parts.count();
+    const start = await locatorCenter(cards.first());
+    const drop = await locatorCenter(page.locator('.workbench-stage'));
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(drop.x, drop.y, { steps: 10 });
+    await page.mouse.up();
+    await expect(parts).toHaveCount(before + 1);
+    await page.keyboard.press('Control+z');
+    await expect(parts).toHaveCount(before);
+    await expect(search).toHaveValue('HC SR04');
+    await search.press('Escape');
+    await expect(toggle).toBeFocused();
+    await expect(category).toHaveValue('power');
+    await category.selectOption('all');
+    await expect(cards).toHaveCount(allCount);
+    await page.getByRole('button', { name: 'Переключить на список' }).click();
+    await expect(cards.first().locator('small')).toBeVisible();
+    const row = cards.first();
+    await expect
+      .poll(() =>
+        row.evaluate((card) => {
+          const description = card.querySelector('small')!.getBoundingClientRect();
+          const bounds = card.getBoundingClientRect();
+          return description.top >= bounds.top && description.bottom <= bounds.bottom;
+        }),
+      )
+      .toBe(true);
+    await page.getByRole('button', { name: 'Переключить на сетку' }).click();
+    await expect(cards.first().locator('small')).toHaveCount(0);
     await page.screenshot({ path: 'reports/interactions/d6-all-components-default.png' });
   });
 });

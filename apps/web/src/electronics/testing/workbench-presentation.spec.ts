@@ -23,6 +23,7 @@ const breadboardSource = readFileSync(
   'utf8',
 );
 const diagnosticSource = readFileSync(resolve(electronicsRoot, 'NativeLedDiagnostic.tsx'), 'utf8');
+const catalogToolbarSource = readFileSync(resolve(electronicsRoot, 'CatalogToolbar.tsx'), 'utf8');
 const sidebarSource = readFileSync(resolve(electronicsRoot, 'WorkbenchSidebars.tsx'), 'utf8');
 const headerSource = readFileSync(resolve(electronicsRoot, 'WorkbenchHeader.tsx'), 'utf8');
 const editorSource = readFileSync(resolve(electronicsRoot, '../pages/SchematicEditor.tsx'), 'utf8');
@@ -208,13 +209,17 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(sidebarSource).not.toContain('workbench-led-electrical-state');
   });
 
-  it('uses one three-column shelf and a meaningful detailed list', () => {
+  it('keeps the shelf width, aligns card captions and offers a detailed list', () => {
     expect(existsSync(resolve(electronicsRoot, 'workbench-tinkercad-parity.css'))).toBe(false);
     expect(workbenchCss).toContain('--wb-library-width: 276px');
-    expect(workbenchCss).toContain('grid-template-columns: repeat(3, 74px)');
-    expect(workbenchCss).toContain('column-gap: 8px');
-    expect(workbenchCss).toContain('row-gap: 12px');
-    expect(workbenchCss).toContain('height: 99px');
+    expect(workbenchCss).toMatch(
+      /\.workbench-catalog-grid\s*\{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);[^}]*gap: 6px;/,
+    );
+    expect(workbenchCss).toMatch(
+      /\.workbench-catalog-add\s*\{[^}]*grid-template: minmax\(0, 1fr\) auto/,
+    );
+    expect(sidebarSource).not.toContain('workbench-catalog-chevron');
+    expect(catalogToolbarSource).toContain('<GridIcon />');
     expect(sidebarSource).not.toContain('workbench-family-variant-label');
     expect(sidebarSource).not.toContain('<small>В разработке</small>');
     expect(sidebarSource).not.toContain('workbench-catalog-blocked');
@@ -349,7 +354,7 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(headerSource).toContain('onClick={() => void c.saveNow()}');
     expect(workbenchCss).toContain('.workbench-toolbar-group.right .workbench-pill.save,');
     expect(workbenchCss).toContain('width: 222px');
-    expect(workbenchCss).toContain('overflow-x: clip');
+    expect(workbenchCss).toMatch(/\.workbench-catalog-grid\s*\{[^}]*overflow: hidden auto;/);
     expect(workbenchCss).toMatch(
       /\.workbench-toolbar-group\.right \.workbench-pill\.simulate\s*\{[^}]*height:\s*36px;/s,
     );
@@ -534,7 +539,7 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(viewportSource).toContain('DESKTOP_INITIAL_ZOOM = 1.25');
     expect(KEYBOARD_NUDGE_STEP).toBe(5);
     expect(KEYBOARD_NUDGE_LARGE_STEP).toBe(20);
-    expect(sidebarSource).toContain('workbench-library-search-toggle');
+    expect(catalogToolbarSource).toContain('workbench-library-search-toggle');
     expect(workbenchCss).toContain('--wb-library-open-height: calc(156px');
     expect(workbenchCss).toContain('--wb-library-closed-height: calc(18px');
     expect(dragPreviewSource).toContain('.workbench-wire-editor-layer > g[data-wire-id=');

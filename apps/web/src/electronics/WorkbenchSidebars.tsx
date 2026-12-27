@@ -1,4 +1,5 @@
 import { arduinoPinRuntimeLabel } from './arduino-pin-label';
+import { CatalogToolbar } from './CatalogToolbar';
 import { ComponentMeasurements } from './ComponentMeasurements';
 import { additionalMeasurements, currentText, metricText } from './component-measurements';
 import { ToolButton } from './WorkbenchToolButton';
@@ -31,12 +32,7 @@ import {
   spdtThrowFromState,
   type ComponentResult,
 } from '@asa-lab/electronics';
-import {
-  CATEGORY_OPTIONS,
-  selectedFamilyVariant,
-  visualAsset,
-  type ComponentCategory,
-} from './component-catalog';
+import { selectedFamilyVariant, visualAsset } from './component-catalog';
 import { ComponentPreview as ProductionPreview } from './component-preview';
 import {
   aaPackOptions,
@@ -48,14 +44,7 @@ import { L298nControls } from './L298nControls';
 import { ServoLoadControls } from './ServoLoadControls';
 import { PirSensorControls } from './PirSensorControls';
 import { UltrasonicDistanceControls } from './UltrasonicDistanceControls';
-import {
-  CollapseIcon,
-  DeleteIcon,
-  ExpandIcon,
-  ListIcon,
-  SearchIcon,
-  WireIcon,
-} from './workbench-icons';
+import { CollapseIcon, DeleteIcon, ExpandIcon, WireIcon } from './workbench-icons';
 import { WIRE_COLOR_NAMES, WIRE_COLORS } from './workbench-model';
 import {
   defaultResistanceUnit,
@@ -265,20 +254,15 @@ export function WorkbenchSidebars({
 }: {
   controller: ElectronicsWorkbenchController;
 }): JSX.Element {
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [assembliesOpen, setAssembliesOpen] = useState(false);
   const showAssemblies = assembliesOpen && Boolean(c.installAssembly);
-  const mobileSearchInputRef = useRef<HTMLInputElement>(null);
-  const mobileSearchExpanded = mobileSearchOpen || c.libraryQuery.length > 0;
-  const toggleMobileSearch = (): void => {
-    if (mobileSearchExpanded) {
-      c.setLibraryQuery('');
-      setMobileSearchOpen(false);
-      return;
-    }
-    setMobileSearchOpen(true);
-    window.requestAnimationFrame(() => mobileSearchInputRef.current?.focus());
-  };
+  const catalog = useRef<HTMLDivElement>(null);
+  const listView = c.libraryView === 'list';
+  useLayoutEffect(() => {
+    if (!catalog.current) return;
+    catalog.current.scrollTop = 0;
+    catalog.current.scrollLeft = 0;
+  }, [c.category, c.libraryQuery, c.libraryView, showAssemblies]);
   const shelfTouches = useRef(
     new Map<number, { x: number; y: number; mode: 'pending' | 'dragging' | 'scrolling' }>(),
   );
@@ -356,6 +340,8 @@ export function WorkbenchSidebars({
         <button
           type="button"
           className="workbench-library-collapse"
+          aria-expanded={c.libraryOpen}
+          title={c.libraryOpen ? 'Свернуть библиотеку' : 'Открыть библиотеку'}
           onClick={() => c.setLibraryOpen((value) => !value)}
           aria-label={c.libraryOpen ? 'Свернуть библиотеку' : 'Открыть библиотеку'}
         >
@@ -366,61 +352,14 @@ export function WorkbenchSidebars({
         </button>
         {c.libraryOpen ? (
           <>
-            <div className="workbench-library-heading">
-              <div>
-                <span>Компоненты</span>
-                <select
-                  value={showAssemblies ? 'assemblies' : c.category}
-                  onChange={(event) => {
-                    c.setLibraryQuery('');
-                    const open = event.target.value === 'assemblies';
-                    setAssembliesOpen(open);
-                    if (!open) c.setCategory(event.target.value as ComponentCategory);
-                  }}
-                  aria-label="Категория компонентов"
-                >
-                  {c.installAssembly ? <option value="assemblies">Сборки</option> : null}
-                  {CATEGORY_OPTIONS.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button
-                type="button"
-                aria-label={
-                  c.libraryView === 'grid' ? 'Переключить на список' : 'Переключить на сетку'
-                }
-                aria-pressed={c.libraryView === 'list'}
-                onClick={() => c.setLibraryView(c.libraryView === 'grid' ? 'list' : 'grid')}
-              >
-                <ListIcon />
-              </button>
-            </div>
-            <button
-              type="button"
-              className={`workbench-library-search-toggle${mobileSearchExpanded ? ' active' : ''}`}
-              onClick={toggleMobileSearch}
-              aria-label={mobileSearchExpanded ? 'Закрыть поиск компонентов' : 'Поиск компонентов'}
-              aria-expanded={mobileSearchExpanded}
-            >
-              <SearchIcon />
-            </button>
-            <label
-              className={`workbench-library-search${mobileSearchExpanded ? ' mobile-open' : ''}`}
-            >
-              <span className="sr-only">Поиск компонентов</span>
-              <input
-                ref={mobileSearchInputRef}
-                value={c.libraryQuery}
-                onChange={(event) => c.setLibraryQuery(event.target.value)}
-                placeholder="Поиск"
-              />
-              <SearchIcon />
-            </label>
+            <CatalogToolbar
+              controller={c}
+              showAssemblies={showAssemblies}
+              setAssembliesOpen={setAssembliesOpen}
+            />
             <div
-              className={`workbench-catalog-grid${c.libraryView === 'list' ? ' list-view' : ''}`}
+              ref={catalog}
+              className={`workbench-catalog-grid${listView ? ' list-view' : ''}`}
               data-library-view={c.libraryView}
               data-assemblies={showAssemblies ? 'open' : undefined}
             >
@@ -480,6 +419,9 @@ export function WorkbenchSidebars({
                           });
                           return;
                         }
+                        // Pointer capture prevents native button focus. Hand keyboard shortcuts
+                        // back to the editor so Undo after a drop does not edit the search query.
+                        event.currentTarget.querySelector('button')?.focus({ preventScroll: true });
                         event.currentTarget.setPointerCapture(event.pointerId);
                         c.beginFamilyPlacement(family.familyId, {
                           pointerId: event.pointerId,
@@ -603,21 +545,18 @@ export function WorkbenchSidebars({
                         </span>
                         <span className="workbench-catalog-copy">
                           <span className="workbench-catalog-name">{family.familyLabel}</span>
-                          {c.libraryView === 'list' ? (
-                            <small>{selectedVariant.entry.description}</small>
-                          ) : null}
+                          {listView ? <small>{selectedVariant.entry.description}</small> : null}
                         </span>
-                        {c.libraryView === 'list' ? (
-                          <span className="workbench-catalog-chevron" aria-hidden="true">
-                            ›
-                          </span>
-                        ) : null}
                       </button>
                     </article>
                   );
                 })}
               {!showAssemblies && c.filteredCatalog.length === 0 ? (
-                <p className="workbench-catalog-empty">Компоненты не найдены.</p>
+                <p className="workbench-catalog-empty" role="status">
+                  {c.libraryQuery.trim()
+                    ? 'Ничего не найдено. Измените запрос.'
+                    : 'В этой категории пока нет компонентов.'}
+                </p>
               ) : null}
             </div>
           </>
