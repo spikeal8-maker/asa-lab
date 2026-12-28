@@ -182,6 +182,24 @@ describe('Studio v29 field catalogue', () => {
   it('keeps object order and separates the Lab samples', () => {
     expect(cards.map((c) => c.id)).toEqual(Object.keys(expected));
   });
+  it.each(cards)('$id — places the authored orientation and lock on all three axes', (item) => {
+    const pose = {
+      headingRadians: 0.63,
+      tiltXRadians: -0.15,
+      tiltYRadians: 0.21,
+      editLocked: true,
+      baseHeightMeters: 0.04,
+    };
+    const rotated = { ...item, ...pose };
+    const point = { xMeters: 0.7, yMeters: 1.1 };
+    const placed =
+      item.kind === 'ball'
+        ? buildCatalogBall(item.id, point, rotated)
+        : item.kind === 'wall'
+          ? buildCatalogWall(item.id, point, rotated)
+          : buildCatalogBody(item.kind, item.id, point, rotated);
+    expect(placed).toMatchObject(pose);
+  });
   it.each(cards)('$id — finish, editable dimensions and calibrated mass', (item) => {
     const [material, editable, grams] = expected[item.id as keyof typeof expected];
     const spec = item.studio!;

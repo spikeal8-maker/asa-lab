@@ -2,7 +2,7 @@ import {
   supportBottom,
   bodyExtents,
   isRoboticsWorldV3,
-  terrainHeight,
+  terrainBottom,
   setRoboticsPhysicsMode,
   ROBOTICS_BALL_LIMITS,
   ROBOTICS_BODY_LIMITS,
@@ -52,18 +52,48 @@ const materialNames = {
 };
 const radians = (degrees: number) => (degrees * Math.PI) / 180;
 
-export function tiltFieldBody(
+export type FieldAngles = Required<
+  Pick<RoboticsBody, 'headingRadians' | 'tiltXRadians' | 'tiltYRadians'>
+>;
+type PhysicalItem = RoboticsBody | RoboticsBall | RoboticsRectObstacle;
+
+export function fieldAngles(item: Partial<FieldAngles>): FieldAngles {
+  return {
+    headingRadians: item.headingRadians ?? 0,
+    tiltXRadians: item.tiltXRadians ?? 0,
+    tiltYRadians: item.tiltYRadians ?? 0,
+  };
+}
+
+// A single commit keeps the whole rotation and the supported stack in one undo step.
+export function orientFieldObject(
   world: RoboticsWorldDocument,
-  body: RoboticsBody,
-  axis: 'tiltXRadians' | 'tiltYRadians',
-  angle: number,
+  body: PhysicalItem,
+  angles: FieldAngles,
   onCommit: (world: RoboticsWorldDocument) => boolean,
 ) {
   if (body.editLocked || !isRoboticsWorldV3(world)) return false;
+  const next =
+    angles.tiltXRadians || angles.tiltYRadians ? setRoboticsPhysicsMode(world, 'spatial') : world;
+  if (!('kind' in body)) {
+    const field = next.field;
+    return onCommit({
+      ...next,
+      field:
+        'radiusMeters' in body
+          ? {
+              ...field,
+              balls: field.balls.map((b) => (b.id === body.id ? { ...b, ...angles } : b)),
+            }
+          : {
+              ...field,
+              obstacles: field.obstacles.map((w) => (w.id === body.id ? { ...w, ...angles } : w)),
+            },
+    });
+  }
   const bottom = (item: RoboticsBody | RoboticsBall) =>
-    item.baseHeightMeters ?? terrainHeight(world.field.obstacles, item.xMeters, item.yMeters);
-  const next = setRoboticsPhysicsMode(world, 'spatial');
-  const changed = { ...body, [axis]: Math.atan2(Math.sin(angle), Math.cos(angle)) };
+    item.baseHeightMeters ?? terrainBottom(world.field.obstacles, item);
+  const changed = { ...body, ...angles };
   const under = next.field.bodies.find(
     (s) =>
       s.id !== body.id &&
@@ -148,7 +178,7 @@ export function RobotObjectInspector({
             a,
             value.widthMeters,
             value.heightMeters,
-            value.verticalHeightMeters ?? 0.087,
+            value.verticalHeightMeters ?? 0.1,
           ),
         }
       : value;
@@ -204,11 +234,18 @@ export function RobotObjectInspector({
   const spatial = world.physicsProfile === 'rigid-body-3d-v1';
   const load = ball ?? body;
   const bottom = (item: RoboticsBody | RoboticsBall) =>
-    item.baseHeightMeters ?? terrainHeight(world.field.obstacles, item.xMeters, item.yMeters);
+    item.baseHeightMeters ?? terrainBottom(world.field.obstacles, item);
   const top = (item: RoboticsBody) =>
     load ? supportBottom(item, bottom(item), load) : bottom(item) + 2 * bodyExtents(item).z;
-  function tilt(axis: 'tiltXRadians' | 'tiltYRadians', value: number) {
-    return body ? tiltFieldBody(world, body, axis, radians(value), onCommit) : false;
+  const physical = load ?? wall;
+  function orient(axis: keyof FieldAngles, value: number) {
+    if (!physical || physical.editLocked) return false;
+    return orientFieldObject(
+      world,
+      physical,
+      { ...fieldAngles(physical), [axis]: radians(value) },
+      onCommit,
+    );
   }
   function placeOn(support: RoboticsBody | undefined, baseHeightMeters: number, findFree = false) {
     if (!load || !isRoboticsWorldV3(world)) return false;
@@ -408,69 +445,88 @@ export function RobotObjectInspector({
                 : ''}
         </p>
       ) : null}
-      {load && isRoboticsWorldV3(world) && (
-        <fieldset className="studio-object-level" disabled={running}>
+      {physical && isRoboticsWorldV3(world) && (
+        <fieldset className="studio-object-level" disabled={running || physical.editLocked}>
           <legend>Размещение в 3D</legend>
-          {body && (
-            <div className="studio-tilt-angles">
-              {numeric(
-                'Наклон X',
-                degrees(body.tiltXRadians ?? 0),
-                -180,
-                180,
-                (v) => tilt('tiltXRadians', v),
-                1,
-                '°',
-              )}
-              {numeric(
-                'Наклон Y',
-                degrees(body.tiltYRadians ?? 0),
-                -180,
-                180,
-                (v) => tilt('tiltYRadians', v),
-                1,
-                '°',
-              )}
-            </div>
-          )}
-          <label className="robotics-select-field">
-            Поставить на
-            <select
-              aria-label="Поставить на"
-              value=""
-              onChange={(event) => {
-                const support = world.field.bodies.find(
-                  (item) => item.id === event.currentTarget.value,
-                );
-                placeOn(support, support ? top(support) : 0, !support);
-              }}
-            >
-              <option value="" disabled>
-                Выберите опору
-              </option>
-              <option value=":floor">Поле</option>
-              {world.field.bodies
-                .filter((item) => item.id !== load.id)
-                .map((item, i) => (
-                  <option key={item.id} value={item.id} disabled={top(item) > 3}>
-                    {i + 1}. {item.label ?? item.id} · {format.format(top(item) * 1000)} мм
+          <div className="studio-tilt-angles">
+            {numeric(
+              'Наклон X',
+              degrees(physical.tiltXRadians ?? 0),
+              -180,
+              180,
+              (v) => orient('tiltXRadians', v),
+              1,
+              '°',
+            )}
+            {numeric(
+              'Наклон Y',
+              degrees(physical.tiltYRadians ?? 0),
+              -180,
+              180,
+              (v) => orient('tiltYRadians', v),
+              1,
+              '°',
+            )}
+          </div>
+          {load ? (
+            <>
+              <label className="robotics-select-field">
+                Поставить на
+                <select
+                  aria-label="Поставить на"
+                  value=""
+                  onChange={(event) => {
+                    const support = world.field.bodies.find(
+                      (item) => item.id === event.currentTarget.value,
+                    );
+                    placeOn(
+                      support,
+                      support ? top(support) : terrainBottom(world.field.obstacles, load),
+                      !support,
+                    );
+                  }}
+                >
+                  <option value="" disabled>
+                    Выберите опору
                   </option>
-                ))}
-            </select>
-          </label>
-          {numeric(
-            'Низ над полем',
-            bottom(load) * 1000,
-            0,
-            3000,
-            (v) => placeOn(undefined, v / 1000),
-            1,
-            'мм',
+                  <option value=":floor">Поле</option>
+                  {world.field.bodies
+                    .filter((item) => item.id !== load.id)
+                    .map((item, i) => (
+                      <option key={item.id} value={item.id} disabled={top(item) > 3}>
+                        {i + 1}. {item.label ?? item.id} · {format.format(top(item) * 1000)} мм
+                      </option>
+                    ))}
+                </select>
+              </label>
+              {numeric(
+                'Низ над полем',
+                bottom(load) * 1000,
+                0,
+                3000,
+                (v) => placeOn(undefined, v / 1000),
+                1,
+                'мм',
+              )}
+            </>
+          ) : (
+            wall &&
+            numeric(
+              'Низ над полем',
+              (wall.baseHeightMeters ?? 0) * 1000,
+              0,
+              1000,
+              (v) => patchWall({ baseHeightMeters: v / 1000 }),
+              1,
+              'мм',
+            )
           )}
           <p className="robotics-help">
-            {spatial
-              ? 'Высота до нижней точки с учётом наклона. Без опоры предмет упадёт при запуске.'
-              : 'Размещение по высоте включит динамику 3D.'}
+            {wall
+              ? 'Высота от поля до нижней точки. В опыте рельеф закреплён.'
+              : spatial
+                ? 'Высота до нижней точки с учётом наклона. Без опоры предмет упадёт при запуске.'
+                : 'Размещение по высоте включит динамику 3D.'}
           </p>
         </fieldset>
       )}
@@ -508,16 +564,34 @@ export function RobotObjectInspector({
           <select
             aria-label="Образец Studio"
             value={sample.variantId}
-            disabled={running}
+            disabled={running || physical?.editLocked}
             onChange={(event) => {
               const item = FIELD_CATALOG.find((candidate) => candidate.id === event.target.value);
               if (!item?.studio) return;
-              if (ball && item.kind === 'ball') patchBall(buildCatalogBall(ball.id, ball, item));
-              if (body && item.kind === body.kind)
-                patchBody({
-                  ...buildCatalogBody(body.kind, body.id, body, item),
-                  headingRadians: body.headingRadians,
+              if (ball && item.kind === 'ball') {
+                const replacement = buildCatalogBall(ball.id, ball, item);
+                onCommit({
+                  ...world,
+                  field: {
+                    ...world.field,
+                    balls: world.field.balls.map((b) =>
+                      b === ball ? { ...ball, ...replacement, ...fieldAngles(ball) } : b,
+                    ),
+                  },
                 });
+              }
+              if (body && item.kind === body.kind) {
+                const replacement = buildCatalogBody(body.kind, body.id, body, item);
+                onCommit({
+                  ...world,
+                  field: {
+                    ...world.field,
+                    bodies: world.field.bodies!.map((b) =>
+                      b === body ? { ...body, ...replacement, ...fieldAngles(body) } : b,
+                    ),
+                  },
+                });
+              }
             }}
           >
             {FIELD_CATALOG.filter(
@@ -738,17 +812,19 @@ export function RobotObjectInspector({
           <>
             {numeric(
               wall.appearance ? 'X предмета' : 'X стены',
-              wall.xMeters,
-              -Math.hypot(world.field.widthMeters, world.field.heightMeters),
+              wall.xMeters + (wall.appearance ? wall.widthMeters / 2 : 0),
+              wall.appearance ? 0 : -Math.hypot(world.field.widthMeters, world.field.heightMeters),
               world.field.widthMeters,
-              (value) => patchWall({ xMeters: value }),
+              (value) =>
+                patchWall({ xMeters: value - (wall.appearance ? wall.widthMeters / 2 : 0) }),
             )}
             {numeric(
               wall.appearance ? 'Y предмета' : 'Y стены',
-              wall.yMeters,
-              -Math.hypot(world.field.widthMeters, world.field.heightMeters),
+              wall.yMeters + (wall.appearance ? wall.heightMeters / 2 : 0),
+              wall.appearance ? 0 : -Math.hypot(world.field.widthMeters, world.field.heightMeters),
               world.field.heightMeters,
-              (value) => patchWall({ yMeters: value }),
+              (value) =>
+                patchWall({ yMeters: value - (wall.appearance ? wall.heightMeters / 2 : 0) }),
             )}
             {numeric(
               wall.appearance ? 'Ширина предмета' : 'Длина стены',
@@ -788,9 +864,13 @@ export function RobotObjectInspector({
               degrees(wall.headingRadians ?? 0),
               -180,
               180,
-              (value) => patchWall({ headingRadians: radians(value) }),
+              (value) =>
+                isRoboticsWorldV3(world)
+                  ? orient('headingRadians', value)
+                  : patchWall({ headingRadians: radians(value) }),
               1,
               '°',
+              wall.editLocked,
             )}
           </>
         ) : null}
@@ -801,6 +881,19 @@ export function RobotObjectInspector({
             )}
             {numeric('Y мяча', ball.yMeters, 0, world.field.heightMeters, (value) =>
               patchBall({ yMeters: value }),
+            )}
+            {numeric(
+              'Угол мяча',
+              degrees(ball.headingRadians ?? 0),
+              -180,
+              180,
+              (value) =>
+                isRoboticsWorldV3(world)
+                  ? orient('headingRadians', value)
+                  : patchBall({ headingRadians: radians(value) }),
+              1,
+              '°',
+              ball.editLocked,
             )}
             {numeric(
               'Диаметр мяча',
@@ -880,9 +973,10 @@ export function RobotObjectInspector({
               degrees(body.headingRadians),
               -180,
               180,
-              (value) => patchBody({ ...body, headingRadians: radians(value) }),
+              (value) => orient('headingRadians', value),
               1,
               '°',
+              body.editLocked,
             )}
           </>
         ) : null}
@@ -1085,11 +1179,11 @@ export function RobotObjectInspector({
         </p>
       ) : null}
       <div className="robotics-object-actions">
-        {!ball && mark?.kind !== 'area' ? (
+        {mark?.kind !== 'area' ? (
           <button
             type="button"
             className="robotics-button"
-            disabled={running}
+            disabled={running || physical?.editLocked}
             onClick={() => onRotate(Math.PI / 2)}
           >
             Повернуть на 90°

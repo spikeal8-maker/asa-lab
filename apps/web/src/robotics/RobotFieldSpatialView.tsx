@@ -6,7 +6,14 @@ import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { RoboticsObjectKey, RoboticsPoint } from '@asa-lab/robotics/world-document';
+import {
+  bodyExtents,
+  roadFrame,
+  terrainBottom,
+  terrainHull,
+  type RoboticsObjectKey,
+  type RoboticsPoint,
+} from '@asa-lab/robotics/world-document';
 import type { RoboticsFieldGeometry } from './RobotField';
 import {
   FIELD_CAMERA_NORMAL_MAGNIFICATION,
@@ -79,10 +86,18 @@ export function studioFieldOverview(field: RoboticsFieldGeometry['field'], aspec
   const right = new THREE.Vector3(-view.y, view.x, 0).normalize();
   const up = new THREE.Vector3().crossVectors(view, right);
   let highest = 0.16;
-  for (const body of field.bodies ?? []) highest = Math.max(highest, body.heightMeters);
-  for (const ball of field.balls) highest = Math.max(highest, 2 * ball.radiusMeters);
+  for (const body of field.bodies ?? [])
+    highest = Math.max(
+      highest,
+      (body.baseHeightMeters ?? terrainBottom(field.obstacles, body)) + 2 * bodyExtents(body).z,
+    );
+  for (const ball of field.balls)
+    highest = Math.max(
+      highest,
+      (ball.baseHeightMeters ?? terrainBottom(field.obstacles, ball)) + 2 * ball.radiusMeters,
+    );
   for (const wall of field.obstacles)
-    highest = Math.max(highest, wall.verticalHeightMeters ?? 0.087);
+    for (const point of terrainHull(wall)) highest = Math.max(highest, point.z);
   const target = new THREE.Vector3(
     field.widthMeters / 2,
     field.heightMeters / 2,
@@ -246,6 +261,7 @@ export interface SpatialObjectPreview {
   dyMeters: number;
   yaw?: number;
   pivot?: RoboticsPoint;
+  angles?: { headingRadians: number; tiltXRadians: number; tiltYRadians: number };
 }
 interface SpatialEdit {
   deselect?: () => void;
@@ -536,9 +552,9 @@ function createViewport(
     const sizeMeters = Math.max(world.robot.bodyLengthMeters, world.robot.bodyWidthMeters);
     const pilot = robotCamera === 'pilot';
     const offset = pilot ? sizeMeters * 0.54 : -Math.max(0.52, sizeMeters * 2.4);
-    const altitude = state?.chassis
-      ? state.chassis.centerZMeters - Math.max(0.026, world.robot.wheelRadiusMeters * 1.25)
-      : 0;
+    const halfZ = Math.max(0.026, world.robot.wheelRadiusMeters * 1.25);
+    const altitude =
+      (state?.chassis ?? roadFrame(world.field.obstacles, pose, halfZ)).centerZMeters - halfZ;
     const height = pilot
       ? Math.max(0.11, world.robot.wheelRadiusMeters * 3.6)
       : Math.max(0.4, sizeMeters * 1.65);
@@ -879,7 +895,7 @@ function createViewport(
           renderedCamera.quaternion.toArray(),
           renderedCamera === tracking ? aim.toArray() : controls?.target.toArray(),
         ]);
-        canvas.dataset.editPreview = JSON.stringify(preview);
+        canvas.dataset.editPreview = JSON.stringify(preview ?? getProps().topMove);
         if (getProps().subject === 'field')
           canvas.dataset.placementPreview = JSON.stringify(drawing.readPlacementPreview());
         setScale(
@@ -1156,7 +1172,7 @@ function createViewport(
       distance,
       showGrid,
       selection,
-      view === 'top' ? getProps().topMove : preview,
+      view === 'top' ? getProps().topMove : (preview ?? getProps().topMove),
       getProps().guides,
     );
     if (resizeDraft && resizeDraft.key === selection) drawing?.previewResize(resizeDraft);

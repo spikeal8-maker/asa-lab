@@ -16,8 +16,12 @@ import * as THREE from 'three';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import {
   terrainHeight,
+  terrainFrame,
+  roadFrame,
+  terrainHull,
+  terrainBottom,
+  bodyRotation,
   bodyTransform,
-  tilted,
   archSideWidth,
   type RoboticsObjectAppearance,
   createRoboticsWorldDocument,
@@ -41,7 +45,7 @@ import type {
   RoboticsObjectKey,
   RoboticsRectObstacle,
 } from '@asa-lab/robotics/world-document';
-import type { RoboticsFieldGeometry } from './RobotField';
+import { projectedHull, type RoboticsFieldGeometry } from './RobotField';
 import type { RoboticsDistanceMeasurement, RoboticsWorldState } from './world';
 
 const GROUND = 0.002;
@@ -575,6 +579,15 @@ function footballPatches(group: THREE.Group, radius: number): THREE.BufferGeomet
   return geometry;
 }
 
+// In the editor, pivot a sphere at its true centre so camera tracking,
+// the contact disk and the shadow never orbit as the ball rolls.
+function fieldBall(ball: Parameters<typeof createBall>[0]) {
+  const mesh = createBall(ball);
+  const r = ball.radiusMeters;
+  for (const part of mesh.children) part.position.z -= r;
+  return mesh;
+}
+
 function createBall({
   radiusMeters: radius,
   appearance,
@@ -729,7 +742,7 @@ function createWall(
   const type = wall.appearance?.variantId;
   const w = wall.widthMeters,
     d = wall.heightMeters,
-    h = wall.verticalHeightMeters ?? 0.03;
+    h = wall.verticalHeightMeters ?? 0.1;
   if (type === 'cup-support') return invertedCup(w, d, h, material);
   if (type === 'arch-garage') {
     const side = archSideWidth(w);
@@ -766,7 +779,7 @@ function createWall(
   }
   // Legacy walls have plan dimensions only. These sides are visualization geometry.
   const capHeight = 0.004;
-  const bodyHeight = (wall.verticalHeightMeters ?? 0.087) - capHeight;
+  const bodyHeight = h - capHeight;
   addMesh(
     group,
     new THREE.BoxGeometry(wall.widthMeters, wall.heightMeters, bodyHeight),
@@ -1242,7 +1255,10 @@ export function createFieldSpatialScene(
       spot.position.set(
         point.xMeters,
         point.yMeters,
-        GROUND * 2 + terrainHeight(field.obstacles, point.xMeters, point.yMeters),
+        GROUND * 2 +
+          ('zMeters' in point && typeof point.zMeters === 'number'
+            ? point.zMeters
+            : terrainHeight(field.obstacles, point.xMeters, point.yMeters)),
       );
     }
   }
@@ -1419,7 +1435,7 @@ export function createFieldSpatialScene(
         gl_FragColor = vec4(0.08, 0.14, 0.19, alpha);
       }`,
   });
-  const contactShadows = new Map<THREE.Group, THREE.Object3D>();
+  const contactShadows = new Map<THREE.Object3D, THREE.Object3D>();
   function addShadow(parent: THREE.Group, halfWidth: number, halfDepth: number): void {
     const shadow = addMesh(parent, shadowGeometry, shadowMaterial, 0, 0, GROUND * 1.6);
     contactShadows.set(parent, shadow);
@@ -1482,19 +1498,14 @@ export function createFieldSpatialScene(
   for (const wall of field.obstacles) {
     const group = wall.appearance ? createWall(wall) : createWall(wall, wallMaterial, wallCap);
     accentEdges(group);
-    group.position.set(
-      wall.xMeters + wall.widthMeters / 2,
-      wall.yMeters + wall.heightMeters / 2,
-      wall.baseHeightMeters ?? 0,
-    );
-    group.rotation.z = wall.headingRadians ?? 0;
+    placeWall(group, wall);
     scene.add(group);
     addPickable(`wall:${wall.id}`, group);
   }
 
   const ballMeshes = new Map<string, THREE.Group>();
   for (const ball of field.balls) {
-    const item = createBall(ball);
+    const item = fieldBall(ball);
     addShadow(item, ball.radiusMeters, ball.radiusMeters);
     scene.add(item);
     addPickable(`ball:${ball.id}`, item);
@@ -1692,7 +1703,7 @@ export function createFieldSpatialScene(
   const vertices = new THREE.BufferAttribute(new Float32Array(2 * 32 * 3), 3);
   const surface = new THREE.BufferGeometry().setAttribute('position', vertices);
   const perimeter = new THREE.BufferGeometry().setAttribute('position', vertices);
-  const indices = [];
+  const indices: number[] = [];
   for (let i = 1; i < 63; i++) indices.push(0, i, i + 1);
   surface.setIndex(indices);
   const patch = addMesh(projected, surface, tint);
@@ -1703,36 +1714,25 @@ export function createFieldSpatialScene(
   patch.frustumCulled = hullBorder.frustumCulled = false;
   projected.add(hullBorder);
   footprint.add(projected);
-  let profile = '';
-  let bottom = 0;
-  function contact(
-    root: THREE.Object3D,
-    body: Pick<RoboticsBody, 'kind' | 'heightMeters'> | undefined,
+  function slopedProfile(
+    q: THREE.Quaternion,
     sx: number,
     sy: number,
-    round: boolean,
+    h: number,
+    cylinder: boolean,
+    wall?: RoboticsRectObstacle,
   ) {
-    const gap = Math.min(0.012, Math.max(0.004, Math.min(sx, sy) * 0.2));
-    const q = root.quaternion;
-    const sloped = !!body && Math.abs(q.x) + Math.abs(q.y) > 1e-5;
-    projected.visible = sloped;
-    disk.visible = !sloped && round;
-    square.visible = !sloped && !round;
-    if (!body || !sloped) {
-      footprint.position.copy(root.position);
-      footprint.position.z = Math.max(0, root.position.z) + GROUND * 1.75;
-      footprint.rotation.z = root.rotation.z;
-      footprint.scale.set(sx + gap, sy + gap, 1);
-      return;
-    }
-    const h = body.heightMeters;
-    const key = [body.kind, sx, sy, h, q.x, q.y, q.z, q.w].join(':');
-    if (profile !== key) {
-      profile = key;
-      const points: THREE.Vector2[] = [];
+    const points: THREE.Vector2[] = [];
+    let minZ = Infinity;
+    if (wall) {
+      const origin = terrainFrame(wall);
+      for (const v of terrainHull(wall)) {
+        minZ = Math.min(minZ, v.z - origin.z);
+        points.push(new THREE.Vector2(v.x - origin.x, v.y - origin.y));
+      }
+    } else {
       const p = new THREE.Vector3();
-      bottom = Infinity;
-      const count = body.kind === 'can' ? 32 : 4;
+      const count = cylinder ? 32 : 4;
       for (const z of [0, h])
         for (let i = 0; i < count; i++) {
           if (count === 4) p.set(i & 1 ? sx : -sx, i & 2 ? sy : -sy, z);
@@ -1743,27 +1743,44 @@ export function createFieldSpatialScene(
               z,
             );
           p.applyQuaternion(q);
-          bottom = Math.min(bottom, p.z);
+          minZ = Math.min(minZ, p.z);
           points.push(new THREE.Vector2(p.x, p.y));
         }
-      points.sort((a, b) => a.x - b.x || a.y - b.y);
-      const half = () => {
-        const hull: THREE.Vector2[] = [];
-        for (const v of points) {
-          while (hull.length > 1) {
-            const a = hull[hull.length - 2]!,
-              b = hull[hull.length - 1]!;
-            if ((b.x - a.x) * (v.y - a.y) - (b.y - a.y) * (v.x - a.x) > 1e-12) break;
-            hull.pop();
-          }
-          hull.push(v);
-        }
-        hull.pop();
-        return hull;
-      };
-      const lower = half();
-      points.reverse();
-      const outline = lower.concat(half());
+    }
+    return { outline: projectedHull(points), minZ };
+  }
+  let profile = '';
+  let bottom = 0;
+  function contact(
+    root: THREE.Object3D,
+    body: Pick<RoboticsBody, 'kind' | 'heightMeters'> | undefined,
+    sx: number,
+    sy: number,
+    round: boolean,
+    wall?: RoboticsRectObstacle,
+    ballRadius = 0,
+  ) {
+    const gap = Math.min(0.012, Math.max(0.004, Math.min(sx, sy) * 0.2));
+    const q = root.quaternion;
+    const sloped = !!(body || wall) && Math.abs(q.x) + Math.abs(q.y) > 1e-5;
+    projected.visible = sloped;
+    disk.visible = !sloped && round;
+    square.visible = !sloped && !round;
+    if (!sloped) {
+      footprint.position.copy(root.position);
+      footprint.position.z = Math.max(0, root.position.z - ballRadius) + GROUND * 1.75;
+      footprint.rotation.z = ballRadius ? 0 : root.rotation.z;
+      footprint.scale.set(sx + gap, sy + gap, 1);
+      return;
+    }
+    const h = body?.heightMeters ?? wall?.verticalHeightMeters ?? 0.1;
+    const key = [body?.kind ?? wall?.appearance?.variantId, sx, sy, h, q.x, q.y, q.z, q.w].join(
+      ':',
+    );
+    if (profile !== key) {
+      profile = key;
+      const { outline, minZ } = slopedProfile(q, sx, sy, h, body?.kind === 'can', wall);
+      bottom = minZ;
       const center = new THREE.Vector3(0, 0, h / 2).applyQuaternion(q);
       const expansion = 1 + gap / Math.min(sx, sy);
       outline.forEach((v, i) =>
@@ -1794,11 +1811,17 @@ export function createFieldSpatialScene(
     if (!root) return;
     const position = root.position.clone(),
       scale = root.scale.clone();
+    const rotation = root.quaternion.clone();
+    const shadow = contactShadows.get(root);
+    const shadowVisible = shadow?.visible;
     const planar = value.key.startsWith('decoration:');
     const original = field.bodies?.find((b) => value.key === 'body:' + b.id);
+    const originalWall = field.obstacles.find((w) => value.key === 'wall:' + w.id);
     restoreSize = (restoreContact) => {
       root.position.copy(position);
       root.scale.copy(scale);
+      root.quaternion.copy(rotation);
+      if (shadow && shadowVisible !== undefined) shadow.visible = shadowVisible;
       if (restoreContact)
         contact(
           root,
@@ -1807,36 +1830,74 @@ export function createFieldSpatialScene(
           value.size[1] / value.scale.y / 2,
           planar &&
             field.visuals?.find((v) => value.key === 'decoration:' + v.id)?.kind === 'circle',
+          originalWall,
         );
     };
     root.scale.multiply(value.scale);
-    root.position.add(value.shift);
-    const dz = (value.size[2] * (1 - 1 / value.scale.z)) / 2;
-    root.position.add(new THREE.Vector3(0, 0, -dz).applyQuaternion(root.quaternion));
+    if (planar) root.position.add(value.shift);
     const body = value.world.field.bodies?.find((b) => value.key === 'body:' + b.id);
+    const wall = value.world.field.obstacles.find((w) => value.key === 'wall:' + w.id);
+    if (wall) placeWall(root, wall);
+    if (body) placePart(root, body);
     contact(
       root,
       body,
       value.size[0] / 2,
       value.size[1] / 2,
       planar && field.visuals?.find((v) => value.key === 'decoration:' + v.id)?.kind === 'circle',
+      wall,
     );
   }
   footprint.visible = false;
   scene.add(footprint);
   const poseBounds = new THREE.Box3();
+  function placeWall(root: THREE.Object3D, wall: RoboticsRectObstacle) {
+    const frame = terrainFrame(wall);
+    root.position.set(frame.x, frame.y, frame.z);
+    root.quaternion.set(...frame.rotation);
+  }
+  function placePart(
+    root: THREE.Object3D,
+    source: NonNullable<typeof field.bodies>[number] | (typeof field.balls)[number],
+    elevation?: number,
+  ) {
+    const base = elevation ?? source.baseHeightMeters ?? terrainBottom(field.obstacles, source);
+    if ('kind' in source) {
+      pose3d(
+        root,
+        bodyTransform(source, base),
+        source.xMeters,
+        source.yMeters,
+        source.heightMeters / 2,
+      );
+    } else {
+      pose3d(
+        root,
+        { rotation: bodyRotation(source), centerZMeters: base + source.radiusMeters },
+        source.xMeters,
+        source.yMeters,
+        0,
+        source.radiusMeters,
+      );
+    }
+  }
   function pose3d(
-    item: THREE.Group,
-    frame: NonNullable<RoboticsWorldState['chassis']>,
+    item: THREE.Object3D,
+    frame: Pick<NonNullable<RoboticsWorldState['chassis']>, 'rotation' | 'centerZMeters'>,
     x: number,
     y: number,
     halfHeight: number,
+    ballRadius = 0,
   ) {
     item.quaternion.set(...frame.rotation);
     item.position.set(x, y, frame.centerZMeters);
     item.translateZ(-halfHeight);
     const shadow = contactShadows.get(item);
-    if (shadow)
+    if (shadow && ballRadius) {
+      shadow.visible = Math.abs(frame.centerZMeters - ballRadius) < 0.002;
+      shadow.quaternion.copy(item.quaternion).invert();
+      shadow.position.set(0, 0, GROUND * 1.6 - ballRadius).applyQuaternion(shadow.quaternion);
+    } else if (shadow)
       shadow.visible =
         Math.abs(item.position.z) < 0.002 &&
         Math.abs(item.quaternion.x) + Math.abs(item.quaternion.y) < 0.03;
@@ -1856,90 +1917,69 @@ export function createFieldSpatialScene(
     for (const [item, rotation] of previewRotations) item.quaternion.copy(rotation);
     previewRotations.clear();
     updateStudioRobotWheels(robot, state);
-    const pose = state?.pose ?? world.initialPose;
-    const reference = state?.atMicroseconds ? robot.position.z : 0;
-    const elevation = terrainHeight(field.obstacles, pose.xMeters, pose.yMeters, reference);
-    robot.position.set(pose.xMeters, pose.yMeters, elevation);
-    robot.setRotationFromAxisAngle(BODY_Z, pose.headingRadians);
-    const axle = world.robot.bodyLengthMeters * 0.32;
-    const sample = (offset: number) =>
-      terrainHeight(
-        field.obstacles,
-        pose.xMeters + Math.cos(pose.headingRadians) * offset,
-        pose.yMeters + Math.sin(pose.headingRadians) * offset,
-        elevation,
-      );
-    const rise = sample(axle) - sample(-axle);
-    if (rise) robot.rotateY(-Math.atan2(rise, 2 * axle));
-    const robotShadow = contactShadows.get(robot);
-    if (robotShadow) robotShadow.visible = true;
-    if (state?.chassis)
-      pose3d(
-        robot,
-        state.chassis,
-        pose.xMeters,
-        pose.yMeters,
-        Math.max(0.026, world.robot.wheelRadiusMeters * 1.25),
-      );
     const balls = new Map(state?.balls.map((ball) => [ball.id, ball]));
     const bodies = new Map(state?.bodies?.map((body) => [body.id, body]));
+    const edit =
+      preview && [preview.dxMeters, preview.dyMeters].every(Number.isFinite) ? preview : undefined;
+    function draft<T extends RoboticsPoint & { headingRadians?: number }>(
+      source: T,
+      change: NonNullable<typeof edit>,
+    ) {
+      return {
+        ...source,
+        xMeters: source.xMeters + change.dxMeters,
+        yMeters: source.yMeters + change.dyMeters,
+        headingRadians: (source.headingRadians ?? 0) + (change.yaw ?? 0),
+        ...change.angles,
+      };
+    }
+    const pose = state?.pose ?? world.initialPose;
+    const movingStart = edit?.key === 'robot';
+    const shown = movingStart ? draft(pose, edit) : pose;
+    const halfZ = Math.max(0.026, world.robot.wheelRadiusMeters * 1.25);
+    const shownChassis =
+      !movingStart && state?.chassis
+        ? state.chassis
+        : {
+            ...roadFrame(field.obstacles, shown, halfZ),
+            velocityZMetersPerSecond: 0,
+            spin: [0, 0, 0] as const,
+          };
+    pose3d(robot, shownChassis, shown.xMeters, shown.yMeters, halfZ);
     for (const source of field.balls) {
       const current = balls.get(source.id) ?? source;
       const item = ballMeshes.get(source.id)!;
       const frame = balls.get(source.id)?.spatial;
-      if (frame) pose3d(item, frame, current.xMeters, current.yMeters, source.radiusMeters);
-      else {
-        item.quaternion.identity();
-        item.position.set(
-          current.xMeters,
-          current.yMeters,
-          source.baseHeightMeters ??
-            terrainHeight(field.obstacles, current.xMeters, current.yMeters),
+      if (edit?.key === 'ball:' + source.id) placePart(item, draft(source, edit));
+      else if (frame) pose3d(item, frame, current.xMeters, current.yMeters, 0, source.radiusMeters);
+      else
+        placePart(
+          item,
+          current === source
+            ? source
+            : {
+                ...source,
+                xMeters: current.xMeters,
+                yMeters: current.yMeters,
+                headingRadians: current.headingRadians ?? source.headingRadians ?? 0,
+              },
         );
-        const shadow = contactShadows.get(item);
-        if (shadow) shadow.visible = !source.baseHeightMeters;
-      }
     }
     for (const source of field.bodies ?? []) {
       const current = bodies.get(source.id) ?? source;
       const item = bodyMeshes.get(source.id)!;
       const frame = bodies.get(source.id)?.spatial;
-      if (frame) {
+      if (edit?.key === 'body:' + source.id) placePart(item, draft(source, edit));
+      else if (frame)
         pose3d(item, frame, current.xMeters, current.yMeters, source.heightMeters / 2);
-        continue;
-      }
-      item.quaternion.identity();
-      const shadow = contactShadows.get(item);
-      if (shadow) shadow.visible = !source.baseHeightMeters;
-      item.position.set(
-        current.xMeters,
-        current.yMeters,
-        bodies.get(source.id)?.elevationMeters ??
-          source.baseHeightMeters ??
-          terrainHeight(field.obstacles, current.xMeters, current.yMeters),
-      );
-      if (tilted(source)) {
-        pose3d(
+      else
+        placePart(
           item,
-          bodyTransform(source, item.position.z),
-          current.xMeters,
-          current.yMeters,
-          source.heightMeters / 2,
+          current === source ? source : { ...source, ...current },
+          bodies.get(source.id)?.elevationMeters,
         );
-      } else item.rotation.z = current.headingRadians;
     }
-    showProbes(
-      preview?.key === 'robot'
-        ? {
-            ...pose,
-            xMeters: pose.xMeters + preview.dxMeters,
-            yMeters: pose.yMeters + preview.dyMeters,
-            headingRadians: pose.headingRadians + (preview.yaw ?? 0),
-          }
-        : pose,
-      state?.chassis,
-      guides.lineSensors,
-    );
+    showProbes(shown, shownChassis, guides.lineSensors);
     path.visible = guides.trail;
     for (const zone of zones) zone.visible = guides.zones;
     for (const mark of courseSigns) {
@@ -2043,11 +2083,22 @@ export function createFieldSpatialScene(
     }
     metricGrid.visible = grid;
 
-    if (preview && [preview.dxMeters, preview.dyMeters].every(Number.isFinite)) {
+    let wallDraft: RoboticsRectObstacle | undefined;
+    if (preview && edit && !preview.key.startsWith('ball:') && !preview.key.startsWith('body:')) {
       const roots = new Set(previewRoots.get(preview.key));
       if (preview.key === 'robot') for (const guide of startGuides) roots.add(guide);
+      const wall =
+        preview.key.startsWith('wall:') &&
+        field.obstacles.find((w) => preview.key === 'wall:' + w.id);
+      if (wall) wallDraft = draft(wall, edit);
       for (const item of roots) {
+        if (item === robot) continue;
         previewPositions.set(item, item.position.clone());
+        if (wallDraft) {
+          previewRotations.set(item, item.quaternion.clone());
+          placeWall(item, wallDraft);
+          continue;
+        }
         item.position.x += preview.dxMeters;
         item.position.y += preview.dyMeters;
         if (preview.yaw && preview.pivot) {
@@ -2120,7 +2171,9 @@ export function createFieldSpatialScene(
         ? field.balls.find((entry) => selection === 'ball:' + entry.id)
         : undefined;
       const wall = selection?.startsWith('wall:')
-        ? field.obstacles.find((entry) => selection === 'wall:' + entry.id)
+        ? wallDraft && 'wall:' + wallDraft.id === selection
+          ? wallDraft
+          : field.obstacles.find((entry) => selection === 'wall:' + entry.id)
         : undefined;
       const round = ball ?? (body?.kind === 'can' ? body : undefined);
       const box = body?.kind === 'box' ? body : undefined;
@@ -2133,7 +2186,7 @@ export function createFieldSpatialScene(
         const sy = chassis
           ? (world.robot.wheelTrackMeters + world.robot.wheelWidthMeters) / 2
           : (round?.radiusMeters ?? (box?.depthMeters ?? wall?.heightMeters ?? 0) / 2);
-        contact(selected, body, sx, sy, !!(round || chassis));
+        contact(selected, body, sx, sy, !!(round || chassis), wall, ball?.radiusMeters);
       }
     }
   }
@@ -2216,7 +2269,7 @@ export function createFieldSpatialScene(
         placement.kind === 'wall'
           ? createWall(placement.object)
           : placement.kind === 'ball'
-            ? createBall(placement.object)
+            ? fieldBall(placement.object)
             : createBody(placement.object);
       root.name = 'field-placement-preview';
       let meshCount = 0;
@@ -2230,9 +2283,12 @@ export function createFieldSpatialScene(
           material.depthWrite = false;
         }
       });
-      const round =
-        placement.kind === 'ball' || (placement.kind !== 'wall' && placement.object.kind === 'can');
-      const geometry = round ? new THREE.CircleGeometry(1, 48) : new THREE.PlaneGeometry(2, 2);
+      const geometry =
+        placement.kind === 'ball'
+          ? new THREE.CircleGeometry(1, 48)
+          : new THREE.BufferGeometry()
+              .setAttribute('position', new THREE.BufferAttribute(new Float32Array(2 * 32 * 3), 3))
+              .setIndex(indices);
       const outline = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>(
         geometry,
         new THREE.MeshBasicMaterial({
@@ -2243,34 +2299,56 @@ export function createFieldSpatialScene(
         }),
       );
       outline.raycast = () => {};
+      outline.frustumCulled = false;
       scene.add(root, outline);
       // Preview meshes and their outline never join the saved-object pick list.
       placementShape = { identity, root, outline, meshCount };
     }
     const { root, outline, meshCount } = placementShape;
     const { object, key, kind, valid } = placement;
-    const offsetX = placement.kind === 'wall' ? placement.object.widthMeters / 2 : 0;
-    const offsetY = placement.kind === 'wall' ? placement.object.heightMeters / 2 : 0;
-    root.position.set(object.xMeters + offsetX, object.yMeters + offsetY, 0);
-    root.rotation.z = 'headingRadians' in object ? (object.headingRadians ?? 0) : 0;
-    const roundRadius = 'radiusMeters' in object ? object.radiusMeters : undefined;
-    const sx = roundRadius ?? ('widthMeters' in object ? object.widthMeters / 2 : 0);
-    const sy =
-      roundRadius ??
-      ('depthMeters' in object
-        ? object.depthMeters / 2
-        : 'heightMeters' in object
-          ? object.heightMeters / 2
-          : 0);
-    outline.position.set(root.position.x, root.position.y, GROUND * 2);
-    outline.rotation.copy(root.rotation);
-    outline.scale.set(sx + 0.008, sy + 0.008, 1);
+    if (kind === 'wall') placeWall(root, object);
+    else placePart(root, object);
+    outline.position.copy(root.position);
+    if (kind === 'ball') {
+      const r = object.radiusMeters;
+      outline.position.z += GROUND * 2 - r;
+      outline.scale.set(r + 0.008, r + 0.008, 1);
+    } else {
+      const sx = kind === 'can' ? object.radiusMeters : object.widthMeters / 2;
+      const sy =
+        kind === 'can'
+          ? object.radiusMeters
+          : (kind === 'wall' ? object.heightMeters : object.depthMeters) / 2;
+      const h = kind === 'wall' ? (object.verticalHeightMeters ?? 0.1) : object.heightMeters;
+      const { outline: hull, minZ } = slopedProfile(
+        root.quaternion,
+        sx,
+        sy,
+        h,
+        kind === 'can',
+        kind === 'wall' ? object : undefined,
+      );
+      const buffer = outline.geometry.getAttribute('position');
+      const center = new THREE.Vector3(0, 0, h / 2).applyQuaternion(root.quaternion);
+      const expansion = 1 + 0.008 / Math.min(sx, sy);
+      hull.forEach((v, i) =>
+        buffer.setXYZ(
+          i,
+          center.x + (v.x - center.x) * expansion,
+          center.y + (v.y - center.y) * expansion,
+          0,
+        ),
+      );
+      buffer.needsUpdate = true;
+      outline.geometry.setDrawRange(0, 3 * (hull.length - 2));
+      outline.position.z += minZ + GROUND * 2;
+    }
     outline.material.color.setHex(valid ? 0x227e6c : 0xd82c2c);
     placementPreview = {
       kind,
       key,
-      xMeters: root.position.x - offsetX,
-      yMeters: root.position.y - offsetY,
+      xMeters: object.xMeters,
+      yMeters: object.yMeters,
       valid,
       meshCount,
     };
@@ -2281,6 +2359,13 @@ export function createFieldSpatialScene(
   const focusBounds = new THREE.Box3();
   function readFocus(key: RoboticsObjectKey, target: THREE.Vector3): number {
     const item = objects.get(key) ?? robot;
+    if (key.startsWith('ball:')) {
+      const ball = field.balls.find((b) => 'ball:' + b.id === key);
+      if (ball) {
+        target.copy(item.position);
+        return 2 * ball.radiusMeters;
+      }
+    }
     focusBounds.setFromObject(item).getCenter(target);
     if (key.startsWith('mark-group:')) {
       for (const part of markingObjects) {
