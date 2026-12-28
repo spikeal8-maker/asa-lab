@@ -397,6 +397,38 @@ for (const width of [320, 390, 1024, 1440]) {
   }
 }
 
+test('AI checks the generated HTML in a sandbox and posts only the scoped launch receipt', async ({
+  page,
+}) => {
+  const fake = await fixture(page);
+  const receipts: Record<string, unknown>[] = [];
+  const ticket = randomUUID();
+  await page.route('**/api/ai/threads/*/preview-checks/' + ticket, async (route) => {
+    receipts.push(route.request().postDataJSON());
+    await route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/ai/threads/*/messages/stream', async (route) => {
+    expect(route.request().headers()['x-asa-preview-check']).toBe('1');
+    const frame = (type: string, data: unknown) =>
+      'event: ' + type + '\ndata: ' + JSON.stringify(data) + '\n\n';
+    await route.fulfill({
+      contentType: 'text/event-stream',
+      body:
+        frame('preview', {
+          ticket,
+          name: 'demo.html',
+          content: '<script>const items[];</script>',
+        }) + frame('done', { messages: [], stopped: false, replayed: false }),
+    });
+  });
+  fake.release();
+  await page.goto('/#/ai');
+  await page.getByRole('textbox', { name: 'Сообщение ИИ' }).fill('Сделай игру');
+  await page.getByRole('button', { name: 'Отправить сообщение' }).click();
+  await expect.poll(() => receipts).toEqual([{ status: 'initializer', line: 1 }]);
+  await expect(page.locator('iframe[aria-hidden="true"][sandbox="allow-scripts"]')).toHaveCount(0);
+});
+
 test('AI expands a long prompt without losing its draft or covering Send', async ({ page }) => {
   await fixture(page);
   await page.goto('/#/ai');

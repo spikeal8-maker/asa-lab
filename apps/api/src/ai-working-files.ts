@@ -342,6 +342,7 @@ export class WorkingFileStore {
     }[],
     reads: Map<string, number>,
     searchImages?: ReadonlyMap<string, string>,
+    check?: (name: string, content: string) => Promise<boolean>,
   ): Promise<string> {
     const a = call.arguments;
     if (!validateFileCall(call.name, a as Record<string, unknown>)) return invalid();
@@ -393,6 +394,9 @@ export class WorkingFileStore {
         );
       content = applyFileEdits(file.content!, a.edits, sources);
     }
+    // Never advance the head before the sandbox has accepted this exact candidate.
+    // The existing compare-and-swap still checks for a concurrent edit after the wait.
+    const launchChecked = check && /\.(html|js|css)$/i.test(name) && (await check(name, content));
     const hex = createHash('sha256')
       .update(request + ':working-file:' + round)
       .digest('hex')
@@ -418,6 +422,7 @@ export class WorkingFileStore {
       version: saved.version,
       saved: true,
       previewUpdated: true,
+      ...(launchChecked ? { launchChecked: true } : {}),
     });
   }
 }

@@ -1,5 +1,6 @@
 import { aiPublicErrorMessage, AI_TEXT_UNAVAILABLE } from '@asa-lab/contracts';
 import { isAiImageSize } from '@asa-lab/contracts';
+import { PreviewChecks, type PreviewCheck } from './ai-preview-check.js';
 import { WorkingFileError, validFileName } from './ai-working-files.js';
 import type { AiWebSearchMode } from '@asa-lab/contracts';
 import { AiPolicyError } from './ai-generation-policy.js';
@@ -313,6 +314,22 @@ export class AiChatController {
     return this.safe(() => this.ai.createThread(account.principalId));
   }
 
+  private readonly previews = new PreviewChecks();
+
+  @Post('threads/:threadId/preview-checks/:ticket')
+  @HttpCode(204)
+  async checkPreview(
+    @Req() request: FastifyRequest,
+    @Param('threadId') rawId: string,
+    @Param('ticket') ticket: string,
+    @Body() body: unknown,
+  ): Promise<void> {
+    this.requireSameOrigin(request);
+    const { principalId } = await this.requireOwner(request);
+    if (!this.previews.respond(principalId, this.threadId(rawId), ticket, body))
+      return reject('ai_preview_expired', 'Проверка уже завершена.', 404);
+  }
+
   @Get('threads/:threadId/working-files')
   @Header('Cache-Control', 'private, no-store')
   async workingFiles(@Req() request: FastifyRequest, @Param('threadId') raw: string) {
@@ -501,6 +518,7 @@ export class AiChatController {
       return reject('ai_model_invalid', 'Выберите поддерживаемую модель.', 400);
     }
     return this.streamResponse(
+      request.headers['x-asa-preview-check'] === '1',
       account.principalId,
       threadId,
       '',
@@ -551,6 +569,7 @@ export class AiChatController {
     }
 
     return this.streamResponse(
+      request.headers['x-asa-preview-check'] === '1',
       account.principalId,
       threadId,
       message,
@@ -566,6 +585,7 @@ export class AiChatController {
   }
 
   private async streamResponse(
+    checkPreview: boolean,
     owner: string,
     threadId: string,
     message: string,
@@ -640,6 +660,14 @@ export class AiChatController {
         weatherCity,
         nativeImage,
         (activity) => event('activity', activity),
+        ...(checkPreview
+          ? ([
+              ((name, content, signal) =>
+                this.previews.request(owner, threadId, signal, (ticket) =>
+                  event('preview', { ticket, name, content }),
+                )) satisfies PreviewCheck,
+            ] as const)
+          : []),
       );
       // Completion acknowledges this operation, not a replacement history page.
       event('done', {
