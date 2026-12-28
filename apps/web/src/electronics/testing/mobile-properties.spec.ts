@@ -223,7 +223,23 @@ describe('mobile component properties disclosure with the production controller'
     expect(states()).toEqual([false, false]);
     expect(api.saveDraft).not.toHaveBeenCalled();
   });
+  it('keeps technical readings open when comparing parts on desktop', async () => {
+    vi.stubGlobal('innerWidth', 1440);
+    await mount();
+    const technical = () =>
+      host.querySelector<HTMLButtonElement>('[aria-label^="Техническое состояние"]')!;
+    await act(async () => technical().click());
+    await act(async () => controller.selectComponent('r2'));
+    expect(controller.selectedComponent?.id).toBe('r2');
+    expect(technical().getAttribute('aria-expanded')).toBe('true');
+    await act(async () => technical().click());
+    await act(async () => controller.selectComponent('r1'));
+    expect(technical().getAttribute('aria-expanded')).toBe('false');
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
   it('selects by touch without opening controls or carrying help and readings across parts', async () => {
+    vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query.includes('pointer: coarse'),
       addEventListener: vi.fn(),

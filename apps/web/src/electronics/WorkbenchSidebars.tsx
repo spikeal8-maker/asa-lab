@@ -780,7 +780,9 @@ export function WorkbenchInspector({
   // A tap selects a part. Opening its controls is an independent action.
   useLayoutEffect(() => {
     setHelpSections(null);
-    setStateOpen(false);
+    // Keep the desktop readings mode for comparing parts. A compact sheet
+    // starts folded with the basic controls for each new selection.
+    if (window.innerWidth <= 980) setStateOpen(false);
     setHelpOpen(false);
     setMobilePropertiesOpen(false);
   }, [c.selectedComponent?.id]);
