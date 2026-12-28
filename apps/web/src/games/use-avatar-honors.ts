@@ -22,8 +22,8 @@ async function load(classroom?: string) {
       priority: 'low',
       signal: AbortSignal.timeout(6000),
     },
-  );
-  return result.ok ? result.data : undefined;
+  ).catch(() => undefined);
+  return result?.ok ? result.data : undefined;
 }
 // A header, menu and profile share one in-flight request. Never retain a class roster.
 const rosters = new Map<string, ReturnType<typeof load>>();
@@ -36,16 +36,15 @@ function roster(key: string, classroom: string) {
   rosters.set(key, pending);
   return pending;
 }
-let cached: { actor: string; until: number; pending: ReturnType<typeof load> } | undefined;
+let cached:
+  { actor: string; until: number; stale?: boolean; pending: ReturnType<typeof load> } | undefined;
 function personal(actor: string) {
   if (cached?.actor === actor && cached.until > Date.now()) return cached.pending;
-  const pending = load()
-    .catch(() => undefined)
-    .then((data) => {
-      // A failing header must not start a new query on every remount.
-      if (!data && cached?.pending === pending) cached.until = Date.now() + 10000;
-      return data;
-    });
+  const pending = load().then((data) => {
+    // A failing header must not start a new query on every remount.
+    if (!data && cached?.pending === pending) cached.until = Date.now() + 10000;
+    return data;
+  });
   cached = { actor, until: Date.now() + 300000, pending };
   return pending;
 }
@@ -79,33 +78,35 @@ export function useAvatarHonors(actor: string, classroom?: string) {
       setState(undefined);
     };
     const unsubscribe = onSessionLoggedOut(clear);
-    let revision = 0;
-    const read = () => {
-      const attempt = ++revision;
-      void (classroom ? roster(key, classroom) : personal(key))
-        .then((data) => {
-          if (
-            current &&
-            attempt === revision &&
-            liveAvatar(actor, epoch, classroom) &&
-            (data || classroom)
-          )
-            setState({ key, data });
-        })
-        .catch(() => {
-          /* Optional decorations cannot block the portal. */
-        });
+    const read = async () => {
+      const pending = classroom ? roster(key, classroom) : personal(key);
+      const data = await pending;
+      // A newer standings request can overtake the original header read.
+      if (
+        current &&
+        (classroom || (data && cached?.pending === pending)) &&
+        liveAvatar(actor, epoch, classroom)
+      )
+        setState({ key, data });
     };
-    const events = ['network-victory', 'bot-score', 'schulte-score'];
-    const refresh = () => {
-      if (!current || classroom) return;
-      cached = undefined;
+    const scores = ['network-victory', 'bot-score', 'schulte-score', 'memory-score'];
+    const force = 'game-standings-refresh';
+    const events = classroom ? [] : [...scores, 'hashchange', 'game-standings-open', force];
+    const refresh = ({ type }: Event) => {
+      if (!current || cached?.actor !== key) return;
+      if (scores.includes(type)) {
+        // Keep the current rings, even if a menu mounts between two answers.
+        cached.stale = true;
+        return;
+      }
+      if (!cached.stale && type !== force && cached.until > Date.now()) return;
+      cached.until = 0;
       // Coalesce listeners on the menu and the active profile before requesting.
       queueMicrotask(() => {
-        if (current && liveAvatar(actor, epoch, classroom)) read();
+        if (current && liveAvatar(actor, epoch)) void read();
       });
     };
-    read();
+    void read();
     for (const event of events) window.addEventListener(event, refresh);
     return () => {
       for (const event of events) window.removeEventListener(event, refresh);

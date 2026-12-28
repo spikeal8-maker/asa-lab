@@ -284,34 +284,34 @@ export function useChessProject(projectId: string) {
     botTaskRef.current = taskId;
     setBotThinking(true);
     let worker: Worker | undefined;
-    const timer = window.setTimeout(() => {
+    let fallbackTimer: number | undefined;
+    const profile = resolveAsaBotProfile(document.bot?.profileId, document.bot?.level ?? 2);
+    const botDisplayName = document.bot?.profileId ? profile.displayName : 'ASA Bot';
+    const applyChoice = (choice: ReturnType<typeof chooseMappedAsaBotMove>) => {
       if (botTaskRef.current !== taskId) return;
-      const profile = resolveAsaBotProfile(document.bot?.profileId, document.bot?.level ?? 2);
-      const botDisplayName = document.bot?.profileId ? profile.displayName : 'ASA Bot';
-      const applyChoice = (choice: ReturnType<typeof chooseMappedAsaBotMove>) => {
-        if (botTaskRef.current !== taskId) return;
-        if (!choice) {
-          setBotThinking(false);
-          return;
-        }
-        const next = playChessDocumentMove(document, choice.uci, 0);
+      if (!choice) {
         setBotThinking(false);
-        if (next.ok) {
-          commit(next.value, `${botDisplayName}: ${next.value.moves.at(-1)?.san ?? choice.uci}`);
-        } else {
-          setNotice(`${botDisplayName} не смог сделать ход: ${next.message}`);
-        }
-      };
-      const history = document.moves.map((m) => m.san);
-      const fallback = () => {
-        worker?.terminate();
-        if (botTaskRef.current === taskId)
-          applyChoice(chooseMappedAsaBotMove(position, profile, history));
-      };
-      if (typeof Worker !== 'function') {
-        fallback();
         return;
       }
+      const next = playChessDocumentMove(document, choice.uci, 0);
+      setBotThinking(false);
+      if (next.ok) {
+        commit(next.value, `${botDisplayName}: ${next.value.moves.at(-1)?.san ?? choice.uci}`);
+      } else {
+        setNotice(`${botDisplayName} не смог сделать ход: ${next.message}`);
+      }
+    };
+    const history = document.moves.map((m) => m.san);
+
+    const fallback = () => {
+      worker?.terminate();
+      if (botTaskRef.current !== taskId || fallbackTimer !== undefined) return;
+      fallbackTimer = window.setTimeout(() => {
+        if (botTaskRef.current === taskId)
+          applyChoice(chooseMappedAsaBotMove(position, profile, history));
+      }, 0);
+    };
+    if (typeof Worker === 'function') {
       try {
         worker = new Worker(new URL('./chess-bot.worker.ts', import.meta.url), { type: 'module' });
         worker.onmessage = (event: MessageEvent<ReturnType<typeof chooseMappedAsaBotMove>>) =>
@@ -321,11 +321,11 @@ export function useChessProject(projectId: string) {
       } catch {
         fallback();
       }
-    }, 300);
+    } else fallback();
 
     return () => {
       worker?.terminate();
-      window.clearTimeout(timer);
+      window.clearTimeout(fallbackTimer);
       if (botTaskRef.current === taskId) {
         botTaskRef.current += 1;
         setBotThinking(false);

@@ -54,6 +54,41 @@ describe.skipIf(!enabled)(
     });
     const fixture = chessNetworkStorageContract(() => ({ admin, pool }));
     latencyProbe(fixture, () => pool, true);
+    it('replays a memory answer once across two independent checkouts', async () => {
+      const f = await fixture();
+      const pupil = await f.seat('Memory race');
+      await f.service.policy(
+        f.source,
+        f.classroomId,
+        { enabled: true, scope: 'classroom', expectedVersion: 0 },
+        randomUUID(),
+      );
+      // Separate capacity objects model two API workers. Do not rely on the
+      // in-process same-session queue to serialize the receipt or the score.
+      const other = new ChessNetworkService({
+        connect: pool.connect.bind(pool),
+      } as unknown as pg.Pool);
+      const start = (await f.service.memory(pupil.source, 'classroom')) as {
+        token: string;
+        number: string;
+      };
+      const answer = (service: ChessNetworkService) =>
+        service.memory(pupil.source, 'classroom', start.token, start.number);
+      const [first, replay] = await Promise.all([answer(f.service), answer(other)]);
+      expect(first).toMatchObject({
+        correct: true,
+        score: 3,
+        best: 3,
+        next: { token: expect.any(String) },
+      });
+      expect(replay).toEqual(first);
+      const player = (await f.service.access(pupil.source)).player.playerId;
+      expect(
+        (await admin.query('SELECT points FROM games.memory_scores WHERE player_id=$1', [player]))
+          .rows,
+      ).toEqual([{ points: 3 }]);
+    }, 30_000);
+
     it('authenticates each pupil afresh across queued paired inboxes on a shared checkout', async () => {
       const f = await fixture();
       await f.service.policy(

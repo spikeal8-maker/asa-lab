@@ -1,6 +1,8 @@
-import { createElement } from 'react';
+// @vitest-environment jsdom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CheckersBoard, type CheckersBoardPiece } from '../CheckersBoard';
 import { CheckersBoardV2, type CheckersBoardTheme } from '../CheckersBoardV2';
 
@@ -95,4 +97,53 @@ describe('CK-104 Board V2', () => {
     expect(markup).toContain('>1</span>');
     expect(markup).toContain('>2</span>');
   });
+});
+
+it('plays a closed capture once and clears all four captured men after confirmation', async () => {
+  (
+    globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+  const home = pieces[0]!;
+  const targets: CheckersBoardPiece[] = (['d4', 'f4', 'f2', 'd2'] as const).map((square) => ({
+    id: 'dark-' + square,
+    side: 'dark',
+    kind: 'man',
+    square,
+  }));
+  const board = document.createElement('div');
+  const root = createRoot(board);
+  const props = {
+    lastMovePath: ['c3', 'e5', 'g3', 'e1', 'c3'] as const,
+    lastMoveCapturedIds: targets.map((t) => t.id),
+  };
+  vi.useFakeTimers();
+  try {
+    await act(async () =>
+      root.render(createElement(CheckersBoardV2, { pieces: [home, ...targets] })),
+    );
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    for (const element of board.querySelectorAll('[data-piece-id],.checkers-v2-piece')) {
+      Object.defineProperty(element, 'animate', { value: animate });
+    }
+    const render = async () =>
+      act(async () =>
+        root.render(createElement(CheckersBoardV2, { pieces: [{ ...home }], ...props })),
+      );
+    await render();
+    expect(board.querySelectorAll('.capture-ghost')).toHaveLength(4);
+    expect(animate).toHaveBeenCalledTimes(2);
+    expect(animate).toHaveBeenCalledWith(
+      [0, 0.25, 0.5, 0.75, 1].map((offset) => expect.objectContaining({ offset })),
+      expect.objectContaining({ duration: 640 }),
+    );
+    await render();
+    expect(animate).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(board.querySelectorAll('.capture-ghost')).toHaveLength(0);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+  }
 });

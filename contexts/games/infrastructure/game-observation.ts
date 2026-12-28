@@ -15,6 +15,8 @@ export type GameOperation =
   | 'awards'
   | 'standings'
   | 'match_honors'
+  | 'memory_start'
+  | 'memory_finish'
   | 'schulte_start'
   | 'schulte_finish'
   | 'bot_win';
