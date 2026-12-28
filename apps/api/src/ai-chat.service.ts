@@ -21,6 +21,7 @@ import {
 import { reloadPolzaCatalog } from './ai-polza-catalog.js';
 import { supportsAiTools } from './ai-model-catalog.js';
 import { readDocument, DOCUMENT_TYPES } from './ai-attachments/document-reader.js';
+import { previewDiagnostic, type PreviewCheck } from './ai-preview-check.js';
 import {
   WorkingFileStore,
   WorkingFileError,
@@ -1682,7 +1683,7 @@ export class AiChatService {
           throw new AiServiceError(
             'ai_rate_limit',
             429,
-            'Лимит: 30 сообщений в час в выбранном контексте чата.',
+            'Исчерпан часовой лимит сообщений этого профиля. Попробуйте позже.',
           );
         }
         if (message.includes('AI_THREAD_BUSY_OR_MISSING')) {
@@ -2086,6 +2087,7 @@ export class AiChatService {
     weatherCity?: string,
     nativeImage?: AiNativeImageOptions,
     onActivity?: (activity: AiToolActivity) => void,
+    previewCheck?: PreviewCheck,
   ): Promise<{
     readonly messages: readonly AiMessage[];
     readonly replayed: boolean;
@@ -2371,7 +2373,7 @@ export class AiChatService {
           throw new AiServiceError(
             'ai_rate_limit',
             429,
-            'Лимит: 30 сообщений в час в выбранном контексте чата.',
+            'Исчерпан часовой лимит сообщений этого профиля. Попробуйте позже.',
           );
         }
         if (message.includes('AI_THREAD_BUSY_OR_MISSING')) {
@@ -2446,6 +2448,15 @@ export class AiChatService {
       let llamaInferenceCalls = 0;
       let llamaCallsBeforeRound = 0;
       let fileMutationUnconfirmed = false;
+      let failedPreview: { name: string; reason: string } | undefined;
+      let previewFailures = 0;
+      const repairLimit = policy?.previewRepairAttempts ?? 2;
+      const previewFallback = () =>
+        'Не удалось запустить ' +
+        failedPreview?.name +
+        '. ' +
+        failedPreview?.reason +
+        '. Изменения не сохранены. Предыдущие версии не затронуты.';
       let savedFile: { name: string; version: number } | undefined;
       try {
         if (nativeImage)
@@ -2698,7 +2709,8 @@ export class AiChatService {
         const noWrite = /сайт/iu.test(prompt)
           ? 'Не удалось сохранить изменения в рабочем файле. Сайт пока не обновлён.'
           : 'Изменения файла не подтверждены. Проверьте текущую версию в чате.';
-        const truthfulFileAnswer = (text: string) => (fileMutationUnconfirmed ? noWrite : text);
+        const truthfulFileAnswer = (text: string) =>
+          failedPreview ? previewFallback() : fileMutationUnconfirmed ? noWrite : text;
         const generatedAssets = fileMessages
           .flatMap((message) => message.generatedImages ?? [])
           .slice(-5)
@@ -2941,6 +2953,20 @@ export class AiChatService {
         const fileResults: NativeToolResult[] = [];
         const fileReads = new Map<string, number>();
         let fileRound = 0;
+        const checkCandidate = previewCheck
+          ? async (name: string, content: string) => {
+              combined.throwIfAborted();
+              const diagnostic = await previewCheck(name, content, combined);
+              combined.throwIfAborted();
+              if (diagnostic.status === 'ok') return true;
+              if (diagnostic.status === 'skipped' && !/\.html$/i.test(name)) return false;
+              const reason = previewDiagnostic(diagnostic) || 'Нет подтверждения запуска';
+              failedPreview = { name, reason };
+              previewFailures =
+                diagnostic.status === 'unavailable' ? repairLimit + 1 : previewFailures + 1;
+              throw new WorkingFileError('ai_file_preview', 422, reason);
+            }
+          : undefined;
         // An unambiguous correction can start with the actual current content.
         // Go through the same admission, activity and version checks as model reads.
         const named = working.filter((f) => prompt.toLowerCase().includes(f.name.toLowerCase()));
@@ -3049,6 +3075,7 @@ export class AiChatService {
                     fileMessages,
                     fileReads,
                     searchImages,
+                    checkCandidate,
                   ),
                 call.name === 'read_working_file'
                   ? (result) => {
@@ -3065,7 +3092,10 @@ export class AiChatService {
               content = JSON.stringify({
                 error: error.code,
                 message: error.message,
-                next: 'При конфликте или неточной замене заново прочитай актуальную версию без параметра version и исправь вызов. Не повторяй тот же вызов без изменений.',
+                next:
+                  error.code === 'ai_file_preview'
+                    ? 'Проверка запуска не пройдена. Файл НЕ записан. Исправь ошибку и повтори инструмент для этого же файла. Если это правка, заново примени все нужные замены к исходной версии, включая исправление. Если это создание, передай весь исправленный файл.'
+                    : 'При конфликте или неточной замене заново прочитай актуальную версию без параметра version и исправь вызов. Не повторяй тот же вызов без изменений.',
               });
             }
             if (call.name !== 'read_working_file') {
@@ -3077,13 +3107,17 @@ export class AiChatService {
                   Number.isSafeInteger(receipt.version)
                 ) {
                   savedFile = { name: receipt.name, version: receipt.version };
-                  fileMutationUnconfirmed = false;
+                  if (failedPreview?.name === receipt.name) failedPreview = undefined;
+                  fileMutationUnconfirmed = Boolean(failedPreview);
                 }
               } catch {
                 /* failed tool */
               }
             }
             fileResults.push({ call, content });
+            if (failedPreview && (previewFailures > repairLimit || fileRound >= 8)) {
+              return { ...current, text: previewFallback(), toolCalls: [] };
+            }
             if (current.toolCalls.length > 1) {
               current = {
                 ...current,
@@ -3095,6 +3129,11 @@ export class AiChatService {
             const followInstructions =
               nextInstructions +
               nextImages.context +
+              (failedPreview
+                ? '\nПредпросмотр не запустился. Устрани причину, повтори запись файла ' +
+                  failedPreview.name +
+                  ' через файловый инструмент сейчас. Не проси пользователя исправить код.'
+                : '') +
               '\nПродолжи работу с файлом по результатам инструментов. Не повторяй полный код в тексте. ' +
               (round === 7
                 ? 'Лимит вызовов достигнут: дай краткий честный итог уже выполненного.'
@@ -3528,7 +3567,7 @@ export class AiChatService {
             !combined.aborted
           )
             return finishImage(followup.toolCalls[0]);
-          if (followup.text.trim() || (savedFile && !followup.stopped)) {
+          if (failedPreview || followup.text.trim() || (savedFile && !followup.stopped)) {
             await this.pool.query('SELECT ai_chat_finish($1,$2,$3,$4::varchar,$5::varchar)', [
               principalId,
               threadId,
@@ -3553,8 +3592,14 @@ export class AiChatService {
           await this.usage.finish(
             principalId,
             requestId,
-            combined.aborted ? 'cancelled' : followup.stopped ? 'stopped' : 'succeeded',
-            null,
+            combined.aborted
+              ? 'cancelled'
+              : followup.stopped
+                ? 'stopped'
+                : failedPreview
+                  ? 'failed'
+                  : 'succeeded',
+            failedPreview && !combined.aborted && !followup.stopped ? 'ai_generation_failed' : null,
             capturedUsage,
             usageAttempt,
           );
@@ -3565,7 +3610,7 @@ export class AiChatService {
             stopped: followup.stopped,
           };
         }
-        if (result.text.trim() || (savedFile && !result.stopped)) {
+        if (failedPreview || result.text.trim() || (savedFile && !result.stopped)) {
           await this.pool.query('SELECT ai_chat_finish($1,$2,$3,$4::varchar,$5::varchar)', [
             principalId,
             threadId,
@@ -3593,8 +3638,10 @@ export class AiChatService {
             ? 'cancelled'
             : result.stopped
               ? 'stopped'
-              : 'succeeded',
-          null,
+              : failedPreview
+                ? 'failed'
+                : 'succeeded',
+          failedPreview && !combined.aborted && !result.stopped ? 'ai_generation_failed' : null,
           capturedUsage,
           usageAttempt,
         );

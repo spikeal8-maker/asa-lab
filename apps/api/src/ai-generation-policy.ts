@@ -105,6 +105,8 @@ export interface PolicyRow {
   localEnabled?: boolean;
   llamaCppModel?: string | null;
   llamaCppEnabled?: boolean;
+  messagesPerHour?: number;
+  previewRepairAttempts?: number;
   catalogRefreshHours?: number;
   defaultLimits?: Pick<AiModelPreference, 'contextTokens' | 'responseTokens'>;
   modelPreferences?: AiModelPreference[];
@@ -121,6 +123,8 @@ export function validPolicyInput(raw: unknown): AiGenerationPolicyUpdate {
     'defaultModel',
     'allowedModels',
     'requestId',
+    'messagesPerHour',
+    'previewRepairAttempts',
     'catalogRefreshHours',
     'defaultLimits',
     'modelPreferences',
@@ -128,6 +132,14 @@ export function validPolicyInput(raw: unknown): AiGenerationPolicyUpdate {
   ];
   if (
     Object.keys(v).some((k) => !keys.includes(k)) ||
+    (v.messagesPerHour !== undefined &&
+      (!Number.isSafeInteger(v.messagesPerHour) ||
+        v.messagesPerHour < 1 ||
+        v.messagesPerHour > 10000)) ||
+    (v.previewRepairAttempts !== undefined &&
+      (!Number.isSafeInteger(v.previewRepairAttempts) ||
+        v.previewRepairAttempts < 0 ||
+        v.previewRepairAttempts > 3)) ||
     (v.catalogRefreshHours !== undefined && ![0, 1, 6, 24].includes(v.catalogRefreshHours)) ||
     !Number.isSafeInteger(v.configurationVersion) ||
     v.configurationVersion < 1 ||
@@ -406,6 +418,8 @@ export class AiGenerationPolicyStore {
       defaultModel: row.defaultModel,
       allowedModels: row.allowedModels,
       variables: AI_PROMPT_VARIABLES,
+      messagesPerHour: row.messagesPerHour ?? 30,
+      previewRepairAttempts: row.previewRepairAttempts ?? 2,
       catalogRefreshHours: row.catalogRefreshHours ?? 6,
       defaultLimits: row.defaultLimits ?? {},
       modelPreferences: row.modelPreferences ?? [],

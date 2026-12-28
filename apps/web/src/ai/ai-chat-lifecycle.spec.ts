@@ -170,7 +170,7 @@ describe('first-send lifecycle', () => {
       await act(async () => completeCreation());
       expect(streamAiRequest).toHaveBeenCalledTimes(1);
       const first = vi.mocked(streamAiRequest).mock.calls[0]!;
-      expect(first).toHaveLength(11);
+      expect(first).toHaveLength(12);
       expect(composer().value).toBe('Первый вопрос');
       expect(host.textContent).toContain('Извините, текстовая модель сейчас недоступна.');
       expect(host.textContent).not.toContain('Uncertain provider result');
@@ -189,7 +189,8 @@ describe('first-send lifecycle', () => {
       expect(retry.slice(7, 10)).toEqual(first.slice(7, 10));
       expect(first.slice(7, 10)).toEqual([[], undefined, undefined]);
       expect(first[10]).toEqual(expect.any(Function));
-      expect(retry).toHaveLength(11);
+      expect(first[11]).toEqual(expect.any(Function));
+      expect(retry).toHaveLength(12);
     },
   );
   it.each([
@@ -215,7 +216,7 @@ describe('first-send lifecycle', () => {
       await submit('Первый вопрос');
       await act(async () => completeCreation());
       expect(streamAiRequest).toHaveBeenCalledTimes(1);
-      expect(vi.mocked(streamAiRequest).mock.calls[0]).toHaveLength(11);
+      expect(vi.mocked(streamAiRequest).mock.calls[0]).toHaveLength(12);
       expect(host.querySelector('[aria-label="Режим интернет-поиска"]')).toBeNull();
     },
   );
@@ -285,6 +286,7 @@ describe('first-send lifecycle', () => {
       [],
       undefined,
       undefined,
+      expect.any(Function),
       expect.any(Function),
     );
     expect(creationCalls()).toHaveLength(1);
