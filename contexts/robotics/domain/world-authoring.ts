@@ -142,7 +142,7 @@ export function rotateRoboticsObject(
 ): RoboticsWorldDocument {
   if (!Number.isFinite(deltaRadians)) throw new Error('Угол должен быть конечным числом.');
   const key = assertKey(world, input);
-  if (key.startsWith('ball:')) throw new Error('Поворот мяча не изменяет его конструкцию.');
+  if (isRoboticsObjectLocked(world, key)) return world;
   const marks = world.field.floorMarks.filter((mark) => markMatches(mark, key));
   const first = marks[0];
   if (
@@ -151,7 +151,6 @@ export function rotateRoboticsObject(
     first.zone &&
     first.zone.role !== 'checkpoint'
   ) {
-    if (first.editLocked) return world;
     const zone = {
       ...first.zone,
       headingRadians: angle((first.zone.headingRadians ?? 0) + deltaRadians),
@@ -184,6 +183,11 @@ export function rotateRoboticsObject(
         : world.initialPose,
     field: {
       ...world.field,
+      balls: world.field.balls.map((item) =>
+        key === `ball:${item.id}`
+          ? { ...item, headingRadians: angle((item.headingRadians ?? 0) + deltaRadians) }
+          : item,
+      ),
       obstacles: world.field.obstacles.map((item) =>
         key === `wall:${item.id}`
           ? { ...item, headingRadians: angle((item.headingRadians ?? 0) + deltaRadians) }

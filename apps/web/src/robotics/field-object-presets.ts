@@ -312,15 +312,23 @@ export function fieldItemCategory(item: FieldCatalogItem): FieldItemCategory {
   return item.id.startsWith('book-') ? 'books' : 'props';
 }
 
+function catalogPlacement(variant: FieldCatalogItem) {
+  return {
+    ...(variant.tiltXRadians !== undefined && { tiltXRadians: variant.tiltXRadians }),
+    ...(variant.tiltYRadians !== undefined && { tiltYRadians: variant.tiltYRadians }),
+    ...(variant.headingRadians !== undefined && { headingRadians: variant.headingRadians }),
+    ...(variant.editLocked && { editLocked: true }),
+    ...(variant.baseHeightMeters !== undefined && { baseHeightMeters: variant.baseHeightMeters }),
+  };
+}
+
 export function buildCatalogWall(id: string, position: RoboticsPoint, variant?: FieldCatalogItem) {
   const wall = createRoboticsWall(id, position);
   const spec = variant?.studio;
   if (!variant || spec?.kind !== 'wall') return wall;
   return {
     ...wall,
-    ...(variant.headingRadians !== undefined && { headingRadians: variant.headingRadians }),
-    ...(variant.editLocked && { editLocked: true }),
-    ...(variant.baseHeightMeters !== undefined && { baseHeightMeters: variant.baseHeightMeters }),
+    ...catalogPlacement(variant),
     label: variant.label,
     widthMeters: spec.widthMm / 1000,
     heightMeters: spec.depthMm / 1000,
@@ -337,8 +345,7 @@ export function buildCatalogBall(id: string, position: RoboticsPoint, variant?: 
     const material = materials[spec.appearance.material];
     return {
       ...ball,
-      ...(variant.editLocked && { editLocked: true }),
-      ...(variant.baseHeightMeters !== undefined && { baseHeightMeters: variant.baseHeightMeters }),
+      ...catalogPlacement(variant),
       label: variant.label,
       appearance: spec.appearance,
       radiusMeters: spec.diameterMm / 2000,
@@ -364,11 +371,7 @@ export function buildCatalogBody(
     const material = materials[spec.appearance.material];
     const common = {
       ...body,
-      ...(variant.tiltXRadians !== undefined && { tiltXRadians: variant.tiltXRadians }),
-      ...(variant.tiltYRadians !== undefined && { tiltYRadians: variant.tiltYRadians }),
-      ...(variant.headingRadians !== undefined && { headingRadians: variant.headingRadians }),
-      ...(variant.editLocked && { editLocked: true }),
-      ...(variant.baseHeightMeters !== undefined && { baseHeightMeters: variant.baseHeightMeters }),
+      ...catalogPlacement(variant),
       label: variant.label,
       appearance: spec.appearance,
       heightMeters: spec.heightMm / 1000,

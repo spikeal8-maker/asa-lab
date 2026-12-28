@@ -128,7 +128,7 @@ export function createPlanckRoboticsPhysics(
       balls.set(
         ball.id,
         createBody(
-          { ...ball, headingRadians: 0 },
+          { ...ball, headingRadians: ball.headingRadians ?? 0 },
           ball.massKg,
           ball.radiusMeters,
           0,
@@ -339,10 +339,18 @@ export function createPlanckRoboticsPhysics(
         angularVelocityRadiansPerSecond: robot.angularVelocityRadiansPerSecond,
       },
       balls: spheres.map(
-        ({ id, xMeters, yMeters, velocityXMetersPerSecond, velocityYMetersPerSecond }) => ({
+        ({
           id,
           xMeters,
           yMeters,
+          headingRadians,
+          velocityXMetersPerSecond,
+          velocityYMetersPerSecond,
+        }) => ({
+          id,
+          xMeters,
+          yMeters,
+          headingRadians,
           velocityXMetersPerSecond,
           velocityYMetersPerSecond,
         }),

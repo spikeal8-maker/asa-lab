@@ -1,7 +1,8 @@
 import { isRoundTable, roundRay } from './field-perimeter.js';
 import { initialCourse, crossCourse, type CourseProgress } from './world-course.js';
-import { tilted, bodyTransform, bodyExtents } from './world-tilt.js';
+import { tilted, bodyTransform, bodyExtents, rotationAngles } from './world-tilt.js';
 import { spatialBottom } from './world-physics.js';
+import { restartBottom } from './world-terrain.js';
 import { obstacleFootprints, extendRoboticsWorld } from './world-document.js';
 /** Public robotics facade. Electrical motors, Arduino and committed time belong to Electronics. */
 import {
@@ -117,10 +118,11 @@ export function worldForSavedField(
   field: RoboticsWorldDocument['field'],
 ) {
   const raised = (list: unknown) =>
-    Array.isArray(list) &&
-    list.some((item) => item?.baseHeightMeters || item?.tiltXRadians || item?.tiltYRadians);
+    Array.isArray(list) && list.some((item) => item && (item.baseHeightMeters || tilted(item)));
+  const tiltedTerrain =
+    Array.isArray(field?.obstacles) && field.obstacles.some((item) => item && tilted(item));
   return world.physicsProfile !== 'rigid-body-3d-v1' &&
-    (raised(field?.bodies) || raised(field?.balls))
+    (raised(field?.bodies) || raised(field?.balls) || tiltedTerrain)
     ? extendRoboticsWorld(world, 'spatial')
     : world;
 }
@@ -174,13 +176,21 @@ export function restartRoboticsCourse(world: RoboticsWorldDocument, state: Robot
   const balls = world.field.balls.map((original) => {
     const b = state.balls.find((o) => o.id === original.id);
     if (!b) return original;
+    const shifted = { ...original, xMeters: b.xMeters, yMeters: b.yMeters };
     return {
-      ...original,
-      xMeters: b.xMeters,
-      yMeters: b.yMeters,
+      ...shifted,
       ...(spatial && b.spatial
-        ? { baseHeightMeters: Math.max(0, b.spatial.centerZMeters - original.radiusMeters) }
-        : {}),
+        ? {
+            ...rotationAngles(b.spatial.rotation),
+            baseHeightMeters: restartBottom(
+              world.field.obstacles,
+              shifted,
+              b.spatial.centerZMeters - original.radiusMeters,
+            ),
+          }
+        : 'headingRadians' in b && typeof b.headingRadians === 'number'
+          ? { headingRadians: b.headingRadians }
+          : {}),
     };
   });
   const bodies = world.field.bodies?.map((original) => {
@@ -193,17 +203,14 @@ export function restartRoboticsCourse(world: RoboticsWorldDocument, state: Robot
       headingRadians: b.headingRadians,
     };
     if (!spatial || !b.spatial) return shifted;
-    const [x, y, z, w] = b.spatial.rotation;
-    const pitch = Math.asin(Math.max(-1, Math.min(1, 2 * (w * y - z * x))));
-    const singular = Math.abs(Math.cos(pitch)) < 1e-7;
+    const load = { ...shifted, ...rotationAngles(b.spatial.rotation) };
     return {
-      ...shifted,
-      headingRadians: singular
-        ? Math.atan2(2 * (w * z - x * y), 1 - 2 * (x * x + z * z))
-        : Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)),
-      tiltXRadians: singular ? 0 : Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)),
-      tiltYRadians: pitch,
-      baseHeightMeters: Math.max(0, b.elevationMeters ?? 0),
+      ...load,
+      baseHeightMeters: restartBottom(
+        world.field.obstacles,
+        load,
+        b.spatial.centerZMeters - bodyExtents(load).z,
+      ),
     };
   });
   return parseRoboticsWorldDocument({

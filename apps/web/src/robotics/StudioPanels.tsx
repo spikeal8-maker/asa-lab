@@ -7,7 +7,10 @@ import { createPortal } from 'react-dom';
 import { fitFieldImage, makeImageProbe } from './field-files';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { RoboticsNumberField } from './RoboticsNumberField';
+import { fieldAngles, type FieldAngles } from './RobotObjectInspector';
 import {
+  bodyRotation,
+  rotationAngles,
   ROBOTICS_BODY_LIMITS,
   ROBOTICS_FIELD_LIMITS,
   ROBOTICS_OBJECT_MATERIALS,
@@ -1092,12 +1095,44 @@ export function CatalogPreview({
   );
 }
 
+type TurnAxis = 'X' | 'Y' | 'Z';
+const keyForAxis = { X: 'tiltXRadians', Y: 'tiltYRadians', Z: 'headingRadians' } as const;
+const wrapTurn = (radians: number) => {
+  const angle = Math.atan2(Math.sin(radians), Math.cos(radians));
+  return Math.abs(angle) < 1e-10 ? 0 : angle;
+};
+
+// Studio's quarter turns and dial rotate around the field axes. The numeric
+// input sets a single ZYX component directly, even near vertical pitch.
+export function relativeFieldTurn(start: FieldAngles, axis: TurnAxis, delta: number): FieldAngles {
+  const component = keyForAxis[axis];
+  if (!delta) return start;
+  if (
+    axis === 'Z' ||
+    (!start.headingRadians && !(axis === 'X' ? start.tiltYRadians : start.tiltXRadians))
+  ) {
+    return { ...start, [component]: wrapTurn(start[component] + delta) };
+  }
+  const [x, y, z, w] = bodyRotation(start);
+  const c = Math.cos(delta / 2),
+    s = Math.sin(delta / 2);
+  return fieldAngles(
+    rotationAngles(
+      axis === 'X'
+        ? [c * x + s * w, c * y - s * z, c * z + s * y, c * w - s * x]
+        : [c * x + s * z, c * y + s * w, c * z - s * x, c * w - s * y],
+    ),
+  );
+}
+
 export function FieldRotationDialog({
   onTilt,
   onClose,
   onApply,
+  onPreview,
   initialAxis = 'Z',
 }: {
+  onPreview?: (axis: TurnAxis, delta: number | null) => void;
   initialAxis?: 'X' | 'Y' | 'Z';
   onClose: () => void;
   onApply: (degrees: number) => boolean;
@@ -1109,6 +1144,16 @@ export function FieldRotationDialog({
   const [axis, setAxis] = useState<'X' | 'Y' | 'Z'>(onTilt ? initialAxis : 'Z');
   const [invalid, setInvalid] = useState(false);
   const current = Math.max(-3600, Math.min(3600, Number(angle)));
+  // React may update the external callback on every frame. Recompute the
+  // preview only from input changes, never by integrating the last frame.
+  const preview = useRef(onPreview);
+  useEffect(() => {
+    preview.current = onPreview;
+  }, [onPreview]);
+  useEffect(() => {
+    preview.current?.(axis, (current * Math.PI) / 180);
+  }, [axis, current]);
+  useEffect(() => () => preview.current?.('Z', null), []);
   const update = (degrees: number) => {
     setInvalid(false);
     setAngle(String(Math.max(-3600, Math.min(3600, Math.round(degrees)))));
@@ -1279,8 +1324,8 @@ export function StudioObjectCard({
   onClose,
   onPlace,
   onSettings,
-  onRotate,
-  onTilt,
+  onOrient,
+  onPreview,
   onChange,
   onPaste,
   onCopy,
@@ -1295,8 +1340,8 @@ export function StudioObjectCard({
   onClose: () => void;
   onPlace: () => void;
   onSettings: () => void;
-  onRotate: (angle: number) => boolean;
-  onTilt?: ((axis: 'X' | 'Y', radians: number) => boolean) | undefined;
+  onOrient: (orientation: FieldAngles) => boolean;
+  onPreview: (orientation: FieldAngles | null) => void;
   onChange: (variant: FieldCatalogItem) => boolean;
   onPaste: (() => void) | undefined;
   onCopy: () => void;
@@ -1328,14 +1373,13 @@ export function StudioObjectCard({
           ? 'Разрешить роботу сдвигать предмет'
           : 'Закрепить предмет в опыте'
         : 'Подвижный предмет';
-  const turnInPlane = (degrees: number) => {
-    if (locked || !Number.isFinite(degrees) || Math.abs(degrees) > 3600) return false;
-    const delta = (degrees * Math.PI) / 180;
-    if (selected) return onRotate(delta);
-    else {
-      const yaw = (item.headingRadians ?? 0) + delta;
-      return onChange({ ...item, headingRadians: Math.atan2(Math.sin(yaw), Math.cos(yaw)) });
-    }
+  const angles = fieldAngles(selected ?? item);
+  const turn = (direction: TurnAxis, radians: number) => {
+    if (locked || !Number.isFinite(radians)) return false;
+    const ok = onOrient(relativeFieldTurn(angles, direction, radians));
+    if (ok) setAxis(direction);
+    setError(ok ? '' : 'Проверьте границы поля и соседние предметы.');
+    return ok;
   };
   const width = 'diameterMm' in spec ? spec.diameterMm : spec.widthMm;
   const depth = 'depthMm' in spec ? spec.depthMm : width;
@@ -1353,7 +1397,7 @@ export function StudioObjectCard({
         : [
             selected.widthMeters * 100,
             selected.heightMeters * 100,
-            (selected.verticalHeightMeters ?? 0.087) * 100,
+            (selected.verticalHeightMeters ?? 0.1) * 100,
           ];
   const name = selected?.label ?? item.label;
   const finish = selected?.appearance ?? spec.appearance;
@@ -1371,24 +1415,14 @@ export function StudioObjectCard({
         yMeters: selected.yMeters + (wall?.heightMeters ?? 0) / 2,
       }
     : (item.center ?? { xMeters: field.widthMeters / 2, yMeters: field.heightMeters / 2 });
-  const tilt = selected && 'kind' in selected ? selected : item;
-  const heading =
-    selected && 'headingRadians' in selected ? selected.headingRadians : item.headingRadians;
-  const activeAxis = onTilt ? axis : 'Z';
-  const rotation =
-    (activeAxis === 'X' ? tilt.tiltXRadians : activeAxis === 'Y' ? tilt.tiltYRadians : heading) ??
-    0;
+  const activeAxis = spatial ? axis : 'Z';
+  const component = keyForAxis[activeAxis];
+  const rotation = angles[component];
   const apply = (value: FieldCatalogItem) => {
     const ok = onChange(value);
     setError(ok ? '' : 'Проверьте границы поля и соседние предметы.');
     return ok;
   };
-  const canTip =
-    item.id === 'block-wood' ||
-    item.id === 'wall-board' ||
-    item.id.startsWith('foam-') ||
-    item.id.startsWith('book-') ||
-    item.id === 'brick-solid';
   const limits = [
     ROBOTICS_BODY_LIMITS.widthMeters,
     item.kind === 'wall' ? { min: 0.01, max: 1 } : ROBOTICS_BODY_LIMITS.depthMeters,
@@ -1397,7 +1431,6 @@ export function StudioObjectCard({
   const change = (
     dimensions: Centimeters,
     material = finish.material,
-    turning = false,
     flags: Pick<FieldCatalogItem, 'editLocked' | 'fixed'> = {},
     settings: Partial<RoboticsObjectAppearance> = {},
     override?: number,
@@ -1419,7 +1452,7 @@ export function StudioObjectCard({
       appearance.massMode === 'manual'
         ? fallback
         : editable
-          ? appearance.massMode === 'auto' && !turning
+          ? appearance.massMode === 'auto'
             ? fieldMaterialMass(appearance, w / 100, d / 100, h / 100)
             : Number(((mass * w * d * h) / (size[0] * size[1] * size[2])).toFixed(9))
           : settings.massMode === 'auto' || material !== finish.material
@@ -1437,7 +1470,7 @@ export function StudioObjectCard({
       ...spec,
       appearance,
       massKg: updated,
-      ...((editable || ((turning || selected) && canTip)) && 'widthMm' in spec
+      ...((editable || selected) && 'widthMm' in spec
         ? { widthMm: w * 10, depthMm: d * 10, heightMm: h * 10 }
         : {}),
     };
@@ -1445,20 +1478,7 @@ export function StudioObjectCard({
   };
   const massMode = finish.massMode ?? 'auto';
   const configure = (patch: Partial<RoboticsObjectAppearance>, massKg?: number) =>
-    change(size, finish.material, false, {}, patch, massKg);
-  const turn = (axis: 0 | 1) => {
-    const dimensions: Centimeters = [...size];
-    const other = axis === 0 ? 1 : 0;
-    [dimensions[other], dimensions[2]] = [size[2], size[other]];
-    if (
-      dimensions[other] > limits[other].max * 100 ||
-      dimensions[other] < limits[other].min * 100
-    ) {
-      setError('Размер предмета после поворота вне допустимых границ.');
-      return;
-    }
-    change(dimensions, finish.material, true);
-  };
+    change(size, finish.material, {}, patch, massKg);
   return (
     <aside
       className="studio-object-card"
@@ -1499,7 +1519,7 @@ export function StudioObjectCard({
           aria-label={protection}
           aria-pressed={locked}
           onClick={() => {
-            if (change(size, finish.material, false, { editLocked: !locked })) setPrecise(false);
+            if (change(size, finish.material, { editLocked: !locked })) setPrecise(false);
           }}
         >
           <StudioIcon name={locked ? 'lock' : 'unlock'} />
@@ -1542,6 +1562,17 @@ export function StudioObjectCard({
               {materialLabel[finish.material]} · {displayNumber.format(mass * 1000)} г
             </p>
             <p>{fieldMassNote(item.id, finish, editable)}</p>
+            {item.kind === 'ball' && (
+              <p>
+                За один оборот без проскальзывания мяч пройдёт{' '}
+                {massFormat.format(Math.PI * size[0])} см. Наклон меняет расположение швов, радиус
+                остаётся прежним.
+              </p>
+            )}
+            <p>
+              Кнопки и круговой регулятор поворачивают предмет вокруг осей поля. В развёрнутой
+              карточке введите итоговый угол по выбранной оси.
+            </p>
             <p>Если предмет ниже луча дальномера, датчик может его пропустить.</p>
           </section>
         )}
@@ -1602,47 +1633,33 @@ export function StudioObjectCard({
             className="studio-object-motion"
             aria-pressed={fixed}
             disabled={item.kind !== 'box'}
-            onClick={() => change(size, finish.material, false, { fixed: !fixed })}
+            onClick={() => change(size, finish.material, { fixed: !fixed })}
           >
             <StudioIcon name={fixed ? 'pin' : 'move'} />
           </button>
-          {(canTip || onTilt) &&
-            (['X', 'Y'] as const).map((axis) => (
-              <button
-                type="button"
-                key={axis}
-                aria-label={'Повернуть вокруг ' + axis + ' на 90°'}
-                title={'Повернуть вокруг ' + axis + ' на 90°'}
-                disabled={locked}
-                onClick={() => (onTilt ? onTilt(axis, Math.PI / 2) : turn(axis === 'X' ? 0 : 1))}
-              >
-                <StudioIcon name="rotate" />
-                {axis}
-              </button>
-            ))}
-          {item.kind !== 'ball' && (
+          {(spatial ? (['X', 'Y', 'Z'] as const) : (['Z'] as const)).map((direction) => (
             <button
               type="button"
-              title="Повернуть в плоскости поля"
-              aria-label="Повернуть вокруг Z на 90°"
+              key={direction}
+              aria-label={'Повернуть вокруг ' + direction + ' на 90°'}
+              title={'Повернуть вокруг ' + direction + ' на 90°'}
               disabled={locked}
-              onClick={() => turnInPlane(90)}
+              onClick={() => turn(direction, Math.PI / 2)}
             >
-              <StudioIcon name="rotate" />Z
+              <StudioIcon name="rotate" />
+              {direction}
             </button>
-          )}
-          {item.kind !== 'ball' && (
-            <button
-              type="button"
-              aria-label="Точный поворот"
-              title="Добавить угол поворота"
-              aria-expanded={precise}
-              disabled={locked}
-              onClick={() => setPrecise(!precise)}
-            >
-              <StudioIcon name="tune" />
-            </button>
-          )}
+          ))}
+          <button
+            type="button"
+            aria-label="Точный поворот"
+            title="Добавить угол поворота"
+            aria-expanded={precise}
+            disabled={locked}
+            onClick={() => setPrecise(!precise)}
+          >
+            <StudioIcon name="tune" />
+          </button>
           {selected && (
             <button type="button" onClick={onSettings} title="Открыть свойства предмета">
               <StudioIcon name="measure" />
@@ -1652,7 +1669,7 @@ export function StudioObjectCard({
           {slope !== undefined && (
             <output
               className="studio-field-slope"
-              title="Наклон поверхности"
+              title="Уклон относительно основания детали"
               aria-label="Наклон поверхности"
             >
               <StudioIcon name="measure" /> <b>{massFormat.format(slope)}°</b>
@@ -1680,53 +1697,42 @@ export function StudioObjectCard({
                 label="Z, см"
                 value={100 * (selected?.baseHeightMeters ?? item.baseHeightMeters ?? floor)}
                 min={0}
-                max={100}
+                max={item.kind === 'wall' ? 100 : 300}
                 step={0.1}
                 disabled={locked || !spatial}
                 onCommit={(value) => apply({ ...item, baseHeightMeters: value / 100 })}
               />
             </div>
             <div className="studio-card-precise">
-              {item.kind === 'ball' ? (
-                <p className="studio-ball-travel">
-                  За один оборот без проскальзывания мяч пройдёт{' '}
-                  {massFormat.format(Math.PI * size[0])} см. Начальный угол для шара не нужен.
-                </p>
-              ) : (
-                <>
-                  <label>
-                    Ось поворота
-                    <select
-                      aria-label="Ось точного поворота"
-                      value={activeAxis}
-                      disabled={locked || !onTilt}
-                      onChange={(e) => setAxis(e.currentTarget.value as typeof axis)}
-                    >
-                      {onTilt && (
-                        <>
-                          <option>X</option>
-                          <option>Y</option>
-                        </>
-                      )}
-                      <option>Z</option>
-                    </select>
-                  </label>
-                  <RoboticsNumberField
-                    key={activeAxis}
-                    label="Угол, °"
-                    min={-360}
-                    max={360}
-                    step={1}
-                    value={(rotation * 180) / Math.PI}
-                    disabled={locked}
-                    onCommit={(value) => {
-                      const delta = (value * Math.PI) / 180 - rotation;
-                      if (activeAxis !== 'Z' && onTilt) return onTilt(activeAxis, delta);
-                      return turnInPlane((delta * 180) / Math.PI);
-                    }}
-                  />
-                </>
-              )}
+              <label>
+                Ось поворота
+                <select
+                  aria-label="Ось точного поворота"
+                  value={activeAxis}
+                  disabled={locked || !spatial}
+                  onChange={(e) => setAxis(e.currentTarget.value as TurnAxis)}
+                >
+                  {spatial && (
+                    <>
+                      <option>X</option>
+                      <option>Y</option>
+                    </>
+                  )}
+                  <option>Z</option>
+                </select>
+              </label>
+              <RoboticsNumberField
+                key={activeAxis}
+                label="Угол, °"
+                min={-360}
+                max={360}
+                step={1}
+                value={(rotation * 180) / Math.PI}
+                disabled={locked}
+                onCommit={(value) =>
+                  onOrient({ ...angles, [component]: wrapTurn((value * Math.PI) / 180) })
+                }
+              />
               {variants.length > 1 && (
                 <label className="studio-card-variant">
                   Вариант предмета
@@ -1824,12 +1830,15 @@ export function StudioObjectCard({
         )}
         {error && <p role="alert">{error}</p>}
       </div>
-      {precise && !locked && item.kind !== 'ball' && (
+      {precise && !locked && (
         <FieldRotationDialog
           initialAxis={activeAxis}
-          onTilt={onTilt}
+          onTilt={spatial ? turn : undefined}
+          onPreview={(direction, delta) =>
+            onPreview(delta === null ? null : relativeFieldTurn(angles, direction, delta))
+          }
           onClose={() => setPrecise(false)}
-          onApply={turnInPlane}
+          onApply={(degrees) => turn('Z', (degrees * Math.PI) / 180)}
         />
       )}
       {selected ? (
