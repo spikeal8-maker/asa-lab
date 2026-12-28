@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { KnowledgeReader, SelfStudyCourses } from '../components/SelfStudyCourses';
 import { selfStudy, type ReadingPreview } from './self-study';
+import { KnowledgePage } from '../pages/KnowledgePage';
+import { api } from '../api';
 
 const course: ReadingPreview = {
   versionId: 'v1',
@@ -101,6 +103,87 @@ async function click(label: string) {
   expect(target).toBeTruthy();
   await act(async () => target!.click());
 }
+const item = {
+  id: 'c',
+  title: 'Основы',
+  summary: 'Соберите пульт',
+  authorName: 'Автор',
+  lessonCount: 2,
+  enrollmentOpen: true,
+  publishedAt: course.publishedAt,
+};
+async function catalogue() {
+  const onOpen = vi.fn();
+  vi.spyOn(api, 'publicKnowledge').mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: {
+      items: [item, { ...item, id: 'next', title: 'Звук', lessonCount: 11, enrollmentOpen: false }],
+      nextOffset: null,
+    },
+  });
+  await act(async () => root.render(createElement(KnowledgePage, { onOpen, onBack: vi.fn() })));
+  return onOpen;
+}
+it('features one preview, uses a reader-scoped illustration and keeps real course links', async () => {
+  const contentHash = 'b'.repeat(64);
+  const src = '/api/gallery/knowledge/c/versions/v1/pins/m/image/' + contentHash;
+  const preview = vi.spyOn(api, 'publicKnowledgeCourse').mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: {
+      ...course,
+      summary: item.summary,
+      pinnedItems: {
+        m: {
+          ...course.pinnedItems!.m!,
+          blocks: [
+            { type: 'image', src: 'https://example.org/private', contentHash, alt: 'remote' },
+            { type: 'image', src, contentHash, alt: 'Схема' },
+          ],
+        },
+      },
+    },
+  });
+  const open = await catalogue();
+  expect(preview).toHaveBeenCalledTimes(1);
+  expect(preview).toHaveBeenCalledWith('c');
+  expect(host.querySelector('img')?.getAttribute('src')).toBe(src);
+  expect(host.textContent).not.toContain('Выберите курс.');
+  for (const label of [
+    'Соберите пульт',
+    '2 урока',
+    'Около 15 мин',
+    'Бесплатно',
+    '11 уроков',
+    'Только просмотр',
+  ])
+    expect(host.textContent).toContain(label);
+  await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/#/knowledge/c"]')!.click());
+  expect(open).toHaveBeenCalledWith('c');
+  expect(host.querySelector('a[href="/#/learning?view=self"]')).toBeTruthy();
+});
+it('keeps the catalogue usable without the featured preview', async () => {
+  vi.spyOn(api, 'publicKnowledgeCourse').mockResolvedValue({
+    ok: false,
+    status: 404,
+    error: { code: 'not_available', message: 'Нет доступа' },
+  });
+  await catalogue();
+  expect(host.querySelector('img')).toBeNull();
+  expect(host.textContent).toContain(item.summary);
+  expect(host.querySelectorAll('li')).toHaveLength(2);
+});
+it('collapses the mobile programme when opening another lesson', async () => {
+  await render();
+  const toggle = host.querySelector<HTMLButtonElement>('[aria-controls="study-course-outline"]')!;
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('nav button')[1]!.click());
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(host.querySelector('article h2')?.textContent).toBe('Второй');
+});
 it('opens the preview, records the material and shows the real practice without a completion button', async () => {
   const start = vi
     .spyOn(selfStudy, 'start')
