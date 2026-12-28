@@ -63,7 +63,9 @@ describe.skipIf(!enabled)(
         randomUUID(),
       );
       const pupils = [];
-      for (let index = 0; index < 6; index++) {
+      // Two background slots. Cross both the regular four-transaction
+      // rotation and the extended handoff limit, keeping every actor distinct.
+      for (let index = 0; index < 26; index++) {
         const { source } = await f.seat('Pupil ' + index);
         pupils.push({ source, id: (await f.service.access(source)).player.playerId });
       }
@@ -94,7 +96,10 @@ describe.skipIf(!enabled)(
             event.times.commit === undefined,
         ),
       ).toBe(true);
-      expect(observe.mock.calls.some(([event]) => event.reusedCheckout)).toBe(true);
+      const transactions = observe.mock.calls.filter(([event]) => !event.shared);
+      const checkouts = transactions.filter(([event]) => !event.reusedCheckout).length;
+      expect(checkouts).toBeGreaterThanOrEqual(Math.ceil(pupils.length / 12));
+      expect(checkouts).toBeLessThan(pupils.length);
       expect(pool.waitingCount).toBe(0);
     }, 60000);
     it('shares a cold award snapshot only within one authorized classroom', async () => {

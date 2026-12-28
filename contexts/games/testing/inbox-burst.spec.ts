@@ -4,7 +4,7 @@ import { ChessNetworkError } from '../domain/chess-network.js';
 import { GameSlots } from '../infrastructure/network-capacity.js';
 import { PgChessNetworkRepository } from '../infrastructure/pg-chess-network.js';
 
-function setup() {
+function setup(max = 4) {
   const calls: string[] = [];
   const release = vi.fn();
   const blocked = new Set<string>();
@@ -41,8 +41,8 @@ function setup() {
       },
     };
   });
-  // Four pool connections give the scheduler one background lane.
-  const pool = { connect, options: { max: 4 } } as unknown as pg.Pool;
+  // Four connections give one background slot, six give two.
+  const pool = { connect, options: { max } } as unknown as pg.Pool;
   const repo = new PgChessNetworkRepository(pool);
   const poll = (
     sessionHash: string,
@@ -80,6 +80,68 @@ it('bounds checkout reuse, authenticates every queued pupil, and never keeps an 
   await poll('next');
   expect(connect).toHaveBeenCalledTimes(4);
   expect(release).toHaveBeenCalledTimes(4);
+});
+
+// Two active checkouts, then an ordinary portal backlog ahead of both
+// replacements. No wall-clock sleeps or database required.
+it.each(['count', 'time'] as const)(
+  'keeps one inbox slot working during checkout rotation up to the %s limit',
+  async (limit) => {
+    const { connect, release, poll, calls } = setup(6);
+    const acquire = connect.getMockImplementation()!;
+    let resume!: () => void;
+    const congested = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let requests = 0;
+    connect.mockImplementation(async () => {
+      if (++requests > 2) await congested;
+      return acquire();
+    });
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const pupils = Array.from({ length: 18 }, (_, i) => 'p' + i);
+    const reads = pupils.map((id) =>
+      poll(id, 'chess', () => {
+        if (limit === 'time' && id === 'p6') clock.mockReturnValue(250);
+        if (limit === 'time' && id === 'p10') clock.mockReturnValue(500);
+      }),
+    );
+    try {
+      await new Promise<void>((done) => setImmediate(done));
+      // One slot yields after four. Its peer can finish twelve total,
+      // or must yield earlier at 500ms from its ORIGINAL checkout.
+      expect(calls.filter((sql) => sql.endsWith('; COMMIT'))).toHaveLength(
+        limit === 'count' ? 16 : 10,
+      );
+      expect(connect).toHaveBeenCalledTimes(4);
+      expect(release).toHaveBeenCalledTimes(2);
+    } finally {
+      resume();
+      clock.mockRestore();
+    }
+    const results = await Promise.all(reads);
+    expect(results.map((row) => row.playerId)).toEqual(pupils);
+    expect(calls.filter((sql) => sql.includes('authenticate'))).toHaveLength(pupils.length);
+    expect(release).toHaveBeenCalledTimes(connect.mock.calls.length);
+  },
+);
+
+it('releases the rotation when a replacement checkout fails', async () => {
+  const { connect, poll, release } = setup(6);
+  const acquire = connect.getMockImplementation()!;
+  connect
+    .mockImplementationOnce(acquire)
+    .mockImplementationOnce(acquire)
+    .mockRejectedValueOnce(Error('pool unavailable'));
+  const burst = () => Promise.allSettled(Array.from({ length: 9 }, (_, i) => poll('s' + i)));
+  const first = await burst();
+  expect(first.filter((r) => r.status === 'rejected')).toHaveLength(1);
+  expect(connect).toHaveBeenCalledTimes(3);
+  expect(release).toHaveBeenCalledTimes(2);
+  // A stale marker would let both slots keep their checkouts past four.
+  expect((await burst()).every((r) => r.status === 'fulfilled')).toBe(true);
+  expect(connect).toHaveBeenCalledTimes(6);
+  expect(release).toHaveBeenCalledTimes(5);
 });
 
 it.each(['chess', 'checkers'] as const)(
@@ -180,7 +242,7 @@ it('returns the client to pg while a move already holding a slot waits for check
   const client = { release } as unknown as pg.PoolClient;
   const first = slots.run(
     async (slot) => {
-      slot.inbox = { client, remaining: 3, until: Infinity };
+      slot.inbox = { client, transactions: 1, acquiredAt: performance.now() };
     },
     'first',
     true,
