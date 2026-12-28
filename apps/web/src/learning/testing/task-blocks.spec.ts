@@ -25,3 +25,36 @@ describe('plain-text task block renderer', () => {
     expect(html).toContain('rel="noopener noreferrer"');
   });
 });
+
+it('keeps authorised review links for matching pins only', () => {
+  const hash = 'a'.repeat(64),
+    id = 'b'.repeat(36);
+  const base = '/api/gallery/knowledge/' + id + '/versions/' + id + '/pins/' + id + '/';
+  const image = base + 'image/' + hash + '?review=1',
+    file = base + 'file/' + hash + '?review=1';
+  const html = renderToStaticMarkup(
+    createElement(TaskBlocks, {
+      blocks: [
+        { type: 'image', src: image, contentHash: hash, alt: 'Схема' },
+        { type: 'file', src: file, contentHash: hash, name: 'Урок.mp4' },
+      ],
+    }),
+  );
+  expect(html).toContain(image);
+  expect(html).toContain(file);
+  expect(html).not.toContain('/api/assignments/');
+  for (const src of [
+    image + '1',
+    file,
+    image.replace(hash, 'c'.repeat(64)),
+    image.replace('gallery/knowledge', 'catalogue/courses'),
+  ]) {
+    expect(
+      renderToStaticMarkup(
+        createElement(TaskBlocks, {
+          blocks: [{ type: 'image', src, contentHash: hash, alt: 'Схема' }],
+        }),
+      ),
+    ).toContain('/api/assignments/task-images/');
+  }
+});

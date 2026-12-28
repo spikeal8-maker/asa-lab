@@ -44,12 +44,34 @@ it('gates immutable course versions, complaints and editorial decisions on the a
       "INSERT INTO courses(id,tenant_id,owner_principal_id,title,visibility) VALUES($1,$2,$3,'Чтение','public')",
       [course, author.tenant, author.id],
     );
+    const lesson = randomUUID();
     async function version(n: number) {
       await db.exec('RESET ROLE');
       await db.query(
         `INSERT INTO course_versions(tenant_id,course_id,version_number,title,outline,content_hash,published_by_principal_id)
- VALUES($1,$2,$3,'Курс','{"sections":[]}'::jsonb,md5($4),$5)`,
-        [author.tenant, course, n, String(n), author.id],
+ VALUES($1,$2,$3,'Курс',$6::jsonb,md5($4),$5)`,
+        [
+          author.tenant,
+          course,
+          n,
+          String(n),
+          author.id,
+          JSON.stringify({
+            sections: [
+              {
+                lessons: [
+                  {
+                    kind: 'material',
+                    sourceLessonId: lesson,
+                    title: 'Материал ' + n,
+                    content: 'Инструкция ' + n,
+                    blocks: [],
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
       );
       await db.exec('SET ROLE asalab_app');
     }
@@ -71,8 +93,11 @@ it('gates immutable course versions, complaints and editorial decisions on the a
         revision,
         JSON.stringify({ reason: 'Проверьте схему', ...extra }),
       ]);
-    const read = (actor: string, mode: string, id = course) =>
-      scalar("knowledge_desk($1,$2,$3,'all','',0)", [actor, mode, id]);
+    const read = (
+      actor: string,
+      mode: string,
+      id: string | null = ['own', 'detail', 'item', 'status'].includes(mode) ? course : null,
+    ) => scalar("knowledge_desk($1,$2,$3,'all','',0)", [actor, mode, id]);
     const visible = () => scalar('knowledge_visible($1,$2)', [course, reader.id]);
     const inLibrary = () =>
       scalar('EXISTS(SELECT FROM course_catalogue_preview_v2($1,$2,$3,$4))', [
@@ -107,20 +132,88 @@ it('gates immutable course versions, complaints and editorial decisions on the a
       revision: 3,
       reports: [{ reason: 'Проверьте схему' }],
     });
+    const current = () =>
+      scalar('(SELECT to_jsonb(v) FROM knowledge_course($1,$2) v)', [course, reader.id]);
+    const journal = () =>
+      scalar('(SELECT to_jsonb(v) FROM knowledge_list($1,$2) v)', [reader.id, reader.account]);
+    const save = (v: string, mark = false, from: string | null = null) =>
+      scalar('EXISTS(SELECT FROM knowledge_save($1,$2,$3,$4,$5,$6,$7))', [
+        reader.id,
+        reader.account,
+        course,
+        v,
+        mark ? lesson : null,
+        mark,
+        from,
+      ]);
+    const first = ((await current()) as { version_id: string }).version_id;
+    expect(await save(first)).toBe(true);
+    expect(await save(first, true)).toBe(true);
     await act(admin.id, 'return', 3);
     expect(await visible()).toBe(false);
     expect(JSON.stringify(await read(author.id, 'messages'))).toContain('Проверьте схему');
     expect(await read(admin.id, 'detail')).toMatchObject({ reports: [] });
     await version(2);
     expect(await visible()).toBe(true);
+    const pending = (await current()) as { latest_id: string };
+    expect.soft(pending).toMatchObject({
+      enrolled: true,
+      version_id: first,
+      latest_number: 2,
+      outline: { sections: [] },
+      pins: [],
+    });
+    expect.soft(await journal()).toMatchObject({ last_title: null });
+    expect.soft(await save(first, true)).toBe(false);
+    expect(await save(pending.latest_id, false, first)).toBe(true);
+    expect(await save(pending.latest_id, true)).toBe(true);
+    await db.exec('RESET ROLE');
+    const exactCopyAvailable = (id: string) =>
+      scalar('EXISTS(SELECT FROM course_catalogue_version_v2($1,$2,$3,$4,$5))', [
+        course,
+        id,
+        reader.id,
+        reader.account,
+        reader.tenant,
+      ]);
+    expect(await exactCopyAvailable(first)).toBe(false);
+    expect(await exactCopyAvailable(pending.latest_id)).toBe(true);
+    expect(
+      await scalar(
+        'EXISTS(SELECT FROM knowledge_readings WHERE version_id=$1 AND NOT active AND $2=ANY(read_lesson_ids))',
+        [first, lesson],
+      ),
+    ).toBe(true);
+    await db.query(
+      "INSERT INTO content_shares(tenant_id,subject_kind,subject_id,account_id,granted_by) VALUES($1,'course',$2,$3,$4)",
+      [author.tenant, course, reader.account, author.id],
+    );
+    await db.exec('SET ROLE asalab_app');
+    const share = (scope: string, actor = reader.id) =>
+      scalar("content_is_visible('course',$1,$2,$3,$4,$5,$6,$4)", [
+        course,
+        scope,
+        author.id,
+        author.tenant,
+        actor,
+        reader.account,
+      ]);
+    expect(await share('teachers')).toBe(true);
+    expect(await share('school')).toBe(true);
     await act(admin.id, 'block', 5);
+    expect.soft(await share('teachers')).toBe(false);
+    expect.soft(await share('school')).toBe(false);
+    expect(await share('school', author.id)).toBe(true);
     await version(3);
     expect(await inLibrary()).toBe(false);
     expect(await act(admin.id, 'publish', 7)).toEqual({ error: 'invalid' });
     await act(admin.id, 'unblock', 7);
     await act(admin.id, 'publish', 8);
     expect(await visible()).toBe(true);
+    const corrected = ((await current()) as { latest_id: string }).latest_id;
+    expect(await save(corrected, false, pending.latest_id)).toBe(true);
     await version(4);
+    expect(await current()).toMatchObject({ version_id: corrected, latest_number: 4 });
     expect(await visible()).toBe(true);
     expect(await inLibrary()).toBe(true);
     await act(author.id, 'withdraw', 10);
@@ -131,6 +224,8 @@ it('gates immutable course versions, complaints and editorial decisions on the a
     expect(await visible()).toBe(false);
     await act(author.id, 'publish', 12);
     expect(await visible()).toBe(true);
+    const fifth = ((await current()) as { latest_id: string }).latest_id;
+    expect(await save(fifth, false, corrected)).toBe(true);
     await act(author.id, 'describe', 13, course, { title: 'Новый заголовок', summary: 'Версия 5' });
     expect(await scalar('(SELECT title FROM knowledge_course($1,$2))', [course, reader.id])).toBe(
       'Новый заголовок',
@@ -138,6 +233,13 @@ it('gates immutable course versions, complaints and editorial decisions on the a
     expect(
       await scalar('(SELECT title FROM knowledge_catalogue($1,$2))', [reader.id, course]),
     ).toBe('Новый заголовок');
+    expect.soft(await journal()).toMatchObject({ title: 'Новый заголовок', version_number: 5 });
+    await act(reader.id, 'report', 0);
+    await act(reader.id, 'report', 0, course, { reason: 'Уточнение к схеме' });
+    expect
+      .soft(await read(admin.id, 'detail'))
+      .toMatchObject({ revision: 16, reports: [{ reason: 'Уточнение к схеме' }] });
+    expect.soft(await act(admin.id, 'dismiss', 15)).toEqual({ error: 'conflict' });
     const post = { kind: 'article', title: 'Электроника', body: 'Длинная пластина' };
     expect(await act(author.id, 'create', 0, course, { ...post, kind: 'news' })).toBeNull();
     const own = ((await act(author.id, 'create', 0, course, post)) as { id: string }).id;
@@ -147,6 +249,9 @@ it('gates immutable course versions, complaints and editorial decisions on the a
     expect(await act(reader.id, 'publish', 1, own)).toBeNull();
     await act(author.id, 'publish', 1, own);
     expect(await read(reader.id, 'item', own)).toMatchObject(post);
+    expect(await read(author.id, 'mine', own)).toMatchObject({ items: [{ id: own }] });
+    expect(await read(reader.id, 'mine', own)).toMatchObject({ items: [] });
+    expect(await read(reader.id, 'feed')).toMatchObject({ items: [{ id: own }] });
     await act(author.id, 'edit', 2, own, { ...post, title: 'Исправленная статья' });
     expect(await read(reader.id, 'item', own)).toMatchObject({ title: 'Исправленная статья' });
     await act(author.id, 'withdraw', 3, own);

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { api, type PublicKnowledgeItem } from '../api';
 import { publicProjectsApi, type PublicProject } from '../projects-public/api';
+import * as knowledgeDesk from '../learning/knowledge-desk';
 import { HomePublicShelves } from './HomePublicShelves';
 
 let host: HTMLDivElement;
@@ -103,6 +104,7 @@ beforeEach(() => {
     data: { items: [work], nextOffset: null },
   });
   vi.spyOn(publicProjectsApi, 'artifact');
+  vi.spyOn(knowledgeDesk, 'desk').mockResolvedValue({ ok: true, status: 200, data: { items: [] } });
   vi.spyOn(api, 'publicKnowledge').mockResolvedValue({
     ok: true,
     status: 200,
@@ -255,4 +257,37 @@ it('uses existing image-error and avatar fallbacks without losing the publicatio
   await act(async () => avatar.dispatchEvent(new Event('error')));
   expect(card.querySelector('.public-project-avatar')?.textContent).toBe('АК');
   expect(card.querySelector('a')?.getAttribute('href')).toBe('/#/public-projects/published');
+});
+
+it('shows posts without any public courses and opens the article route', async () => {
+  vi.mocked(api.publicKnowledge).mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { items: [], nextOffset: null },
+  });
+  vi.mocked(knowledgeDesk.desk).mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: {
+      items: [
+        { kind: 'news', id: 'n', title: 'Обновление', date: '2026-03-05', authorName: 'Редакция' },
+        {
+          kind: 'article',
+          id: 'a',
+          title: 'Схемы',
+          date: '2026-03-01',
+          featured: true,
+          authorName: 'Автор',
+        },
+      ],
+    },
+  });
+  await render();
+  await reveal();
+  const links = host.querySelectorAll<HTMLAnchorElement>('.home-public-card a');
+  expect(links[0]?.getAttribute('href')).toBe('/#/knowledge/post-a');
+  expect(links[1]?.textContent).toContain('Новость');
+  expect(host.textContent).not.toContain('Здесь появятся');
+  await act(async () => links[0]!.click());
+  expect(onCourse).toHaveBeenCalledWith('post-a');
 });

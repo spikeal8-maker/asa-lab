@@ -190,7 +190,15 @@ export function AssignmentLibraryPage({
       tab === 'courses' &&
       new URLSearchParams(window.location.hash.split('?')[1]).get('create') === '1',
   );
-  const [copiedCourseId, setCopiedCourseId] = useState<string | null>(null);
+  const [copiedCourseId, setCopiedCourseId] = useState<string | null>(() => {
+    const id = new URLSearchParams(window.location.hash.split('?')[1]).get('course');
+    return tab === 'courses' &&
+      !createOnOpen &&
+      id &&
+      /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
+      ? id
+      : null;
+  });
   const [sharing, setSharing] = useState<LibraryAssignment | null>(null);
   const leaveGuard = useRef<(() => boolean) | null>(null);
   const registerLeaveGuard = useCallback(

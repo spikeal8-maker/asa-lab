@@ -1495,7 +1495,7 @@ export function AdminPage({
 }: {
   readonly access: AdminAccessState;
   readonly section: AdminSection;
-  readonly onNavigate: (section: AdminSection) => void;
+  readonly onNavigate: (section: AdminSection, afterApproval?: () => void) => void;
   readonly onRetry: () => void;
   readonly onBack: () => void;
   readonly onAccessDenied: () => void;
@@ -1545,7 +1545,7 @@ function AdminWorkspace({
 }: {
   readonly profile: AdminProfile;
   readonly section: AdminSection;
-  readonly onNavigate: (section: AdminSection) => void;
+  readonly onNavigate: (section: AdminSection, afterApproval?: () => void) => void;
   readonly onAccessDenied: () => void;
 }): JSX.Element {
   const [selectedKey, setSelectedKey] = useState(() =>
@@ -1689,11 +1689,13 @@ function AdminWorkspace({
           value={selectedScopeKey}
           onChange={(event) => {
             const nextKey = event.target.value;
-            setSelectedKey(nextKey);
             const nextScope = profile.scopes.find((scope) => scopeKey(scope) === nextKey);
-            if (nextScope && !scopeSupportsAdminSection(nextScope, section)) {
-              onNavigate('overview');
-            }
+            if (!nextScope) return;
+            // Changing the scope key unmounts the editor. Do it only after
+            // the portal has approved leaving the current section.
+            if (!scopeSupportsAdminSection(nextScope, section)) {
+              onNavigate('overview', () => setSelectedKey(nextKey));
+            } else setSelectedKey(nextKey);
           }}
         >
           {profile.scopes.map((scope) => (

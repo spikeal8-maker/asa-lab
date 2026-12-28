@@ -250,7 +250,7 @@
   background: #eef7f7;
   border-radius: 1rem;
 }
-.kd-lamp svg {
+.kd-bench > svg {
   max-width: 36rem;
   display: block;
   margin: auto;
@@ -258,7 +258,9 @@
 }
 .kd-lamp figcaption {
   justify-content: center;
-  margin: 0.45rem 0;
+  text-align: center;
+  color: #425e72;
+  margin: 0.85rem 0 0;
   font-size: 0.94rem;
 }
 .kd-table {
@@ -301,39 +303,133 @@
   .kd-bar button {
     padding: 0.5rem 0.7rem;
   }
-  .kd-table table,
-  .kd-table tbody,
-  .kd-table tr,
-  .kd-table td,
-  .kd-table th {
+  .kd-reference table,
+  .kd-reference tbody,
+  .kd-reference tr,
+  .kd-reference td,
+  .kd-reference th {
     display: block;
   }
-  .kd-table thead {
+  .kd-reference thead {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
   }
-  .kd-table tbody tr {
+  .kd-reference tbody tr {
     display: grid;
     grid-template-columns: 5.1rem minmax(0, 1fr);
     padding: 0.7rem 0.45rem;
     align-items: center;
     column-gap: 0.6rem;
   }
-  .kd-table td,
-  .kd-table th {
+  .kd-reference td,
+  .kd-reference th {
     border: 0;
     padding: 0.15rem;
   }
-  .kd-table th {
+  .kd-reference th {
     grid-row: span 2;
   }
-  .kd-table td:first-of-type {
+  .kd-reference td:first-of-type {
     font-weight: 700;
   }
   .kd-story {
     font-size: 1rem;
+  }
+}
+
+.kd-bench {
+  max-width: 38rem;
+  margin: auto;
+  text-align: center;
+}
+.kd-bench > svg {
+  background: white;
+  border-radius: 0.85rem;
+  aspect-ratio: 544/268;
+}
+.kd-views,
+.kd-wires,
+.kd-switches {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0.75rem 0;
+}
+.kd-bench button,
+.kd-switches select {
+  font-size: 1rem;
+  padding: 0.42rem 0.8rem;
+  min-height: 44px;
+  border: 1px solid #98b3c2;
+  border-radius: 0.7rem;
+  background: white;
+  color: #143a55;
+}
+.kd-switches button,
+.kd-views button[aria-pressed='true'],
+.kd-wires button[aria-pressed='true'] {
+  background: #174869;
+  color: white;
+  border-color: #174869;
+}
+.kd-wires button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.55rem;
+  min-width: 44px;
+}
+.kd-wires button span {
+  width: 0.82rem;
+  height: 0.82rem;
+  border-radius: 100%;
+  border: 1.5px solid white;
+  box-sizing: border-box;
+}
+.kd-meter {
+  font-weight: 650;
+  color: #0b564c;
+}
+.kd-endpoints {
+  font-size: 0.98rem;
+}
+.kd-device {
+  width: 7.25rem;
+  height: 5.7rem;
+  max-width: 100%;
+  display: block;
+  margin: 0.2rem auto 0.5rem;
+  overflow: visible;
+}
+.kd-reference td:first-of-type {
+  text-align: center;
+  font-weight: 650;
+  width: 25%;
+}
+@media (max-width: 680px) {
+  .kd-reference td:first-of-type {
+    width: auto;
+    text-align: left;
+  }
+  .kd-device {
+    margin: 0.5rem 0;
+    max-width: 100%;
+  }
+  .kd-bench button,
+  .kd-switches select {
+    font-size: 0.91rem;
+  }
+  .kd-wires {
+    gap: 0.22rem;
+  }
+  .kd-wires button {
+    padding: 0.32rem;
+    min-width: 2.55rem;
   }
 }

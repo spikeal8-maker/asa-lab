@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { registerEditorLeaveGuard } from '../creator-portal/portal-navigation-guard';
 import { call } from '../api-call';
 import { CrmUserCardLauncher } from './CrmUserCard';
 import { KnowledgeReader } from '../components/SelfStudyCourses';
@@ -48,21 +49,40 @@ const confirmation: Record<Action, string> = {
 function empty(kind: Draft['kind']): Draft {
   return { kind, title: '', summary: '', body: '' };
 }
-type Context = { onAccessDenied: () => void; back: () => void; done: (message: string) => void };
-function Editor({
-  initial,
-  entry,
-  back,
-  done,
-  onAccessDenied,
-}: Context & { initial: Draft; entry?: Entry }) {
+type Context = {
+  onAccessDenied: () => void;
+  back: () => void;
+  done: (message: string, createdId?: string) => void;
+};
+function Editor({ initial, entry, back, done }: Context & { initial: Draft; entry?: Entry }) {
   const [draft, setDraft] = useState(initial),
     [preview, setPreview] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const course = draft.kind === 'course';
   const live = entry?.state === 'published';
-  const changed = JSON.stringify(initial) !== JSON.stringify(draft);
+  const changed =
+    draft.title !== initial.title ||
+    draft.summary !== initial.summary ||
+    draft.body !== initial.body;
+  useEffect(() => {
+    if (!changed && !busy) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    const unregister = registerEditorLeaveGuard({
+      needsSave: () => true,
+      request: (proceed) => {
+        if (!busy && window.confirm('Выйти без сохранения изменений?')) proceed();
+      },
+    });
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      unregister();
+      window.removeEventListener('beforeunload', warn);
+    };
+  }, [changed, busy]);
   return (
     <form
       className="kd-form"
@@ -70,6 +90,7 @@ function Editor({
         e.preventDefault();
         if (busy) return;
         setBusy(true);
+        setError('');
         const result = await command(course ? 'describe' : entry ? 'edit' : 'create', {
           ...draft,
           ...(entry ? { id: entry.id, revision: entry.revision } : {}),
@@ -81,9 +102,13 @@ function Editor({
               ? course
                 ? decisions.describe
                 : decisions.edit
-              : 'Черновик сохранён. Откройте его для публикации.',
+              : 'Черновик сохранён. Проверьте текст перед публикацией.',
+            entry ? undefined : result.data.id,
           );
-        else if (result.status === 403) onAccessDenied();
+        else if (result.status === 403 || result.status === 401)
+          setError(
+            'Сохранить не удалось. Проверьте вход и права автора. Текст остался в форме, его можно скопировать.',
+          );
         else setError(result.error.message);
       }}
     >
@@ -121,6 +146,7 @@ function Editor({
           required
           minLength={3}
           maxLength={180}
+          readOnly={busy}
           value={draft.title}
           onChange={(e) => setDraft({ ...draft, title: e.target.value })}
         />
@@ -130,6 +156,7 @@ function Editor({
         <textarea
           maxLength={400}
           rows={2}
+          readOnly={busy}
           value={draft.summary}
           onChange={(e) => setDraft({ ...draft, summary: e.target.value })}
         />
@@ -144,6 +171,7 @@ function Editor({
               minLength={10}
               maxLength={50000}
               rows={13}
+              readOnly={busy}
               value={draft.body}
               onChange={(e) => setDraft({ ...draft, body: e.target.value })}
             />
@@ -162,7 +190,13 @@ function Editor({
       )}
       <div className="kd-bar">
         <button className="kd-primary" disabled={busy}>
-          {live ? 'Обновить публикацию' : entry ? 'Сохранить изменения' : 'Сохранить черновик'}
+          {busy
+            ? 'Сохраняем…'
+            : live
+              ? 'Обновить публикацию'
+              : entry
+                ? 'Сохранить изменения'
+                : 'Сохранить черновик'}
         </button>
         <button type="button" aria-pressed={preview} onClick={() => setPreview(!preview)}>
           {preview ? 'Закрыть просмотр' : 'Предпросмотр'}
@@ -272,7 +306,12 @@ function Review({
           )}
           {mine && course && (
             <p>
-              <a href="/#/challenges?view=courses">Перейти к редактированию курсов →</a>
+              {entry.state === 'revision' && (
+                <>Исправьте уроки и опубликуйте новую версию курса, чтобы вернуться в «Знания». </>
+              )}
+              <a href={'/#/challenges?view=courses&course=' + encodeURIComponent(entry.id)}>
+                Редактировать этот курс →
+              </a>
             </p>
           )}
           {mine && entry.state === 'published' && !entry.withdrawn && (
@@ -399,6 +438,11 @@ function Review({
               onReload={() => setPreview(undefined)}
             />
           )}
+          {mine && !course && entry.state === 'revision' && (
+            <p>
+              Исправьте текст и сохраните черновик. Затем откройте его и нажмите «Опубликовать».
+            </p>
+          )}
           {detail.body && <ArticleBody body={detail.body} />}
           {!mine && (
             <section className="kd-history">
@@ -420,7 +464,7 @@ function Review({
   );
 }
 
-export function OwnPublications() {
+export function OwnPublications({ openId }: { openId?: string | undefined }) {
   const [denied, setDenied] = useState(false);
   if (denied)
     return (
@@ -428,15 +472,18 @@ export function OwnPublications() {
         Публикации доступны из личного аккаунта. Выйдите из режима класса, чтобы создать статью.
       </p>
     );
-  return <KnowledgePublications mine onAccessDenied={() => setDenied(true)} />;
+  return <KnowledgePublications mine openId={openId} onAccessDenied={() => setDenied(true)} />;
 }
 export function KnowledgePublications({
   onAccessDenied,
   mine = false,
+  openId,
 }: {
   onAccessDenied: () => void;
   mine?: boolean;
+  openId?: string | undefined;
 }) {
+  const [target, setTarget] = useState(openId);
   const [more, setMore] = useState(false);
   const [canWrite, setCanWrite] = useState(!mine);
   const [filter, setFilter] = useState('all'),
@@ -455,21 +502,28 @@ export function KnowledgePublications({
     setItems(undefined);
     setError('');
     void desk<{ items: Entry[]; canWrite: boolean }>(mine ? 'mine' : 'desk', {
-      filter,
-      search,
-      skip: String(skip),
+      filter: target ? 'all' : filter,
+      search: target ? '' : search,
+      skip: target ? '0' : String(skip),
+      ...(target ? { id: target } : {}),
     }).then((r) => {
       if (!active) return;
       if (r.ok) {
         setItems(r.data.items);
         setCanWrite(!mine || r.data.canWrite);
+        if (target) {
+          const item = r.data.items.find((value) => value.id === target);
+          if (item) select(item);
+          else setNotice('Публикация больше недоступна.');
+          setTarget(undefined);
+        }
       } else if (r.status === 403) onAccessDenied();
       else setError(r.error.message);
     });
     return () => {
       active = false;
     };
-  }, [filter, search, skip, selected, draft, reload, onAccessDenied, mine]);
+  }, [filter, search, skip, selected, draft, reload, onAccessDenied, mine, target]);
   const back = () => {
     select(undefined);
     setDraft(undefined);
@@ -478,8 +532,9 @@ export function KnowledgePublications({
   const context = {
     onAccessDenied,
     back,
-    done: (message: string) => {
+    done: (message: string, createdId?: string) => {
       back();
+      setTarget(createdId);
       setNotice(message);
       setSkip(0);
       if (
@@ -494,10 +549,23 @@ export function KnowledgePublications({
   };
   return (
     <section className="kd-desk" aria-label="Управление знаниями">
-      {draft ? (
+      {target ? (
+        error ? (
+          <div role="alert">
+            {error}
+            <button onClick={() => setReload((n) => n + 1)}>Повторить</button>
+            <button onClick={() => setTarget(undefined)}>К списку</button>
+          </div>
+        ) : (
+          <p role="status">Открываем публикацию…</p>
+        )
+      ) : draft ? (
         <Editor initial={draft} {...context} />
       ) : selected ? (
-        <Review canWrite={canWrite} mine={mine} entry={selected} {...context} />
+        <>
+          {notice && <p role="status">{notice}</p>}
+          <Review canWrite={canWrite} mine={mine} entry={selected} {...context} />
+        </>
       ) : (
         <>
           <div className="kd-bar kd-heading">

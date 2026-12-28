@@ -5,27 +5,42 @@ import { LearningGlyph } from '../components/portal-icons';
 import { publicProjectsApi, type PublicProject } from '../projects-public/api';
 import { PublicProjectCard } from '../projects-public/PublicProjectCard';
 import { HomeShelf } from './HomeShelf';
+import { desk, kinds, type Card } from '../learning/knowledge-desk';
+
+type HomeItem = (PublicKnowledgeItem & { featured?: boolean }) | Card;
+function timestamp(item: HomeItem) {
+  return Date.parse('date' in item ? item.date : item.publishedAt);
+}
 
 export function KnowledgeCard({
   item,
   onOpen,
 }: {
-  item: PublicKnowledgeItem;
+  item: HomeItem;
   onOpen: (id: string) => void;
 }): JSX.Element {
+  const post = 'kind' in item;
+  const id = post ? 'post-' + item.id : item.id;
+  const lessons = post ? 0 : item.lessonCount;
+  const form = new Intl.PluralRules('ru').select(lessons);
   return (
     <li className="home-public-card">
-      <PortalLink
-        href={`/#/knowledge/${encodeURIComponent(item.id)}`}
-        onNavigate={() => onOpen(item.id)}
-      >
+      <PortalLink href={`/#/knowledge/${encodeURIComponent(id)}`} onNavigate={() => onOpen(id)}>
         <span className="home-knowledge-cover" aria-hidden="true">
           <LearningGlyph />
-          <span>Курс · {item.lessonCount} уроков</span>
+          <span>
+            {post ? (
+              kinds[item.kind]
+            ) : (
+              <>
+                Курс · {lessons} {form === 'one' ? 'урок' : form === 'few' ? 'урока' : 'уроков'}
+              </>
+            )}
+          </span>
         </span>
         <strong>{item.title}</strong>
-        <span>{item.isAuthor ? 'Ваш курс' : item.authorName}</span>
-        {item.enrollmentOpen !== undefined ? (
+        <span>{!post && item.isAuthor ? 'Ваш курс' : item.authorName}</span>
+        {!post && item.enrollmentOpen !== undefined ? (
           <span>{item.enrollmentOpen ? 'Бесплатная запись' : 'Только просмотр'}</span>
         ) : null}
       </PortalLink>
@@ -48,7 +63,7 @@ export function HomePublicShelves({
   const [visible, setVisible] = useState(false);
   const [reload, setReload] = useState(0);
   const [works, setWorks] = useState<readonly PublicProject[] | null>(null);
-  const [knowledge, setKnowledge] = useState<PublicKnowledgeItem[] | null>(null);
+  const [knowledge, setKnowledge] = useState<HomeItem[] | null>(null);
   const [workError, setWorkError] = useState(false);
   const [knowledgeError, setKnowledgeError] = useState(false);
   useEffect(() => {
@@ -68,6 +83,7 @@ export function HomePublicShelves({
     if (!visible) return;
     let current = true;
     setWorks(null);
+    setKnowledge(null);
     setWorkError(false);
     setKnowledgeError(false);
     void publicProjectsApi.list().then((result) => {
@@ -75,10 +91,20 @@ export function HomePublicShelves({
       if (result.ok && Array.isArray(result.data?.items)) setWorks(result.data.items.slice(0, 10));
       else setWorkError(true);
     });
-    void api.publicKnowledge(0, 10).then((result) => {
+    void Promise.all([
+      api.publicKnowledge(0, 10),
+      desk<{ items: Card[] }>('feed', { filter: 'all' }),
+    ]).then(([courses, posts]) => {
       if (!current) return;
-      if (result.ok) setKnowledge(result.data.items.slice(0, 10));
-      else setKnowledgeError(true);
+      const cards: HomeItem[] = [
+        ...(courses.ok ? courses.data.items : []),
+        ...(posts.ok ? posts.data.items : []),
+      ];
+      cards.sort(
+        (a, b) => Number(!!b.featured) - Number(!!a.featured) || timestamp(b) - timestamp(a),
+      );
+      setKnowledge(cards.slice(0, 10));
+      if (!courses.ok || !posts.ok) setKnowledgeError(true);
     });
     return () => {
       current = false;

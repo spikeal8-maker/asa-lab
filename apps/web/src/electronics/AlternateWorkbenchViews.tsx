@@ -5,6 +5,11 @@ import { catalogEntry } from './component-catalog';
 import type { ElectronicsWorkbenchController } from './use-electronics-workbench';
 import { schematicLayout } from './schematic-layout';
 
+// The SPST slider is closed on the left. A button closes when pressed.
+function contactClosed(c: SchematicDocument['components'][number]) {
+  return c.componentTypeId === 'switch-spst' ? c.state !== true : c.state === true;
+}
+
 export function SchematicView({
   document,
   controller,
@@ -110,7 +115,7 @@ export function SchematicView({
                       : 'rotate(90)'
                   }
                 >
-                  <CircuitSymbol kind={kind} closed={!!c.state} vertical />
+                  <CircuitSymbol kind={kind} closed={contactClosed(c)} vertical />
                 </g>
                 <text x="32" y="-3" style={{ textAnchor: 'start' }}>
                   {ref.get(c.id)}
@@ -148,7 +153,7 @@ export function SchematicView({
               <text y="32">{value}</text>
               <path d="M-50 0H-30M30 0H50" />
               <g transform={reverse ? 'scale(-1 1)' : undefined}>
-                <CircuitSymbol kind={kind} closed={!!c.state} />
+                <CircuitSymbol kind={kind} closed={contactClosed(c)} />
               </g>
             </g>
           );
