@@ -116,6 +116,8 @@ export interface RoboticsMarkGroup {
 
 export interface RoboticsCourseZone {
   readonly role: 'start' | 'checkpoint' | 'finish';
+  /** Footprint orientation about its centre, independent of the entry bearing in degrees. */
+  readonly headingRadians?: number;
   readonly sequence: number;
   readonly ink: boolean;
   readonly direction?: number;
@@ -127,6 +129,31 @@ export type RoboticsCourseMark = Extract<RoboticsFloorMark, { kind: 'area' }> & 
 };
 export function isCourseMark(mark: RoboticsFloorMark): mark is RoboticsCourseMark {
   return mark.kind === 'area' && !!mark.zone;
+}
+
+/** Project onto the rotated axes before normalising a non-square course mark. */
+export function courseCoordinates(mark: RoboticsCourseMark, point: RoboticsPoint) {
+  const angle = mark.zone.headingRadians ?? 0;
+  const dx = point.xMeters - (mark.xMeters + mark.widthMeters / 2);
+  const dy = point.yMeters - (mark.yMeters + mark.heightMeters / 2);
+  const c = Math.cos(angle),
+    s = Math.sin(angle);
+  return [
+    (2 * (c * dx + s * dy)) / mark.widthMeters,
+    (2 * (c * dy - s * dx)) / mark.heightMeters,
+  ] as const;
+}
+
+export function courseCorner(mark: RoboticsCourseMark, sign: -1 | 1) {
+  const angle = mark.zone.headingRadians ?? 0;
+  const c = Math.cos(angle),
+    s = Math.sin(angle);
+  const w = mark.widthMeters / 2,
+    h = mark.heightMeters / 2;
+  return {
+    xMeters: mark.xMeters + w + sign * (c * w - s * h),
+    yMeters: mark.yMeters + h + sign * (s * w + c * h),
+  };
 }
 export type RoboticsFloorMark = RoboticsMarkGroup &
   (
@@ -679,6 +706,9 @@ function courseZone(value: unknown): RoboticsCourseZone {
     ink: objectFlag(zone.ink, 'разметка для датчиков'),
     tolerance: bounded(zone.tolerance, 'допуск направления', 5, 180),
     level: bounded(zone.level, 'высота зоны', 0, 3),
+    ...(zone.headingRadians === undefined
+      ? {}
+      : { headingRadians: bounded(zone.headingRadians, 'угол зоны', -Math.PI, Math.PI) }),
     ...(zone.direction === undefined
       ? {}
       : { direction: bounded(zone.direction, 'направление въезда', -360, 360) }),

@@ -67,13 +67,26 @@ export function validateRoboticsWorldV3Geometry(
     placement,
   );
   if (legacyGeometry) return legacyGeometry;
-  for (const mark of world.field.floorMarks)
+  for (const mark of world.field.floorMarks) {
+    if (mark.kind !== 'area') continue;
+    const a = mark.zone?.headingRadians ?? 0;
+    const c = Math.abs(Math.cos(a)),
+      s = Math.abs(Math.sin(a));
+    const w = mark.widthMeters / 2,
+      h = mark.heightMeters / 2;
+    const x = mark.xMeters + w,
+      y = mark.yMeters + h;
+    const round = mark.zone?.role === 'checkpoint';
+    const ex = round ? Math.hypot(w * c, h * s) : w * c + h * s;
+    const ey = round ? Math.hypot(w * s, h * c) : w * s + h * c;
     if (
-      mark.kind === 'area' &&
-      (mark.xMeters + mark.widthMeters > world.field.widthMeters + 1e-8 ||
-        mark.yMeters + mark.heightMeters > world.field.heightMeters + 1e-8)
+      x - ex < -1e-8 ||
+      y - ey < -1e-8 ||
+      x + ex > world.field.widthMeters + 1e-8 ||
+      y + ey > world.field.heightMeters + 1e-8
     )
       return 'Цветная зона выходит за границы поля.';
+  }
   const spatial = world.physicsProfile === 'rigid-body-3d-v1';
   const occupied: (Shape & {
     bottom?: number;

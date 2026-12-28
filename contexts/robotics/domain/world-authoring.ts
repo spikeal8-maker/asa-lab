@@ -125,9 +125,28 @@ export function rotateRoboticsObject(
   const key = assertKey(world, input);
   if (key.startsWith('ball:')) throw new Error('Поворот мяча не изменяет его конструкцию.');
   const marks = world.field.floorMarks.filter((mark) => markMatches(mark, key));
+  const first = marks[0];
+  if (
+    marks.length === 1 &&
+    first?.kind === 'area' &&
+    first.zone &&
+    first.zone.role !== 'checkpoint'
+  ) {
+    if (first.editLocked) return world;
+    const zone = {
+      ...first.zone,
+      headingRadians: angle((first.zone.headingRadians ?? 0) + deltaRadians),
+    };
+    return checked({
+      ...world,
+      field: {
+        ...world.field,
+        floorMarks: world.field.floorMarks.map((m) => (m === first ? { ...first, zone } : m)),
+      },
+    });
+  }
   if (marks.some((mark) => mark.kind === 'area'))
     throw new Error('Цветная зона остаётся прямоугольной.');
-  const first = marks[0];
   const pivot =
     first && first.kind !== 'area'
       ? (first.groupPivot ?? {

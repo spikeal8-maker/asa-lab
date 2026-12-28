@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { StudioIcon } from './StudioIcon';
+import { FieldRotationDialog } from './StudioPanels';
 import { RoboticsNumberField } from './RoboticsNumberField';
 import { transformTile, type FieldMarking } from './studio-marking';
 import type { RoboticsFieldDecoration } from '@asa-lab/robotics/world-document';
@@ -31,6 +32,7 @@ export function StudioMarkCard({
   onRotate?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [precise, setPrecise] = useState(false);
   const [info, setInfo] = useState(false);
   const visual = marking.type === 'visual' ? marking.visual : undefined;
   const lines = marking.type === 'paint' ? marking.marks : [];
@@ -46,6 +48,8 @@ export function StudioMarkCard({
   const inverse = lines.some((m) => !!m.backingMeters);
   const resize = (patch: Parameters<typeof transformTile>[2]) =>
     onChange({ type: 'paint', marks: transformTile(lines, tileSize, patch) });
+  const turn = (degrees: number) =>
+    !locked && resize({ heading: (first?.tileHeadingRadians ?? 0) + (degrees * Math.PI) / 180 });
   const text = visual?.kind === 'text';
   const title = tile
     ? 'Плитка трассы'
@@ -128,209 +132,228 @@ export function StudioMarkCard({
           ×
         </button>
       </header>
-      <div className="studio-mark-inputs">
-        {text && (
-          <label className="studio-mark-text">
-            Текст
-            <input
-              aria-label="Текст надписи"
-              maxLength={120}
-              key={visual.text}
-              defaultValue={visual.text}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur();
-                if (e.key === 'Escape') {
-                  e.stopPropagation();
-                  e.currentTarget.value = visual.text ?? '';
-                  e.currentTarget.blur();
-                }
-              }}
-              onBlur={(e) => {
-                const next = e.currentTarget.value.trim();
-                if (!next || next === visual.text || !patch({ text: next }))
-                  e.currentTarget.value = visual.text ?? '';
-              }}
-            />
-          </label>
-        )}
-        {visual && (
-          <RoboticsNumberField
-            label="Высота, см"
-            min={2}
-            max={text ? 30 : 1000}
-            step={1}
-            value={visual.heightMeters * 100}
-            onCommit={(value) => {
-              const h = value / 100;
-              const w =
-                visual.kind === 'circle'
-                  ? h
-                  : text
-                    ? (h * visual.widthMeters) / visual.heightMeters
-                    : visual.widthMeters;
-              return patch({
-                heightMeters: h,
-                widthMeters: w,
-                xMeters: visual.xMeters + (visual.widthMeters - w) / 2,
-                yMeters: visual.yMeters + (visual.heightMeters - h) / 2,
-              });
-            }}
-          />
-        )}
-        {visual && visual.kind !== 'circle' && (
-          <RoboticsNumberField
-            label="Поворот, °"
-            min={-3600}
-            max={3600}
-            step={15}
-            value={((visual.rotationRadians ?? 0) * 180) / Math.PI}
-            onCommit={(value) => {
-              const a = (value * Math.PI) / 180;
-              return patch({ rotationRadians: Math.atan2(Math.sin(a), Math.cos(a)) });
-            }}
-          />
-        )}
-        {tile && first.groupPivot && (
-          <>
-            <RoboticsNumberField
-              label="Шир., см"
-              min={10}
-              max={100}
-              step={1}
-              value={(first.tileWidthMeters ?? first.backingMeters ?? tileSize) * 100}
-              disabled={locked}
-              onCommit={(v) => resize({ width: v / 100 })}
-            />
-            <RoboticsNumberField
-              label="Длин., см"
-              min={10}
-              max={100}
-              step={1}
-              value={(first.tileDepthMeters ?? first.backingMeters ?? tileSize) * 100}
-              disabled={locked}
-              onCommit={(v) => resize({ depth: v / 100 })}
-            />
-            <label className="studio-tile-inverse">
+      <div className="studio-card-scroll">
+        <div className="studio-mark-inputs">
+          {text && (
+            <label className="studio-mark-text">
+              Текст
               <input
-                type="checkbox"
-                aria-label="Белая линия"
-                checked={inverse}
-                onChange={(e) => resize({ inverse: e.currentTarget.checked })}
+                aria-label="Текст надписи"
+                maxLength={120}
+                key={visual.text}
+                defaultValue={visual.text}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                  if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    e.currentTarget.value = visual.text ?? '';
+                    e.currentTarget.blur();
+                  }
+                }}
+                onBlur={(e) => {
+                  const next = e.currentTarget.value.trim();
+                  if (!next || next === visual.text || !patch({ text: next }))
+                    e.currentTarget.value = visual.text ?? '';
+                }}
               />
-              Белая линия
             </label>
-            {expanded && (
-              <>
-                <label>
-                  Вариант плитки
-                  <select
-                    value={inverse ? 'white' : 'black'}
-                    onChange={(e) => resize({ inverse: e.target.value === 'white' })}
-                  >
-                    <option value="black">Чёрная линия</option>
-                    <option value="white">Белая линия</option>
-                  </select>
-                </label>
-                {(['xMeters', 'yMeters'] as const).map((key, i) => (
-                  <RoboticsNumberField
-                    key={key}
-                    label={i ? 'Y, см' : 'X, см'}
-                    min={0}
-                    max={1200}
-                    step={0.1}
-                    disabled={locked}
-                    value={first.groupPivot![key] * 100}
-                    onCommit={(v) => resize({ center: { ...first.groupPivot!, [key]: v / 100 } })}
-                  />
-                ))}
-                <RoboticsNumberField
-                  label="Угол, °"
-                  min={-360}
-                  max={360}
-                  step={1}
-                  disabled={locked}
-                  value={((first.tileHeadingRadians ?? 0) * 180) / Math.PI}
-                  onCommit={(v) => resize({ heading: (v * Math.PI) / 180 })}
+          )}
+          {visual && (
+            <RoboticsNumberField
+              label="Высота, см"
+              min={2}
+              max={text ? 30 : 1000}
+              step={1}
+              value={visual.heightMeters * 100}
+              onCommit={(value) => {
+                const h = value / 100;
+                const w =
+                  visual.kind === 'circle'
+                    ? h
+                    : text
+                      ? (h * visual.widthMeters) / visual.heightMeters
+                      : visual.widthMeters;
+                return patch({
+                  heightMeters: h,
+                  widthMeters: w,
+                  xMeters: visual.xMeters + (visual.widthMeters - w) / 2,
+                  yMeters: visual.yMeters + (visual.heightMeters - h) / 2,
+                });
+              }}
+            />
+          )}
+          {visual && visual.kind !== 'circle' && (
+            <RoboticsNumberField
+              label="Поворот, °"
+              min={-3600}
+              max={3600}
+              step={15}
+              value={((visual.rotationRadians ?? 0) * 180) / Math.PI}
+              onCommit={(value) => {
+                const a = (value * Math.PI) / 180;
+                return patch({ rotationRadians: Math.atan2(Math.sin(a), Math.cos(a)) });
+              }}
+            />
+          )}
+          {tile && first.groupPivot && (
+            <>
+              <RoboticsNumberField
+                label="Шир., см"
+                min={10}
+                max={100}
+                step={1}
+                value={(first.tileWidthMeters ?? first.backingMeters ?? tileSize) * 100}
+                disabled={locked}
+                onCommit={(v) => resize({ width: v / 100 })}
+              />
+              <RoboticsNumberField
+                label="Длин., см"
+                min={10}
+                max={100}
+                step={1}
+                value={(first.tileDepthMeters ?? first.backingMeters ?? tileSize) * 100}
+                disabled={locked}
+                onCommit={(v) => resize({ depth: v / 100 })}
+              />
+              <label className="studio-tile-inverse">
+                <input
+                  type="checkbox"
+                  aria-label="Белая линия"
+                  checked={inverse}
+                  onChange={(e) => resize({ inverse: e.currentTarget.checked })}
                 />
-              </>
-            )}
-          </>
-        )}
-        {(!tile || expanded) && first && first.kind !== 'area' && (
-          <RoboticsNumberField
-            label="Толщина, мм"
-            min={lines.every((m) => m.kind === 'line' && m.groupId) ? 3 : 5}
-            max={200}
-            step={1}
-            value={first.widthMeters * 1000}
-            onCommit={(value) =>
-              onChange({
-                type: 'paint',
-                marks: lines.map((m) =>
-                  m.kind === 'area' ? m : { ...m, widthMeters: value / 1000 },
-                ),
-              })
-            }
+                Белая линия
+              </label>
+              {expanded && (
+                <>
+                  <label>
+                    Вариант плитки
+                    <select
+                      aria-label="Вариант плитки"
+                      value={inverse ? 'white' : 'black'}
+                      onChange={(e) => resize({ inverse: e.target.value === 'white' })}
+                    >
+                      <option value="black">Чёрная</option>
+                      <option value="white">Белая</option>
+                    </select>
+                  </label>
+                  {(['xMeters', 'yMeters'] as const).map((key, i) => (
+                    <RoboticsNumberField
+                      key={key}
+                      label={i ? 'Y, см' : 'X, см'}
+                      min={0}
+                      max={1200}
+                      step={0.1}
+                      disabled={locked}
+                      value={first.groupPivot![key] * 100}
+                      onCommit={(v) => resize({ center: { ...first.groupPivot!, [key]: v / 100 } })}
+                    />
+                  ))}
+                  <RoboticsNumberField
+                    label="Угол, °"
+                    min={-360}
+                    max={360}
+                    step={1}
+                    disabled={locked}
+                    value={((first.tileHeadingRadians ?? 0) * 180) / Math.PI}
+                    onCommit={(v) => resize({ heading: (v * Math.PI) / 180 })}
+                  />
+                </>
+              )}
+            </>
+          )}
+          {(!tile || expanded) && first && first.kind !== 'area' && (
+            <RoboticsNumberField
+              label="Толщина, мм"
+              min={lines.every((m) => m.kind === 'line' && m.groupId) ? 3 : 5}
+              max={200}
+              step={1}
+              value={first.widthMeters * 1000}
+              onCommit={(value) =>
+                onChange({
+                  type: 'paint',
+                  marks: lines.map((m) =>
+                    m.kind === 'area' ? m : { ...m, widthMeters: value / 1000 },
+                  ),
+                })
+              }
+            />
+          )}
+          {first && first.kind !== 'area' && (
+            <div className={tile ? 'studio-tile-turns' : undefined}>
+              <button
+                type="button"
+                disabled={locked}
+                onClick={tile ? () => turn(90) : onRotate}
+                title="Повернуть в плоскости поля"
+                aria-label="Повернуть разметку на 90°"
+              >
+                <StudioIcon name="rotate" />
+                90°
+              </button>
+              {tile && expanded && (
+                <button
+                  type="button"
+                  aria-label="Точный поворот"
+                  title="Точный поворот"
+                  disabled={locked}
+                  onClick={() => setPrecise(true)}
+                >
+                  <StudioIcon name="tune" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        {precise && tile && !locked && (
+          <FieldRotationDialog
+            onClose={() => setPrecise(false)}
+            onApply={turn}
+            onTilt={undefined}
           />
         )}
-        {first && first.kind !== 'area' && (
-          <button
-            type="button"
-            disabled={locked}
-            onClick={
-              tile
-                ? () => resize({ heading: (first.tileHeadingRadians ?? 0) + Math.PI / 2 })
-                : onRotate
-            }
-            title="Повернуть в плоскости поля"
-            aria-label="Повернуть разметку на 90°"
-          >
-            <StudioIcon name="rotate" />
-            90°
-          </button>
+        {(!tile || expanded) && (
+          <div className="studio-mark-ink" role="group" aria-label={colorLabel}>
+            <input
+              type="color"
+              aria-label={colorLabel}
+              title={colorLabel}
+              value={color}
+              onChange={(e) => paint(e.currentTarget.value)}
+            />
+            {(
+              [
+                ['#29343d', 'Графит'],
+                ['#ffffff', 'Белый'],
+                ['#2364d5', 'Синий'],
+                ['#d43649', 'Красный'],
+                ['#138458', 'Зелёный'],
+                ['#f5ba31', 'Жёлтый'],
+              ] as const
+            ).map(([v, name]) => (
+              <button
+                key={v}
+                title={name}
+                aria-label={name}
+                aria-pressed={color.toLowerCase() === v}
+                type="button"
+                onClick={() => paint(v)}
+              >
+                <span style={{ backgroundColor: v }} />
+              </button>
+            ))}
+          </div>
+        )}
+        {info && (
+          <p>
+            {text
+              ? 'Надпись служит пояснением. Датчики её не считывают.'
+              : visual
+                ? 'Изменяйте размер за углы. Удерживайте Shift для сохранения пропорций.'
+                : 'Датчики считывают разметку. Потяните за линию, чтобы переместить её целиком.'}
+          </p>
         )}
       </div>
-      {(!tile || expanded) && (
-        <div className="studio-mark-ink" role="group" aria-label={colorLabel}>
-          <input
-            type="color"
-            aria-label={colorLabel}
-            title={colorLabel}
-            value={color}
-            onChange={(e) => paint(e.currentTarget.value)}
-          />
-          {(
-            [
-              ['#29343d', 'Графит'],
-              ['#ffffff', 'Белый'],
-              ['#2364d5', 'Синий'],
-              ['#d43649', 'Красный'],
-              ['#138458', 'Зелёный'],
-              ['#f5ba31', 'Жёлтый'],
-            ] as const
-          ).map(([v, name]) => (
-            <button
-              key={v}
-              title={name}
-              aria-label={name}
-              aria-pressed={color.toLowerCase() === v}
-              type="button"
-              onClick={() => paint(v)}
-            >
-              <span style={{ backgroundColor: v }} />
-            </button>
-          ))}
-        </div>
-      )}
-      {info && (
-        <p>
-          {text
-            ? 'Надпись служит пояснением. Датчики её не считывают.'
-            : visual
-              ? 'Изменяйте размер за углы. Удерживайте Shift для сохранения пропорций.'
-              : 'Датчики считывают разметку. Потяните за линию, чтобы переместить её целиком.'}
-        </p>
-      )}
       <footer>
         {onPlace ? (
           <button type="button" className="studio-place-object" onClick={onPlace}>

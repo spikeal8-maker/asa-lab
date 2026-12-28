@@ -405,6 +405,11 @@ export function fieldPivot(world: RoboticsWorldDocument, key: RoboticsObjectKey)
   const mark = field.floorMarks.find(
     (item) => key === (item.groupId ? 'mark-group:' + item.groupId : 'mark:' + item.id),
   );
+  if (mark?.kind === 'area' && mark.zone && mark.zone.role !== 'checkpoint')
+    return {
+      xMeters: mark.xMeters + mark.widthMeters / 2,
+      yMeters: mark.yMeters + mark.heightMeters / 2,
+    };
   if (mark && mark.kind !== 'area')
     return (
       mark.groupPivot ?? {

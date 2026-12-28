@@ -1,4 +1,5 @@
 import { strokePath } from './studio-pen';
+import { courseCorner, isCourseMark } from '@asa-lab/robotics/world-document';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { StudioRobotPlan } from './StudioRobotPlan';
 import { useId, type MouseEventHandler, type PointerEventHandler } from 'react';
@@ -401,6 +402,11 @@ export function RobotField({
                         key={mark.id}
                         data-scene-key={key}
                         data-object-kind="area"
+                        transform={
+                          mark.zone?.headingRadians
+                            ? `rotate(${(-mark.zone.headingRadians * 180) / Math.PI} ${(mark.xMeters + mark.widthMeters / 2) * 1000} ${height - (mark.yMeters + mark.heightMeters / 2) * 1000})`
+                            : undefined
+                        }
                         rx={mark.zone?.role === 'checkpoint' ? mark.widthMeters * 500 : undefined}
                         ry={mark.zone?.role === 'checkpoint' ? mark.heightMeters * 500 : undefined}
                         data-floor-mark-id={mark.id}
@@ -525,14 +531,29 @@ export function RobotField({
               <g className="robotics-field-selection-handles">
                 {world.field.floorMarks.flatMap((mark) => {
                   const key = mark.groupId ? 'mark-group:' + mark.groupId : 'mark:' + mark.id;
-                  if (selection !== key || (!showZones && mark.kind === 'area')) return [];
+                  if (mark.editLocked || selection !== key || (!showZones && mark.kind === 'area'))
+                    return [];
                   return mark.kind === 'area'
                     ? [
-                        vectorHandle('mark', mark.id, 'start', key, mark),
-                        vectorHandle('mark', mark.id, 'end', key, {
-                          xMeters: mark.xMeters + mark.widthMeters,
-                          yMeters: mark.yMeters + mark.heightMeters,
-                        }),
+                        vectorHandle(
+                          'mark',
+                          mark.id,
+                          'start',
+                          key,
+                          isCourseMark(mark) ? courseCorner(mark, -1) : mark,
+                        ),
+                        vectorHandle(
+                          'mark',
+                          mark.id,
+                          'end',
+                          key,
+                          isCourseMark(mark)
+                            ? courseCorner(mark, 1)
+                            : {
+                                xMeters: mark.xMeters + mark.widthMeters,
+                                yMeters: mark.yMeters + mark.heightMeters,
+                              },
+                        ),
                       ]
                     : [
                         vectorHandle('mark', mark.id, 'start', key, mark.start),

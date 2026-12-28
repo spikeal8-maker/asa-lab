@@ -57,6 +57,13 @@ export const StudioFieldThumbnail = memo(function StudioFieldThumbnail({
                   key={mark.id}
                   x={mark.xMeters}
                   y={mark.yMeters}
+                  transform={
+                    mark.zone?.headingRadians
+                      ? `rotate(${(mark.zone.headingRadians * 180) / Math.PI} ${mark.xMeters + mark.widthMeters / 2} ${mark.yMeters + mark.heightMeters / 2})`
+                      : undefined
+                  }
+                  rx={mark.zone?.role === 'checkpoint' ? mark.widthMeters / 2 : undefined}
+                  ry={mark.zone?.role === 'checkpoint' ? mark.heightMeters / 2 : undefined}
                   width={mark.widthMeters}
                   height={mark.heightMeters}
                   fill={mark.color}
