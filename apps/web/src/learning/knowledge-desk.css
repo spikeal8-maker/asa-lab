@@ -1,0 +1,339 @@
+.kd-desk,
+.kd-article,
+.kd-feed,
+.kd-form,
+.kd-story,
+.kd-lamp,
+.kd-note {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: #16344d;
+}
+.kd-desk {
+  width: 100%;
+  max-width: 72rem;
+  margin: 0 auto;
+}
+.kd-bar,
+.kd-author,
+.kd-lamp figcaption {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  margin: 0.9rem 0;
+}
+.kd-heading h2 {
+  margin: 0 auto 0 0;
+}
+.kd-bar button,
+.kd-lamp button,
+.kd-tabs button {
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.28;
+  color: #164666;
+  background: #fff;
+  border: 1px solid #b9cedc;
+  border-radius: 0.65rem;
+  min-height: 44px;
+  padding: 0.6rem 0.95rem;
+  width: auto;
+  max-width: 100%;
+  cursor: pointer;
+  white-space: normal;
+}
+.kd-bar button:hover,
+.kd-lamp button:hover,
+.kd-list button:hover,
+.kd-tile:hover {
+  border-color: #217597;
+  background: #eef8fc;
+  color: #14344e;
+}
+.kd-bar .kd-primary,
+.kd-bar button[aria-pressed='true'],
+.kd-lamp button {
+  background: #11567f;
+  color: white;
+  border-color: #11567f;
+}
+.kd-bar .kd-danger {
+  color: #982830;
+  border-color: #edb3b4;
+}
+.kd-bar .kd-quiet {
+  border: 0;
+  font-size: 0.92rem;
+  text-decoration: underline;
+}
+.kd-bar button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.kd-tabs {
+  gap: 0.35rem;
+}
+.kd-tabs button {
+  padding: 0.5rem 0.85rem;
+  font-size: 0.96rem;
+  border-color: transparent;
+  background: #eff4f8;
+}
+.kd-bar input,
+.kd-form input,
+.kd-form textarea {
+  box-sizing: border-box;
+  font: inherit;
+  min-height: 44px;
+  border: 1px solid #a9bfce;
+  border-radius: 0.55rem;
+  background: white;
+  color: #112f48;
+  padding: 0.7rem;
+  max-width: 100%;
+  min-width: 0;
+}
+.kd-bar input {
+  flex: 1 1 17rem;
+}
+.kd-form {
+  display: grid;
+  gap: 0.85rem;
+  padding: clamp(0.65rem, 2vw, 1.3rem);
+  background: #f4f8fb;
+  border-radius: 1rem;
+  margin: 1rem 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.kd-form label {
+  display: grid;
+  gap: 0.35rem;
+  font-weight: 600;
+  min-width: 0;
+}
+.kd-form input,
+.kd-form textarea {
+  width: 100%;
+  resize: vertical;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.kd-list {
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid #dee7ee;
+}
+.kd-list li > button {
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(9rem, 25%) auto;
+  gap: 1rem;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  background: white;
+  color: #193857;
+  padding: 1rem 0.75rem;
+  border: 0;
+  border-bottom: 1px solid #dee7ee;
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kd-list li > button > span {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.kd-list li > button > span:last-child,
+.kd-tile > span:last-child {
+  font-weight: 600;
+  color: #075e93;
+}
+.kd-list b,
+.kd-desk [role='alert'] {
+  color: #9e252b;
+}
+.kd-note,
+.kd-history > div {
+  border-left: 3px solid #057e79;
+  border-radius: 0.3rem 0.8rem 0.8rem 0.3rem;
+  padding: 0.85rem 1rem;
+  background: #f0f8f8;
+  margin: 0.7rem 0;
+}
+.kd-note p,
+.kd-history p {
+  white-space: pre-line;
+  margin: 0.35rem 0;
+}
+.kd-meta,
+.kd-desk small {
+  font-size: 0.9rem;
+  color: #486278;
+}
+.kd-feed {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+.kd-feed > .kd-bar,
+.kd-feed > .kd-note {
+  grid-column: 1/-1;
+}
+.kd-feed:empty {
+  display: none;
+}
+.kd-tile {
+  background: white;
+  border: 1px solid #d5e3eb;
+  border-radius: 1rem;
+  color: #14344e;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 1.25rem;
+  text-decoration: none;
+}
+.kd-tile h2,
+.kd-note h2 {
+  font-size: 1.23rem;
+  line-height: 1.32;
+  margin: 0.1rem 0;
+}
+.kd-tile p {
+  margin: 0 0 0.45rem;
+  line-height: 1.5;
+}
+.kd-tile > span:last-child {
+  margin-top: auto;
+}
+.kd-article,
+.kd-story {
+  max-width: 49rem;
+  margin: 1.4rem auto;
+}
+.kd-article h1 {
+  font-size: clamp(1.7rem, 3.8vw, 2.65rem);
+  line-height: 1.14;
+  letter-spacing: -0.02em;
+  margin: 0.55em 0;
+}
+.kd-intro {
+  color: #365873;
+  font-size: 1.17rem;
+  line-height: 1.5;
+}
+.kd-story {
+  font-size: 1.06rem;
+  line-height: 1.68;
+}
+.kd-story h2 {
+  font-size: 1.4em;
+  line-height: 1.25;
+  letter-spacing: -0.012em;
+  margin: 1.65em 0 0.5em;
+}
+.kd-story p {
+  margin: 0.85em 0;
+}
+.kd-story a {
+  color: #075e93;
+  text-underline-offset: 0.2em;
+}
+.kd-lamp {
+  margin: 1rem 0;
+  padding: clamp(0.5rem, 2vw, 1.25rem);
+  background: #eef7f7;
+  border-radius: 1rem;
+}
+.kd-lamp svg {
+  max-width: 36rem;
+  display: block;
+  margin: auto;
+  width: 100%;
+}
+.kd-lamp figcaption {
+  justify-content: center;
+  margin: 0.45rem 0;
+  font-size: 0.94rem;
+}
+.kd-table {
+  overflow: auto;
+  max-width: 100%;
+  border: 1px solid #d8e5e9;
+  border-radius: 0.9rem;
+}
+.kd-table table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+  font-size: 0.94rem;
+  line-height: 1.48;
+}
+.kd-table th,
+.kd-table td {
+  padding: 0.8rem;
+  border-bottom: 1px solid #d8e5e9;
+  vertical-align: middle;
+}
+.kd-table thead,
+.kd-table tr:nth-child(even) {
+  background: #f1f7fa;
+}
+.kd-symbol {
+  display: grid;
+  justify-items: center;
+  line-height: 1.1;
+  color: #154564;
+}
+.kd-symbol svg {
+  width: 4.7rem;
+}
+@media (max-width: 680px) {
+  .kd-list li > button {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.45rem;
+  }
+  .kd-bar button {
+    padding: 0.5rem 0.7rem;
+  }
+  .kd-table table,
+  .kd-table tbody,
+  .kd-table tr,
+  .kd-table td,
+  .kd-table th {
+    display: block;
+  }
+  .kd-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .kd-table tbody tr {
+    display: grid;
+    grid-template-columns: 5.1rem minmax(0, 1fr);
+    padding: 0.7rem 0.45rem;
+    align-items: center;
+    column-gap: 0.6rem;
+  }
+  .kd-table td,
+  .kd-table th {
+    border: 0;
+    padding: 0.15rem;
+  }
+  .kd-table th {
+    grid-row: span 2;
+  }
+  .kd-table td:first-of-type {
+    font-weight: 700;
+  }
+  .kd-story {
+    font-size: 1rem;
+  }
+}

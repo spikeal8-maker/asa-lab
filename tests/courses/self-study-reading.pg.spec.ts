@@ -308,3 +308,25 @@ it('shows only a published edition to its owner and lets the owner close new enr
     expect(await save(lesson, true)).toEqual([]);
   }
 });
+
+it('withdraws the public listing and attached bytes without erasing a bookmark', async () => {
+  const { course, view, save, media, list } = await fixture();
+  await save();
+  await save(lesson, true);
+  const act = async (action: string, revision: number) =>
+    (
+      await app.query("SELECT knowledge_command($1,$2,$3,$4,'{}'::jsonb) AS result", [
+        author.principal,
+        action,
+        course,
+        revision,
+      ])
+    ).rows[0].result;
+  expect(await act('withdraw', 1)).toMatchObject({ revision: 2 });
+  expect(await view()).toEqual([]);
+  expect(await media()).toEqual([]);
+  expect(await list()).toEqual([]);
+  expect(await act('publish', 2)).toMatchObject({ revision: 3 });
+  expect((await view())[0].read_lesson_ids).toEqual([lesson]);
+  expect((await media())[0].media_bytes).toEqual(pdf);
+});

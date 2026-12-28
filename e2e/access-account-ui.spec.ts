@@ -5694,10 +5694,12 @@ test('R2 short admin drawer scrolls navigation independently while profile, clos
   await page.goto('/#/admin');
   await page.getByRole('button', { name: 'Открыть меню', exact: true }).click();
   const sidebar = page.locator('#portal-sidebar');
-  // The AI configuration entry must remain scrollable on small screens.
-  // Admin moderation adds one real platform-only section. The narrow drawer
-  // must still scroll independently with all ten controls reachable.
-  await expect(sidebar.locator('.portal-admin-subnav-item')).toHaveCount(10);
+  // Knowledge moderation has its own destination, distinct from project moderation.
+  const sections = sidebar.locator('.portal-admin-subnav-item');
+  await expect(sections).toHaveCount(11);
+  const knowledge = sections.and(sidebar.getByRole('button', { name: 'Знания', exact: true }));
+  await knowledge.scrollIntoViewIfNeeded();
+  await expect(knowledge).toBeInViewport();
   await expect(sidebar.getByRole('button', { name: 'Публикации', exact: true })).toHaveCount(1);
   await expect(sidebar.getByRole('button', { name: 'Закрыть меню', exact: true })).toBeInViewport();
   await expect(sidebar.getByRole('button', { name: 'Выбрать аватар в меню' })).toBeInViewport();
