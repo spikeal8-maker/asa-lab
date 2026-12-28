@@ -82,7 +82,11 @@ export function CourseSummary({
   );
 }
 
+export const zoneColors = { start: '#299b79', checkpoint: '#6b8deb', finish: '#ce635f' };
+
 export function ZoneCard({
+  onPlace,
+  onDraft,
   mark,
   world,
   commit,
@@ -90,24 +94,30 @@ export function ZoneCard({
   duplicate,
   remove,
 }: {
+  onPlace?: () => void;
+  onDraft?: (value: RoboticsCourseMark) => boolean;
   mark: RoboticsCourseMark;
   world: RoboticsWorldDocument;
-  commit: (next: RoboticsWorldDocument) => boolean;
+  commit?: (next: RoboticsWorldDocument) => boolean;
   close: () => void;
-  duplicate: () => void;
-  remove: () => void;
+  duplicate?: () => void;
+  remove?: () => void;
 }) {
   const [more, setMore] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const { zone: z } = mark;
   function change(update: Partial<RoboticsCourseZone>, geometry: Partial<RoboticsCourseMark> = {}) {
     const next = { ...mark, ...geometry, zone: { ...(geometry.zone ?? z), ...update } };
-    return commit({
-      ...world,
-      field: {
-        ...world.field,
-        floorMarks: world.field.floorMarks.map((m) => (m.id === mark.id ? next : m)),
-      },
-    });
+    if (onDraft) return onDraft(next);
+    return commit
+      ? commit({
+          ...world,
+          field: {
+            ...world.field,
+            floorMarks: world.field.floorMarks.map((m) => (m.id === mark.id ? next : m)),
+          },
+        })
+      : false;
   }
   const x = mark.xMeters + mark.widthMeters / 2,
     y = mark.yMeters + mark.heightMeters / 2;
@@ -116,6 +126,8 @@ export function ZoneCard({
     <aside
       className="studio-object-card studio-course-card"
       aria-label="Параметры зоны"
+      data-expanded={expanded}
+      data-stamp-draft={!!onPlace}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && !e.defaultPrevented) {
           e.stopPropagation();
@@ -127,6 +139,21 @@ export function ZoneCard({
         <strong>
           {checkpoint ? 'Чекпоинт ' + z.sequence : z.role === 'start' ? 'Старт' : 'Финиш'}
         </strong>
+        <button
+          type="button"
+          aria-label="Защитить положение зоны"
+          aria-pressed={!!mark.editLocked}
+          onClick={() => change({}, { editLocked: !mark.editLocked })}
+        >
+          <StudioIcon name={mark.editLocked ? 'lock' : 'unlock'} />
+        </button>
+        <button
+          type="button"
+          aria-label={expanded ? 'Уменьшить карточку' : 'Увеличить карточку'}
+          onClick={() => setExpanded(!expanded)}
+        >
+          <StudioIcon name="expand" />
+        </button>
         <button
           type="button"
           title="Правила прохождения"
@@ -149,10 +176,10 @@ export function ZoneCard({
             onChange={(e) => {
               const role = e.target.value as RoboticsCourseZone['role'];
               change(
-                { role },
+                { role, ink: role !== 'checkpoint' },
                 {
                   label: role === 'start' ? 'Старт' : role === 'finish' ? 'Финиш' : 'Чекпоинт',
-                  color: role === 'start' ? '#33ae84' : role === 'finish' ? '#ec7364' : '#95b4e9',
+                  color: zoneColors[role],
                 },
               );
             }}
@@ -173,6 +200,7 @@ export function ZoneCard({
         </label>
         <RoboticsNumberField
           label={checkpoint ? 'Диаметр, см' : 'Сторона, см'}
+          disabled={mark.editLocked === true}
           value={mark.widthMeters * 100}
           min={5}
           max={Math.min(world.field.widthMeters, world.field.heightMeters) * 100}
@@ -246,10 +274,11 @@ export function ZoneCard({
           />
         </div>
       )}
-      {more && (
+      {expanded && (
         <>
           <div className="studio-zone-row">
             <RoboticsNumberField
+              disabled={mark.editLocked === true}
               label="X, см"
               value={x * 100}
               min={0}
@@ -258,6 +287,7 @@ export function ZoneCard({
               onCommit={(v) => change({}, { xMeters: v / 100 - mark.widthMeters / 2 })}
             />
             <RoboticsNumberField
+              disabled={mark.editLocked === true}
               label="Y, см"
               value={y * 100}
               min={0}
@@ -266,6 +296,7 @@ export function ZoneCard({
               onCommit={(v) => change({}, { yMeters: v / 100 - mark.heightMeters / 2 })}
             />
             <RoboticsNumberField
+              disabled={mark.editLocked === true}
               label="Высота, см"
               value={z.level * 100}
               min={0}
@@ -274,6 +305,10 @@ export function ZoneCard({
               onCommit={(v) => change({ level: v / 100 })}
             />
           </div>
+        </>
+      )}
+      {more && (
+        <>
           <p>
             Въезд засчитывается по центру шасси. Курс 0° направлен вправо, 90° — вверх. Финиш
             фиксирует время после всех зон. Если финиша нет, время фиксирует последний чекпоинт.
@@ -281,23 +316,38 @@ export function ZoneCard({
         </>
       )}
       <footer>
-        <button type="button" onClick={duplicate} aria-label="Дублировать зону">
-          <StudioIcon name="copy" />
-        </button>
-        <button type="button" onClick={remove}>
-          Удалить
-        </button>
+        {onPlace ? (
+          <button type="button" className="studio-place-object" onClick={onPlace}>
+            ＋ Поставить на поле
+          </button>
+        ) : (
+          <>
+            <button type="button" onClick={duplicate} aria-label="Дублировать зону">
+              <StudioIcon name="copy" />
+            </button>
+            <button type="button" onClick={remove}>
+              Удалить
+            </button>
+          </>
+        )}
       </footer>
     </aside>
   );
 }
 
-export function TurnRobot({ rotate }: { rotate: (delta: number) => void }) {
+export function TurnRobot({
+  rotate,
+  disabled,
+}: {
+  rotate: (delta: number) => void;
+  disabled?: boolean;
+}) {
   const drag = useRef<{ x: number; id: number } | null>(null);
   const [angle, setAngle] = useState(90);
   return (
     <button
       type="button"
+      disabled={disabled}
       className="studio-turn-robot"
       title="Нажмите для поворота на 90°. Потяните по горизонтали для точного угла"
       aria-label="Повернуть робота на 90°"

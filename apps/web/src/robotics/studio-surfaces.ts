@@ -32,6 +32,8 @@ function pebble(x: number, y: number) {
 const bumps = {
   wood: 0.00012,
   plastic: 0.00006,
+  pvc: 0.00006,
+  ceramic: 0.000018,
   rubber: 0.00016,
   felt: 0.00028,
   foam: 0.00016,
@@ -41,13 +43,15 @@ const bumps = {
 };
 const roughness = {
   wood: 0.82,
-  plastic: 0.42,
-  rubber: 0.84,
-  felt: 0.98,
-  foam: 0.91,
-  aluminium: 0.43,
-  paper: 0.91,
-  clay: 0.96,
+  plastic: 0.58,
+  pvc: 0.48,
+  ceramic: 0.28,
+  rubber: 0.91,
+  felt: 1,
+  foam: 0.96,
+  aluminium: 0.34,
+  paper: 0.96,
+  clay: 0.93,
 };
 export function studioSurface(
   { material, variantId, color }: RoboticsObjectAppearance,
@@ -104,6 +108,10 @@ export function studioSurface(
               grain * 0.016;
             break;
           }
+          case 'ceramic':
+            light += grain * 0.004;
+            break;
+          case 'pvc':
           case 'plastic':
             light += Math.sin((t * 2 * Math.PI) / 0.00028) * 0.005 + grain * 0.015;
             break;
@@ -146,7 +154,7 @@ export function studioSurface(
     bumpMap: map,
     bumpScale: basket ? 0.00032 : bumps[material],
     roughness: roughness[material],
-    metalness: painted ? 0.18 : 0,
+    metalness: painted ? 0.18 : material === 'ceramic' ? 0.03 : material === 'aluminium' ? 0.72 : 0,
   });
 }
 

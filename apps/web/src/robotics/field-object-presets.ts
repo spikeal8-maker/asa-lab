@@ -1,3 +1,4 @@
+import { fieldMaterialMass } from './studio-field-items';
 import {
   createRoboticsBall,
   createRoboticsBody,
@@ -105,6 +106,11 @@ export type FieldCatalogItem = {
   box?: CubePresetId;
   /** Counter-clockwise field yaw of an unplaced variant, never written to the catalogue. */
   headingRadians?: number;
+  /** Exact centre in field coordinates from the expanded card. */
+  center?: RoboticsPoint;
+  tiltXRadians?: number;
+  tiltYRadians?: number;
+  baseHeightMeters?: number;
   editLocked?: boolean;
   fixed?: boolean;
   studio?: StudioFieldObject;
@@ -120,6 +126,8 @@ type StudioFieldObject = { massKg: number; appearance: RoboticsObjectAppearance 
 // Values are the placed object's resolved mass and finish; the fixed board has
 // a nominal 400 g reference but its 600 kg/m³ wood profile computes 388.8 g.
 const materials = {
+  pvc: { friction: 0.4, restitution: 0.12, rolling: 0.005 },
+  ceramic: { friction: 0.4, restitution: 0.08, rolling: 0.003 },
   plastic: { friction: 0.3, restitution: 0.5, rolling: 0.0025 },
   felt: { friction: 0.65, restitution: 0.67, rolling: 0.018 },
   rubber: { friction: 0.85, restitution: 0.72, rolling: 0.012 },
@@ -161,7 +169,7 @@ function studioCan(volume: 330 | 500, full: boolean, color: string): FieldCatalo
     kind: 'can',
     id,
     label: `Банка ${volume} мл · ${full ? 'полная' : 'пустая'}`,
-    detail: `Ø ${format.format(diameterMm)} × ${format.format(heightMm)} мм · ${massG} г`,
+    detail: `Ø ${format.format(diameterMm)} мм · ${format.format(heightMm)} мм · ${massG} г`,
     studio: {
       kind: 'can',
       diameterMm,
@@ -182,18 +190,28 @@ function studioRect(
   color: string,
   material: RoboticsObjectMaterial,
 ): FieldCatalogItem {
+  const hollow = material === 'pvc' || id === 'pedestal-10';
+  const appearance: RoboticsObjectAppearance = {
+    variantId: id,
+    material,
+    color,
+    ...(hollow ? { massMode: 'auto', shellMm: 2 } : {}),
+  };
+  const massKg = hollow
+    ? fieldMaterialMass(appearance, widthMm / 1000, depthMm / 1000, heightMm / 1000)
+    : massG / 1000;
   return {
     kind,
     id,
     label,
-    detail: `${widthMm} × ${depthMm} × ${heightMm} мм · ${format.format(massG)} г`,
+    detail: `${widthMm} × ${depthMm} × ${heightMm} мм · ${format.format(massKg * 1000)} г`,
     studio: {
       kind,
       widthMm,
       depthMm,
       heightMm,
-      massKg: massG / 1000,
-      appearance: { variantId: id, material, color },
+      massKg,
+      appearance,
     },
   };
 }
@@ -207,27 +225,17 @@ const STUDIO_FIELD_CATALOG: readonly FieldCatalogItem[] = [
   studioRect('box', 'foam-20', 'Лёгкий кубик · 2 см', 20, 20, 20, 0.28, '#e4ad98', 'foam'),
   studioRect('box', 'foam-30', 'Лёгкий кубик · 3 см', 30, 30, 30, 0.945, '#8cbcd9', 'foam'),
   studioRect('box', 'foam-50', 'Лёгкий кубик · 5 см', 50, 50, 50, 4.375, '#abd8cf', 'foam'),
-  studioRect('box', 'block-wood', 'Деревянный брусок', 120, 60, 120, 518.4, '#c9a474', 'wood'),
-  studioRect('wall', 'wall-board', 'Стенка · доска', 300, 18, 120, 388.8, '#c9a474', 'wood'),
+  studioRect('box', 'block-wood', 'Деревянный брусок', 120, 60, 120, 518.4, '#c8a981', 'wood'),
+  studioRect('wall', 'wall-board', 'Стенка · доска', 300, 18, 120, 388.8, '#d5dbe4', 'wood'),
   studioCan(330, false, '#8ec6d0'),
   studioCan(330, true, '#e5b56c'),
   studioCan(500, false, '#9dbacf'),
   studioCan(500, true, '#dd9d84'),
-  studioRect('wall', 'ramp-30', 'Заезд / съезд · 30 см', 300, 300, 30, 400, '#f4f4ee', 'plastic'),
-  studioRect('wall', 'platform-30', 'Подиум · 30 × 30 см', 300, 300, 30, 500, '#f4f4ee', 'plastic'),
+  studioRect('wall', 'ramp-30', 'Заезд / съезд · 30 см', 300, 300, 30, 400, '#f4f4ee', 'pvc'),
+  studioRect('wall', 'platform-30', 'Подиум · 30 × 30 см', 300, 300, 30, 500, '#f4f4ee', 'pvc'),
   studioRect('wall', 'pedestal-10', 'Коробка · 10 × 10 см', 100, 100, 60, 180, '#d6c3a0', 'paper'),
-  studioRect('wall', 'hill-30', 'Подъём и спуск · 30 см', 300, 300, 20, 400, '#f4f4ee', 'plastic'),
-  studioRect(
-    'wall',
-    'arch-garage',
-    'Арка · въезд в гараж',
-    300,
-    120,
-    200,
-    500,
-    '#f4f4ee',
-    'plastic',
-  ),
+  studioRect('wall', 'hill-30', 'Подъём и спуск · 30 см', 300, 300, 20, 400, '#f4f4ee', 'pvc'),
+  studioRect('wall', 'arch-garage', 'Арка · въезд в гараж', 300, 120, 200, 500, '#f4f4ee', 'pvc'),
   studioRect(
     'box',
     'cup-inverted',
@@ -235,9 +243,9 @@ const STUDIO_FIELD_CATALOG: readonly FieldCatalogItem[] = [
     102,
     72,
     55,
-    180,
+    116.77, // Hollow ceramic cup including its handle and foot.
     '#d9d9ce',
-    'clay',
+    'ceramic',
   ),
   studioRect('box', 'brick-solid', 'Керамический кирпич', 250, 120, 65, 3510, '#b56f54', 'clay'),
   studioRect('box', 'book-a4', 'Альбом · A4', 210, 297, 12, 320, '#af806e', 'paper'),
@@ -312,6 +320,7 @@ export function buildCatalogWall(id: string, position: RoboticsPoint, variant?: 
     ...wall,
     ...(variant.headingRadians !== undefined && { headingRadians: variant.headingRadians }),
     ...(variant.editLocked && { editLocked: true }),
+    ...(variant.baseHeightMeters !== undefined && { baseHeightMeters: variant.baseHeightMeters }),
     label: variant.label,
     widthMeters: spec.widthMm / 1000,
     heightMeters: spec.depthMm / 1000,
@@ -329,6 +338,7 @@ export function buildCatalogBall(id: string, position: RoboticsPoint, variant?: 
     return {
       ...ball,
       ...(variant.editLocked && { editLocked: true }),
+      ...(variant.baseHeightMeters !== undefined && { baseHeightMeters: variant.baseHeightMeters }),
       label: variant.label,
       appearance: spec.appearance,
       radiusMeters: spec.diameterMm / 2000,
@@ -354,8 +364,11 @@ export function buildCatalogBody(
     const material = materials[spec.appearance.material];
     const common = {
       ...body,
+      ...(variant.tiltXRadians !== undefined && { tiltXRadians: variant.tiltXRadians }),
+      ...(variant.tiltYRadians !== undefined && { tiltYRadians: variant.tiltYRadians }),
       ...(variant.headingRadians !== undefined && { headingRadians: variant.headingRadians }),
       ...(variant.editLocked && { editLocked: true }),
+      ...(variant.baseHeightMeters !== undefined && { baseHeightMeters: variant.baseHeightMeters }),
       label: variant.label,
       appearance: spec.appearance,
       heightMeters: spec.heightMm / 1000,

@@ -1,0 +1,210 @@
+/* global console, requestAnimationFrame */
+import assert from 'node:assert/strict';
+
+// IDs use Lab's document keys. Captions, order and units are Studio v29's.
+const objects = [
+  ['ball-pool-50', 'Мяч для бассейна · 50 мм', 'Ø 50 мм'],
+  ['ball-pool-70', 'Мяч для бассейна · 70 мм', 'Ø 70 мм'],
+  ['ball-table-tennis', 'Настольный теннис · 40 мм', 'Ø 40 мм'],
+  ['ball-tennis', 'Теннисный мяч · 67 мм', 'Ø 67 мм'],
+  ['ball-basketball-7', 'Баскетбольный мяч · № 7', 'Ø 242 мм'],
+  ['ball-football-5', 'Футбольный мяч · № 5', 'Ø 220 мм'],
+  ['can-330-empty', 'Банка 330 мл · пустая', 'Ø 66,3 мм · 115,2 мм'],
+  ['can-330-full', 'Банка 330 мл · полная', 'Ø 66,3 мм · 115,2 мм'],
+  ['can-500-empty', 'Банка 500 мл · пустая', 'Ø 66,2 мм · 168 мм'],
+  ['can-500-full', 'Банка 500 мл · полная', 'Ø 66,2 мм · 168 мм'],
+  ['foam-20', 'Лёгкий кубик · 2 см', '20 × 20 × 20 мм'],
+  ['foam-30', 'Лёгкий кубик · 3 см', '30 × 30 × 30 мм'],
+  ['foam-50', 'Лёгкий кубик · 5 см', '50 × 50 × 50 мм'],
+  ['block-wood', 'Деревянный брусок', '120 × 60 × 120 мм'],
+  ['wall-board', 'Стенка · доска', '300 × 18 × 120 мм'],
+  ['cup-inverted', 'Кофейная чашка · вверх дном', '102 × 72 × 55 мм'],
+  ['platform-30', 'Подиум · 30 × 30 см', '300 × 300 × 30 мм'],
+  ['pedestal-10', 'Коробка · 10 × 10 см', '100 × 100 × 60 мм'],
+  ['ramp-30', 'Заезд / съезд · 30 см', '300 × 300 × 30 мм'],
+  ['hill-30', 'Подъём и спуск · 30 см', '300 × 300 × 20 мм'],
+  ['arch-garage', 'Арка · въезд в гараж', '300 × 120 × 200 мм'],
+  ['book-a4', 'Альбом · A4', '210 × 297 × 12 мм'],
+  ['book-pocket', 'Карманная книга', '105 × 165 × 26 мм'],
+  ['book-ozhegov', 'Словарь Ожегова', '130 × 205 × 60 мм'],
+  ['book-a5', 'Учебник · A5', '148 × 210 × 18 мм'],
+  ['brick-solid', 'Керамический кирпич', '250 × 120 × 65 мм'],
+];
+const tracks = [
+  ['stamp-straight', 'Прямая · чёрная', '300 × 300 мм'],
+  ['stamp-straight-inverse', 'Прямая · белая', '300 × 300 мм'],
+  ['stamp-turn', 'Поворот 90° · чёрная', '300 × 300 мм'],
+  ['stamp-turn-inverse', 'Поворот 90° · белая', '300 × 300 мм'],
+  ['stamp-cross', 'Перекрёсток · чёрная', '300 × 300 мм'],
+  ['stamp-cross-inverse', 'Перекрёсток · белая', '300 × 300 мм'],
+  ['stamp-t-junction', 'Т-развилка · чёрная', '300 × 300 мм'],
+  ['stamp-t-junction-inverse', 'Т-развилка · белая', '300 × 300 мм'],
+  ['stamp-diagonal', 'Диагональ · чёрная', '300 × 300 мм'],
+  ['stamp-diagonal-inverse', 'Диагональ · белая', '300 × 300 мм'],
+  ['stamp-edge-corner', 'Край — угол · чёрная', '300 × 300 мм'],
+  ['stamp-edge-corner-inverse', 'Край — угол · белая', '300 × 300 мм'],
+  ['stamp-zone-start', 'Старт', '300 × 300 мм'],
+  ['stamp-zone-checkpoint', 'Контрольная зона', '300 × 300 мм'],
+  ['stamp-zone-finish', 'Финиш', '300 × 300 мм'],
+];
+
+export async function checkFieldItems(p) {
+  const area = p.locator('#robotics-panel-field');
+  const card = area.locator('.studio-object-card:visible');
+  const tools = area.locator('[data-robotics-palette-tool]');
+  const toggler = area.getByRole('button', { name: 'Развернуть компоненты поля', exact: true });
+  const open = async () => {
+    if (await toggler.isVisible()) await toggler.click();
+  };
+  const cdp = await p.context().newCDPSession(p);
+  const fit = async (el, width, height, what) => {
+    const dimensions = await el.evaluate((n) => {
+      const b = n.getBoundingClientRect();
+      return { x: b.x, y: b.y, w: b.width, h: b.height, extra: n.scrollWidth - n.clientWidth };
+    });
+    const { x, y, w, h, extra } = dimensions;
+    assert.ok(
+      x >= -1 &&
+        y >= -1 &&
+        x + w <= width + 1 &&
+        y + h <= height + 1 &&
+        w > 0 &&
+        h > 0 &&
+        extra <= 1,
+      what + ' ' + JSON.stringify(dimensions),
+    );
+  };
+  const variant = card.getByLabel('Вариант предмета');
+  const controls = (name) => card.getByLabel(name, { exact: true });
+  const set = async (name, value) => {
+    const el = controls(name);
+    await el.fill(String(value));
+    await el.press('Enter');
+    assert.equal(Number(await el.inputValue()), value, name);
+  };
+  try {
+    for (const [width, height] of [
+      [1440, 900],
+      [390, 844],
+    ]) {
+      const phone = width < 760;
+      await p.setViewportSize({ width, height });
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: phone });
+      await p.evaluate(
+        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+      );
+      const click = async (el) => {
+        if (!phone) return el.click();
+        await el.scrollIntoViewIfNeeded();
+        const b = await el.boundingBox();
+        const touchPoints = [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }];
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      for (const [tab, list] of [
+        ['objects', objects],
+        ['tracks', tracks],
+      ]) {
+        await open();
+        await area.locator('[data-dock-tab=' + tab + ']').click();
+        const expected = await tools.evaluateAll((es) =>
+          es.map((el) => [
+            el.dataset.roboticsPaletteTool,
+            el.querySelector('.robotics-field-palette-name').textContent,
+            el.querySelector('small').textContent,
+          ]),
+        );
+        if (tab === 'tracks')
+          for (const [id, title, size] of expected) {
+            assert.match(size, /^\d+(?:,\d+)? × \d+(?:,\d+)? мм$/, title);
+            assert.equal(list.find((x) => x[0] === id)?.[1], title);
+          }
+        assert.deepEqual(expected, list);
+        if (tab === 'tracks') await fit(area.locator('.studio-track-paint'), width, height, tab);
+        for (const [id, title] of list) {
+          await open();
+          const el = area.locator('[data-robotics-palette-tool="' + id + '"]');
+          await click(el);
+          await card.waitFor({ timeout: 4500 });
+          await fit(card, width, height, id);
+          if (tab === 'objects') {
+            assert.equal(await card.getAttribute('data-object-id'), id);
+            assert.equal(await card.locator('header strong').textContent(), title);
+            assert.equal(await card.locator('.studio-object-material').count(), 1);
+          } else {
+            assert.equal(await card.getAttribute('data-stamp-draft'), 'true');
+            if (id.startsWith('stamp-zone-'))
+              assert.equal(await controls('Назначение зоны').inputValue(), id.slice(11));
+            else assert.equal(await controls('Белая линия').isChecked(), id.endsWith('-inverse'));
+          }
+          await click(controls('Увеличить карточку'));
+          await controls('Уменьшить карточку').waitFor({ timeout: 3500 });
+          await fit(card, width, height, id + ' expanded');
+          await fit(card.locator('header'), width, height, id + ' header');
+          await fit(card.locator('footer'), width, height, id + ' footer');
+          for (const axis of ['X, см', 'Y, см'])
+            assert.ok(await controls(axis).isVisible(), id + axis);
+          if (tab === 'objects') {
+            assert.equal(await controls('Расчёт массы').inputValue(), 'auto');
+            assert.ok(Number(await controls('Масса, г').inputValue()) > 0);
+            if (id === 'can-330-empty') {
+              await variant.selectOption('can-500-full');
+              assert.equal(await card.getAttribute('data-object-id'), 'can-500-full');
+              assert.equal(Number(await controls('Масса, г').inputValue()), 517);
+            }
+            if (id === 'ramp-30') {
+              const angle = card.locator('.studio-field-slope');
+              const before = await angle.textContent();
+              await set('Выс., см', 6);
+              assert.notEqual(await angle.textContent(), before);
+            }
+          }
+          if (id === 'stamp-turn') {
+            await set('Шир., см', 35);
+            await set('Угол, °', 30);
+            await controls('Белая линия').check();
+          }
+          await click(card.getByLabel(/^Закрыть карточку/));
+          await card.waitFor({ state: 'hidden', timeout: 3500 });
+        }
+        if (tab === 'objects') {
+          await open();
+          await click(area.locator('[data-robotics-palette-tool="can-330-empty"]'));
+          await click(controls('Увеличить карточку'));
+          await set('X, см', 41.2);
+          await set('Y, см', 80.1);
+          await controls('Ось точного поворота').selectOption('X');
+          await set('Угол, °', 31);
+          await click(card.locator('.studio-place-object'));
+          await controls('Убрать с поля').waitFor();
+          await click(controls('Увеличить карточку'));
+          await variant.selectOption('can-500-full');
+          assert.equal(Number(await controls('Масса, г').inputValue()), 517);
+          for (const [name, n] of [
+            ['X, см', 41.2],
+            ['Y, см', 80.1],
+          ])
+            assert.equal(Number(await controls(name).inputValue()), n);
+          await controls('Ось точного поворота').selectOption('X');
+          assert.equal(Number(await controls('Угол, °').inputValue()), 31);
+          await controls('Расчёт массы').selectOption('manual');
+          await set('Масса, г', 456);
+          await set('X, см', 42.3);
+          assert.equal(Number(await controls('Масса, г').inputValue()), 456);
+          await click(controls('Убрать с поля'));
+          await card.waitFor({ state: 'hidden', timeout: 3500 });
+        }
+        console.log(
+          'PASS Studio v29',
+          width,
+          tab,
+          list.length,
+          'cards, labels, dimensions and expanded controls',
+        );
+      }
+    }
+  } finally {
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await cdp.detach();
+  }
+}
