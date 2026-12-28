@@ -109,6 +109,10 @@
   padding: 6px 12px;
   font-weight: 650;
 }
+.nm-show[data-ranked='true'] .nm-number {
+  -webkit-user-select: none;
+  user-select: none;
+}
 .nm-number {
   display: flex;
   flex-wrap: wrap;

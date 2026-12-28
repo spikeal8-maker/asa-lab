@@ -59,6 +59,12 @@ it('starts the exposure clock after delivery, hides digits on time and ignores a
     await advance(1);
     expect(host.querySelector('.nm-number')).toBeNull();
     expect(host.querySelector('input')).toBe(document.activeElement);
+    const allowed = (name: string) =>
+      host
+        .querySelector('input')!
+        .dispatchEvent(new Event(name, { bubbles: true, cancelable: true }));
+    expect(allowed('paste')).toBe(false);
+    expect(allowed('drop')).toBe(false);
     await click('Завершить');
     const late = delay();
     await click('На рекорд');
@@ -68,6 +74,9 @@ it('starts the exposure clock after delivery, hides digits on time and ignores a
     await click('Завершить');
     await advance(3100);
     expect(host.querySelector('input')).toBeNull();
+    await click('Тренировка');
+    await click('Я запомнил');
+    expect(allowed('paste')).toBe(true);
     expect(call).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => root.unmount());

@@ -54,6 +54,11 @@
 .honor-memory {
   color: #7951cf;
 }
+.gp-honors .honor-memory::before {
+  background: #7951cf;
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
 .honor-face .honor-memory {
   animation-duration: 23s;
   animation-direction: reverse;

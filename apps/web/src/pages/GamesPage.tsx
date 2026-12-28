@@ -10,7 +10,7 @@ import './games.css';
 
 const soloGames = [
   { key: 'schulte', title: 'Таблица Шульте', description: 'Найдите все числа по порядку.' },
-  { key: 'memory', title: 'Запомни число', description: 'Повторите число, пока оно в памяти.' },
+  { key: 'memory', title: 'Запомни число', description: 'Запомните и введите число.' },
 ] as const;
 const NumberMemory = lazy(() => import('../games/NumberMemory'));
 const Schulte = lazy(() => import('../games/Schulte'));

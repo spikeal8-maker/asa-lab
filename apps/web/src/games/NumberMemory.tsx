@@ -49,7 +49,15 @@ function NumberStrip({ value }: { value: string }) {
     </span>
   );
 }
-function Recall({ length, submit }: { length: number; submit: (value: string) => void }) {
+function Recall({
+  length,
+  ranked,
+  submit,
+}: {
+  length: number;
+  ranked: boolean;
+  submit: (value: string) => void;
+}) {
   const [value, setValue] = useState('');
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -73,6 +81,8 @@ function Recall({ length, submit }: { length: number; submit: (value: string) =>
           dir="ltr"
           spellCheck={false}
           inputMode="none"
+          onPaste={ranked ? (event) => event.preventDefault() : undefined}
+          onDrop={ranked ? (event) => event.preventDefault() : undefined}
           autoComplete="off"
           maxLength={length}
           onChange={(event) => setValue(event.target.value.replace(/\D/g, '').slice(0, length))}
@@ -277,7 +287,7 @@ function Arena({
         <strong>{digits(length)}</strong>
       </div>
       {turn.stage === 'show' && (
-        <div className="nm-show" aria-live="polite">
+        <div className="nm-show" data-ranked={!!current.token} aria-live="polite">
           <h2>Запомните число</h2>
           <NumberStrip value={current.number} />
           <div className="nm-track" aria-hidden="true">
@@ -294,6 +304,7 @@ function Arena({
       )}
       {turn.stage === 'recall' && (
         <Recall
+          ranked={!!current.token}
           length={length}
           submit={(answer) => {
             if (complete.current) return;

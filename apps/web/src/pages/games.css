@@ -54,10 +54,12 @@
   background-color: #faf6ef;
 }
 .game-card--chess .game-card-art {
-  background-position: right top;
+  background-size: 198% auto;
+  background-position: 79% top;
 }
 .game-card--checkers .game-card-art {
-  background-position: right bottom;
+  background-size: 196% auto;
+  background-position: 96% bottom;
 }
 .game-card-body {
   display: flex;

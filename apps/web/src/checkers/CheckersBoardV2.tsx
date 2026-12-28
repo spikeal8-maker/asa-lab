@@ -123,7 +123,16 @@ export function CheckersBoardV2({
     const captured = previousPieces.filter((piece) => !currentById.has(piece.id));
     const moved = pieces.find((piece) => {
       const previous = previousById.get(piece.id);
-      return previous !== undefined && previous.square !== piece.square;
+      if (!previous) return false;
+      if (previous.square !== piece.square) return true;
+      // A capture can end where it began. The removed pieces distinguish a
+      // complete circuit from re-rendering an already confirmed position.
+      return (
+        captured.length > 0 &&
+        lastMovePath.length > 2 &&
+        lastMovePath[0] === previous.square &&
+        lastMovePath.at(-1) === piece.square
+      );
     });
     const promoted = pieces.filter((piece) => {
       const previous = previousById.get(piece.id);
