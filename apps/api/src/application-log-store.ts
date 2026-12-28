@@ -97,6 +97,7 @@ const REQUEST_CONTEXT: Readonly<Record<string, (value: unknown) => boolean>> = {
       'game_awards',
       'game_standings',
       'game_schulte_round',
+      'game_memory_round',
 
       'other_api',
     ].includes(value),

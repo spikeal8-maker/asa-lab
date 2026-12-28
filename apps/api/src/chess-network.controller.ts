@@ -222,7 +222,7 @@ export class ChessNetworkController {
     const source = await this.source(request);
     const { nickname } = body(raw, ['nickname']);
     if (
-      !['chess', 'checkers', 'schulte'].includes(game) ||
+      !['chess', 'checkers', 'schulte', 'memory'].includes(game) ||
       typeof nickname !== 'string' ||
       (nickname !== '' && !/^[а-яёa-z0-9_-]{2,20}$/iu.test(nickname))
     )
@@ -261,12 +261,27 @@ export class ChessNetworkController {
     const days = Number(rawDays ?? 30);
     if (days !== 7 && days !== 30) reject(400, 'INVALID_COMMAND', 'Некорректный период.');
     if (
+      (game === 'memory' && size !== 5) ||
       !(game === 'schulte' ? [3, 4, 5, 6, 7, 8] : [3, 4, 5, 6]).includes(size) ||
-      !['chess', 'checkers', 'schulte', 'chess-bots', 'checkers-bots'].includes(game) ||
+      !['chess', 'checkers', 'schulte', 'memory', 'chess-bots', 'checkers-bots'].includes(game) ||
       !scopes.includes(scope)
     )
       reject(400, 'INVALID_COMMAND', 'Проверьте игру и круг игроков.');
     return this.run(() => this.service!.champions(source, game, scope, size, days, classroom));
+  }
+
+  @Post('memory/round')
+  @Header('Cache-Control', 'private, no-store')
+  async memory(@Req() request: FastifyRequest, @Body() raw: unknown) {
+    const source = await this.source(request);
+    const { scope, token, answer } = body(raw, ['scope', 'token', 'answer']);
+    if (typeof scope !== 'string' || !scopes.includes(scope))
+      reject(400, 'INVALID_COMMAND', 'Проверьте круг игроков.');
+    if (token === undefined && answer === undefined)
+      return this.run(() => this.service!.memory(source, scope));
+    if (typeof token !== 'string' || typeof answer !== 'string' || !/^[0-9]{3,18}$/.test(answer))
+      reject(400, 'INVALID_COMMAND', 'Проверьте ответ.');
+    return this.run(() => this.service!.memory(source, scope, token, answer));
   }
 
   @Post('schulte/round')

@@ -136,6 +136,7 @@ test('learner solves an original Russian-64 task, reloads progress and receives 
   await expectUniformBoardCells(page);
   const boardV2 = page.getByLabel('Доска для русских шашек, 8 на 8');
   await expect(boardV2).toHaveAttribute('data-renderer', 'v2');
+  await expect(boardV2.locator('[data-square="c3"]')).toHaveCSS('touch-action', 'manipulation');
   await expect(boardV2).toHaveAttribute('data-theme', 'classic');
   await page.getByLabel('Тема доски').selectOption('dark');
   await expect(boardV2).toHaveAttribute('data-theme', 'dark');
@@ -211,6 +212,14 @@ test('learner solves an original Russian-64 task, reloads progress and receives 
   );
   expect(new Set(captureDelays).size).toBe(2);
   await seriesSave;
+  // Saving replaces the board data and must not cancel pending capture cleanup.
+  await expect(captureGhosts).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(boardV2.locator('.checkers-v2-piece-slot').first()).toHaveCSS(
+    'transition-duration',
+    '0s',
+  );
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expect(page.locator('[data-piece-square="g7"]')).toHaveAttribute('data-motion-steps', '2');
   await expect(
     page.getByText('Задача решена. Доказательство добавлено в учебный прогресс.'),

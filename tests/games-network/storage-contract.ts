@@ -652,6 +652,164 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     );
     await expect(board()).rejects.toMatchObject({ code: 'POLICY_DENIED' });
   }, 30000);
+  type MemoryPrompt = { token: string; number: string };
+  it('issues 3 through 18 digits and binds each memory receipt to the exact admitted answer', async () => {
+    const f = await fixture();
+    const a = await f.seat('Memory A');
+    const b = await f.seat('Memory B');
+    const start = async () => (await f.service.memory(a.source, 'classroom')) as MemoryPrompt;
+    const answer = async (round: MemoryPrompt, value = round.number) =>
+      (await f.service.memory(a.source, 'classroom', round.token, value)) as {
+        correct: boolean;
+        score: number;
+        best: number;
+        next?: MemoryPrompt;
+      };
+    const policy = (enabled: boolean, expectedVersion: number) =>
+      f.service.policy(
+        f.source,
+        f.classroomId,
+        { enabled, scope: 'classroom', expectedVersion },
+        randomUUID(),
+      );
+    await expect(start()).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    await policy(true, 0);
+    const first = await start();
+    expect(first).toEqual({
+      token: expect.any(String),
+      number: expect.stringMatching(/^[1-9]\d{2}$/),
+    });
+    await expect(
+      f.service.memory(b.source, 'classroom', first.token, first.number),
+    ).rejects.toMatchObject({ code: 'INVALID_COMMAND' });
+    await expect(
+      f.service.memory(a.source, 'school', first.token, first.number),
+    ).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    await expect(answer(first, '1e3')).rejects.toMatchObject({ code: 'INVALID_COMMAND' });
+    const anotherTab = await start();
+    const miss = { correct: false, score: 0, best: 0 };
+    expect(await answer(anotherTab, '000')).toEqual(miss);
+    expect(await answer(anotherTab, '000')).toEqual(miss);
+    await expect(answer(anotherTab)).rejects.toMatchObject({ code: 'INVALID_COMMAND' });
+    const [receipt, duplicate] = await Promise.all([answer(first), answer(first)]);
+    expect(duplicate).toEqual(receipt);
+    expect(receipt).toMatchObject({ correct: true, score: 3, best: 3 });
+    await expect(answer(first, '000')).rejects.toMatchObject({ code: 'INVALID_COMMAND' });
+    let next = receipt.next!;
+    for (let length = 4; length <= 18; length++) {
+      expect(next.number).toMatch(/^[1-9]\d+$/);
+      expect(next.number).toHaveLength(length);
+      const result = await answer(next);
+      expect(result).toMatchObject({ correct: true, score: length, best: length });
+      if (length === 18) {
+        expect(result).not.toHaveProperty('next');
+        expect(await answer(next)).toEqual(result);
+      } else {
+        expect(result.next!.token).not.toBe(next.token);
+        next = result.next!;
+      }
+    }
+    await expect(answer(first)).rejects.toMatchObject({ code: 'INVALID_COMMAND' });
+    const repeated = await start();
+    expect(await answer(repeated)).toMatchObject({ best: 18, score: 3 });
+    expect(await answer(await start(), '000')).toEqual({ ...miss, best: 18 });
+    const id = (await f.service.access(a.source)).player.playerId;
+    for (let i = 0; i < 9; i++) await start();
+    const pending = await start();
+    expect(
+      (
+        await f.admin.query(
+          `SELECT (SELECT count(*)::int FROM games.memory_rounds WHERE player_id=$1) chains,
+                (SELECT count(*)::int FROM games.memory_scores WHERE player_id=$1) scores`,
+          [id],
+        )
+      ).rows,
+    ).toEqual([{ chains: 8, scores: 16 }]);
+    await expect(answer(repeated)).rejects.toMatchObject({ code: 'INVALID_COMMAND' });
+    const stale = await start();
+    await f.admin.query(
+      "UPDATE games.memory_rounds SET touched=now()-interval '31 minutes' WHERE token=$1",
+      [stale.token],
+    );
+    await expect(answer(stale)).rejects.toMatchObject({ code: 'INVALID_COMMAND' });
+    const solved = await start();
+    await answer(solved);
+    await policy(false, 1);
+    await expect(answer(pending)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    await expect(answer(solved)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    await policy(true, 2);
+    await expect(answer(pending)).rejects.toMatchObject({ code: 'INVALID_COMMAND' });
+    await expect(answer(solved)).rejects.toMatchObject({ code: 'INVALID_COMMAND' });
+  }, 60_000);
+
+  it('ranks the longest memory answer across cached and live scores, scopes names and refreshes rings', async () => {
+    const f = await fixture();
+    const a = await f.seat('Digit player');
+    const b = await f.seat('Other player');
+    await f.service.policy(
+      f.source,
+      f.classroomId,
+      { enabled: true, scope: 'classroom', expectedVersion: 0 },
+      randomUUID(),
+    );
+    const peer = (await f.service.memory(b.source, 'classroom')) as MemoryPrompt;
+    await f.service.memory(b.source, 'classroom', peer.token, peer.number);
+    expect((await f.service.avatarHonors(b.source)).self).toEqual(['memory']);
+    const id = (await f.service.access(a.source)).player.playerId;
+    const first = (await f.service.memory(a.source, 'classroom')) as MemoryPrompt;
+    const { next } = (await f.service.memory(a.source, 'classroom', first.token, first.number)) as {
+      next: MemoryPrompt;
+    };
+    expect((await f.service.avatarHonors(a.source)).self).toEqual(['memory']);
+    await f.admin.query(
+      "UPDATE games.memory_scores SET played_at=now()-interval '8 days' WHERE player_id=$1",
+      [id],
+    );
+    await f.admin.query(
+      "UPDATE games.ranking_history SET computed_at=now()-interval '2 minutes' WHERE bucket=$1",
+      ['classroom:' + f.classroomId + ':30'],
+    );
+    const board = (days: number) => f.service.champions(a.source, 'memory', 'classroom', 5, days);
+    expect(await board(7)).toMatchObject({ recent: null, personal: 3, self: { honors: [] } });
+    expect(await board(30)).toMatchObject({ recent: 3, self: { score: 3 } });
+    await f.service.memory(a.source, 'classroom', next.token, next.number);
+    await f.service.namePolicy(f.source, f.classroomId, true, 0);
+    await f.service.renamePlayer(a.source, 'memory', 'Память');
+    for (const days of [7, 30]) {
+      const current = await board(days);
+      expect(current).toMatchObject({
+        self: { alias: 'Память', score: 4, honors: ['memory'], rank: 1 },
+        personal: 4,
+        recent: 4,
+      });
+      expect(JSON.stringify(current)).not.toContain(id);
+      expect(JSON.stringify(current)).not.toContain(a.id);
+    }
+    expect(await f.service.champions(a.source, 'schulte', 'classroom')).toMatchObject({
+      self: { custom: false, honors: ['memory'] },
+    });
+    expect((await f.service.avatarHonors(f.source, f.classroomId)).seats[a.id]).toEqual(['memory']);
+    for (let i = 0; i < 3; i++) {
+      const pupil = await f.seat('Longer answer ' + i);
+      let round = (await f.service.memory(pupil.source, 'classroom')) as MemoryPrompt;
+      for (let n = 3; n <= 5; n++) {
+        const response = await f.service.memory(
+          pupil.source,
+          'classroom',
+          round.token,
+          round.number,
+        );
+        round = (response as { next: MemoryPrompt }).next;
+      }
+    }
+    expect(await board(30)).toMatchObject({ self: { rank: 4, honors: ['memory-10'] } });
+    expect((await f.service.avatarHonors(f.source, f.classroomId)).seats[a.id]).toEqual([
+      'memory-10',
+    ]);
+    await f.service.namePolicy(f.source, f.classroomId, false, 1);
+    expect(await board(30)).toMatchObject({ self: { custom: false, avatarOnly: true } });
+  }, 60_000);
+
   it('runtime cannot read lobby tables or call unguarded avatar and legacy accept helpers', async () => {
     const client = await clients().pool.connect();
     try {
@@ -659,6 +817,9 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
         'SELECT * FROM games.friend_pins',
         'SELECT * FROM games.award_snapshots',
         'SELECT * FROM games.ranking_history',
+        'SELECT * FROM games.memory_rounds',
+        'SELECT * FROM games.memory_scores',
+        'SELECT * FROM games.memory_records',
         "SELECT * FROM games.ranking_totals('platform',30,NULL)",
         "SELECT * FROM games.ranking_window('platform',NULL,now(),NULL,now(),NULL)",
         'SELECT games.cached_awards(NULL,NULL)',
@@ -1063,6 +1224,16 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     await f.service.lobby(seat.source, 'platform');
     await f.service.lobby(f.source, 'platform');
     expect(standalone.player.playerId).not.toBe(personal.player.playerId);
+    const seatRound = (await f.service.memory(seat.source, 'platform')) as MemoryPrompt;
+    const { next } = (await f.service.memory(
+      seat.source,
+      'platform',
+      seatRound.token,
+      seatRound.number,
+    )) as { next: MemoryPrompt };
+    await f.service.memory(seat.source, 'platform', next.token, next.number);
+    const accountRound = (await f.service.memory(f.source, 'platform')) as MemoryPrompt;
+    await f.service.memory(f.source, 'platform', accountRound.token, accountRound.number);
     const createKey = randomUUID();
     const inviteInput = {
       scope: 'platform' as const,
@@ -1142,6 +1313,15 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
       ).rows,
     ).toEqual([{ seats: [seat.id] }]);
     expect(linked.player.playerId).toBe(personal.player.playerId);
+    expect(await f.service.champions(f.source, 'memory', 'platform')).toMatchObject({
+      personal: 4,
+      recent: 4,
+      self: { score: 4 },
+    });
+    const merged = (await f.service.memory(seat.source, 'platform')) as MemoryPrompt;
+    expect(
+      await f.service.memory(seat.source, 'platform', merged.token, merged.number),
+    ).toMatchObject({ score: 3, best: 4 });
     expect((await f.service.access(f.source)).player.playerId).toBe(linked.player.playerId);
     await f.service.lobby(seat.source, 'platform');
     const observer = await f.seat('Lobby observer');

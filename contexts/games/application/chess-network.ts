@@ -27,7 +27,16 @@ import {
 } from '../infrastructure/pg-chess-network.js';
 
 interface RawCard {
-  honors: ('chess' | 'checkers' | 'schulte' | 'chess-10' | 'checkers-10' | 'schulte-10')[];
+  honors: (
+    | 'chess'
+    | 'checkers'
+    | 'schulte'
+    | 'chess-10'
+    | 'checkers-10'
+    | 'schulte-10'
+    | 'memory'
+    | 'memory-10'
+  )[];
   seed: string;
   face: string | null;
   alias: string;
@@ -210,6 +219,17 @@ export class ChessNetworkService {
         scope === 'classroom' ? [game, size, days, classroom ?? null] : [game, scope, size, days],
       );
       return { ...board, self: publicCard(board.self), leaders: board.leaders.map(publicCard) };
+    });
+  }
+  async memory(source: ChessNetworkSource, scope: string, token?: string, answer?: string) {
+    if (token !== undefined) networkId(token);
+    return this.repository.perform(source, token ? 'memory_finish' : 'memory_start', async (tx) => {
+      this.consumeRead(tx.actorId);
+      return tx.query('SELECT games.memory_round($1,$2,$3) data', [
+        scope,
+        token ?? null,
+        answer ?? null,
+      ]);
     });
   }
   async schulte(

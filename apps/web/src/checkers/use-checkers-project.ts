@@ -576,39 +576,37 @@ export function useCheckersProject(projectId: string, user: PublicUser, initial?
       if (applied.ok)
         commitGame(applied.value, `${selected.displayName}: ${decision.value.move.notation}`);
     };
-    if (typeof Worker === 'function') {
-      worker = new Worker(new URL('./checkers-bot.worker.ts', import.meta.url), { type: 'module' });
-      worker.onmessage = (event: MessageEvent<ReturnType<typeof chooseCheckersBotMove>>) =>
-        applyDecision(event.data);
-      worker.onerror = () => {
-        worker?.terminate();
-        worker = null;
-        timer = window.setTimeout(
-          () =>
-            applyDecision(
-              chooseCheckersBotMove(document.game, selected.id, {
-                maxTimeMs: Number.POSITIVE_INFINITY,
-              }),
-            ),
-          0,
-        );
-      };
-      worker.postMessage({
-        document: document.game,
-        botId: selected.id,
-        maxTimeMs: Number.POSITIVE_INFINITY,
-      });
-    } else {
-      timer = window.setTimeout(
-        () =>
+
+    const fallback = () => {
+      worker?.terminate();
+      worker = null;
+      if (botTask.current !== taskId || timer !== null) return;
+      timer = window.setTimeout(() => {
+        if (botTask.current === taskId)
           applyDecision(
             chooseCheckersBotMove(document.game, selected.id, {
               maxTimeMs: Number.POSITIVE_INFINITY,
             }),
-          ),
-        0,
-      );
-    }
+          );
+      }, 0);
+    };
+    if (typeof Worker === 'function') {
+      try {
+        worker = new Worker(new URL('./checkers-bot.worker.ts', import.meta.url), {
+          type: 'module',
+        });
+        worker.onmessage = (event: MessageEvent<ReturnType<typeof chooseCheckersBotMove>>) =>
+          applyDecision(event.data);
+        worker.onerror = fallback;
+        worker.postMessage({
+          document: document.game,
+          botId: selected.id,
+          maxTimeMs: Number.POSITIVE_INFINITY,
+        });
+      } catch {
+        fallback();
+      }
+    } else fallback();
     return () => {
       if (timer !== null) window.clearTimeout(timer);
       worker?.terminate();

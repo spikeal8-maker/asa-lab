@@ -71,7 +71,7 @@ export function safeLogPath(url = '/'): string {
       /^(\/api\/games\/(?:chess|checkers)\/(?:players|invites|matches|challenges|policy)\/|\/api\/games\/(?:name-policy|match-honors\/(?:chess|checkers))\/)[^/]+/,
       '$1:id',
     );
-    return /^\/api\/games\/(?:(?:chess|checkers)\/(?:access|lobby|notifications|history|invites|(?:players|invites|matches|challenges|policy)\/:id(?:\/(?:challenge|commands|accept|cancel|decline|avatar))?)|profile\/(?:chess|checkers|schulte)|match-honors\/(?:chess|checkers)\/:id|champions\/(?:chess|checkers|chess-bots|checkers-bots|schulte)|name-policy\/:id|avatar-honors|bot-win|schulte\/round)$/.test(
+    return /^\/api\/games\/(?:(?:chess|checkers)\/(?:access|lobby|notifications|history|invites|(?:players|invites|matches|challenges|policy)\/:id(?:\/(?:challenge|commands|accept|cancel|decline|avatar))?)|profile\/(?:chess|checkers|schulte|memory)|match-honors\/(?:chess|checkers)\/:id|champions\/(?:chess|checkers|chess-bots|checkers-bots|schulte|memory)|name-policy\/:id|avatar-honors|bot-win|(?:schulte|memory)\/round)$/.test(
       normalized,
     )
       ? normalized
