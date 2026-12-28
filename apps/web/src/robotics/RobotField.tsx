@@ -362,24 +362,40 @@ export function RobotField({
                     const key: RoboticsObjectKey = mark.groupId
                       ? `mark-group:${mark.groupId}`
                       : `mark:${mark.id}`;
+                    const pivot = mark.groupPivot;
+                    const width = (mark.tileWidthMeters ?? mark.backingMeters ?? 0) * 1000;
+                    const depth = (mark.tileDepthMeters ?? mark.backingMeters ?? 0) * 1000;
                     return mark.kind !== 'area' ? (
-                      <path
-                        key={mark.id}
-                        data-scene-key={key}
-                        data-object-kind={mark.kind}
-                        data-floor-mark-id={mark.id}
-                        data-field-ghost={ghostMarker(key)}
-                        d={`M${mark.start.xMeters * 1000} ${height - mark.start.yMeters * 1000} ${mark.kind === 'curve' ? `Q${mark.control.xMeters * 1000} ${height - mark.control.yMeters * 1000}` : 'L'} ${mark.end.xMeters * 1000} ${height - mark.end.yMeters * 1000}`}
-                        fill="none"
-                        stroke={mark.color}
-                        strokeWidth={mark.widthMeters * 1000}
-                        strokeLinecap="round"
-                        className={selection === key ? 'selected' : ''}
-                      >
-                        <title>
-                          {mark.label ?? (mark.kind === 'curve' ? 'Плавный поворот' : 'Линия')}
-                        </title>
-                      </path>
+                      <g key={mark.id}>
+                        {mark.backingMeters && pivot && (
+                          <rect
+                            data-scene-key={key}
+                            data-field-ghost={ghostMarker(key)}
+                            transform={`translate(${pivot.xMeters * 1000} ${height - pivot.yMeters * 1000}) rotate(${(-(mark.tileHeadingRadians ?? 0) * 180) / Math.PI})`}
+                            x={-width / 2}
+                            y={-depth / 2}
+                            width={width}
+                            height={depth}
+                            fill="#27323d"
+                          />
+                        )}
+                        <path
+                          data-scene-key={key}
+                          data-object-kind={mark.kind}
+                          data-floor-mark-id={mark.id}
+                          data-field-ghost={ghostMarker(key)}
+                          d={`M${mark.start.xMeters * 1000} ${height - mark.start.yMeters * 1000} ${mark.kind === 'curve' ? `Q${mark.control.xMeters * 1000} ${height - mark.control.yMeters * 1000}` : 'L'} ${mark.end.xMeters * 1000} ${height - mark.end.yMeters * 1000}`}
+                          fill="none"
+                          stroke={mark.color}
+                          strokeWidth={mark.widthMeters * 1000}
+                          strokeLinecap="round"
+                          className={selection === key ? 'selected' : ''}
+                        >
+                          <title>
+                            {mark.label ?? (mark.kind === 'curve' ? 'Плавный поворот' : 'Линия')}
+                          </title>
+                        </path>
+                      </g>
                     ) : (
                       <rect
                         key={mark.id}

@@ -116,3 +116,73 @@ export function simplifyFieldStroke(samples: readonly RoboticsPoint[]) {
     points.push(last);
   return points;
 }
+
+// Keep the line, Bezier control, centre and dark backing in one local frame.
+// A resize after a 90° turn must still act along the original tile axes.
+export function transformTile(
+  marks: readonly RoboticsFloorMark[],
+  fallback: number,
+  changes: {
+    center?: RoboticsPoint;
+    width?: number;
+    depth?: number;
+    heading?: number;
+    inverse?: boolean;
+  },
+) {
+  const first = marks[0],
+    pivot = first?.groupPivot;
+  if (!pivot || !first) return [...marks];
+  const center = changes.center ?? pivot;
+  const w = first.tileWidthMeters ?? first.backingMeters ?? fallback,
+    d = first.tileDepthMeters ?? first.backingMeters ?? fallback;
+  const width = changes.width ?? w,
+    depth = changes.depth ?? d;
+  const before = first.tileHeadingRadians ?? 0,
+    after = changes.heading ?? before;
+  const inverse = changes.inverse ?? marks.some((m) => !!m.backingMeters);
+  const local = (point: RoboticsPoint) => {
+    const dx = point.xMeters - pivot.xMeters,
+      dy = point.yMeters - pivot.yMeters;
+    const x = ((dx * Math.cos(before) + dy * Math.sin(before)) * width) / w;
+    const y = ((dy * Math.cos(before) - dx * Math.sin(before)) * depth) / d;
+    return {
+      xMeters: center.xMeters + x * Math.cos(after) - y * Math.sin(after),
+      yMeters: center.yMeters + y * Math.cos(after) + x * Math.sin(after),
+    };
+  };
+  return marks.map((m, i): RoboticsFloorMark => {
+    if (m.kind === 'area') return m;
+    const next = {
+      ...m,
+      groupPivot: center,
+      tileHeadingRadians: Math.atan2(Math.sin(after), Math.cos(after)),
+      tileWidthMeters: width,
+      tileDepthMeters: depth,
+      start: local(m.start),
+      end: local(m.end),
+      ...(m.kind === 'curve' ? { control: local(m.control) } : {}),
+      color: changes.inverse === undefined ? m.color : inverse ? '#ffffff' : '#1e293b',
+    };
+    if (inverse && i === 0) next.backingMeters = width;
+    else delete next.backingMeters;
+    return next;
+  });
+}
+
+export function positionStamp(
+  marks: readonly RoboticsFloorMark[],
+  center: RoboticsPoint,
+  fallback: number,
+) {
+  const first = marks[0]!;
+  if (first.kind === 'area')
+    return [
+      {
+        ...first,
+        xMeters: center.xMeters - first.widthMeters / 2,
+        yMeters: center.yMeters - first.heightMeters / 2,
+      },
+    ];
+  return transformTile(marks, fallback, { center });
+}

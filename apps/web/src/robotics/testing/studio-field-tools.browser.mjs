@@ -106,10 +106,20 @@ export async function checkFieldTools(p) {
   const grams = info.getByLabel('Масса, г', { exact: true });
   await grams.fill('72');
   await grams.press('Enter');
-  await info.getByLabel('Материал предмета').click();
-  await p.getByRole('menuitemradio', { name: 'Пластик', exact: true }).click();
   assert.equal(Number(await grams.inputValue()), 72);
-  await mode.selectOption('auto');
+  await info.getByLabel('Шир., см', { exact: true }).fill('14');
+  await info.getByLabel('Шир., см', { exact: true }).press('Enter');
+  assert.equal(Number(await grams.inputValue()), 72);
+  await info.getByLabel('Шир., см', { exact: true }).fill('15');
+  await info.getByLabel('Шир., см', { exact: true }).press('Enter');
+  await info.getByLabel('Материал предмета').click();
+  await p.getByRole('menuitemradio', { name: 'Пластик / PLA', exact: true }).click();
+  // Studio v29 B9 resets the mass mode only when the material actually changes.
+  assert.equal(await mode.inputValue(), 'auto');
+  assert.ok(
+    Math.abs(Number(await grams.inputValue()) - (0.15 ** 3 - 0.8 * 0.146 ** 3) * 1240 * 1000) <
+      0.001,
+  );
   const fill = info.getByLabel('Заполнение, %', { exact: true });
   const old = Number(await grams.inputValue());
   await fill.fill('0');
@@ -214,6 +224,13 @@ export async function checkFieldTools(p) {
         ) < 0.03,
     );
     assert.ok(Math.abs(Number(await robot.getAttribute('data-x-meters')) - 3) < 0.03);
+    const protect = button('Защитить старт робота');
+    await protect.click();
+    assert.equal(await button('Повернуть робота на 90°').isDisabled(), true);
+    await button('Управление роботом').click();
+    await area.locator('.studio-start-card p').waitFor();
+    await protect.click();
+    assert.equal(await button('Повернуть робота на 90°').isEnabled(), true);
     await button('Закрыть карточку робота').click();
     console.log('PASS phone touch stroke, group, start and heading');
   } finally {
@@ -228,6 +245,16 @@ export async function checkFieldTools(p) {
   const scope = area.locator('.studio-field-options');
   assert.ok(await scope.evaluate((el) => el.clientWidth === el.scrollWidth));
   const group = async (name) => scope.locator('summary').filter({ hasText: name }).click();
+  if (!(await scope.getByLabel('Свой шаг, см', { exact: true }).isVisible()))
+    await group('Сетка и привязка');
+  const customStep = scope.getByLabel('Свой шаг, см', { exact: true });
+  await customStep.fill('25');
+  await customStep.press('Enter');
+  const grid = scope.getByLabel('Ячейка сетки', { exact: true });
+  await grid.selectOption('0.5');
+  await grid.selectOption('0.25');
+  assert.equal(await customStep.inputValue(), '25');
+  await grid.selectOption('0.3');
   await group('Отображение и звук');
   const spots = scope.getByRole('checkbox', { name: 'Пятна датчиков линии', exact: true });
   assert.equal(await spots.isChecked(), false);

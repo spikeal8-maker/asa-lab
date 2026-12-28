@@ -39,7 +39,9 @@ import {
 const degrees = (radians: number) => (radians * 180) / Math.PI;
 const format = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
 const materialNames = {
-  plastic: 'Пластик',
+  plastic: 'Пластик / PLA',
+  pvc: 'ПВХ',
+  ceramic: 'Керамика',
   felt: 'Войлок',
   rubber: 'Резина',
   foam: 'Вспененный полимер',

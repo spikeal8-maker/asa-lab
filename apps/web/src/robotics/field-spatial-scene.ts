@@ -1362,7 +1362,10 @@ export function createFieldSpatialScene(
     if (mark.backingMeters && mark.groupPivot) {
       const backing = addMesh(
         scene,
-        new THREE.PlaneGeometry(mark.backingMeters, mark.backingMeters),
+        new THREE.PlaneGeometry(
+          mark.tileWidthMeters ?? mark.backingMeters,
+          mark.tileDepthMeters ?? mark.backingMeters,
+        ),
         new THREE.MeshBasicMaterial({
           color: 0x27323d,
           transparent: true,
@@ -1373,6 +1376,7 @@ export function createFieldSpatialScene(
         mark.groupPivot.yMeters,
         GROUND / 2,
       );
+      backing.rotation.z = mark.tileHeadingRadians ?? 0;
       backing.renderOrder = markOrder(index - 0.5);
       addPickable(key, backing);
       markingObjects.push(backing);
@@ -2501,7 +2505,12 @@ export function createCatalogViewport(
       : item.kind === 'ball'
         ? createBall(buildCatalogBall(item.id, origin, item))
         : createBody(buildCatalogBody(item.kind, item.id, origin, item));
-  subject.rotation.z = item.headingRadians ?? 0;
+  subject.rotation.set(
+    item.tiltXRadians ?? 0,
+    item.tiltYRadians ?? 0,
+    item.headingRadians ?? 0,
+    'ZYX',
+  );
   accentEdges(subject);
   const bounds = new THREE.Box3().setFromObject(subject);
   const target = bounds.getCenter(new THREE.Vector3());
