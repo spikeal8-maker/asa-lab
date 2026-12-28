@@ -882,7 +882,12 @@ it('B invalidates metadata access after key replacement and fetches only bounded
 it('persists common limits and the catalog interval independently, including replay and reset', async () => {
   const service = chat();
   const before = await service.generationPolicy(admin);
-  expect(before).toMatchObject({ catalogRefreshHours: 6, defaultLimits: {} });
+  expect(before).toMatchObject({
+    catalogRefreshHours: 6,
+    defaultLimits: {},
+    messagesPerHour: 30,
+    previewRepairAttempts: 2,
+  });
   const changes = {
     scope: 'models' as const,
     configurationVersion: before.configurationVersion,
@@ -892,21 +897,45 @@ it('persists common limits and the catalog interval independently, including rep
     allowedModels: [],
     defaultLimits: { contextTokens: 8192, responseTokens: 1024 },
     catalogRefreshHours: 1,
+    messagesPerHour: 90,
+    previewRepairAttempts: 0,
   };
   const saved = await service.saveGenerationPolicy(admin, changes);
   expect(saved.defaultLimits).toEqual(changes.defaultLimits);
   expect(saved.catalogRefreshHours).toBe(1);
+  expect(saved).toMatchObject({ messagesPerHour: 90, previewRepairAttempts: 0 });
+  for (const bad of [
+    { messagesPerHour: 0 },
+    { messagesPerHour: 2.5 },
+    { messagesPerHour: 10001 },
+    { previewRepairAttempts: 4 },
+  ]) {
+    expect(() =>
+      validPolicyInput({
+        configurationVersion: 1,
+        systemPrompt: 'test',
+        defaultModel: null,
+        allowedModels: [],
+        ...bad,
+        requestId: randomUUID(),
+      }),
+    ).toThrow();
+  }
   const current = await service.saveGenerationPolicy(admin, {
     ...changes,
     requestId: randomUUID(),
     configurationVersion: saved.configurationVersion,
     defaultLimits: {},
     catalogRefreshHours: 0,
+    messagesPerHour: 30,
+    previewRepairAttempts: 2,
   });
   expect(current.defaultLimits).toEqual({});
   await service.saveGenerationPolicy(admin, changes);
   expect(await new AiGenerationPolicyStore(pool).row()).toMatchObject({
     catalogRefreshHours: 0,
+    messagesPerHour: 30,
+    previewRepairAttempts: 2,
     defaultLimits: {},
   });
   const bad = {

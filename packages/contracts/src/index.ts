@@ -180,7 +180,7 @@ export {
   AI_TOOL_ACTIVITY_LABELS,
   isAiToolActivity,
 } from './ai-chat-feedback.js';
-export type { AiChatTool, AiToolActivity } from './ai-chat-feedback.js';
+export type { AiChatTool, AiToolActivity, AiPreviewResult } from './ai-chat-feedback.js';
 
 export { publicArduinoBlocks, classroomArduinoBlocks } from './public-arduino-blocks.js';
 export {
