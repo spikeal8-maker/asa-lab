@@ -247,6 +247,36 @@ export function removeRoboticsObject(
     },
   });
 }
+export function nextCheckpointSequence(world: RoboticsWorldDocument): number | undefined {
+  const last = world.field.floorMarks.reduce(
+    (max, mark) =>
+      mark.kind === 'area' && mark.zone?.role === 'checkpoint'
+        ? Math.max(max, mark.zone.sequence)
+        : max,
+    0,
+  );
+  return last < 99 ? last + 1 : undefined;
+}
+
+function requireCheckpointSequence(world: RoboticsWorldDocument): number {
+  const sequence = nextCheckpointSequence(world);
+  if (sequence === undefined)
+    throw new Error('На трассе уже есть чекпоинт №99. Измените порядок перед добавлением нового.');
+  return sequence;
+}
+
+export function copyRoboticsFloorMark(
+  world: RoboticsWorldDocument,
+  mark: RoboticsFloorMark,
+  id: string,
+  groupId?: string,
+): RoboticsFloorMark {
+  const copy = { ...mark, id, ...(groupId ? { groupId } : {}) };
+  if (copy.kind === 'area' && copy.zone?.role === 'checkpoint')
+    copy.zone = { ...copy.zone, sequence: requireCheckpointSequence(world) };
+  return copy;
+}
+
 export function duplicateRoboticsObject(
   world: RoboticsWorldDocument,
   input: RoboticsObjectKey,
@@ -296,28 +326,7 @@ export function duplicateRoboticsObject(
     newKey = groupId ? `mark-group:${groupId}` : key;
     for (const mark of sourceMarks) {
       const id = nextRoboticsObjectId(next, 'mark');
-      const copy = {
-        ...mark,
-        id,
-        ...(groupId ? { groupId } : {}),
-        ...(mark.kind === 'area' && mark.zone?.role === 'checkpoint'
-          ? {
-              zone: {
-                ...mark.zone,
-                sequence: Math.min(
-                  99,
-                  1 +
-                    Math.max(
-                      0,
-                      ...world.field.floorMarks.map((m) =>
-                        m.kind === 'area' && m.zone?.role === 'checkpoint' ? m.zone.sequence : 0,
-                      ),
-                    ),
-                ),
-              },
-            }
-          : {}),
-      };
+      const copy = copyRoboticsFloorMark(next, mark, id, groupId);
       next = { ...next, field: { ...next.field, floorMarks: [...next.field.floorMarks, copy] } };
       if (!groupId) newKey = `mark:${id}`;
     }
@@ -346,16 +355,10 @@ export function createRoboticsTileStamp(
   const tile = kind.replace(/-inverse$/, '');
   if (tile === 'zone-start' || tile === 'zone-finish' || tile === 'zone-checkpoint') {
     const role = tile === 'zone-start' ? 'start' : tile === 'zone-finish' ? 'finish' : 'checkpoint';
-    const sequence = Math.min(
-      99,
-      1 +
-        Math.max(
-          0,
-          ...world.field.floorMarks.map((m) =>
-            m.kind === 'area' && m.zone?.role === 'checkpoint' ? m.zone.sequence : 0,
-          ),
-        ),
-    );
+    const sequence =
+      role === 'checkpoint'
+        ? requireCheckpointSequence(world)
+        : (nextCheckpointSequence(world) ?? 99);
     const id = nextRoboticsObjectId(world, 'zone');
     const mark: RoboticsFloorMark = {
       kind: 'area',

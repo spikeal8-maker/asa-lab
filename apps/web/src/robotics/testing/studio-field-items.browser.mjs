@@ -319,16 +319,19 @@ export async function checkFieldItems(p) {
             if (zone) {
               const zones = area.locator('rect[data-floor-mark-id]');
               const n = await zones.count();
+              const originalNumber = Number(await controls('Порядок').inputValue());
               await click(controls('Копировать зону'));
               await click(controls('Вставить из буфера'));
               await zones.nth(n).waitFor({ state: 'attached' });
               assert.equal(await controls('Назначение зоны').inputValue(), 'checkpoint');
+              assert.equal(Number(await controls('Порядок').inputValue()), originalNumber + 1);
               await click(erase);
               await card.waitFor({ state: 'hidden' });
               await p.keyboard.press('Control+v');
               await erase.waitFor();
               assert.equal(await zones.count(), n + 1);
               assert.equal(await controls('Назначение зоны').inputValue(), 'checkpoint');
+              assert.equal(Number(await controls('Порядок').inputValue()), originalNumber + 1);
             }
             await click(erase);
             await card.waitFor({ state: 'hidden' });

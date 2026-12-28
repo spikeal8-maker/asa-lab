@@ -5,6 +5,7 @@ import type {
   RoboticsWorldDocument,
 } from '@asa-lab/robotics/world-document';
 import type { RoboticsWorldState } from './world';
+import { nextCheckpointSequence } from '@asa-lab/robotics/world-authoring';
 import { RoboticsNumberField } from './RoboticsNumberField';
 import { StudioIcon } from './StudioIcon';
 import { FieldPanelIcon } from './FieldPanelIcon';
@@ -129,6 +130,7 @@ export function ZoneCard({
   const x = mark.xMeters + mark.widthMeters / 2,
     y = mark.yMeters + mark.heightMeters / 2;
   const checkpoint = z.role === 'checkpoint';
+  const nextNumber = checkpoint ? z.sequence : nextCheckpointSequence(world);
   const angle = z.headingRadians ?? 0;
   const turn = (degrees: number) => {
     if (mark.editLocked || checkpoint) return false;
@@ -211,11 +213,14 @@ export function ZoneCard({
               value={z.role}
               onChange={(e) => {
                 const role = e.target.value as RoboticsCourseZone['role'];
+                if (role === 'checkpoint' && nextNumber === undefined) return;
                 change(
                   {
                     role,
                     ink: role !== 'checkpoint',
-                    ...(role === 'checkpoint' ? { headingRadians: 0 } : {}),
+                    ...(role === 'checkpoint' && nextNumber !== undefined
+                      ? { headingRadians: 0, sequence: nextNumber }
+                      : {}),
                   },
                   {
                     label: role === 'start' ? 'Старт' : role === 'finish' ? 'Финиш' : 'Чекпоинт',
@@ -225,7 +230,9 @@ export function ZoneCard({
               }}
             >
               <option value="start">Старт</option>
-              <option value="checkpoint">Чекпоинт</option>
+              <option value="checkpoint" disabled={nextNumber === undefined}>
+                {nextNumber === undefined ? 'Чекпоинт (номер 99 уже занят)' : 'Чекпоинт'}
+              </option>
               <option value="finish">Финиш</option>
             </select>
           </label>
