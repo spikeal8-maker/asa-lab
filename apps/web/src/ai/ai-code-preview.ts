@@ -41,12 +41,34 @@ const RUN_STORAGE = `<script>(()=>{const make=()=>{const values=new Map();return
 // Keep errors inside the opaque child. No postMessage bridge to the application.
 const RUN_ERRORS =
   '<script>(()=>{let shown=false;function show(value){if(shown)return;shown=true;const el=document.createElement("pre");el.style.cssText="position:fixed;inset:auto 8px 8px;z-index:2147483647;max-height:45%;overflow:auto;white-space:pre-wrap;background:#371923;color:#fff;padding:12px;border-radius:8px";el.textContent="Ошибка приложения. "+String(value).slice(0,300);document.documentElement.appendChild(el)}window.addEventListener("error",e=>show(e.message||"Не удалось выполнить код"));window.addEventListener("unhandledrejection",e=>show(e.reason?.message||"Операция прервана"))})();</script>';
+// Installed before any candidate script, exclusively inside the opaque child.
+// The random marker is unrelated to the server ticket. Return a fixed category,
+// never raw exceptions which may contain secrets or instructions for the model.
+function startupProbe(nonce: string) {
+  if (!/^[a-f0-9-]{36}$/.test(nonce)) throw Error('invalid_probe');
+  return `<script>(()=>{const marker="${nonce}";
+ document.currentScript.remove();
+ const post=parent.parent.postMessage.bind(parent.parent);
+ const later=window.setTimeout.bind(window);
+ let done=false;
+ const report=(status,line)=>{if(!done){done=true;post({probe:marker,status,line},"*")}};
+ addEventListener("error",e=>{
+ const m=String(e.message||"");
+ report(m.includes("Missing initializer")?"initializer":m.includes("SyntaxError")?"syntax":
+ m.includes("ReferenceError")?"reference":m.includes("Cannot read properties of")?"null":
+ m.includes("TypeError")?"type":"runtime",Math.max(1,e.lineno-/*offset*/0));
+ });
+ addEventListener("unhandledrejection",()=>report("rejected"));
+ addEventListener("load",()=>later(()=>report("ok"),1100),{once:true});
+ })();</script>`;
+}
 export function codePreviewDocument(
   code: string,
   interactive = false,
   fitSvg = false,
   images: PreviewImages = new Map(),
   localLibrary = '',
+  probe?: string,
 ): string | null {
   if (code.length > 200_000) return null;
   let nodes = 0;
@@ -163,7 +185,11 @@ export function codePreviewDocument(
     }
     const body = render(svgRoot ?? parsed, 0);
     const policy = `default-src 'none'; script-src ${interactive ? "'unsafe-inline'" : "'none'"}; style-src 'unsafe-inline'; img-src ${imageBytes ? 'data:' : "'none'"}; font-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'`;
-    const doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{background:white;color:#172b3a;font-family:Arial,sans-serif;scrollbar-width:thin;scrollbar-color:#9ab5c866 transparent}body{margin:0}${fitSvg ? 'html,body{height:100%;overflow:hidden}' : ''}svg{max-width:100%;height:auto}</style>${interactive ? RUN_STORAGE + RUN_ERRORS + localLibrary : ''}</head><body>${body}</body></html>`;
+    const setup = interactive
+      ? (probe ? startupProbe(probe) : '') + RUN_STORAGE + RUN_ERRORS + localLibrary
+      : '';
+    const offset = probe ? setup.split('\n').length - 1 : 0;
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{background:white;color:#172b3a;font-family:Arial,sans-serif;scrollbar-width:thin;scrollbar-color:#9ab5c866 transparent}body{margin:0}${fitSvg ? 'html,body{height:100%;overflow:hidden}' : ''}svg{max-width:100%;height:auto}</style>${probe ? setup.replace('/*offset*/0', String(offset)) : setup}</head><body>${body}</body></html>`;
     if (!interactive) return doc;
     // The trusted containing document owns frame-src 'none': srcdoc is allowed,
     // but URL navigation of the child is blocked BEFORE making a request. The

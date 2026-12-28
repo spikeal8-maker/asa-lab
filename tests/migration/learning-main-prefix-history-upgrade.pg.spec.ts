@@ -819,6 +819,11 @@ const upgradeArtifacts = [
     '0388_knowledge_editorial.sql',
     'bf8f81eb790d2737e989006b5c52cdcf897bf5e0b67f5c5d37f9f5cd0f046443',
   ],
+  [
+    '0389',
+    '0389_ai_chat_checks.sql',
+    '9b660849b93cf59e6eb861283b7a68387d9d47da79307ce787dd6ab62aa9d80c',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

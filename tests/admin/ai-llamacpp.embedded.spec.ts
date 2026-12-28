@@ -48,6 +48,8 @@ let mode: 'normal' | 'auth' | 'tools' | 'cancel' | 'network' = 'normal';
 let modelList = [MODEL];
 let pageVision = false;
 let rejectNextFile = false;
+let previewEdit = false;
+let previewCandidates: string[] = [];
 const packet = (value: unknown) => 'data: ' + JSON.stringify(value) + '\n\n';
 const sends = vi.fn<typeof fetch>(async (raw, options) => {
   const url = new URL(String(raw));
@@ -129,13 +131,15 @@ const sends = vi.fn<typeof fetch>(async (raw, options) => {
   }
   if (
     mode === 'tools' &&
-    !body.messages.some((message: { role: string }) => message.role === 'tool')
+    (previewCandidates.length > 0 ||
+      !body.messages.some((message: { role: string }) => message.role === 'tool'))
   ) {
     expect(
       body.tools.some(
         (tool: { function: { name: string } }) => tool.function.name === 'create_working_file',
       ),
     ).toBe(true);
+    const candidate = previewCandidates.shift();
     const malformed = rejectNextFile;
     rejectNextFile = false;
     return new Response(
@@ -146,16 +150,26 @@ const sends = vi.fn<typeof fetch>(async (raw, options) => {
               tool_calls: [
                 {
                   index: 0,
-                  id: 'file-call',
+                  id: candidate ? 'file-' + previewCandidates.length : 'file-call',
                   type: 'function',
                   function: {
-                    name: 'create_working_file',
+                    name: previewEdit ? 'edit_working_file' : 'create_working_file',
                     arguments: malformed
                       ? '{'
-                      : JSON.stringify({
-                          name: 'demo.txt',
-                          content: 'Файл создан локальной моделью.',
-                        }),
+                      : JSON.stringify(
+                          previewEdit
+                            ? {
+                                name: 'preview.html',
+                                expectedVersion: 1,
+                                edits: [{ oldText: 'sp=[]', newText: candidate }],
+                              }
+                            : candidate
+                              ? { name: 'preview.html', content: candidate }
+                              : {
+                                  name: 'demo.txt',
+                                  content: 'Файл создан локальной моделью.',
+                                },
+                        ),
                   },
                 },
               ],
@@ -446,6 +460,139 @@ it.each([false, true])(
     }
   },
 );
+
+it('repairs a rejected browser candidate in the same model turn, preserving the previous head until success', async () => {
+  const owner = await aiIdentity(admin);
+  const thread = await service.createThread(owner.principal_id);
+  const request = randomUUID();
+  const correct = '<script>const sp=[];</script>';
+  previewCandidates = ['<script>const sp[];</script>', correct];
+  mode = 'tools';
+  const check = vi.fn(async (_name: string, content: string) => {
+    expect(await service.workingFiles.list(owner.principal_id, thread.id)).toEqual([]);
+    return content === correct
+      ? { status: 'ok' as const }
+      : { status: 'initializer' as const, line: 1 };
+  });
+  try {
+    await service.sendStream(
+      owner.principal_id,
+      thread.id,
+      'Создай игру в preview.html',
+      request,
+      () => {},
+      new AbortController().signal,
+      'llamacpp-local',
+      undefined,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      check,
+    );
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(sends.mock.calls.some(([, opts]) => String(opts?.body).includes('launchChecked'))).toBe(
+      true,
+    );
+    expect(
+      sends.mock.calls.some(([, opts]) => String(opts?.body).includes('Missing initializer')),
+    ).toBe(true);
+    expect(
+      await service.workingFiles.read(owner.principal_id, thread.id, 'preview.html'),
+    ).toMatchObject({ version: 1, content: correct });
+    mode = 'normal';
+    const original = responseText;
+    try {
+      responseText = 'Готово. Файл preview.html обновлён (версия 2).';
+      const deltas: string[] = [];
+      const empty = await service.sendStream(
+        owner.principal_id,
+        thread.id,
+        'Отредактируй preview.html, добавь кнопку и оставь остальную игру без изменений.',
+        randomUUID(),
+        (d) => deltas.push(d),
+        new AbortController().signal,
+        'llamacpp-local',
+        undefined,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        check,
+      );
+      expect(deltas.join('')).not.toContain('версия 2');
+      expect(empty.messages.at(-1)?.content).toContain('не подтверждены');
+      expect(
+        sends.mock.calls.filter(([, opts]) =>
+          String(opts?.body).includes('Предыдущий ответ не содержал вызова для записи'),
+        ),
+      ).toHaveLength(1);
+      expect(check).toHaveBeenCalledTimes(2);
+    } finally {
+      responseText = original;
+      mode = 'tools';
+    }
+    previewEdit = true;
+    previewCandidates = ['bad1', 'bad2', 'bad3'];
+    const rejected = vi.fn(async () => ({ status: 'syntax' as const, line: 1 }));
+    const failed = await service.sendStream(
+      owner.principal_id,
+      thread.id,
+      'Исправь игру в preview.html',
+      randomUUID(),
+      () => {},
+      new AbortController().signal,
+      'llamacpp-local',
+      undefined,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      rejected,
+    );
+    expect(rejected).toHaveBeenCalledTimes(3);
+    expect(failed.messages.at(-1)?.content).toContain('Изменения не сохранены');
+    expect(
+      await service.workingFiles.read(owner.principal_id, thread.id, 'preview.html'),
+    ).toMatchObject({ version: 1, content: correct });
+  } finally {
+    mode = 'normal';
+    previewCandidates = [];
+    previewEdit = false;
+  }
+});
+
+it('enforces the configured hourly window across threads and admits a new request after a limit increase', async () => {
+  const user = (await aiIdentity(admin)).principal_id;
+  const a = await service.createThread(user);
+  const b = await service.createThread(user);
+  const change = async (messagesPerHour: number) => {
+    const p = await service.generationPolicy(platform.principal_id);
+    return service.saveGenerationPolicy(platform.principal_id, {
+      scope: 'models',
+      configurationVersion: p.configurationVersion,
+      systemPrompt: p.systemPrompt,
+      defaultModel: p.defaultModel,
+      allowedModels: p.allowedModels,
+      requestId: randomUUID(),
+      messagesPerHour,
+    });
+  };
+  try {
+    await change(1);
+    await service.send(user, a.id, 'Привет', randomUUID());
+    await expect(service.send(user, b.id, 'Привет', randomUUID())).rejects.toMatchObject({
+      code: 'ai_rate_limit',
+    });
+    await change(2);
+    await service.send(user, b.id, 'Привет', randomUUID());
+  } finally {
+    await change(30);
+  }
+});
 
 it('answers capability questions without invoking tools or claiming file changes', async () => {
   const thread = await service.createThread(owner.principal_id);
