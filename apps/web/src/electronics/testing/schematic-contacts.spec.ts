@@ -36,6 +36,7 @@ it('maps the actual catalog ids to separate polarized, light, motor and sound sy
     { id: 'disc', kind: 'piezo', componentTypeId: 'piezo-disc' },
     { id: 'buzzer', kind: 'piezo', componentTypeId: 'piezo-passive-buzzer' },
     { id: 'motor', kind: 'motor', componentTypeId: 'dc-motor' },
+    { id: 'source', kind: 'signal-generator', componentTypeId: 'signal-generator', value: 1000 },
     { id: 'lamp', kind: 'led', componentTypeId: 'led-5mm' },
   ];
   const document = {
@@ -43,8 +44,14 @@ it('maps the actual catalog ids to separate polarized, light, motor and sound sy
     connections: components.map((part, i) => {
       const next = components[(i + 1) % components.length]!;
       return {
-        from: { componentId: part.id, terminal: part.kind === 'led' ? 'anode' : 'positive' },
-        to: { componentId: next.id, terminal: next.kind === 'led' ? 'cathode' : 'negative' },
+        from: {
+          componentId: part.id,
+          terminal: part.kind === 'led' ? 'anode' : part.id === 'source' ? 'signal' : 'positive',
+        },
+        to: {
+          componentId: next.id,
+          terminal: next.kind === 'led' ? 'cathode' : next.id === 'source' ? 'ground' : 'negative',
+        },
       };
     }),
   };
@@ -53,10 +60,12 @@ it('maps the actual catalog ids to separate polarized, light, motor and sound sy
       typeof SchematicView
     >[0]),
   );
-  for (const code of ['C', 'BQ', 'HA', 'M', 'HL']) {
+  for (const code of ['C', 'BQ', 'HA', 'M', 'G', 'HL']) {
     expect(html).toContain(code + '1</text>');
     expect(html).toContain('data-symbol="' + code + '"');
   }
+  // Keep the frequency label below the return lead at y=20, even at 18px.
+  expect(html).toContain('<text y="39">1000 Гц</text>');
   expect(html).toContain('M-21 -10h8m-4 -4v8'); // positive plate
   expect(html).toContain('M-30 0H-10M-10 -12V12M-4 -12H4V12H-4Z'); // electrode gap
   expect(html).toContain('A15 15 0 0 1 -15 -21Z'); // buzzer arc

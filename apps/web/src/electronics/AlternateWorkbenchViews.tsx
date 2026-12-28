@@ -147,7 +147,7 @@ export function SchematicView({
               <title>{label}</title>
               <rect x="-45" y="-50" width="90" height="88" fill="transparent" stroke="none" />
               <text y="-30">{ref.get(c.id)}</text>
-              <text y="32">{value}</text>
+              <text y={kind === 'G' ? 39 : 32}>{value}</text>
               <path d="M-50 0H-30M30 0H50" />
               <CircuitSymbol
                 kind={kind}
