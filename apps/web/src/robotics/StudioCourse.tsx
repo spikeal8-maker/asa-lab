@@ -7,6 +7,7 @@ import type {
 import type { RoboticsWorldState } from './world';
 import { RoboticsNumberField } from './RoboticsNumberField';
 import { StudioIcon } from './StudioIcon';
+import { FieldRotationDialog } from './StudioPanels';
 
 export function CourseSummary({
   state,
@@ -105,6 +106,7 @@ export function ZoneCard({
 }) {
   const [more, setMore] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [precise, setPrecise] = useState(false);
   const { zone: z } = mark;
   function change(update: Partial<RoboticsCourseZone>, geometry: Partial<RoboticsCourseMark> = {}) {
     const next = { ...mark, ...geometry, zone: { ...(geometry.zone ?? z), ...update } };
@@ -122,6 +124,12 @@ export function ZoneCard({
   const x = mark.xMeters + mark.widthMeters / 2,
     y = mark.yMeters + mark.heightMeters / 2;
   const checkpoint = z.role === 'checkpoint';
+  const angle = z.headingRadians ?? 0;
+  const turn = (degrees: number) => {
+    if (mark.editLocked || checkpoint) return false;
+    const radians = angle + (degrees * Math.PI) / 180;
+    return change({ headingRadians: Math.atan2(Math.sin(radians), Math.cos(radians)) });
+  };
   return (
     <aside
       className="studio-object-card studio-course-card"
@@ -167,154 +175,200 @@ export function ZoneCard({
           ×
         </button>
       </header>
-      <div className="studio-zone-grid">
-        <label>
-          Зона
-          <select
-            aria-label="Назначение зоны"
-            value={z.role}
-            onChange={(e) => {
-              const role = e.target.value as RoboticsCourseZone['role'];
-              change(
-                { role, ink: role !== 'checkpoint' },
-                {
-                  label: role === 'start' ? 'Старт' : role === 'finish' ? 'Финиш' : 'Чекпоинт',
-                  color: zoneColors[role],
-                },
-              );
-            }}
-          >
-            <option value="start">Старт</option>
-            <option value="checkpoint">Чекпоинт</option>
-            <option value="finish">Финиш</option>
-          </select>
-        </label>
-        <label>
-          Цвет
-          <input
-            type="color"
-            aria-label="Цвет зоны"
-            value={mark.color}
-            onChange={(e) => change({}, { color: e.target.value })}
-          />
-        </label>
-        <RoboticsNumberField
-          label={checkpoint ? 'Диаметр, см' : 'Сторона, см'}
-          disabled={mark.editLocked === true}
-          value={mark.widthMeters * 100}
-          min={5}
-          max={Math.min(world.field.widthMeters, world.field.heightMeters) * 100}
-          step={1}
-          onCommit={(n) =>
-            change(
-              {},
-              {
-                widthMeters: n / 100,
-                heightMeters: n / 100,
-                xMeters: x - n / 200,
-                yMeters: y - n / 200,
-              },
-            )
-          }
-        />
-        {checkpoint ? (
+      <div className="studio-card-scroll">
+        <div className="studio-zone-grid">
+          <label>
+            Зона
+            <select
+              aria-label="Назначение зоны"
+              value={z.role}
+              onChange={(e) => {
+                const role = e.target.value as RoboticsCourseZone['role'];
+                change(
+                  {
+                    role,
+                    ink: role !== 'checkpoint',
+                    ...(role === 'checkpoint' ? { headingRadians: 0 } : {}),
+                  },
+                  {
+                    label: role === 'start' ? 'Старт' : role === 'finish' ? 'Финиш' : 'Чекпоинт',
+                    color: zoneColors[role],
+                  },
+                );
+              }}
+            >
+              <option value="start">Старт</option>
+              <option value="checkpoint">Чекпоинт</option>
+              <option value="finish">Финиш</option>
+            </select>
+          </label>
+          <label>
+            Цвет
+            <input
+              type="color"
+              aria-label="Цвет зоны"
+              value={mark.color}
+              onChange={(e) => change({}, { color: e.target.value })}
+            />
+          </label>
           <RoboticsNumberField
-            label="Порядок"
-            value={z.sequence}
-            integer
-            min={1}
-            max={99}
-            step={1}
-            onCommit={(sequence) => change({ sequence })}
-          />
-        ) : (
-          <span />
-        )}
-      </div>
-      <div className="studio-zone-row">
-        <label>
-          <input
-            type="checkbox"
-            checked={z.ink}
-            onChange={(e) => change({ ink: e.target.checked })}
-          />
-          Для датчиков
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={z.direction !== undefined}
-            onChange={(e) => {
-              const next = { ...z };
-              if (e.target.checked) next.direction = 90;
-              else delete next.direction;
-              change({}, { zone: next });
-            }}
-          />
-          Направление
-        </label>
-      </div>
-      {z.direction !== undefined && (
-        <div className="studio-zone-row">
-          <RoboticsNumberField
-            label="Курс, °"
-            value={z.direction}
-            step={1}
-            min={-360}
-            max={360}
-            onCommit={(direction) => change({ direction })}
-          />
-          <RoboticsNumberField
-            label="Допуск, °"
-            value={z.tolerance}
-            step={5}
+            label={checkpoint ? 'Диаметр, см' : 'Сторона, см'}
+            disabled={mark.editLocked === true}
+            value={mark.widthMeters * 100}
             min={5}
-            max={180}
-            onCommit={(tolerance) => change({ tolerance })}
+            max={Math.min(world.field.widthMeters, world.field.heightMeters) * 100}
+            step={1}
+            onCommit={(n) =>
+              change(
+                {},
+                {
+                  widthMeters: n / 100,
+                  heightMeters: n / 100,
+                  xMeters: x - n / 200,
+                  yMeters: y - n / 200,
+                },
+              )
+            }
           />
+          {checkpoint ? (
+            <RoboticsNumberField
+              label="Порядок"
+              value={z.sequence}
+              integer
+              min={1}
+              max={99}
+              step={1}
+              onCommit={(sequence) => change({ sequence })}
+            />
+          ) : (
+            <div className="studio-zone-turns">
+              <button
+                type="button"
+                disabled={mark.editLocked}
+                aria-label="Повернуть зону на 90°"
+                title="Повернуть зону на 90°"
+                onClick={() => turn(90)}
+              >
+                <StudioIcon name="rotate" />
+              </button>
+              <button
+                type="button"
+                disabled={mark.editLocked}
+                aria-label="Точный поворот"
+                title="Точный поворот"
+                onClick={() => setPrecise(true)}
+              >
+                <StudioIcon name="tune" />
+              </button>
+            </div>
+          )}
         </div>
-      )}
-      {expanded && (
-        <>
+        <div className="studio-zone-row">
+          <label>
+            <input
+              type="checkbox"
+              checked={z.ink}
+              onChange={(e) => change({ ink: e.target.checked })}
+            />
+            Для датчиков
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={z.direction !== undefined}
+              onChange={(e) => {
+                const next = { ...z };
+                if (e.target.checked) next.direction = 90;
+                else delete next.direction;
+                change({}, { zone: next });
+              }}
+            />
+            Направление
+          </label>
+        </div>
+        {z.direction !== undefined && (
           <div className="studio-zone-row">
             <RoboticsNumberField
-              disabled={mark.editLocked === true}
-              label="X, см"
-              value={x * 100}
-              min={0}
-              max={world.field.widthMeters * 100}
+              label="Курс, °"
+              value={z.direction}
               step={1}
-              onCommit={(v) => change({}, { xMeters: v / 100 - mark.widthMeters / 2 })}
+              min={-360}
+              max={360}
+              onCommit={(direction) => change({ direction })}
             />
             <RoboticsNumberField
-              disabled={mark.editLocked === true}
-              label="Y, см"
-              value={y * 100}
-              min={0}
-              max={world.field.heightMeters * 100}
-              step={1}
-              onCommit={(v) => change({}, { yMeters: v / 100 - mark.heightMeters / 2 })}
-            />
-            <RoboticsNumberField
-              disabled={mark.editLocked === true}
-              label="Высота, см"
-              value={z.level * 100}
-              min={0}
-              max={300}
-              step={1}
-              onCommit={(v) => change({ level: v / 100 })}
+              label="Допуск, °"
+              value={z.tolerance}
+              step={5}
+              min={5}
+              max={180}
+              onCommit={(tolerance) => change({ tolerance })}
             />
           </div>
-        </>
-      )}
-      {more && (
-        <>
-          <p>
-            Въезд засчитывается по центру шасси. Курс 0° направлен вправо, 90° — вверх. Финиш
-            фиксирует время после всех зон. Если финиша нет, время фиксирует последний чекпоинт.
-          </p>
-        </>
-      )}
+        )}
+        {expanded && (
+          <>
+            <div className="studio-zone-row">
+              <RoboticsNumberField
+                disabled={mark.editLocked === true}
+                label="X, см"
+                value={x * 100}
+                min={0}
+                max={world.field.widthMeters * 100}
+                step={1}
+                onCommit={(v) => change({}, { xMeters: v / 100 - mark.widthMeters / 2 })}
+              />
+              <RoboticsNumberField
+                disabled={mark.editLocked === true}
+                label="Y, см"
+                value={y * 100}
+                min={0}
+                max={world.field.heightMeters * 100}
+                step={1}
+                onCommit={(v) => change({}, { yMeters: v / 100 - mark.heightMeters / 2 })}
+              />
+              <RoboticsNumberField
+                disabled={mark.editLocked === true}
+                label="Высота, см"
+                value={z.level * 100}
+                min={0}
+                max={300}
+                step={1}
+                onCommit={(v) => change({ level: v / 100 })}
+              />
+            </div>
+            {!checkpoint && (
+              <div className="studio-zone-row studio-zone-angle">
+                <RoboticsNumberField
+                  label="Угол, °"
+                  disabled={!!mark.editLocked}
+                  value={(angle * 180) / Math.PI}
+                  min={-360}
+                  max={360}
+                  step={1}
+                  onCommit={(value) => turn(value - (angle * 180) / Math.PI)}
+                />
+                <small>Поворот зоны сохраняет курс въезда.</small>
+              </div>
+            )}
+          </>
+        )}
+        {precise && !checkpoint && !mark.editLocked && (
+          <FieldRotationDialog
+            onClose={() => setPrecise(false)}
+            onApply={turn}
+            onTilt={undefined}
+          />
+        )}
+        {more && (
+          <>
+            <p>
+              Въезд засчитывается по центру шасси. Курс 0° направлен вправо, 90° — вверх. Финиш
+              фиксирует время после всех зон. Если финиша нет, время фиксирует последний чекпоинт.
+            </p>
+          </>
+        )}
+      </div>
       <footer>
         {onPlace ? (
           <button type="button" className="studio-place-object" onClick={onPlace}>

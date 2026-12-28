@@ -1,4 +1,5 @@
 import type { RoboticsPoint, RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
+import { isCourseMark, courseCorner } from '@asa-lab/robotics/world-document';
 
 export type FieldResizeHandle = 'start' | 'end' | 'control' | 'radius';
 export type FieldResizeKind = 'mark' | 'decoration' | 'wall' | 'ball' | 'body';
@@ -24,12 +25,33 @@ export function resizeRoboticsFieldHandle(
   };
   if (kind === 'mark') {
     const marks = world.field.floorMarks.map((mark) => {
-      if (mark.id !== id) return mark;
+      if (mark.id !== id || mark.editLocked) return mark;
       if (mark.kind === 'line' || mark.kind === 'curve') {
         if (handle === 'start') return { ...mark, start: point };
         if (handle === 'end') return { ...mark, end: point };
         if (mark.kind === 'curve' && handle === 'control') return { ...mark, control: point };
         return mark;
+      }
+      if (isCourseMark(mark) && (handle === 'start' || handle === 'end')) {
+        // Project the pointer onto the diagonal. The opposite corner stays fixed
+        // even at 90 degrees, and the course card still describes one side.
+        const sign = handle === 'start' ? -1 : 1;
+        const fixed = courseCorner(mark, sign === 1 ? -1 : 1);
+        const a = mark.zone.headingRadians ?? 0;
+        const u = sign * (Math.cos(a) - Math.sin(a));
+        const v = sign * (Math.cos(a) + Math.sin(a));
+        const side = bounded(
+          ((point.xMeters - fixed.xMeters) * u + (point.yMeters - fixed.yMeters) * v) / 2,
+          0.05,
+          Math.min(w, h),
+        );
+        return {
+          ...mark,
+          widthMeters: side,
+          heightMeters: side,
+          xMeters: fixed.xMeters + ((u - 1) * side) / 2,
+          yMeters: fixed.yMeters + ((v - 1) * side) / 2,
+        };
       }
       const right = mark.xMeters + mark.widthMeters;
       const top = mark.yMeters + mark.heightMeters;

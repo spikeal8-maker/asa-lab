@@ -8,7 +8,7 @@ import {
   restartRoboticsCourse,
 } from '../domain/world.js';
 import { type RoboticsCourseMark } from '../domain/world-document.js';
-import { createRoboticsTileStamp } from '../domain/world-authoring.js';
+import { createRoboticsTileStamp, rotateRoboticsObject } from '../domain/world-authoring.js';
 import { crossCourse, initialCourse } from '../domain/world-course.js';
 import { createRoboticsRuntime } from '../domain/world-runtime.js';
 import { chassisFrameHeight } from '../domain/studio-dynamics.js';
@@ -43,6 +43,37 @@ function scene(...floorMarks: RoboticsCourseMark[]) {
   );
 }
 describe('Studio control zones', () => {
+  it('times a pass through a rotated finish in its own axes, keeping the entry bearing in field coordinates', () => {
+    const finish = zone('finish', 0.57);
+    const source = scene({ ...finish, zone: { ...finish.zone, direction: 0 } });
+    const rotated = rotateRoboticsObject(source, 'mark:finish1', Math.PI / 2);
+    const world = unwrap(parseRoboticsWorldDocument(JSON.parse(JSON.stringify(rotated))));
+    const start = initialCourse(world).course!;
+    expect(crossCourse(world, start, point(0.2), point(1), 0, 800000)).toMatchObject({
+      finishedAt: 350000,
+    });
+    expect(crossCourse(world, start, point(1), point(0.2), 0, 800000)).toMatchObject({
+      finishedAt: null,
+      rejected: 'direction',
+    });
+    const above = (xMeters: number) => ({ xMeters, yMeters: 0.94 });
+    expect(crossCourse(world, start, above(0.2), above(1), 0, 800000).finishedAt).toBeNull();
+    expect(
+      crossCourse(source, initialCourse(source).course!, above(0.2), above(1), 0, 800000)
+        .finishedAt,
+    ).toBe(370000);
+  });
+  it('checks rotated corners against the border, respects the edit lock and rejects invalid angles', () => {
+    const atEdge = zone('start', 0);
+    expect(() => rotateRoboticsObject(scene(atEdge), 'mark:start1', Math.PI / 4)).toThrow(
+      /границы/,
+    );
+    const locked = scene({ ...atEdge, editLocked: true });
+    expect(rotateRoboticsObject(locked, 'mark:start1', Math.PI / 4)).toBe(locked);
+    expect(() => scene({ ...atEdge, zone: { ...atEdge.zone, headingRadians: 4 } })).toThrow(
+      /угол зоны/,
+    );
+  });
   it('sweeps the entire step in travel order, even over several small gates', () => {
     const world = scene(
       zone('finish', 0.95),

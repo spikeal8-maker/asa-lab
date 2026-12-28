@@ -1,4 +1,4 @@
-/* global console, requestAnimationFrame */
+/* global console, requestAnimationFrame, document */
 import assert from 'node:assert/strict';
 
 // IDs use Lab's document keys. Captions, order and units are Studio v29's.
@@ -96,6 +96,11 @@ export async function checkFieldItems(p) {
       const click = async (el) => {
         if (!phone) return el.click();
         await el.scrollIntoViewIfNeeded();
+        const reachable = await el.evaluate((node) => {
+          const b = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+        });
+        assert.ok(reachable, 'Touch target is covered: ' + String(el));
         const b = await el.boundingBox();
         const touchPoints = [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }];
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints });
@@ -142,11 +147,16 @@ export async function checkFieldItems(p) {
           await fit(card, width, height, id + ' expanded');
           await fit(card.locator('header'), width, height, id + ' header');
           await fit(card.locator('footer'), width, height, id + ' footer');
+          await fit(card.locator('.studio-card-scroll'), width, height, id + ' controls');
           for (const axis of ['X, см', 'Y, см'])
             assert.ok(await controls(axis).isVisible(), id + axis);
           if (tab === 'objects') {
             assert.equal(await controls('Расчёт массы').inputValue(), 'auto');
             assert.ok(Number(await controls('Масса, г').inputValue()) > 0);
+            if (id === 'foam-30') {
+              assert.match(await card.locator('.studio-mass-toggle').innerText(), /0,94 г/);
+              assert.equal(Number(await controls('Масса, г').inputValue()), 0.945);
+            }
             if (id === 'can-330-empty') {
               await variant.selectOption('can-500-full');
               assert.equal(await card.getAttribute('data-object-id'), 'can-500-full');
@@ -163,6 +173,58 @@ export async function checkFieldItems(p) {
             await set('Шир., см', 35);
             await set('Угол, °', 30);
             await controls('Белая линия').check();
+            assert.equal(await controls('Вариант плитки').inputValue(), 'white');
+          }
+          if (
+            id === 'stamp-turn' ||
+            id === 'stamp-zone-start' ||
+            id === 'stamp-zone-finish' ||
+            id === 'can-500-empty'
+          ) {
+            const tilt = id === 'can-500-empty';
+            const zone = id.startsWith('stamp-zone');
+            if (tilt) await controls('Ось точного поворота').selectOption('Y');
+            if (zone) {
+              await click(controls('Направление'));
+              await set('Курс, °', 12);
+            }
+            const before = Number(await controls('Угол, °').inputValue());
+            const dialog = p.getByRole('dialog', { name: 'Точный поворот' });
+            const dial = dialog.getByRole('slider');
+            await click(controls('Точный поворот'));
+            await dial.waitFor();
+            await fit(dialog, width, height, id + ' dial');
+            if (tilt) assert.equal(await dialog.getByLabel('Ось поворота').inputValue(), 'Y');
+            await dial.press('Shift+ArrowRight');
+            assert.equal(await dial.getAttribute('aria-valuenow'), '15');
+            await click(dialog.getByLabel('Отменить поворот'));
+            assert.equal(Number(await controls('Угол, °').inputValue()), before);
+            await click(controls('Точный поворот'));
+            const bounds = await dial.boundingBox();
+            const pt = { x: bounds.x + bounds.width / 2 + 68, y: bounds.y + bounds.height / 2 };
+            if (phone) {
+              await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pt] });
+              await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            } else await p.mouse.click(pt.x, pt.y);
+            assert.equal(await dial.getAttribute('aria-valuenow'), '90');
+            await click(dialog.getByRole('button', { name: 'Применить' }));
+            await dialog.waitFor({ state: 'hidden', timeout: 3000 });
+            // The editor synchronises the numeric draft after the document commit.
+            await p.waitForFunction(
+              (angle) =>
+                document.querySelector(
+                  '#robotics-panel-field .studio-object-card input[aria-label="Угол, °"]',
+                )?.value === String(angle),
+              before + 90,
+              { timeout: 3000 },
+            );
+            assert.equal(Number(await controls('Угол, °').inputValue()), before + 90);
+            if (zone) {
+              assert.equal(Number(await controls('Курс, °').inputValue()), 12);
+              await click(controls('Защитить положение зоны'));
+              assert.ok(await controls('Точный поворот').isDisabled());
+              assert.ok(await controls('Угол, °').isDisabled());
+            }
           }
           await click(card.getByLabel(/^Закрыть карточку/));
           await card.waitFor({ state: 'hidden', timeout: 3500 });

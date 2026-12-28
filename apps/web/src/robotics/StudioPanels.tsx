@@ -3,6 +3,7 @@ import { StudioChoice } from './StudioObservation';
 import type { FieldGuides } from './field-spatial-scene';
 import type { RoboticsDistanceMeasurement } from './world';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { fitFieldImage, makeImageProbe } from './field-files';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { RoboticsNumberField } from './RoboticsNumberField';
@@ -1085,22 +1086,27 @@ export function CatalogPreview({
   );
 }
 
-function FieldRotationDialog({
+export function FieldRotationDialog({
   onTilt,
   onClose,
   onApply,
+  initialAxis = 'Z',
 }: {
+  initialAxis?: 'X' | 'Y' | 'Z';
   onClose: () => void;
-  onApply: (degrees: number) => void;
+  onApply: (degrees: number) => boolean;
   onTilt: ((axis: 'X' | 'Y', radians: number) => boolean) | undefined;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const last = useRef<{ id: number; degrees: number } | null>(null);
   const [angle, setAngle] = useState('0');
-  const [axis, setAxis] = useState<'X' | 'Y' | 'Z'>('Z');
+  const [axis, setAxis] = useState<'X' | 'Y' | 'Z'>(onTilt ? initialAxis : 'Z');
+  const [invalid, setInvalid] = useState(false);
   const current = Math.max(-3600, Math.min(3600, Number(angle)));
-  const update = (degrees: number) =>
+  const update = (degrees: number) => {
+    setInvalid(false);
     setAngle(String(Math.max(-3600, Math.min(3600, Math.round(degrees)))));
+  };
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
@@ -1119,7 +1125,7 @@ function FieldRotationDialog({
     last.current = { id: event.pointerId, degrees: Math.max(-3600, Math.min(3600, next)) };
     update(event.shiftKey ? Math.round(next / 15) * 15 : next);
   }
-  return (
+  return createPortal(
     <dialog
       ref={dialog}
       className="studio-exact-turn"
@@ -1129,16 +1135,22 @@ function FieldRotationDialog({
         onClose();
       }}
       onKeyDown={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => {
+        event.stopPropagation();
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (current && onTilt && axis !== 'Z') {
-            if (!onTilt(axis, (current * Math.PI) / 180)) return;
-          } else if (current) onApply(current);
+          if (
+            current &&
+            !(onTilt && axis !== 'Z' ? onTilt(axis, (current * Math.PI) / 180) : onApply(current))
+          ) {
+            setInvalid(true);
+            return;
+          }
           onClose();
         }}
       >
@@ -1148,7 +1160,7 @@ function FieldRotationDialog({
             ×
           </button>
         </header>
-        <div className="studio-turn-inputs">
+        <div className="studio-turn-inputs" onChange={() => setInvalid(false)}>
           <label>
             Ось
             {onTilt ? (
@@ -1229,6 +1241,7 @@ function FieldRotationDialog({
           <i style={{ transform: 'rotate(' + current + 'deg)' }} />
           <output>{current}°</output>
         </div>
+        {invalid && <p role="alert">Проверьте границы поля и соседние предметы.</p>}
         <p>
           Потяните точку по кругу. Стрелки — 1°, Shift — 15°. Угол отсчитывается от положения при
           открытии.
@@ -1240,7 +1253,8 @@ function FieldRotationDialog({
           <button type="submit">Применить</button>
         </footer>
       </form>
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }
 
@@ -1462,7 +1476,10 @@ export function StudioObjectCard({
             } else setMassOpen(!massOpen);
           }}
         >
-          {mass >= 1 ? massFormat.format(mass) + ' кг' : massFormat.format(mass * 1000) + ' г'} ▾
+          {mass >= 1
+            ? massFormat.format(Number(mass.toFixed(2))) + ' кг'
+            : massFormat.format(Number((mass * 1000).toFixed(2))) + ' г'}{' '}
+          ▾
         </button>
         <button
           type="button"
@@ -1496,281 +1513,290 @@ export function StudioObjectCard({
           ×
         </button>
       </header>
-      {!selected && <CatalogPreview item={item} />}
-      <div className="studio-object-dimensions">
-        {['Шир., см', 'Длин., см', 'Выс., см'].map((label, i) =>
-          editable ? (
-            <RoboticsNumberField
-              key={label}
-              label={label}
-              value={size[i]!}
-              disabled={locked}
-              min={limits[i]!.min * 100}
-              max={limits[i]!.max * 100}
-              step={0.5}
-              onValidationReset={() => setError('')}
-              onCommit={(value) => {
-                const dimensions: Centimeters = [...size];
-                dimensions[i] = value;
-                return change(dimensions);
-              }}
-            />
-          ) : (
-            <span key={label} title="Размер стандартного предмета">
-              {label}
-              <b>{displayNumber.format(size[i]!)}</b>
-            </span>
-          ),
-        )}
-        <div className="studio-object-material">
-          <span>Материал</span>
-          <StudioChoice
-            kind={finish.material}
-            options={ROBOTICS_OBJECT_MATERIALS}
-            label="Материал предмета"
-            caption="Материалы"
-            className="studio-select-material"
-            materials
-            disabled={locked}
-            choose={(id) => change(size, id)}
-            render={(id) => (
-              <>
-                <i style={{ backgroundColor: finishes[id][0] }} />
-                {materialLabel[id]}
-              </>
-            )}
-          >
-            <i style={{ backgroundColor: finish.color }} />
-            <span title={materialLabel[finish.material]}>{materialLabel[finish.material]}</span>
-          </StudioChoice>
-        </div>
-      </div>
-      {slope !== undefined && (
-        <output className="studio-field-slope">
-          Наклон поверхности <b>{massFormat.format(slope)}°</b>
-        </output>
-      )}
-      {expanded && (
-        <>
-          <div className="studio-card-coordinates">
-            {(['xMeters', 'yMeters'] as const).map((key, i) => (
+      <div className="studio-card-scroll">
+        {!selected && <CatalogPreview item={item} />}
+        <div className="studio-object-dimensions">
+          {['Шир., см', 'Длин., см', 'Выс., см'].map((label, i) =>
+            editable ? (
               <RoboticsNumberField
-                key={key}
-                label={i ? 'Y, см' : 'X, см'}
-                value={center[key] * 100}
-                min={0}
-                max={(i ? field.heightMeters : field.widthMeters) * 100}
-                step={0.1}
+                key={label}
+                label={label}
+                value={size[i]!}
                 disabled={locked}
-                onCommit={(value) => apply({ ...item, center: { ...center, [key]: value / 100 } })}
+                min={limits[i]!.min * 100}
+                max={limits[i]!.max * 100}
+                step={0.5}
+                onValidationReset={() => setError('')}
+                onCommit={(value) => {
+                  const dimensions: Centimeters = [...size];
+                  dimensions[i] = value;
+                  return change(dimensions);
+                }}
               />
-            ))}
-            <RoboticsNumberField
-              label="Z, см"
-              value={100 * (selected?.baseHeightMeters ?? item.baseHeightMeters ?? floor)}
-              min={0}
-              max={100}
-              step={0.1}
-              disabled={locked || !spatial}
-              onCommit={(value) => apply({ ...item, baseHeightMeters: value / 100 })}
-            />
-          </div>
-          <div className="studio-card-precise">
-            {item.kind !== 'ball' && (
-              <>
-                <label>
-                  Ось поворота
-                  <select
-                    aria-label="Ось точного поворота"
-                    value={activeAxis}
-                    disabled={locked || !onTilt}
-                    onChange={(e) => setAxis(e.currentTarget.value as typeof axis)}
-                  >
-                    {onTilt && (
-                      <>
-                        <option>X</option>
-                        <option>Y</option>
-                      </>
-                    )}
-                    <option>Z</option>
-                  </select>
-                </label>
-                <RoboticsNumberField
-                  key={activeAxis}
-                  label="Угол, °"
-                  min={-360}
-                  max={360}
-                  step={1}
-                  value={(rotation * 180) / Math.PI}
-                  disabled={locked}
-                  onCommit={(value) => {
-                    const delta = (value * Math.PI) / 180 - rotation;
-                    if (activeAxis !== 'Z' && onTilt) return onTilt(activeAxis, delta);
-                    return turnInPlane((delta * 180) / Math.PI);
-                  }}
-                />
-              </>
-            )}
-            {variants.length > 1 && (
-              <label className="studio-card-variant">
-                Вариант предмета
-                <select
-                  aria-label="Вариант предмета"
-                  disabled={locked}
-                  value={item.id}
-                  onChange={(event) => {
-                    const chosen = variants.find((c) => c.id === event.currentTarget.value);
-                    if (chosen) apply({ ...item, ...chosen, fixed });
-                  }}
-                >
-                  {variants.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
-        </>
-      )}
-      {(massOpen || expanded) && (
-        <div className="studio-mass-inputs">
-          <label>
-            Масса
-            <select
-              aria-label="Расчёт массы"
-              value={massMode}
+            ) : (
+              <span key={label} title="Размер стандартного предмета">
+                {label}
+                <b>{displayNumber.format(size[i]!)}</b>
+              </span>
+            ),
+          )}
+          <div className="studio-object-material">
+            <span>Материал</span>
+            <StudioChoice
+              kind={finish.material}
+              options={ROBOTICS_OBJECT_MATERIALS}
+              label="Материал предмета"
+              caption="Материалы"
+              className="studio-select-material"
+              materials
               disabled={locked}
-              onChange={(e) =>
-                configure({ massMode: e.currentTarget.value === 'manual' ? 'manual' : 'auto' })
-              }
+              choose={(id) => change(size, id)}
+              render={(id) => (
+                <>
+                  <i style={{ backgroundColor: finishes[id][0] }} />
+                  {materialLabel[id]}
+                </>
+              )}
             >
-              <option value="auto">{editable ? 'По материалу' : 'По образцу'}</option>
-              <option value="manual">Вручную</option>
-            </select>
-          </label>
-          <RoboticsNumberField
-            label="Масса, г"
-            value={mass * 1000}
-            min={item.kind === 'ball' ? 1 : 0.1}
-            max={item.kind === 'wall' ? 30000 : 5000}
-            step={0.1}
-            disabled={locked || massMode !== 'manual'}
-            onCommit={(value) => configure({ massMode: 'manual' }, value / 1000)}
-          />
-          {editable &&
-            massMode === 'auto' &&
-            (finish.material === 'plastic' ||
-              finish.material === 'paper' ||
-              finish.material === 'pvc') && (
-              <>
-                <RoboticsNumberField
-                  label="Стенка, мм"
-                  min={0.5}
-                  max={30}
-                  step={0.5}
-                  disabled={locked}
-                  value={finish.shellMm ?? 2}
-                  onCommit={(shellMm) => configure({ shellMm, massMode: 'auto' })}
-                />
-                {finish.material === 'plastic' && (
-                  <RoboticsNumberField
-                    label="Заполнение, %"
-                    min={0}
-                    max={100}
-                    step={5}
-                    disabled={locked}
-                    value={finish.infillPercent ?? 20}
-                    onCommit={(infillPercent) => configure({ infillPercent, massMode: 'auto' })}
-                  />
-                )}
-              </>
-            )}
-          <label>
-            Цвет
-            <input
-              type="color"
-              aria-label="Цвет предмета"
-              disabled={locked}
-              value={finish.color}
-              onChange={(e) => configure({ color: e.currentTarget.value })}
-            />
-          </label>
-          <small>
-            {massMode === 'manual'
-              ? 'При смене размера масса сохранится.'
-              : editable
-                ? 'Оценка по форме и материалу.'
-                : 'Масса готового образца.'}
-          </small>
+              <i style={{ backgroundColor: finish.color }} />
+              <span title={materialLabel[finish.material]}>{materialLabel[finish.material]}</span>
+            </StudioChoice>
+          </div>
         </div>
-      )}
-      {error && <p role="alert">{error}</p>}
-      {info && (
-        <p>
-          {fieldItemNote(item.id)} {size.map((n) => displayNumber.format(n * 10)).join(' × ')} мм ·{' '}
-          {materialLabel[finish.material]}
-        </p>
-      )}
-      <div className="studio-object-turns">
-        <button
-          type="button"
-          aria-label={motion}
-          title={motion}
-          className="studio-object-motion"
-          aria-pressed={fixed}
-          disabled={item.kind !== 'box'}
-          onClick={() => change(size, finish.material, false, { fixed: !fixed })}
-        >
-          <StudioIcon name={fixed ? 'pin' : 'move'} />
-        </button>
-        {(canTip || onTilt) &&
-          (['X', 'Y'] as const).map((axis) => (
+        <div className="studio-object-turns">
+          <button
+            type="button"
+            aria-label={motion}
+            title={motion}
+            className="studio-object-motion"
+            aria-pressed={fixed}
+            disabled={item.kind !== 'box'}
+            onClick={() => change(size, finish.material, false, { fixed: !fixed })}
+          >
+            <StudioIcon name={fixed ? 'pin' : 'move'} />
+          </button>
+          {(canTip || onTilt) &&
+            (['X', 'Y'] as const).map((axis) => (
+              <button
+                type="button"
+                key={axis}
+                aria-label={'Повернуть вокруг ' + axis + ' на 90°'}
+                title={'Повернуть вокруг ' + axis + ' на 90°'}
+                disabled={locked}
+                onClick={() => (onTilt ? onTilt(axis, Math.PI / 2) : turn(axis === 'X' ? 0 : 1))}
+              >
+                <StudioIcon name="rotate" />
+                {axis}
+              </button>
+            ))}
+          {item.kind !== 'ball' && (
             <button
               type="button"
-              key={axis}
-              aria-label={'Повернуть вокруг ' + axis + ' на 90°'}
-              title={'Повернуть вокруг ' + axis + ' на 90°'}
+              title="Повернуть в плоскости поля"
+              aria-label="Повернуть вокруг Z на 90°"
               disabled={locked}
-              onClick={() => (onTilt ? onTilt(axis, Math.PI / 2) : turn(axis === 'X' ? 0 : 1))}
+              onClick={() => turnInPlane(90)}
             >
-              <StudioIcon name="rotate" />
-              {axis}
+              <StudioIcon name="rotate" />Z
             </button>
-          ))}
-        {item.kind !== 'ball' && (
-          <button
-            type="button"
-            title="Повернуть в плоскости поля"
-            aria-label="Повернуть вокруг Z на 90°"
-            disabled={locked}
-            onClick={() => turnInPlane(90)}
-          >
-            <StudioIcon name="rotate" />Z
-          </button>
+          )}
+          {item.kind !== 'ball' && (
+            <button
+              type="button"
+              aria-label="Точный поворот"
+              title="Точный поворот в плоскости поля"
+              aria-expanded={precise}
+              disabled={locked}
+              onClick={() => setPrecise(!precise)}
+            >
+              <StudioIcon name="tune" />
+            </button>
+          )}
+          {selected && (
+            <button type="button" onClick={onSettings} title="Открыть свойства предмета">
+              <StudioIcon name="measure" />
+              Свойства
+            </button>
+          )}
+          {slope !== undefined && (
+            <output
+              className="studio-field-slope"
+              title="Наклон поверхности"
+              aria-label="Наклон поверхности"
+            >
+              <StudioIcon name="measure" /> <b>{massFormat.format(slope)}°</b>
+            </output>
+          )}
+        </div>
+        {expanded && (
+          <>
+            <div className="studio-card-coordinates">
+              {(['xMeters', 'yMeters'] as const).map((key, i) => (
+                <RoboticsNumberField
+                  key={key}
+                  label={i ? 'Y, см' : 'X, см'}
+                  value={center[key] * 100}
+                  min={0}
+                  max={(i ? field.heightMeters : field.widthMeters) * 100}
+                  step={0.1}
+                  disabled={locked}
+                  onCommit={(value) =>
+                    apply({ ...item, center: { ...center, [key]: value / 100 } })
+                  }
+                />
+              ))}
+              <RoboticsNumberField
+                label="Z, см"
+                value={100 * (selected?.baseHeightMeters ?? item.baseHeightMeters ?? floor)}
+                min={0}
+                max={100}
+                step={0.1}
+                disabled={locked || !spatial}
+                onCommit={(value) => apply({ ...item, baseHeightMeters: value / 100 })}
+              />
+            </div>
+            <div className="studio-card-precise">
+              {item.kind !== 'ball' && (
+                <>
+                  <label>
+                    Ось поворота
+                    <select
+                      aria-label="Ось точного поворота"
+                      value={activeAxis}
+                      disabled={locked || !onTilt}
+                      onChange={(e) => setAxis(e.currentTarget.value as typeof axis)}
+                    >
+                      {onTilt && (
+                        <>
+                          <option>X</option>
+                          <option>Y</option>
+                        </>
+                      )}
+                      <option>Z</option>
+                    </select>
+                  </label>
+                  <RoboticsNumberField
+                    key={activeAxis}
+                    label="Угол, °"
+                    min={-360}
+                    max={360}
+                    step={1}
+                    value={(rotation * 180) / Math.PI}
+                    disabled={locked}
+                    onCommit={(value) => {
+                      const delta = (value * Math.PI) / 180 - rotation;
+                      if (activeAxis !== 'Z' && onTilt) return onTilt(activeAxis, delta);
+                      return turnInPlane((delta * 180) / Math.PI);
+                    }}
+                  />
+                </>
+              )}
+              {variants.length > 1 && (
+                <label className="studio-card-variant">
+                  Вариант предмета
+                  <select
+                    aria-label="Вариант предмета"
+                    disabled={locked}
+                    value={item.id}
+                    onChange={(event) => {
+                      const chosen = variants.find((c) => c.id === event.currentTarget.value);
+                      if (chosen) apply({ ...item, ...chosen, fixed });
+                    }}
+                  >
+                    {variants.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+          </>
         )}
-        {item.kind !== 'ball' && (
-          <button
-            type="button"
-            aria-label="Точный поворот"
-            title="Точный поворот в плоскости поля"
-            aria-expanded={precise}
-            disabled={locked}
-            onClick={() => setPrecise(!precise)}
-          >
-            <StudioIcon name="tune" />
-          </button>
+        {(massOpen || expanded) && (
+          <div className="studio-mass-inputs">
+            <label>
+              Масса
+              <select
+                aria-label="Расчёт массы"
+                value={massMode}
+                disabled={locked}
+                onChange={(e) =>
+                  configure({ massMode: e.currentTarget.value === 'manual' ? 'manual' : 'auto' })
+                }
+              >
+                <option value="auto">{editable ? 'По материалу' : 'По образцу'}</option>
+                <option value="manual">Вручную</option>
+              </select>
+            </label>
+            <RoboticsNumberField
+              label="Масса, г"
+              value={mass * 1000}
+              min={item.kind === 'ball' ? 1 : 0.1}
+              max={item.kind === 'wall' ? 30000 : 5000}
+              step={0.1}
+              disabled={locked || massMode !== 'manual'}
+              onCommit={(value) => configure({ massMode: 'manual' }, value / 1000)}
+            />
+            {editable &&
+              massMode === 'auto' &&
+              (finish.material === 'plastic' ||
+                finish.material === 'paper' ||
+                finish.material === 'pvc') && (
+                <>
+                  <RoboticsNumberField
+                    label="Стенка, мм"
+                    min={0.5}
+                    max={30}
+                    step={0.5}
+                    disabled={locked}
+                    value={finish.shellMm ?? 2}
+                    onCommit={(shellMm) => configure({ shellMm, massMode: 'auto' })}
+                  />
+                  {finish.material === 'plastic' && (
+                    <RoboticsNumberField
+                      label="Заполнение, %"
+                      min={0}
+                      max={100}
+                      step={5}
+                      disabled={locked}
+                      value={finish.infillPercent ?? 20}
+                      onCommit={(infillPercent) => configure({ infillPercent, massMode: 'auto' })}
+                    />
+                  )}
+                </>
+              )}
+            <label>
+              Цвет
+              <input
+                type="color"
+                aria-label="Цвет предмета"
+                disabled={locked}
+                value={finish.color}
+                onChange={(e) => configure({ color: e.currentTarget.value })}
+              />
+            </label>
+            <small>
+              {massMode === 'manual'
+                ? 'При смене размера масса сохранится.'
+                : editable
+                  ? 'Оценка по форме и материалу.'
+                  : 'Масса готового образца.'}
+            </small>
+          </div>
         )}
-        {selected && (
-          <button type="button" onClick={onSettings} title="Открыть свойства предмета">
-            <StudioIcon name="measure" />
-            Свойства
-          </button>
+        {error && <p role="alert">{error}</p>}
+        {info && (
+          <p>
+            {fieldItemNote(item.id)} {size.map((n) => displayNumber.format(n * 10)).join(' × ')} мм
+            · {materialLabel[finish.material]}
+          </p>
         )}
       </div>
       {precise && !locked && item.kind !== 'ball' && (
         <FieldRotationDialog
+          initialAxis={activeAxis}
           onTilt={onTilt}
           onClose={() => setPrecise(false)}
           onApply={turnInPlane}
