@@ -14,8 +14,6 @@ export interface ChessNetworkTransaction {
   query<T>(sql: string, values?: unknown[]): Promise<T>;
 }
 type Inbox = { playerId: string; incoming: { id: string; expiresAt: number }[] };
-const MAX_INBOX_TRANSACTIONS_PER_CHECKOUT = 4;
-const INBOX_HANDOFF_WINDOW_MS = 250;
 type InboxRead = {
   game: 'chess' | 'checkers';
   withCards: boolean;
@@ -208,8 +206,7 @@ export class PgChessNetworkRepository {
     delete slot.inbox;
     const client = lease?.client ?? (await this.pool.connect());
     timer.reusedCheckout = !!lease;
-    const until = lease?.until ?? performance.now() + INBOX_HANDOFF_WINDOW_MS;
-    const remaining = lease ? lease.remaining - 1 : MAX_INBOX_TRANSACTIONS_PER_CHECKOUT - 1;
+    const acquiredAt = lease?.acquiredAt ?? performance.now();
     let discard = false;
     let inboxCommitted = false;
     try {
@@ -269,11 +266,10 @@ export class PgChessNetworkRepository {
         const commit = await client.query('COMMIT');
         inboxCommitted = !!closePair && commit.command === 'COMMIT';
       }
-      // Release all locks and transaction-local identity first. Share only
-      // the physical checkout, for up to four consecutive inbox transactions
-      // and only while the original 250ms handoff window is open.
-      if (inboxCommitted && !this.pool.ending && remaining > 0 && performance.now() < until) {
-        slot.inbox = { client, remaining, until };
+      // Only a confirmed COMMIT clears locks and transaction-local identity.
+      // The scheduler either hands off synchronously or releases immediately.
+      if (inboxCommitted && !this.pool.ending) {
+        slot.inbox = { client, acquiredAt, transactions: (lease?.transactions ?? 0) + 1 };
       }
       return result;
     } catch (error) {

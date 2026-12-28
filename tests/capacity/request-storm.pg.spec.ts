@@ -812,6 +812,16 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
               responses: reads.length,
               transactions: transactions.length,
               checkouts: transactions.filter((read) => !read.reusedCheckout).length,
+              // Count time spent waiting for pg once per actual transaction,
+              // never twice for a pupil with two paired game responses.
+              checkoutMs: stormQuantiles(
+                transactions.filter((read) => !read.reusedCheckout).map((read) => read.times.pool),
+              ),
+              totalPoolMs: transactions.reduce((sum, read) => sum + read.times.pool, 0),
+              totalHeldMs: transactions.reduce(
+                (sum, read) => sum + read.elapsedMs - read.times.slot,
+                0,
+              ),
               slotMs: stormQuantiles(reads.map((read) => read.times.slot)),
               transactionSlotMs: stormQuantiles(transactions.map((read) => read.times.slot)),
               heldMs: stormQuantiles(transactions.map((read) => read.elapsedMs - read.times.slot)),
