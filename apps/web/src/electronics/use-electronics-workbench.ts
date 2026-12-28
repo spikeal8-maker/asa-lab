@@ -1,7 +1,6 @@
 import { compactWorkbench, emptyInitialViewport, sceneViewport } from './scene-viewport';
 import { ordinaryLedVisualState } from './component-result-presentation';
 import {
-  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -65,11 +64,7 @@ import {
 } from './workbench-geometry';
 import { useWorkbenchButtonPresses } from './use-workbench-button-presses';
 import { useWorkbenchProjectState } from './use-workbench-project-state';
-import {
-  LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS,
-  LedTemporalPresentation,
-  classroomRequestedHorizon,
-} from './led-temporal-presentation';
+import { LedTemporalPresentation, classroomRequestedHorizon } from './led-temporal-presentation';
 import type { LedAssetPreparation, LedAssetReadiness } from './ProductionComponentVisual';
 import {
   NativeOpticalPresentation,
@@ -134,7 +129,7 @@ import type {
   LiveSimulationInputBudget,
 } from './live-simulation-worker-controller';
 import { loadSimulationWorkerController } from './load-simulation-worker-controller';
-import { electronicsColdStartBudgetMs } from './simulation-startup-budget';
+import { createSimulationStartup } from './simulation-startup-budget';
 import {
   circuitStateMessage,
   SimulationFailure,
@@ -724,18 +719,7 @@ export function useElectronicsWorkbenchHost(
     let latestResult: SolveResult | null = null;
     let latestResultDocument: SchematicDocument | null = null;
     let latestCommittedHorizon = 0;
-    let generationConfirmed = false;
     let opticsIdle = false;
-    // Time to the first accepted result includes lazy module loading and Worker startup.
-    // It is deliberately independent of the canonical Arduino clock and Run timing.
-    const startupBudgetMs = electronicsColdStartBudgetMs(
-      import.meta.env.VITE_ASA_ELECTRONICS_STARTUP_PROFILE,
-    );
-    let startupTimer: number | null = null;
-    const clearStartupTimer = () => {
-      if (startupTimer !== null) window.clearTimeout(startupTimer);
-      startupTimer = null;
-    };
     let previousSerial: readonly WorkbenchSerialProjection[] = [];
     let lastCircuitMessage: SimulationStatusMessage | null = null;
     let pending: PendingOpticalObservation | null = null;
@@ -752,8 +736,7 @@ export function useElectronicsWorkbenchHost(
     let hostTransitionPending = false;
     let paceTransition = 0;
     const settlePause = () => {
-      if (!pending && !publishing && displayed && generationConfirmed)
-        simulationPacing.settlePause();
+      if (!pending && !publishing && displayed && startup.confirmed) simulationPacing.settlePause();
     };
     settleSimulationPauseRef.current = settlePause;
     const changePace = (rate: number) => {
@@ -1118,7 +1101,7 @@ export function useElectronicsWorkbenchHost(
     simulationCommandRef.current = dispatch;
     const fail = (failure: SimulationFailure) => {
       if (!currentSession()) return;
-      clearStartupTimer();
+      startup.cancel();
       active = false;
       pendingCommands.length = 0;
       if (reportSimulationDiagnostics)
@@ -1136,19 +1119,15 @@ export function useElectronicsWorkbenchHost(
       setArduinoSerialByBoard({});
       setSimulationMessage(simulationFailureMessage(failure));
     };
-    const armStartupDeadline = () => {
-      clearStartupTimer();
-      startupTimer = window.setTimeout(() => {
-        if (!currentSession() || generationConfirmed) return;
-        fail(
-          new SimulationFailure(
-            'technical',
-            'startup-timeout',
-            `Подготовка моделирования не завершилась за ${startupBudgetMs / 1000} секунд. Повторите запуск.`,
-          ),
-        );
-      }, startupBudgetMs);
-    };
+    const startup = createSimulationStartup({
+      profile: import.meta.env.VITE_ASA_ELECTRONICS_STARTUP_PROFILE,
+      current: currentSession,
+      fail,
+      showRunning() {
+        setGenerationPending(false);
+        confirmSimulationStarted();
+      },
+    });
     const start = (worker: ElectronicsLiveSimulationWorkerController) => {
       if (!currentSession()) return;
       controller = worker;
@@ -1186,10 +1165,9 @@ export function useElectronicsWorkbenchHost(
           if (!currentSession()) return;
           // A real Reset starts a new generation and receives a new budget.
           // The first generation keeps the deadline armed before module import.
-          if (generationConfirmed) armStartupDeadline();
+          if (startup.confirmed) startup.arm();
           simulationStartedAtRef.current = null;
           normalHostClockRef.current = false;
-          generationConfirmed = false;
           lastCircuitMessage = null;
           setGenerationPending(true);
           setCommittedHorizonMicroseconds(0);
@@ -1216,7 +1194,7 @@ export function useElectronicsWorkbenchHost(
           if (
             !currentSession() ||
             !session?.active ||
-            generationConfirmed ||
+            startup.confirmed ||
             displayed ||
             pending ||
             publishing ||
@@ -1287,32 +1265,11 @@ export function useElectronicsWorkbenchHost(
             lastCircuitMessage = message;
             setSimulationMessage(message);
           }
-          if (!generationConfirmed) {
-            generationConfirmed = true;
-            clearStartupTimer();
-            // A cold toolbar/inspector render can otherwise block receipt
-            // of the first positive slice while the OFF vector is mounting.
-            // Only the status UI is interruptible. The clock, the native
-            // image leases and their layout acknowledgements stay synchronous.
-            const showRunning = () => {
-              setGenerationPending(false);
-              confirmSimulationStarted();
-            };
-            if (!ledTemporal?.components.length || simulationPacing.explicit) showRunning();
-            else if (!nativeOpticalPresentation.getSnapshot().preparation?.assets.size)
-              startTransition(showRunning);
-            else {
-              // Preflight has warmed a lit image for the pending first transition.
-              // Even interruptible React work can consume the first refresh.
-              // Give the first LED observation one window before rendering the
-              // toolbar. Stop, failure and a new generation clear this timer.
-              startupTimer = window.setTimeout(() => {
-                startupTimer = null;
-                // Suspense may detach the layout without ending this run.
-                if (currentSession() && generationConfirmed) startTransition(showRunning);
-              }, LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS / 1000);
-            }
-          }
+          if (!startup.confirmed)
+            startup.accept(
+              !!ledTemporal?.components.length && !simulationPacing.explicit,
+              !!nativeOpticalPresentation.getSnapshot().preparation?.assets.size,
+            );
           if (ledTemporal && opticsIdle) queueMicrotask(publishElapsedFrame);
           queueNativePreparation();
         },
@@ -1357,7 +1314,7 @@ export function useElectronicsWorkbenchHost(
       pendingCommands.length = 0;
     };
     // Arm before loading a lazy controller, not after the first Worker response.
-    armStartupDeadline();
+    startup.arm();
     setGenerationPending(true);
     if (controller) start(controller);
     else {
@@ -1373,7 +1330,7 @@ export function useElectronicsWorkbenchHost(
     }
     return () => {
       active = false;
-      clearStartupTimer();
+      startup.cancel();
       if (animationFrame !== null) window.cancelAnimationFrame(animationFrame);
       pendingCommands.length = 0;
       ledPresentation.reset();
