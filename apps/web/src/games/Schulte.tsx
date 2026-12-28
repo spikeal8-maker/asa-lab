@@ -1,5 +1,5 @@
 import { observeSchulte, submitSchulte } from './schulte-score';
-import { useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { call } from '../api-call';
 import { Podium, Period, useCircles, useScores, seconds } from './Champions';
 import './schulte.css';
@@ -21,16 +21,12 @@ function Timer({ start }: { start: number }) {
   }, [start]);
   return <time>{seconds(ms)}</time>;
 }
-export default function Schulte({ back }: { back: () => void }) {
-  const { scope, picker, ready, reconnect } = useCircles();
-  const [size, setSize] = useState(5);
-  const [round, setRound] = useState<Round>(() => ({ board: shuffle(5) }));
-  const [steps, setSteps] = useState<number[]>([]);
-  const [mistakes, setMistakes] = useState(0);
-  const [wrong, setWrong] = useState(-1);
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [startTime, setStartTime] = useState(0);
+
+const SchulteRecords = memo(function SchulteRecords({
+  size,
+  scope,
+  picker,
+}: Pick<ReturnType<typeof useCircles>, 'scope' | 'picker'> & { size: number }) {
   const [revision, setRevision] = useState(0);
   const scores = useScores('schulte', scope, size, revision);
   useEffect(() => {
@@ -38,6 +34,69 @@ export default function Schulte({ back }: { back: () => void }) {
     window.addEventListener('schulte-score', refresh);
     return () => window.removeEventListener('schulte-score', refresh);
   }, []);
+
+  const record = (ms: number | null | undefined) => (ms ? seconds(ms) : '—');
+
+  return (
+    <Podium scores={scores} title={'Шульте · ' + size + '×' + size}>
+      <div className="game-filters">
+        {picker}
+        <Period scores={scores} />
+      </div>
+      <div className="st-record">
+        <div>
+          <span>Личный рекорд</span>
+          <strong>{record(scores.data?.personal)}</strong>
+        </div>
+        <div>
+          <span>За {scores.days} дней</span>
+          <strong>{record(scores.data?.recent)}</strong>
+        </div>
+      </div>
+    </Podium>
+  );
+});
+
+const Cell = memo(function Cell({
+  n,
+  index,
+  playing,
+  found,
+  wrong,
+  onPick,
+}: {
+  n: number;
+  index: number;
+  playing: boolean;
+  found: boolean;
+  wrong: boolean;
+  onPick: (index: number) => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={!playing || found}
+      className={wrong ? 'st-wrong' : found ? 'st-found' : !playing && n === 1 ? 'st-one' : ''}
+      onClick={() => onPick(index)}
+    >
+      {n}
+    </button>
+  );
+});
+
+export default function Schulte({ back }: { back: () => void }) {
+  const { scope, picker, ready, reconnect } = useCircles();
+  const [size, setSize] = useState(5);
+  const [round, setRound] = useState<Round>(() => ({ board: shuffle(5) }));
+
+  // Several clicks can arrive before React commits the next frame.
+  const trail = useRef<number[] | null>(null);
+  const [found, setFound] = useState(0);
+  const [mistakes, setMistakes] = useState(0);
+  const [wrong, setWrong] = useState(-1);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [startTime, setStartTime] = useState(0);
   useEffect(
     () =>
       observeSchulte(({ token, localMs, temporary, receipt }) => {
@@ -63,12 +122,13 @@ export default function Schulte({ back }: { back: () => void }) {
       }),
     [round.token],
   );
-  const playing = startTime > 0 && steps.length < size * size;
+  const playing = startTime > 0 && found < size * size;
   const reset = (n: number) => {
     setSize(n);
     setRound({ board: shuffle(n) });
     setStartTime(0);
-    setSteps([]);
+    trail.current = null;
+    setFound(0);
     setMistakes(0);
     setMessage('');
     setWrong(-1);
@@ -97,33 +157,40 @@ export default function Schulte({ back }: { back: () => void }) {
       }
       game = { ...result.data, ...(scope ? { scope } : {}) };
     }
-    setSteps([]);
+    trail.current = [];
+    setFound(0);
     setMistakes(0);
     setWrong(-1);
     setRound(game);
     setStartTime(performance.now());
     setBusy(false);
   }
-  async function pick(i: number) {
-    if (!playing || busy) return;
-    if (round.board[i] !== steps.length + 1) {
-      setMistakes(mistakes + 1);
-      setWrong(i);
-      return;
-    }
-    setWrong(-1);
-    const next = [...steps, i];
-    setSteps(next);
-    if (next.length < size * size) return;
-    const localMs = Math.round(performance.now() - startTime);
-    if (!round.token || !round.scope) {
-      setMessage('Тренировка · ' + seconds(localMs));
-      return;
-    }
-    if (!submitSchulte({ scope: round.scope, size, steps: next, token: round.token, localMs }))
-      setMessage(seconds(localMs) + ' · Войдите в свою учётную запись для зачёта.');
-  }
-  const record = (ms: number | null | undefined) => (ms ? seconds(ms) : '—');
+
+  const pick = useCallback(
+    (i: number) => {
+      const steps = trail.current;
+      const n = round.board[i];
+      if (!steps || n === undefined || n <= steps.length) return;
+      if (n !== steps.length + 1) {
+        setMistakes((count) => count + 1);
+        setWrong(i);
+        return;
+      }
+      setWrong(-1);
+      steps.push(i);
+      setFound(steps.length);
+      if (steps.length < round.board.length) return;
+      trail.current = null;
+      const localMs = Math.round(performance.now() - startTime);
+      if (!round.token || !round.scope) {
+        setMessage('Тренировка · ' + seconds(localMs));
+        return;
+      }
+      if (!submitSchulte({ scope: round.scope, size, steps, token: round.token, localMs }))
+        setMessage(seconds(localMs) + ' · Войдите в свою учётную запись для зачёта.');
+    },
+    [round, size, startTime],
+  );
   return (
     <main className="portal-content" id="main-content">
       <div className="schulte">
@@ -133,22 +200,7 @@ export default function Schulte({ back }: { back: () => void }) {
           </button>
           <h1>Таблица Шульте</h1>
           {reconnect}
-          <Podium scores={scores} title={'Шульте · ' + size + '×' + size}>
-            <div className="game-filters">
-              {!playing && !busy && picker}
-              <Period scores={scores} />
-            </div>
-            <div className="st-record">
-              <div>
-                <span>Личный рекорд</span>
-                <strong>{record(scores.data?.personal)}</strong>
-              </div>
-              <div>
-                <span>За {scores.days} дней</span>
-                <strong>{record(scores.data?.recent)}</strong>
-              </div>
-            </div>
-          </Podium>
+          <SchulteRecords size={size} scope={scope} picker={playing || busy ? null : picker} />
         </header>
         <div className="st-layout">
           <section className="st-arena">
@@ -156,7 +208,7 @@ export default function Schulte({ back }: { back: () => void }) {
               {playing ? (
                 <>
                   <strong>
-                    Найдите <em>{steps.length + 1}</em>
+                    Найдите <em>{found + 1}</em>
                   </strong>
                   <span>{round.token ? 'На время' : 'Тренировка'}</span>
                   <Timer start={startTime} />
@@ -180,10 +232,17 @@ export default function Schulte({ back }: { back: () => void }) {
                 </>
               )}
             </div>
-            <div className="st-line">
-              <i style={{ width: (100 * steps.length) / (size * size) + '%' }} />
+
+            <div
+              className="st-line"
+              role="progressbar"
+              aria-label="Найдено чисел"
+              aria-valuenow={found}
+              aria-valuemax={size * size}
+            >
+              <i style={{ transform: 'scaleX(' + found / (size * size) + ')' }} />
             </div>
-            {steps.length === size * size ? (
+            {found === size * size ? (
               <div className="st-finish">
                 <svg width="66" height="66" viewBox="0 0 64 64" aria-hidden="true">
                   <circle cx="32" cy="32" r="31" fill="var(--asa-cyan-100)" />
@@ -205,7 +264,7 @@ export default function Schulte({ back }: { back: () => void }) {
                 </svg>
                 <strong role="status">{message}</strong>
                 <span>
-                  Найдено {steps.length} из {size * size} · Ошибок {mistakes}
+                  Найдено {found} из {size * size} · Ошибок {mistakes}
                 </span>
               </div>
             ) : (
@@ -215,30 +274,22 @@ export default function Schulte({ back }: { back: () => void }) {
                 style={{ gridTemplateColumns: 'repeat(' + size + ',1fr)' }}
               >
                 {round.board.map((n, i) => (
-                  <button
-                    type="button"
+                  <Cell
                     key={i}
-                    disabled={!playing || n <= steps.length}
-                    className={
-                      wrong === i
-                        ? 'st-wrong'
-                        : playing && n <= steps.length
-                          ? 'st-found'
-                          : !playing && n === 1
-                            ? 'st-one'
-                            : ''
-                    }
-                    onClick={() => void pick(i)}
-                  >
-                    {n}
-                  </button>
+                    index={i}
+                    n={n}
+                    playing={playing}
+                    found={n <= found}
+                    wrong={wrong === i}
+                    onPick={pick}
+                  />
                 ))}
               </div>
             )}
             {playing ? (
               <div className="st-controls">
                 <span>
-                  {steps.length} из {size * size} · Ошибок {mistakes}
+                  {found} из {size * size} · Ошибок {mistakes}
                 </span>
                 <button type="button" onClick={() => reset(size)}>
                   Прервать попытку
@@ -246,7 +297,7 @@ export default function Schulte({ back }: { back: () => void }) {
               </div>
             ) : (
               <>
-                {!steps.length && message && (
+                {!found && message && (
                   <div className="st-result" role="status">
                     {message}
                   </div>
@@ -259,7 +310,7 @@ export default function Schulte({ back }: { back: () => void }) {
                       className="st-play"
                       onClick={() => void begin(true)}
                     >
-                      {busy ? 'Получаем поле…' : steps.length ? 'Ещё раз' : 'Начать игру'}{' '}
+                      {busy ? 'Получаем поле…' : found ? 'Ещё раз' : 'Начать игру'}{' '}
                       <span aria-hidden="true">▶</span>
                     </button>
                   )}

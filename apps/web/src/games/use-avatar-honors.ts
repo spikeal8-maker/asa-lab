@@ -96,7 +96,7 @@ export function useAvatarHonors(actor: string, classroom?: string) {
           /* Optional decorations cannot block the portal. */
         });
     };
-    const events = ['network-victory', 'bot-score', 'schulte-score'];
+    const events = ['network-victory', 'bot-score', 'schulte-score', 'memory-score'];
     const refresh = () => {
       if (!current || classroom) return;
       cached = undefined;

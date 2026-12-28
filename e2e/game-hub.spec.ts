@@ -4,6 +4,7 @@ import { e2eAdminPool, seedTeacher } from './seed';
 import { loginWithOrganization } from './organization-login';
 import { openChessGame } from './open-chess-game';
 import { openCheckersGame } from './open-checkers-game';
+import './number-memory';
 
 // Keep reload and retry timing independent of the external messenger SDK.
 test.beforeEach(async ({ page }) => {
@@ -95,6 +96,10 @@ for (const game of ['chess', 'checkers'] as const) {
           "INSERT INTO games.schulte_times(player_id,size,elapsed,circle,affiliations) VALUES($1,4,7000,'platform','[]')",
           [peer.playerId],
         );
+        await db.query(
+          "INSERT INTO games.memory_scores(player_id,points,circle,affiliations) VALUES($1,3,'platform','[]')",
+          [peer.playerId],
+        );
         const row = page.locator('[data-player-id="' + peer.playerId + '"]');
         await expect(row).toBeVisible({ timeout: 40_000 });
         const search = page.getByRole('searchbox', { name: 'Поиск по игровому имени' });
@@ -138,8 +143,8 @@ for (const game of ['chess', 'checkers'] as const) {
         }
         for (const [i, participant] of players.entries()) {
           const live = participant.locator('.asa-live-player');
-          await expect(live.first().locator('.asa-live-avatar svg g')).toHaveCount(i ? 1 : 3);
-          await expect(live.last().locator('.asa-live-avatar svg g')).toHaveCount(i ? 3 : 1);
+          await expect(live.first().locator('.asa-live-avatar svg g')).toHaveCount(i ? 1 : 4);
+          await expect(live.last().locator('.asa-live-avatar svg g')).toHaveCount(i ? 4 : 1);
           await expect(live.first()).toContainText(i ? 'Фокс' : 'Луна');
         }
         for (const width of [320, 360, 1280]) {
@@ -170,10 +175,10 @@ for (const game of ['chess', 'checkers'] as const) {
         // The global shell is shared with the classroom and account settings.
         await other.goto(new URL('/#/account', other.url()).href);
         await other.reload();
-        await expect(other.locator('.portal-user-avatar .avatar-medals svg g')).toHaveCount(3);
+        await expect(other.locator('.portal-user-avatar .avatar-medals svg g')).toHaveCount(4);
         await expect(
           other.locator('.account-avatar-preview-button .avatar-medals svg g'),
-        ).toHaveCount(3);
+        ).toHaveCount(4);
         await other.screenshot({ path: info.outputPath(game + '-profile.png') });
       } finally {
         await ctx.close();
@@ -181,6 +186,7 @@ for (const game of ['chess', 'checkers'] as const) {
           "DELETE FROM games.bot_wins WHERE player_id=ANY($1::uuid[]) AND fingerprint='test-live'",
           [ids],
         );
+        await db.query('DELETE FROM games.memory_scores WHERE player_id=ANY($1::uuid[])', [ids]);
         await db.query('DELETE FROM games.schulte_times WHERE player_id=ANY($1::uuid[])', [ids]);
         await db.end();
       }
@@ -228,6 +234,103 @@ test('Game hub: Checkers pauses stale writes and keeps the latest local move dow
     await expect(restore).toHaveCount(0);
     await expect(page.getByText('Открыта версия с сервера.')).toBeVisible();
     expect(writes).toBe(1);
+  } finally {
+    await db.end();
+  }
+});
+
+test('Game hub: Schulte 8×8 handles bursts and keyboard input without losing moves', async ({
+  page,
+}, info) => {
+  const db = e2eAdminPool();
+  try {
+    await loginWithOrganization(page, await seedTeacher(db, 'schulte-burst'));
+    await page.goto('/#/games');
+    await page.getByRole('button', { name: /Таблица Шульте/ }).click();
+    await page.getByRole('button', { name: '8×8', exact: true }).click();
+    const writes: string[] = [];
+    page.on('request', (req) => {
+      if (new URL(req.url()).pathname === '/api/games/schulte/round') writes.push(req.method());
+    });
+    const practice = page.getByRole('button', { name: 'Тренировка', exact: true });
+    const grid = page.locator('.schulte-grid');
+    const number = (n: number) => grid.getByRole('button', { name: String(n), exact: true });
+    const finish = page.locator('.st-finish');
+    await practice.click();
+    await expect(number(1)).toBeEnabled();
+    await grid.evaluate((root) => {
+      const cells = Array.from(root.querySelectorAll('button')).sort(
+        (a, b) => Number(a.textContent) - Number(b.textContent),
+      );
+      // One JS task, including two mistakes and repeats before the next render.
+      cells[1]!.click();
+      cells[2]!.click();
+      for (const cell of cells) {
+        cell.click();
+        cell.click();
+      }
+    });
+    await expect(finish).toContainText('Тренировка');
+    await expect(finish).toContainText('Найдено 64 из 64 · Ошибок 2');
+    await practice.click();
+    await number(1).press('Enter');
+    await number(2).press('Space');
+    await expect(page.locator('.st-head em')).toHaveText('3');
+    // Measure input to DOM update and the next frame callback within the page.
+    const timings = await grid.evaluateHandle((root) => {
+      const samples: Array<{ digit: number; domMs: number; frameMs: number }> = [];
+      root.addEventListener(
+        'pointerup',
+        (event) => {
+          const cell = event.target;
+          if (!(cell instanceof HTMLButtonElement)) return;
+          const start = event.timeStamp;
+          const observer = new MutationObserver(() => {
+            if (!cell.classList.contains('st-found')) return;
+            observer.disconnect();
+            const domMs = performance.now() - start;
+            requestAnimationFrame(() =>
+              samples.push({
+                digit: Number(cell.textContent),
+                domMs,
+                frameMs: performance.now() - start,
+              }),
+            );
+          });
+          observer.observe(cell, { attributes: true, attributeFilter: ['class'] });
+        },
+        true,
+      );
+      return samples;
+    });
+    for (let n = 3; n < 64; n++) await number(n).click();
+    const samples = await timings.evaluate(async (data) => {
+      await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+      return data;
+    });
+    await timings.dispose();
+    const summary = (key: 'domMs' | 'frameMs') => {
+      const sorted = samples.map((sample) => sample[key]).sort((a, b) => a - b);
+      return {
+        p50: sorted[Math.ceil(sorted.length * 0.5) - 1],
+        p95: sorted[Math.ceil(sorted.length * 0.95) - 1],
+        max: sorted.at(-1),
+      };
+    };
+    writeFileSync(
+      info.outputPath('schulte-pointerup.json'),
+      JSON.stringify({
+        domMs: summary('domMs'),
+        frameMs: summary('frameMs'),
+        samples,
+      }),
+    );
+    expect(samples.map((sample) => sample.digit)).toEqual(
+      Array.from({ length: 61 }, (_, i) => i + 3),
+    );
+    await number(64).click();
+    await expect(finish).toContainText('Найдено 64 из 64 · Ошибок 0');
+    expect(writes).toEqual([]);
   } finally {
     await db.end();
   }

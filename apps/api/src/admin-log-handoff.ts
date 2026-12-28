@@ -107,6 +107,7 @@ const LABELS: Readonly<Record<string, readonly string[]>> = {
     'game_awards',
     'game_standings',
     'game_schulte_round',
+    'game_memory_round',
 
     'other_api',
   ],

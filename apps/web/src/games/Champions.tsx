@@ -30,7 +30,7 @@ type Scores = {
   badges: string[] | null;
   wins: number | null;
 };
-type Game = 'chess' | 'checkers' | 'schulte' | 'chess-bots' | 'checkers-bots';
+type Game = 'chess' | 'checkers' | 'schulte' | 'memory' | 'chess-bots' | 'checkers-bots';
 const names = { platform: 'Платформа', classroom: 'Класс', school: 'Школа' };
 export function useCircles(game: 'chess' | 'checkers' = 'chess', enabled = true) {
   const [unavailable, setUnavailable] = useState(false);
@@ -528,8 +528,10 @@ export function Podium({
     setIndex(i);
     dialog.current?.showModal();
   };
-  const timed = scores.game === 'schulte',
+  const memory = scores.game === 'memory',
+    timed = scores.game === 'schulte',
     bots = scores.game.endsWith('-bots');
+  const metric = memory ? 'Максимум цифр' : timed ? 'Лучшее время' : bots ? 'Очки' : 'Победы';
   const value = (r: Leader) =>
     !r.score ? '—' : timed ? seconds(r.score) : String(r.score) + (bots ? ' очк.' : '');
   useEffect(() => {
@@ -632,9 +634,9 @@ export function Podium({
             {scores.stale ? 'Повторить обновление' : 'Обновить данные'}
           </button>
         )}
-        <h3>{timed ? 'Самые быстрые' : 'Топ-10'}</h3>
+        <h3>{timed ? 'Самые быстрые' : memory ? 'Самые длинные числа' : 'Топ-10'}</h3>
         <p>
-          {title} · {scores.days} дней · {timed ? 'Лучшее время' : bots ? 'Очки' : 'Победы'}
+          {title} · {scores.days} дней · {metric}
         </p>
         {expanded && (
           <Results scores={scores} mode={timed ? 'time' : bots ? 'bots' : 'wins'} onSelect={open} />
@@ -661,12 +663,14 @@ export function Podium({
                 <dt>Место</dt>
                 <dd>{card.rank ? '№ ' + card.rank : '—'}</dd>
               </div>
+              {!memory && (
+                <div>
+                  <dt>{timed ? 'Попытки' : bots ? 'Победы' : 'Партии'}</dt>
+                  <dd>{card.games}</dd>
+                </div>
+              )}
               <div>
-                <dt>{timed ? 'Попытки' : bots ? 'Победы' : 'Партии'}</dt>
-                <dd>{card.games}</dd>
-              </div>
-              <div>
-                <dt>{timed ? 'Лучшее время' : bots ? 'Очки' : 'Победы'}</dt>
+                <dt>{metric}</dt>
                 <dd>{value(card)}</dd>
               </div>
             </dl>

@@ -16,6 +16,8 @@ describe('bounded request classifications', () => {
     ['/api/games/chess/players/private/challenge', 'POST', 'portal', 'game_invite'],
     ['/api/games/avatar-honors', 'GET', 'robotics', 'game_awards'],
     ['/api/games/champions/schulte', 'GET', 'portal', 'game_standings'],
+    ['/api/games/champions/memory', 'GET', 'portal', 'game_standings'],
+    ['/api/games/memory/round', 'POST', 'portal', 'game_memory_round'],
     ['/api/games/schulte/round', 'POST', 'portal', 'game_schulte_round'],
     ['/api/auth/me', 'GET', 'electronics', 'auth_me'],
     ['/api/auth/refresh', 'POST', 'electronics', 'auth_refresh'],

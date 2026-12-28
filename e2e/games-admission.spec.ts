@@ -253,6 +253,7 @@ test('teacher class and individual controls govern real offline games and direct
     await expect(learner.locator('.game-card').nth(0)).toBeDisabled();
     await expect(learner.locator('.game-card').nth(1)).toBeDisabled();
     await expect(learner.getByRole('button', { name: /Таблица Шульте/ })).toBeDisabled();
+    await expect(learner.getByRole('button', { name: /Запомни число/ })).toBeDisabled();
     await captureLayouts(learner, 'learner-class-denied');
     const rejected = await learner.request.get(`/api/projects/${chessId}`);
     expect(rejected.status(), await rejected.text()).toBe(403);

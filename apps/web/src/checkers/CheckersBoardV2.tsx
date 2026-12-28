@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { CheckersBoardPiece, CheckersBoardSquare } from './CheckersBoard';
 
+const STEP_MS = 160;
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const RANKS = ['1', '2', '3', '4', '5', '6', '7', '8'] as const;
 
@@ -94,8 +95,7 @@ export function CheckersBoardV2({
   const boardRef = useRef<HTMLDivElement>(null);
   const previousPiecesRef = useRef<readonly CheckersBoardPiece[]>(pieces);
   const previousOrientationRef = useRef(orientation);
-  const captureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const promotionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const movement = useRef<Animation[]>([]);
   const [captureGhosts, setCaptureGhosts] = useState<readonly CaptureGhost[]>([]);
   const [promotedPieceIds, setPromotedPieceIds] = useState<readonly string[]>([]);
 
@@ -116,40 +116,54 @@ export function CheckersBoardV2({
 
   useEffect(() => {
     const previousPieces = previousPiecesRef.current;
+    const flipped = previousOrientationRef.current !== orientation;
+    if (previousPieces === pieces && !flipped) return;
+    const previousById = new Map(previousPieces.map((piece) => [piece.id, piece] as const));
     const currentById = new Map(pieces.map((piece) => [piece.id, piece] as const));
     const captured = previousPieces.filter((piece) => !currentById.has(piece.id));
     const moved = pieces.find((piece) => {
-      const previous = previousPieces.find((candidate) => candidate.id === piece.id);
+      const previous = previousById.get(piece.id);
       return previous !== undefined && previous.square !== piece.square;
     });
     const promoted = pieces.filter((piece) => {
-      const previous = previousPieces.find((candidate) => candidate.id === piece.id);
+      const previous = previousById.get(piece.id);
       return previous?.kind === 'man' && piece.kind === 'king';
     });
 
-    if (captureTimerRef.current) clearTimeout(captureTimerRef.current);
-    if (captured.length > 0) {
+    previousPiecesRef.current = pieces;
+    previousOrientationRef.current = orientation;
+    // Confirming a preview often replaces every object without changing the board.
+    if (
+      !moved &&
+      !flipped &&
+      !captured.length &&
+      !promoted.length &&
+      previousPieces.length === pieces.length
+    )
+      return;
+    for (const animation of movement.current) animation.cancel();
+    movement.current = [];
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (!reduceMotion && !flipped && moved && captured.length > 0) {
       const captureOrder = new Map(lastMoveCapturedIds.map((id, index) => [id, index] as const));
       setCaptureGhosts(
         captured.map((piece, fallbackIndex) => ({
           key: `${piece.id}-${piece.square}-${Date.now()}`,
           piece,
-          orientation: previousOrientationRef.current,
-          delayMs: (captureOrder.get(piece.id) ?? fallbackIndex) * 230 + 120,
+          orientation,
+          delayMs: ((captureOrder.get(piece.id) ?? fallbackIndex) + 0.5) * STEP_MS,
         })),
       );
-      captureTimerRef.current = setTimeout(() => setCaptureGhosts([]), captured.length * 230 + 420);
-    }
+    } else setCaptureGhosts((old) => (old.length ? [] : old));
 
-    const previousMoved = moved
-      ? previousPieces.find((candidate) => candidate.id === moved.id)
-      : undefined;
-    const reduceMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const previousMoved = moved && previousById.get(moved.id);
     if (
       !reduceMotion &&
+      !flipped &&
       moved &&
       previousMoved &&
       lastMovePath.length >= 2 &&
@@ -159,15 +173,19 @@ export function CheckersBoardV2({
       const element = boardRef.current?.querySelector<HTMLElement>(`[data-piece-id="${moved.id}"]`);
       const face = element?.querySelector<HTMLElement>('.checkers-v2-piece');
       const segments = lastMovePath.length - 1;
-      const duration = Math.max(300, segments * 290);
-      element?.animate(
-        lastMovePath.map((square, index) => ({
-          transform: squareTransform(square, orientation),
-          offset: index / segments,
-          easing: 'cubic-bezier(0.22, 0.72, 0.24, 1)',
-        })),
-        { duration, easing: 'linear' },
-      );
+      const duration = segments * STEP_MS;
+      // CSS covers a single step. Follow the actual route on a multi-capture.
+      if (segments > 1 && element)
+        movement.current.push(
+          element.animate(
+            lastMovePath.map((square, index) => ({
+              transform: squareTransform(square, orientation),
+              offset: index / segments,
+              easing: 'cubic-bezier(0.22, 0.72, 0.24, 1)',
+            })),
+            { duration, easing: 'linear' },
+          ),
+        );
       const bounceFrames: Keyframe[] = [{ transform: 'translateY(-3%) scale(1)', offset: 0 }];
       for (let index = 1; index <= segments; index += 1) {
         bounceFrames.push(
@@ -178,23 +196,29 @@ export function CheckersBoardV2({
           { transform: 'translateY(-3%) scale(1)', offset: index / segments },
         );
       }
-      face?.animate(bounceFrames, { duration, easing: 'linear' });
+      if (face) movement.current.push(face.animate(bounceFrames, { duration, easing: 'linear' }));
     }
 
-    if (promotionTimerRef.current) clearTimeout(promotionTimerRef.current);
-    if (promoted.length > 0) {
+    if (!reduceMotion && !flipped && promoted.length > 0) {
       setPromotedPieceIds(promoted.map((piece) => piece.id));
-      promotionTimerRef.current = setTimeout(() => setPromotedPieceIds([]), 420);
-    }
-
-    previousPiecesRef.current = pieces;
-    previousOrientationRef.current = orientation;
+    } else setPromotedPieceIds((old) => (old.length ? [] : old));
   }, [lastMoveCapturedIds, lastMovePath, orientation, pieces]);
+
+  useEffect(() => {
+    if (!captureGhosts.length) return;
+    const timer = setTimeout(() => setCaptureGhosts([]), captureGhosts.length * STEP_MS + 260);
+    return () => clearTimeout(timer);
+  }, [captureGhosts]);
+
+  useEffect(() => {
+    if (!promotedPieceIds.length) return;
+    const timer = setTimeout(() => setPromotedPieceIds([]), 420);
+    return () => clearTimeout(timer);
+  }, [promotedPieceIds]);
 
   useEffect(
     () => () => {
-      if (captureTimerRef.current) clearTimeout(captureTimerRef.current);
-      if (promotionTimerRef.current) clearTimeout(promotionTimerRef.current);
+      for (const animation of movement.current) animation.cancel();
     },
     [],
   );

@@ -8,6 +8,11 @@ import { openGame } from '../games/open-game';
 import { gameAccessApi, gameAccessMessage, type GameAdmission } from '../games/game-access-api';
 import './games.css';
 
+const soloGames = [
+  { key: 'schulte', title: 'Таблица Шульте', description: 'Найдите все числа по порядку.' },
+  { key: 'memory', title: 'Запомни число', description: 'Повторите число, пока оно в памяти.' },
+] as const;
+const NumberMemory = lazy(() => import('../games/NumberMemory'));
 const Schulte = lazy(() => import('../games/Schulte'));
 
 export function GamesPage({
@@ -15,7 +20,7 @@ export function GamesPage({
 }: {
   onOpenGame: (id: string, game: GameKey) => void;
 }): JSX.Element {
-  const [training, setTraining] = useState(false);
+  const [training, setTraining] = useState<(typeof soloGames)[number]['key']>();
   const invitations = useGameInvitations();
   const invitesFor = (game: GameKey) =>
     invitations.incoming.filter((item) => (item.game ?? 'chess') === game).length;
@@ -52,11 +57,13 @@ export function GamesPage({
       void gameAccessApi.read(key).then((result) => {
         if (!active) return;
         if (result.ok) {
-          if (!result.data.granted) setTraining(false);
+          if (!result.data.granted) setTraining(undefined);
           setAdmissions((previous) => ({ ...previous, [key]: result.data }));
         } else {
-          if (result.status === 401 || result.status === 403)
+          if (result.status === 401 || result.status === 403) {
+            setTraining(undefined);
             setAdmissions((previous) => ({ ...previous, [key]: undefined }));
+          }
           fail();
         }
       }, fail);
@@ -101,10 +108,17 @@ export function GamesPage({
     }
   }
 
-  if (training && admissions.chess?.granted && admissions.checkers?.granted)
+  const soloEnabled = admissions.chess?.granted && admissions.checkers?.granted;
+  const soloLabel = soloEnabled
+    ? 'Играть'
+    : (!admissions.chess || !admissions.checkers) && !error
+      ? 'Загрузка…'
+      : 'Сейчас недоступно';
+  const Solo = training === 'memory' ? NumberMemory : Schulte;
+  if (training && soloEnabled)
     return (
       <Suspense fallback={<p>Загружаем поле…</p>}>
-        <Schulte back={() => setTraining(false)} />
+        <Solo key={training} back={() => setTraining(undefined)} />
       </Suspense>
     );
   return (
@@ -166,6 +180,11 @@ export function GamesPage({
               <span className="game-card-art" aria-hidden="true" />
               <span className="game-card-body">
                 <span className="game-card-title">{game.title}</span>
+                {!invited && enabled && (
+                  <span className="game-card-description">
+                    {game.key === 'chess' ? 'Поставьте мат сопернику.' : 'Проведите шашку в дамки.'}
+                  </span>
+                )}
                 {invited && (
                   <span className="game-card-invitation">
                     <GameInvitationBadge count={gameInvites} pulse={invitations.pulses[game.key]} />
@@ -186,27 +205,26 @@ export function GamesPage({
             </button>
           );
         })}
-        <button
-          type="button"
-          disabled={opening !== null || !admissions.chess?.granted || !admissions.checkers?.granted}
-          className="game-card game-card--schulte"
-          onClick={() => setTraining(true)}
-        >
-          <span className="game-card-art" aria-hidden="true" />
-          <span className="game-card-body">
-            <span className="game-card-title">Таблица Шульте</span>
-            <span className="game-card-action">
-              {!admissions.chess || !admissions.checkers
-                ? error
-                  ? 'Сейчас недоступно'
-                  : 'Загрузка…'
-                : admissions.chess.granted && admissions.checkers.granted
-                  ? 'Играть'
-                  : 'Сейчас недоступно'}
-              <span aria-hidden="true">→</span>
+        {soloGames.map((game) => (
+          <button
+            key={game.key}
+            type="button"
+            disabled={opening !== null || !soloEnabled}
+            className={'game-card game-card--' + game.key}
+            aria-label={soloLabel + ': ' + game.title}
+            onClick={() => setTraining(game.key)}
+          >
+            <span className="game-card-art" aria-hidden="true" />
+            <span className="game-card-body">
+              <span className="game-card-title">{game.title}</span>
+              <span className="game-card-description">{game.description}</span>
+              <span className="game-card-action">
+                {soloLabel}
+                <span aria-hidden="true">→</span>
+              </span>
             </span>
-          </span>
-        </button>
+          </button>
+        ))}
       </div>
     </main>
   );

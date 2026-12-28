@@ -23,11 +23,17 @@ function Face({ actor }: { actor: string }) {
   return createElement(AvatarMedals, { awards: awards?.self });
 }
 it('keeps the strongest tier once per game for combined platform and class results', () => {
-  expect(orderedAwards(['schulte-10', 'chess-10', 'checkers', 'chess', 'schulte-10'])).toEqual([
-    'chess',
-    'checkers',
-    'schulte-10',
-  ]);
+  expect(
+    orderedAwards([
+      'schulte-10',
+      'chess-10',
+      'checkers',
+      'chess',
+      'schulte-10',
+      'memory-10',
+      'memory',
+    ]),
+  ).toEqual(['chess', 'checkers', 'schulte-10', 'memory']);
 });
 it('shares a read across the portal, refreshes after a scored win, and fences a previous login', async () => {
   (
@@ -67,6 +73,21 @@ it('shares a read across the portal, refreshes after a scored win, and fences a 
       window.dispatchEvent(new Event('bot-score'));
     });
     expect(container.querySelectorAll('svg g')).toHaveLength(6);
+    request.mockResolvedValueOnce({
+      ok: true,
+      data: { self: ['chess', 'checkers', 'schulte', 'memory-10'] },
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('memory-score'));
+    });
+    expect(request).toHaveBeenCalledTimes(5);
+    expect(container.querySelectorAll('[data-count="4"] .honor-memory.honor-ten')).toHaveLength(2);
+    expect(container.querySelectorAll('.honor-memory path')).toHaveLength(0);
+    expect(
+      Array.from(container.querySelectorAll('svg:first-child circle')).every(
+        (circle) => Number(circle.getAttribute('r')) <= 30,
+      ),
+    ).toBe(true);
   } finally {
     await act(async () => root.unmount());
     setTelemetryContext(null, false, 'unknown');

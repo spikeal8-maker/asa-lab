@@ -20,6 +20,7 @@ export const REQUEST_OPERATIONS = [
   'game_awards',
   'game_standings',
   'game_schulte_round',
+  'game_memory_round',
 
   'other_api',
 ] as const;
@@ -73,9 +74,10 @@ export function requestOperation(path: string, method: string, module: string): 
     return 'game_awards';
   if (
     method === 'GET' &&
-    /^\/api\/games\/champions\/(chess|checkers|chess-bots|checkers-bots|schulte)$/.test(path)
+    /^\/api\/games\/champions\/(chess|checkers|chess-bots|checkers-bots|schulte|memory)$/.test(path)
   )
     return 'game_standings';
+  if (method === 'POST' && path === '/api/games/memory/round') return 'game_memory_round';
   if (method === 'POST' && path === '/api/games/schulte/round') return 'game_schulte_round';
   if (path === '/api/auth/me') return 'auth_me';
   if (path === '/api/auth/refresh') return 'auth_refresh';

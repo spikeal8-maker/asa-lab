@@ -33,6 +33,38 @@ function fixture() {
   return { controller, accounts, seats, pool, request };
 }
 describe('Chess Games API trust boundary', () => {
+  it('only accepts a memory start or the exact answer string with a round identifier', async () => {
+    const { controller, request, pool } = fixture();
+    const user = request({ asa_session: 'account' });
+    const token = 'dccf1862-0592-49e9-9bd3-b37fd61dd896';
+    for (const command of [
+      { scope: 'any' },
+      { token },
+      { answer: '768' },
+      { token: '', answer: '333' },
+      { token, answer: 768 },
+      { token, answer: '3.4' },
+      { token, answer: '1'.repeat(19) },
+      { token, answer: '31' },
+      { score: 18 },
+      { number: '655' },
+      { token, answer: '321', player: 'other' },
+    ]) {
+      await expect(
+        controller.memory(user, { scope: 'platform', ...command }),
+      ).rejects.toMatchObject({ status: 400 });
+    }
+    expect(pool.connect).not.toHaveBeenCalled();
+    const memory = vi.spyOn(ChessNetworkService.prototype, 'memory').mockResolvedValue({});
+    try {
+      await controller.memory(user, { scope: 'classroom' });
+      expect(memory).toHaveBeenLastCalledWith(expect.anything(), 'classroom');
+      await controller.memory(user, { scope: 'classroom', token, answer: '10020' });
+      expect(memory).toHaveBeenLastCalledWith(expect.anything(), 'classroom', token, '10020');
+    } finally {
+      memory.mockRestore();
+    }
+  });
   it('projects canonical error codes/status/requestId and retry delay on the real HTTP boundary', async () => {
     const f = fixture();
     const adapter = new FastifyAdapter();
