@@ -359,6 +359,19 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
       write();
     }
   };
+  const stagePosition = async (target: Page) => {
+    const { canvas, matrix, viewBox } = await geometry(target);
+    return { canvas, matrix, viewBox };
+  };
+  const openProperties = async (target: Page) => {
+    const button = target.locator('.workbench-properties-disclosure');
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+    const before = await stagePosition(target);
+    await activate(button);
+    await expect(button).toHaveAttribute('aria-expanded', 'true');
+    await stableLayout(target, 'properties-open');
+    expect(await stagePosition(target)).toEqual(before);
+  };
   const fitProject = async (target: Page, phase: string) => {
     // fitScene reads the live stage rect; the library's right transition must
     // finish before this native Fit action, not merely before the next click.
@@ -476,6 +489,7 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
     }
     expect((await committed(target, project)).document).toEqual(before);
     await stableLayout(target, `${phase}-before-native-click`, id);
+    const stage = await stagePosition(target);
     await expect
       .poll(async () => {
         center = await ownership();
@@ -489,6 +503,8 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
     selectionNavigation.push({ phase, id, ready: center });
     write();
     await expect.poll(async () => (await committed(target, project)).selected?.id).toBe(id);
+    await stableLayout(target, `${phase}-selected`, id);
+    expect(await stagePosition(target)).toEqual(stage);
     expect((await committed(target, project)).document).toEqual(before);
   };
   const exposeField = async (target: Page, locator: Locator, phase: string) => {
@@ -679,11 +695,14 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
       expect(actual.selected?.electricalModelId).toBe('resistor');
     };
     if (phone) {
-      await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+      await expect(value).toBeHidden();
+      await openProperties(page);
       await expect(value).toBeVisible();
       await activate(disclosure);
       await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
       await expect(value).toBeHidden();
+      // The compatibility click must not retarget a part behind the heading.
+      await selected();
       const folded = await checkpoint('folded', initial);
       expect(folded.panel.width).toBeLessThanOrEqual(viewport.width - 68);
       expect(folded.panel.height).toBeLessThanOrEqual(48);
@@ -696,6 +715,13 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
     } else {
       await expect(disclosure).toBeHidden();
       await expect(value).toBeVisible();
+      const stage = await stagePosition(page);
+      await inspector.getByRole('button', { name: 'Свернуть свойства' }).click();
+      await expect(value).toBeHidden();
+      expect(await stagePosition(page)).toEqual(stage);
+      await inspector.getByRole('button', { name: 'Развернуть свойства' }).click();
+      await expect(value).toBeVisible();
+      expect(await stagePosition(page)).toEqual(stage);
     }
     await selected();
     for (const name of ['Увеличить масштаб', 'Уменьшить масштаб']) {
@@ -869,7 +895,7 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
     await selectPart(page, 'resistor', 'reselect-resistor');
     await selected();
     if (phone) {
-      await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+      await openProperties(page);
       await activate(disclosure);
       await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
     }
@@ -921,7 +947,7 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
       await fitProject(page, 'post-pinch');
       await selectPart(page, 'resistor', 'after-background-gesture');
       await selected();
-      await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+      await openProperties(page);
       await exposeField(page, value, 'post-pinch-field-hit');
       await expect(value).toHaveValue('680');
       await activate(disclosure);
@@ -987,12 +1013,7 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
       if (await closeLibrary.isVisible()) await (phone ? closeLibrary.tap() : closeLibrary.click());
       await fitProject(reopened, 'fresh-reopen');
       await selectPart(reopened, 'resistor', 'fresh-reopen');
-      if (phone) {
-        await expect(reopened.locator('.workbench-properties-disclosure')).toHaveAttribute(
-          'aria-expanded',
-          'true',
-        );
-      }
+      if (phone) await openProperties(reopened);
       const reopenedValue = reopened
         .locator('.workbench-inspector .workbench-value-field input')
         .first();
