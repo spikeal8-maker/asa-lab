@@ -1,3 +1,5 @@
+import { restoreRampContact } from './world-terrain.js';
+import { tilted, cleanTilt } from './world-tilt.js';
 /** Source scene only: runtime positions and velocities never become saved construction data. */
 export interface RoboticsPoint {
   readonly xMeters: number;
@@ -30,8 +32,15 @@ export interface RoboticsObjectAppearance {
   readonly color: string;
 }
 
+/** Initial local X roll, Y pitch and field Z heading, in radians. */
+interface ObjectRotation {
+  readonly tiltXRadians?: number;
+  readonly tiltYRadians?: number;
+  readonly headingRadians?: number;
+}
+
 /** Lower-left origin before rotation; rotation is about the rectangle's centre. */
-export interface RoboticsRectObstacle extends RoboticsPoint {
+export interface RoboticsRectObstacle extends RoboticsPoint, ObjectRotation {
   readonly editLocked?: boolean;
   /** Actual elevation and reference mass of a fixed board, when specified. */
   readonly verticalHeightMeters?: number;
@@ -42,11 +51,10 @@ export interface RoboticsRectObstacle extends RoboticsPoint {
   readonly label?: string;
   readonly widthMeters: number;
   readonly heightMeters: number;
-  readonly headingRadians?: number;
 }
 
-/** A sphere in spatial mode, a translating disc in earlier profiles. */
-export interface RoboticsBall extends RoboticsPoint {
+/** Orientation moves the surface markings, never the sphere's support point. */
+export interface RoboticsBall extends RoboticsPoint, ObjectRotation {
   readonly baseHeightMeters?: number;
   readonly editLocked?: boolean;
   readonly appearance?: RoboticsObjectAppearance;
@@ -379,11 +387,23 @@ export {
   graspSurface,
   bodyExtents,
   bodyRotation,
+  basis,
+  rotationAngles,
   bodyTransform,
   supportBottom,
   tilted,
 } from './world-tilt.js';
-export { obstacleFootprints, terrainHeight, archSideWidth } from './world-terrain.js';
+export {
+  obstacleFootprints,
+  terrainHeight,
+  archSideWidth,
+  terrainBottom,
+  terrainFrame,
+  roadFrame,
+  terrainHull,
+  terrainParts,
+  terrainPivot,
+} from './world-terrain.js';
 
 export function createRoboticsWall(id: string, position: RoboticsPoint): RoboticsRectObstacle {
   return {
@@ -587,7 +607,7 @@ export function setRoboticsPhysicsMode(
     throw new Error('Неизвестный режим физики.');
   if (
     mode !== 'spatial' &&
-    world.field.bodies.some((item) => item.tiltXRadians || item.tiltYRadians)
+    [...world.field.bodies, ...world.field.balls, ...world.field.obstacles].some(tilted)
   )
     throw new Error('Сначала уберите наклон предметов по X и Y. Для наклона нужна динамика 3D.');
   if (
@@ -839,6 +859,22 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       throw new Error('Для предметов над полем нужна динамика 3D.');
     return { baseHeightMeters: bounded(value, 'высота над полем', 0, 3) };
   };
+  function tilts(item: Record<string, unknown>) {
+    const tilt = (value: unknown, axis: string) => {
+      if (value === undefined || value === 0) return 0;
+      const radians = cleanTilt(bounded(value, 'наклон по ' + axis, -Math.PI, Math.PI));
+      if (!radians) return 0;
+      if (source.physicsProfile !== 'rigid-body-3d-v1')
+        throw new Error('Для наклона предмета нужна динамика 3D.');
+      return radians;
+    };
+    const tiltXRadians = tilt(item.tiltXRadians, 'X'),
+      tiltYRadians = tilt(item.tiltYRadians, 'Y');
+    return {
+      ...(tiltXRadians ? { tiltXRadians } : {}),
+      ...(tiltYRadians ? { tiltYRadians } : {}),
+    };
+  }
   const field = record(source.field, 'поле');
   const pose = record(source.initialPose, 'стартовая позиция');
   const bindings = record(source.bindings, 'привязки компонентов');
@@ -879,6 +915,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       const obstacle = record(value, 'стена');
       return {
         id: objectId(obstacle.id),
+        ...tilts(obstacle),
         ...label(obstacle.label),
         ...appearance(obstacle.appearance),
         ...(objectFlag(obstacle.editLocked, 'защита положения') && { editLocked: true }),
@@ -916,6 +953,10 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
     const ball = record(value, 'мяч');
     return {
       id: objectId(ball.id),
+      ...tilts(ball),
+      ...(ball.headingRadians !== undefined && {
+        headingRadians: bounded(ball.headingRadians, 'угол мяча', -Math.PI, Math.PI),
+      }),
       ...label(ball.label),
       ...appearance(ball.appearance),
       ...(objectFlag(ball.editLocked, 'защита положения') && { editLocked: true }),
@@ -1163,20 +1204,11 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
     ) ?? 0;
   if (embeddedImageLength > 480_000)
     throw new Error('Общий размер картинок поля превышает 360 КБ. Уменьшите изображения.');
-  function tilt(value: unknown, axis: string) {
-    if (value === undefined || value === 0) return 0;
-    if (source.physicsProfile !== 'rigid-body-3d-v1')
-      throw new Error('Для наклона предмета нужна динамика 3D.');
-    return bounded(value, 'наклон по ' + axis, -Math.PI, Math.PI);
-  }
   const bodies: RoboticsBody[] = extended
     ? collection(field.bodies, ROBOTICS_SCENE_LIMITS.bodies, 'предметы').map((value) => {
         const body = record(value, 'предмет');
-        const tiltXRadians = tilt(body.tiltXRadians, 'X'),
-          tiltYRadians = tilt(body.tiltYRadians, 'Y');
         const common: RoboticsBodyBase = {
-          ...(tiltXRadians ? { tiltXRadians } : {}),
-          ...(tiltYRadians ? { tiltYRadians } : {}),
+          ...tilts(body),
           id: objectId(body.id),
           ...label(body.label),
           ...appearance(body.appearance),
@@ -1296,7 +1328,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
     const tiles = record(field.tiles, 'плитки');
     if (typeof tiles.enabled !== 'boolean') throw new Error('Некорректная видимость плиток.');
     extraField = {
-      bodies,
+      bodies: bodies.map((body) => restoreRampContact(obstacles, body)),
       surface: field.surface as RoboticsFieldSurface,
       tiles: {
         enabled: tiles.enabled,
@@ -1334,7 +1366,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
         : { snapDistance: bounded(field.snapDistance, 'радиус привязки', 0.001, 0.1) }),
       ...(field.floorColor === undefined ? {} : { floorColor: colorValue(field.floorColor) }),
       obstacles,
-      balls,
+      balls: balls.map((ball) => restoreRampContact(obstacles, ball)),
       floorMarks,
       ...(visuals ? { visuals } : {}),
       ...extraField,

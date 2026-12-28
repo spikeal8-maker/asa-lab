@@ -1,5 +1,5 @@
 import { bodyExtents, tilted, intersectsBody } from './world-tilt.js';
-import { obstacleFootprints } from './world-terrain.js';
+import { obstacleFootprints, intersectsTerrain } from './world-terrain.js';
 import type {
   RoboticsBall,
   RoboticsBody,
@@ -96,7 +96,7 @@ export function validateRoboticsWorldV3Geometry(
     ...(placement === 'active'
       ? [{ kind: 'rect' as const, rectangle: robotRectangle(world, world.initialPose) }]
       : []),
-    ...obstacleFootprints(world.field.obstacles).map((wall) => ({
+    ...(spatial ? [] : obstacleFootprints(world.field.obstacles)).map((wall) => ({
       kind: 'rect' as const,
       rectangle: wallRectangle(wall),
     })),
@@ -125,6 +125,7 @@ export function validateRoboticsWorldV3Geometry(
     const bottom = spatialBottom(world, body),
       top = bottom + 2 * half.z;
     if (
+      (spatial && intersectsTerrain(world.field.obstacles, body, bottom)) ||
       occupied.some((other) => {
         if (spatial && other.item && (tilted(body) || ('kind' in other.item && tilted(other.item))))
           return intersectsBody(body, other.item, bottom, other.bottom ?? 0);

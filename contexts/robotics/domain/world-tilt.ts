@@ -1,6 +1,7 @@
 import type { RoboticsBody, RoboticsBall } from './world-document.js';
 import type { SpatialTransform } from './world-physics.js';
 
+type Orientation = Pick<RoboticsBall, 'headingRadians' | 'tiltXRadians' | 'tiltYRadians'>;
 type Projection = Pick<
   RoboticsBody,
   'headingRadians' | 'tiltXRadians' | 'tiltYRadians' | 'heightMeters'
@@ -21,11 +22,14 @@ const x: Axis = [1, 0, 0],
   y: Axis = [0, 1, 0],
   z: Axis = [0, 0, 1];
 const epsilon = 1e-8;
-export const tilted = (body: Projection) => !!(body.tiltXRadians || body.tiltYRadians);
+// A full revolution can leave a residual of a few machine epsilons.
+export const cleanTilt = (angle: number) => (Math.abs(angle) < 1e-10 ? 0 : angle);
+export const tilted = (body: Orientation) =>
+  !!(cleanTilt(body.tiltXRadians ?? 0) || cleanTilt(body.tiltYRadians ?? 0));
 
 // Local roll, then pitch, then the field heading. The solver, ray tests
 // and drawing all receive this same quaternion in x,y,z,w order.
-export function bodyRotation(body: Projection, heading = body.headingRadians): Rotation {
+export function bodyRotation(body: Orientation, heading = body.headingRadians ?? 0): Rotation {
   const a = (body.tiltXRadians ?? 0) / 2,
     b = (body.tiltYRadians ?? 0) / 2,
     c = heading / 2;
@@ -42,12 +46,24 @@ export function bodyRotation(body: Projection, heading = body.headingRadians): R
     ca * cb * cc + sa * sb * sc,
   ];
 }
-function basis([a, b, c, w]: Rotation): [Axis, Axis, Axis] {
+export function basis([a, b, c, w]: Rotation): [Axis, Axis, Axis] {
   return [
     [1 - 2 * (b * b + c * c), 2 * (a * b + c * w), 2 * (a * c - b * w)],
     [2 * (a * b - c * w), 1 - 2 * (a * a + c * c), 2 * (b * c + a * w)],
     [2 * (a * c + b * w), 2 * (b * c - a * w), 1 - 2 * (a * a + b * b)],
   ];
+}
+// Inverse of bodyRotation. At ±90° pitch the two other axes coincide.
+// Keep their combined rotation in the heading, with zero roll.
+export function rotationAngles(rotation: Rotation) {
+  const [i, j, k] = basis(rotation);
+  const horizontal = Math.hypot(i[0], i[1]);
+  const singular = horizontal < 1e-10;
+  return {
+    headingRadians: singular ? Math.atan2(-j[0], j[1]) : Math.atan2(i[1], i[0]),
+    tiltXRadians: singular ? 0 : cleanTilt(Math.atan2(j[2], k[2])),
+    tiltYRadians: cleanTilt(Math.atan2(-i[2], horizontal)),
+  };
 }
 export function bodyExtents(body: Projection, rotation = bodyRotation(body)) {
   const [i, j, k] = basis(rotation);

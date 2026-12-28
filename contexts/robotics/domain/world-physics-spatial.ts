@@ -4,6 +4,7 @@ import {
   Body,
   Box,
   ContactMaterial,
+  ConvexPolyhedron,
   Cylinder,
   GSSolver,
   Material,
@@ -146,13 +147,19 @@ export function createSpatialPhysics(
     depth: number,
     height: number,
     angle = 0,
-    incline = 0,
-    road = false,
+    part?: ReturnType<typeof spatialObstacles> extends Iterable<infer T> ? T : never,
   ) {
     if (height <= 0) return;
-    const orientation = yaw(angle).mult(new Quaternion().setFromAxisAngle(vector(1), incline));
+    const road = part?.road;
+    const orientation = part ? new Quaternion(...part.rotation) : yaw(angle);
+    const shape = part?.slope
+      ? new ConvexPolyhedron({
+          vertices: part.local.map((p) => vector(p.x, p.y, p.z)),
+          faces: part.faces.map((f) => f.indices.slice()),
+        })
+      : block(width, depth, height);
     const b = new Body({
-      shape: block(width, depth, height),
+      shape,
       collisionFilterMask: 1,
       position: vector(x, y, z),
       quaternion: orientation,
@@ -172,7 +179,7 @@ export function createSpatialPhysics(
     }
   }
   for (const o of spatialObstacles(field.obstacles)) {
-    fixed(o.x, o.y, o.z, o.width, o.depth, o.height, o.angle, o.incline, o.road);
+    fixed(o.x, o.y, o.z, o.width, o.depth, o.height, 0, o);
   }
   const materials: { mat: Material; mu: number; bounce: number }[] = [
     { mat: walls, mu: 0.45, bounce: 0.2 },
@@ -216,7 +223,7 @@ export function createSpatialPhysics(
         item.yMeters,
         bottom + (ball ? height / 2 : bodyExtents(item).z),
       ),
-      quaternion: ball ? yaw(0) : new Quaternion(...bodyRotation(item)),
+      quaternion: new Quaternion(...bodyRotation(item)),
       material: material(
         contact,
         item.restitution,
@@ -245,10 +252,14 @@ export function createSpatialPhysics(
   const driveModel = buildDrive(source, model, engine, material(0.35, 0, 0), assembly);
   const { chassis, halfZ, axle, actuate, observe, updateFork } = driveModel;
   if (arm) engine.removeBody(chassis);
-  function grounded(body: Body) {
-    return engine.contacts.some(
-      (c) => (c.bi === body && deck.has(c.bj)) || (c.bj === body && deck.has(c.bi)),
-    );
+  function supportNormal(body: Body) {
+    const sum = vector();
+    for (const c of engine.contacts) {
+      if (!c.enabled || c.multiplier <= 0) continue;
+      const sign = c.bi === body && deck.has(c.bj) ? -1 : c.bj === body && deck.has(c.bi) ? 1 : 0;
+      if (sign * c.ni.z > 1e-6) sum.addScaledVector(sign * c.multiplier, c.ni, sum);
+    }
+    return sum.normalize() > 0 ? sum : undefined;
   }
   let drive: DriveSample | undefined;
   let degrees = EV3_PARK,
@@ -470,17 +481,23 @@ export function createSpatialPhysics(
           };
         for (const spec of balls) {
           const body = objects.get(spec.id)!;
-          if (body.sleepState === Body.SLEEPING || !grounded(body)) continue;
-          const slip = Math.hypot(body.velocity.x, body.velocity.y);
+          if (body.sleepState === Body.SLEEPING || !spec.rollingResistanceCoefficient) continue;
+          const normal = supportNormal(body);
+          if (!normal) continue;
+          // Rolling loss acts along the support, without damping rebound or spin about its normal.
+          const lateral = (u: Vec3) => u.addScaledVector(-u.dot(normal), normal);
+          const tangent = lateral(body.velocity),
+            speed = tangent.length();
+          if (speed < 1e-10) continue;
           const loss =
-            (spec.rollingResistanceCoefficient ?? 0) * surface.resistanceMultiplier * g * dt;
-          if (slip > 0 && loss > 0) {
-            const factor = Math.max(0, 1 - loss / slip);
-            body.velocity.x *= factor;
-            body.velocity.y *= factor;
-            body.angularVelocity.x *= factor;
-            body.angularVelocity.y *= factor;
-          }
+            spec.rollingResistanceCoefficient * surface.resistanceMultiplier * g * normal.z * dt;
+          const change = -Math.min(1, loss / speed);
+          body.velocity.addScaledVector(change, tangent, body.velocity);
+          body.angularVelocity.addScaledVector(
+            change,
+            lateral(body.angularVelocity),
+            body.angularVelocity,
+          );
         }
       }
       return snapshot();

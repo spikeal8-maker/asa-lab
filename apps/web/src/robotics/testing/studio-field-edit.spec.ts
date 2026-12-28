@@ -7,11 +7,17 @@ import {
   createRoboticsBody,
   createRoboticsWall,
   bodyExtents,
+  bodyRotation,
+  terrainFrame,
+  roadFrame,
+  terrainPivot,
+  terrainHull,
 } from '@asa-lab/robotics/world-document';
 import { createFieldSpatialScene, defaultFieldGuides } from '../field-spatial-scene';
 import { fieldOrbit } from '../studio-field-orbit';
 import {
   fieldResizeTarget,
+  fieldPivot,
   fieldCardCorner,
   fieldGrips,
   gripAxis,
@@ -20,7 +26,12 @@ import {
   resizeFromFace,
   axisCoordinate,
 } from '../studio-field-handles';
-import { buildCatalogBody, FIELD_CATALOG } from '../field-object-presets';
+import {
+  buildCatalogBall,
+  buildCatalogWall,
+  buildCatalogBody,
+  FIELD_CATALOG,
+} from '../field-object-presets';
 import { measureRoboticsDistance, parseRoboticsWorldDocument } from '../world';
 
 function specimen(angle = 0, tilt = 0): RoboticsWorldDocument {
@@ -73,6 +84,174 @@ function withScene(
     spy.mockRestore();
   }
 }
+
+const angles = { headingRadians: 0.36, tiltXRadians: 0.41, tiltYRadians: -0.58 };
+
+it.each(FIELD_CATALOG.filter((item) => item.studio?.kind === 'ball'))(
+  'turns $id about its centre while its footprint, focus and placement stay anchored',
+  (variant) => {
+    const source = specimen();
+    const ball = {
+      ...buildCatalogBall('rolling', { xMeters: 0.57, yMeters: 1.55 }, variant),
+      ...angles,
+    };
+    const world = { ...source, field: { ...source.field, balls: [ball] } };
+    const key = 'ball:rolling';
+    const pivot = fieldPivot(world, key)!;
+    expect(pivot).toMatchObject({ xMeters: ball.xMeters, yMeters: ball.yMeters });
+    withScene(world, (view) => {
+      view.applySnapshot(undefined, undefined, false, key);
+      const root = view.selectionRoot(key)!;
+      const footprint = view.scene.getObjectByName('selection-footprint')!;
+      const position = new Vector3(ball.xMeters, ball.yMeters, ball.radiusMeters);
+      expect(root.position).toEqual(position);
+      expect(root.quaternion.toArray()).toEqual(bodyRotation(ball));
+      expect(footprint.position.x).toEqual(ball.xMeters);
+      expect(footprint.position.z).toBeLessThan(0.005);
+      const yaw = Math.PI / 3;
+      view.applySnapshot(undefined, undefined, false, key, {
+        key,
+        dxMeters: 0,
+        dyMeters: 0,
+        pivot,
+        yaw,
+      });
+      expect(root.quaternion.toArray()).toEqual(bodyRotation(ball, angles.headingRadians + yaw));
+      const changed = { ...angles, tiltXRadians: 1.75, headingRadians: 0 };
+      view.applySnapshot(undefined, undefined, false, key, {
+        key,
+        dxMeters: 0,
+        dyMeters: 0,
+        angles: changed,
+      });
+      expect(root.quaternion.toArray()).toEqual(bodyRotation(changed));
+      expect(root.position).toEqual(position);
+      const focus = new Vector3();
+      view.readFocus(key, focus);
+      expect(focus).toEqual(position);
+      view.setPlacementPreview({ key, kind: 'ball', object: { ...ball, ...changed }, valid: true });
+      const placement = view.scene.getObjectByName('field-placement-preview')!;
+      if (['ball-table-tennis', 'ball-pool-50', 'ball-pool-70'].includes(variant.id)) {
+        expect(view.readPlacementPreview()).toMatchObject({
+          kind: 'ball',
+          valid: true,
+          meshCount: 1,
+        });
+        for (const group of [root, placement]) {
+          const sphere = group.children[0] as Mesh;
+          expect(sphere).toBeInstanceOf(Mesh);
+          sphere.geometry.computeBoundingSphere();
+          expect(sphere.geometry.boundingSphere!.radius).toBeCloseTo(ball.radiusMeters, 7);
+        }
+      }
+      expect(placement.position).toEqual(root.position);
+      expect(placement.quaternion.toArray()).toEqual(root.quaternion.toArray());
+      view.applySnapshot(undefined, undefined, false, key);
+      expect(root.quaternion.toArray()).toEqual(bodyRotation(ball));
+      expect(root.position).toEqual(position);
+    });
+  },
+);
+
+it.each(['ramp-30', 'hill-30', 'platform-30', 'arch-garage', 'wall-board'])(
+  'projects the rotated %s and restores the frame after resizing or cancelling',
+  (id) => {
+    const source = specimen();
+    const wall = {
+      ...buildCatalogWall(
+        'test',
+        { xMeters: 1.2, yMeters: 1.55 },
+        FIELD_CATALOG.find((i) => i.id === id),
+      ),
+      ...angles,
+      baseHeightMeters: 0.11,
+    };
+    const world = { ...source, field: { ...source.field, obstacles: [wall] } };
+    const key = 'wall:test';
+    const target = fieldResizeTarget(world, key)!;
+    expect(target.orientation.toArray()).toEqual(bodyRotation(wall));
+    withScene(world, (view) => {
+      const root = view.selectionRoot(key)!;
+      const assertPose = (expected: typeof target.wall) => {
+        const { x, y, z, rotation } = terrainFrame(expected!);
+        expect(root.position).toEqual(new Vector3(x, y, z));
+        expect(root.quaternion.toArray()).toEqual(rotation);
+        const center = terrainPivot(expected!);
+        expect(
+          gripCenter(root, target.size).distanceTo(new Vector3(center.x, center.y, center.z)),
+        ).toBeLessThan(1e-8);
+        const bottom = Math.min(...terrainHull(expected!).map((v) => v.z));
+        expect(bottom).toBeCloseTo(wall.baseHeightMeters, 8);
+        const contact = view.scene.getObjectByName('selection-footprint')!;
+        expect(contact.position.z).toBeCloseTo(bottom + 0.0035, 8);
+        expect(contact.getObjectByName('tilted-contact')!.visible).toBe(true);
+      };
+      view.applySnapshot(undefined, undefined, false, key);
+      assertPose(wall);
+      const changed = { ...angles, tiltYRadians: 1.09 };
+      view.applySnapshot(undefined, undefined, false, key, {
+        key,
+        dxMeters: 0,
+        dyMeters: 0,
+        angles: changed,
+      });
+      assertPose({ ...wall, ...changed });
+      view.applySnapshot(undefined, undefined, false, key);
+      assertPose(wall);
+      for (const grip of fieldGrips) {
+        const draft = resizeFromFace(target, grip, 0.02, true)!;
+        view.previewResize(draft);
+        assertPose(draft.world.field.obstacles[0]);
+        view.previewResize(null);
+        assertPose(wall);
+      }
+      view.setPlacementPreview({ key, kind: 'wall', object: wall, valid: true });
+      const placement = view.scene.getObjectByName('field-placement-preview')!;
+      expect(placement.position).toEqual(root.position);
+      expect(placement.quaternion.toArray()).toEqual(root.quaternion.toArray());
+      expect(view.readPlacementPreview()).toMatchObject({
+        xMeters: wall.xMeters,
+        yMeters: wall.yMeters,
+      });
+    });
+  },
+);
+
+it('aligns the robot to the support under the dragged start and restores it on cancel', () => {
+  const source = specimen();
+  const wall = {
+    ...buildCatalogWall(
+      'support',
+      { xMeters: 0.6, yMeters: 0.62 },
+      FIELD_CATALOG.find((i) => i.id === 'platform-30'),
+    ),
+    tiltXRadians: 0.12,
+    tiltYRadians: -0.07,
+  };
+  const world = { ...source, field: { ...source.field, obstacles: [wall], bodies: [] } };
+  const halfZ = Math.max(0.026, world.robot.wheelRadiusMeters * 1.25);
+  const shown = {
+    ...world.initialPose,
+    xMeters: wall.xMeters + wall.widthMeters / 2,
+    yMeters: wall.yMeters + wall.heightMeters / 2,
+  };
+  withScene(world, (view) => {
+    const root = view.selectionRoot('robot')!;
+    view.applySnapshot(undefined, undefined, false, 'robot');
+    const before = root.position.clone();
+    view.applySnapshot(undefined, undefined, false, 'robot', {
+      key: 'robot',
+      dxMeters: shown.xMeters - world.initialPose.xMeters,
+      dyMeters: shown.yMeters - world.initialPose.yMeters,
+    });
+    const frame = roadFrame(world.field.obstacles, shown, halfZ);
+    expect(Math.abs(root.quaternion.x) + Math.abs(root.quaternion.y)).toBeGreaterThan(0.01);
+    expect(root.quaternion.toArray()).toEqual(frame.rotation);
+    expect(gripCenter(root, [0, 0, 2 * halfZ]).z).toBeCloseTo(frame.centerZMeters, 8);
+    view.applySnapshot(undefined, undefined, false, 'robot');
+    expect(root.position).toEqual(before);
+  });
+});
 
 it.each(fieldGrips)('anchors the other face and conserves density for $label', (grip) => {
   for (const key of ['body:item', 'wall:board'] as const) {

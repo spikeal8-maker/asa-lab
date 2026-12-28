@@ -1,6 +1,7 @@
 import { Plane, Quaternion, Raycaster, Vector2, Vector3, type Camera, type Object3D } from 'three';
 import {
   bodyRotation,
+  terrainPivot,
   ROBOTICS_BODY_LIMITS,
   type RoboticsFieldDecoration,
   type RoboticsObjectKey,
@@ -86,12 +87,10 @@ export function fieldResizeTarget(world: RoboticsWorldDocument, key: RoboticsObj
   )
     return;
   let size: Size;
-  if (wall) size = [wall.widthMeters, wall.heightMeters, wall.verticalHeightMeters ?? 0.087];
+  if (wall) size = [wall.widthMeters, wall.heightMeters, wall.verticalHeightMeters ?? 0.1];
   else if (body?.kind === 'box') size = [body.widthMeters, body.depthMeters, body.heightMeters];
   else return;
-  const orientation = body
-    ? new Quaternion(...bodyRotation(body))
-    : new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), wall?.headingRadians ?? 0);
+  const orientation = new Quaternion(...bodyRotation(item));
   return { key, size, orientation, wall, body, world, image: undefined };
 }
 
@@ -172,6 +171,10 @@ export function resizeFromFace(
               },
         ),
       };
+  if (wall) {
+    const updated = next.obstacles.find((item) => item.id === wall.id)!;
+    shift.z = terrainPivot(updated).z - terrainPivot(wall).z;
+  }
   return { key, world: { ...world, field: next }, size, scale, shift };
 }
 
@@ -394,6 +397,11 @@ export function fieldPivot(world: RoboticsWorldDocument, key: RoboticsObjectKey)
   if (key === 'robot') return world.initialPose;
   const { field } = world;
   if (key.startsWith('body:')) return field.bodies?.find((b) => key === 'body:' + b.id);
+  if (key.startsWith('ball:')) {
+    const ball = field.balls.find((b) => key === 'ball:' + b.id);
+    if (ball) return { xMeters: ball.xMeters, yMeters: ball.yMeters };
+    return;
+  }
   const shape = key.startsWith('wall:')
     ? field.obstacles.find((w) => key === 'wall:' + w.id)
     : field.visuals?.find((v) => key === 'decoration:' + v.id);
