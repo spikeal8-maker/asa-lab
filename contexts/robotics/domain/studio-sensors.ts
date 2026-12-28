@@ -1,7 +1,7 @@
 import type { RoboticsPose, RoboticsRectObstacle } from './world-document.js';
 import type { SpatialTransform } from './world-physics.js';
 import { chassisFrameHeight, type LocalPoint } from './studio-dynamics.js';
-import { spatialObstacles, terrainHeight } from './world-terrain.js';
+import { spatialObstacles, roadFrame, terrainEcho } from './world-terrain.js';
 
 type Ray = { x: number; y: number; z: number; dx: number; dy: number; dz: number };
 
@@ -15,12 +15,9 @@ export function sensorRay(
   mount: LocalPoint,
   direction: LocalPoint,
 ): Ray {
-  const [a, b, c, w] = chassis?.rotation ?? [
-    0,
-    0,
-    Math.sin(pose.headingRadians / 2),
-    Math.cos(pose.headingRadians / 2),
-  ];
+  const ref = chassisFrameHeight(radius);
+  const frame = chassis ?? roadFrame(obstacles, pose, ref);
+  const [a, b, c, w] = frame.rotation;
   function rotate({ x, y, z }: LocalPoint) {
     const tx = 2 * (b * z - c * y),
       ty = 2 * (c * x - a * z),
@@ -31,9 +28,7 @@ export function sensorRay(
       z: z + w * tz + a * ty - b * tx,
     };
   }
-  const ref = chassisFrameHeight(radius);
-  const centre =
-    chassis?.centerZMeters ?? ref + terrainHeight(obstacles, pose.xMeters, pose.yMeters);
+  const centre = frame.centerZMeters;
   const offset = rotate({ ...mount, z: mount.z - ref }),
     d = rotate(direction);
   return {
@@ -46,7 +41,7 @@ export function sensorRay(
   };
 }
 
-// Clip the complete ray against the exact same boxes as the contact solver,
+// Clip the complete ray against the exact same convex solids as the contact solver,
 // including the inclined underside of a ramp and the top of a low wall.
 export function staticEcho(
   ray: Ray,
@@ -69,31 +64,7 @@ function boxEcho(
 ) {
   for (const box of boxes) {
     if (roadsOnly && !box.road) continue;
-    const c = Math.cos(box.angle),
-      s = Math.sin(box.angle),
-      t = Math.cos(box.incline),
-      u = Math.sin(box.incline);
-    const x = ray.x - box.x,
-      y = ray.y - box.y,
-      z = ray.z - box.z;
-    const across = c * y - s * x,
-      vy = c * ray.dy - s * ray.dx;
-    let near = 0,
-      far = hit;
-    function clip(p: number, v: number, size: number) {
-      if (Math.abs(v) < 1e-12) return Math.abs(p) <= size / 2;
-      const low = (-size / 2 - p) / v,
-        high = (size / 2 - p) / v;
-      near = Math.max(near, Math.min(low, high));
-      far = Math.min(far, Math.max(low, high));
-      return near <= far;
-    }
-    if (
-      clip(c * x + s * y, c * ray.dx + s * ray.dy, box.width) &&
-      clip(across * t + z * u, vy * t + ray.dz * u, box.depth) &&
-      clip(z * t - across * u, ray.dz * t - vy * u, box.height)
-    )
-      hit = near;
+    hit = terrainEcho(box, ray, hit);
   }
   return hit;
 }
@@ -110,7 +81,11 @@ export function floorProbe(
   const distance = staticEcho(ray, obstacles, true);
   // Conservative working gap for the classroom reflective sensors.
   if (distance > 0.025) return;
-  return { xMeters: ray.x + ray.dx * distance, yMeters: ray.y + ray.dy * distance };
+  return {
+    xMeters: ray.x + ray.dx * distance,
+    yMeters: ray.y + ray.dy * distance,
+    zMeters: ray.z + ray.dz * distance,
+  };
 }
 
 // Sample the same circular aperture as the visible Studio transducer.

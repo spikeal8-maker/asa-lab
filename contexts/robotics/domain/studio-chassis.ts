@@ -2,7 +2,7 @@ import { Body, Box, Cylinder, Quaternion, Sphere, Vec3, type Shape, type World }
 import { createStudioAxle, type StudioChassis, type WheelSample } from './studio-actuators.js';
 import { assemblyInertia, chassisFrameHeight, type DriveAssembly } from './studio-dynamics.js';
 import { usesAssemblyMass } from './world-document.js';
-import { terrainHeight } from './world-terrain.js';
+import { roadFrame } from './world-terrain.js';
 import { ROBOTICS_FIELD_SURFACES, type RoboticsWorldV3Document } from './world-document.js';
 
 export const FORK_GROUP = 2;
@@ -39,12 +39,9 @@ export function buildDrive(
   // Cannon integrates the centre of mass. Documents and renderers continue
   // to track the axle reference frame, even when pitch or roll changes.
   const axle = v(-center.x, -center.y, halfZ - center.z);
-  const heading = new Quaternion().setFromAxisAngle(Z, p.headingRadians);
-  const position = v(
-    p.xMeters,
-    p.yMeters,
-    halfZ + terrainHeight(field.obstacles, p.xMeters, p.yMeters),
-  ).vsub(heading.vmult(axle));
+  const initial = roadFrame(field.obstacles, p, halfZ);
+  const heading = new Quaternion(...initial.rotation);
+  const position = v(p.xMeters, p.yMeters, initial.centerZMeters).vsub(heading.vmult(axle));
   const chassis = new Body({
     mass: assembly && usesAssemblyMass(physics) ? assembly.mass : physics.robotMassKg,
     position,

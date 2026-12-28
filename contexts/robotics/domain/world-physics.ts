@@ -1,6 +1,12 @@
 import { isRoundTable, roundGap } from './field-perimeter.js';
-import { bodyRotation, bodyExtents } from './world-tilt.js';
-import { obstacleFootprints, terrainHeight } from './world-terrain.js';
+import { bodyRotation, bodyExtents, tilted } from './world-tilt.js';
+import {
+  obstacleFootprints,
+  terrainBottom,
+  terrainHull,
+  tiltedWallCollision,
+  intersectsTerrain,
+} from './world-terrain.js';
 import type {
   RoboticsBall,
   RoboticsBody,
@@ -17,6 +23,7 @@ export interface SpatialTransform {
   readonly spin: readonly [number, number, number];
 }
 export interface RoboticsBallState extends RoboticsPoint {
+  readonly headingRadians?: number;
   readonly spatial?: SpatialTransform;
   readonly id: string;
   readonly velocityXMetersPerSecond: number;
@@ -199,8 +206,12 @@ export function findRoboticsCollision(
     return 'некорректное положение робота';
   const robot = robotRectangle(world, pose);
   if (rectangleBoundaryGap(world, robot) <= 0) return 'граница поля';
+  const spatial = world.physicsProfile === 'rigid-body-3d-v1';
+  const hit = spatial && tiltedWallCollision(world.field.obstacles, robot);
+  if (hit) return `препятствие «${hit.id}»`;
   for (const wall of obstacleFootprints(world.field.obstacles).sort(byId))
-    if (rectangleGap(robot, wallRectangle(wall)) <= 0) return `препятствие «${wall.id}»`;
+    if (!(spatial && tilted(wall)) && rectangleGap(robot, wallRectangle(wall)) <= 0)
+      return `препятствие «${wall.id}»`;
   return null;
 }
 
@@ -229,11 +240,22 @@ export function validateRoboticsWorldGeometry(
   placement: 'active' | 'library' = 'active',
 ): string | null {
   for (const wall of world.field.obstacles)
-    if (rectangleBoundaryGap(world, wallRectangle(wall)) < -CONTACT_EPSILON)
+    if (
+      tilted(wall)
+        ? terrainHull(wall).some(
+            (p) => ballBoundaryGap(world, { xMeters: p.x, yMeters: p.y }, 0) < -CONTACT_EPSILON,
+          )
+        : rectangleBoundaryGap(world, wallRectangle(wall)) < -CONTACT_EPSILON
+    )
       return `Стена «${wall.label ?? wall.id}» выходит за границы поля с учётом поворота.`;
   if (placement === 'active' && findRoboticsCollision(world, world.initialPose))
     return 'Стартовое положение робота пересекает стену или препятствие.';
   const robot = placement === 'active' ? robotRectangle(world, world.initialPose) : null;
+  // Solve the vertical support once per ball, outside the pair loop.
+  const bottoms =
+    world.physicsProfile === 'rigid-body-3d-v1'
+      ? world.field.balls.map((ball) => spatialBottom(world, ball))
+      : undefined;
   for (let index = 0; index < world.field.balls.length; index += 1) {
     const ball = world.field.balls[index];
     if (ballBoundaryGap(world, ball, ball.radiusMeters) < -CONTACT_EPSILON)
@@ -241,27 +263,26 @@ export function validateRoboticsWorldGeometry(
     if (robot && circleRectangle(ball, ball.radiusMeters, robot).gap < -CONTACT_EPSILON)
       return `Мяч «${ball.label ?? ball.id}» пересекает стартовое положение робота.`;
     if (
-      obstacleFootprints(world.field.obstacles).some(
-        (wall) =>
-          circleRectangle(ball, ball.radiusMeters, wallRectangle(wall)).gap < -CONTACT_EPSILON,
-      )
+      bottoms
+        ? intersectsTerrain(world.field.obstacles, ball, bottoms[index]!)
+        : obstacleFootprints(world.field.obstacles).some(
+            (wall) =>
+              circleRectangle(ball, ball.radiusMeters, wallRectangle(wall)).gap < -CONTACT_EPSILON,
+          )
     )
       return `Мяч «${ball.label ?? ball.id}» пересекает стену.`;
-    for (const other of world.field.balls.slice(index + 1))
+    for (let j = index + 1; j < world.field.balls.length; j += 1) {
+      const other = world.field.balls[j];
       if (
         Math.hypot(
           ball.xMeters - other.xMeters,
           ball.yMeters - other.yMeters,
-          world.physicsProfile === 'rigid-body-3d-v1'
-            ? (ball.baseHeightMeters ?? 0) +
-                ball.radiusMeters -
-                (other.baseHeightMeters ?? 0) -
-                other.radiusMeters
-            : 0,
+          bottoms ? bottoms[index]! + ball.radiusMeters - bottoms[j]! - other.radiusMeters : 0,
         ) <
         ball.radiusMeters + other.radiusMeters - CONTACT_EPSILON
       )
         return 'Начальные положения мячей пересекаются.';
+    }
   }
   for (const mark of world.field.floorMarks) {
     const outside =
@@ -282,6 +303,17 @@ export function createRoboticsBallStates(
 ): readonly RoboticsBallState[] {
   return [...world.field.balls].sort(byId).map((ball) => ({
     id: ball.id,
+    ...(ball.headingRadians !== undefined ? { headingRadians: ball.headingRadians } : {}),
+    ...(world.physicsProfile === 'rigid-body-3d-v1' && (tilted(ball) || ball.headingRadians)
+      ? {
+          spatial: {
+            centerZMeters: spatialBottom(world, ball) + ball.radiusMeters,
+            rotation: bodyRotation(ball),
+            velocityZMetersPerSecond: 0,
+            spin: [0, 0, 0] as const,
+          },
+        }
+      : {}),
     xMeters: ball.xMeters,
     yMeters: ball.yMeters,
     velocityXMetersPerSecond: 0,
@@ -834,7 +866,7 @@ export function roboticsRayBall(
 }
 
 export function spatialBottom(world: RoboticsWorldDocument, item: RoboticsBall | RoboticsBody) {
-  return item.baseHeightMeters ?? terrainHeight(world.field.obstacles, item.xMeters, item.yMeters);
+  return item.baseHeightMeters ?? terrainBottom(world.field.obstacles, item);
 }
 
 // Intersect the sensor ray in the moving body's local
