@@ -842,13 +842,50 @@ describe('one early elapsed optical phase', () => {
     [4073, 4082],
     [4240, 4319],
   ] as const;
+  // A slow synchronous change was followed by a shorter refresh, at both
+  // polarities. Replay the native slots from the s4 reference journal.
+  const compressedSlots = [
+    [259, 262],
+    [469, 472],
+    [508, 511],
+    [729, 736],
+    [841, 908],
+    [1077, 1088],
+    [1171, 1267],
+    [1389, 1396],
+    [1504, 1578],
+    [1747, 1749],
+    [1839, 1842],
+    [2003, 2064],
+    [2218, 2226],
+    [2337, 2427],
+    [2573, 2575],
+    [2670, 2673],
+    [2847, 2932],
+    [3074, 3078],
+    [3171, 3254],
+    [3383, 3390],
+    [3503, 3594],
+    [3742, 3752],
+    [3845, 3848],
+    [4004, 4076],
+    [4241, 4251],
+  ] as const;
+  // Also replay alternating early receipts and synchronous changes. Only
+  // the actual refresh counts as visible after a between-frame commit.
+  const offers = [137, 522, 836, 1307, 1636, 2100, 2464, 2835, 3294, 3629, 4121];
   it.each(
-    [layoutSlots, receiptSlots].flatMap((slots, trace) =>
-      [0, 80].map((initial) => ({ slots, trace, initial })),
+    [layoutSlots, receiptSlots, compressedSlots, compressedSlots].flatMap((slots, trace) =>
+      [0, 80].map((initial) => ({
+        slots,
+        trace,
+        initial,
+        repeated: slots === compressedSlots ? [2, 10, 15, 22] : [1, 7, 12, 19, 24],
+      })),
     ),
   )(
     'balances short pulses with unequal SVG costs from level $initial on trace $trace',
-    ({ slots, initial }) => {
+    ({ slots, initial, repeated, trace }) => {
       const presenter = new LedTemporalPresentation();
       const start = accepted(0, 0, [point(0, initial)]);
       presenter.accept(solved(start), start, 0);
@@ -858,15 +895,28 @@ describe('one early elapsed optical phase', () => {
         index = 0;
       const shown: number[] = [];
       for (const [slot, [raf, ready]] of slots.entries()) {
-        if (![1, 7, 12, 19, 24].includes(slot)) {
+        const before = presenter.sample().get('led');
+        if (!repeated.includes(slot)) {
           const edge = 2 + index * 20_000 + Math.floor(index / 2) * 5 + (index % 2) * 2;
           const next = accepted(from, edge, [point(from, level), point(edge, 80 - level)]);
-          presenter.accept(solved(next), next, edge);
+          // A receipt during synchronous layout waits for the previous ACK.
+          // Its electrical timestamp is still the original solved edge.
+          const available = slot === 0 ? 0 : (slots[slot - 1]![1] + 1) * 100;
+          const offer =
+            trace === 3 && index % 2 === 0 ? Math.max(available, offers[index / 2]! * 100) : null;
+          presenter.accept(solved(next), next, offer ?? Math.max(edge, available));
+          if (offer !== null) {
+            const early = presenter.prepareElapsedFrame(offer);
+            if (early) {
+              expect(
+                presenter.acknowledgeFrame(early, Math.min(raf * 100 - 100, offer + 6800), true),
+              ).toBe(true);
+            }
+          }
           from = edge;
           level = 80 - level;
           index++;
         }
-        const before = presenter.sample().get('led');
         const frame = presenter.prepareFrame(raf * 100);
         if (frame) expect(presenter.acknowledgeFrame(frame, ready * 100)).toBe(true);
         const value = presenter.sample().get('led')!;
@@ -962,6 +1012,62 @@ describe('one early elapsed optical phase', () => {
       expect(presenter.reanchorCount).toBe(0);
     },
   );
+
+  it.each(['complete', 'missed', 'stale'])(
+    'starts mounting early only after witnessed startup frames (%s)',
+    (cadence) => {
+      const presenter = withDarkFrame();
+      const high = accepted(0, 800, [point(0, 0), point(2, 80), point(800, 80)]);
+      presenter.accept(solved(high), high, 13900);
+      const first = presenter.prepareElapsedFrame(13900)!;
+      expect(presenter.acknowledgeFrame(first, 24000, true)).toBe(true);
+      expect(presenter.prepareFrame(26400)).toBeNull();
+      for (const at of [37_200, 52_800, 69_300]) {
+        if (cadence !== 'missed' || at !== 52_800) drawFrame(presenter, at);
+      }
+      const steady = accepted(800, 75_800, [point(800, 80), point(75_800, 80)]);
+      presenter.accept(solved(steady), steady, 78_300);
+      drawFrame(presenter, 86_000);
+      drawFrame(presenter, cadence === 'stale' ? 94_100 : 103_100);
+      const low = accepted(75800, 100600, [point(75800, 80), point(100004, 0), point(100600, 0)]);
+      presenter.accept(solved(low), low, 104900);
+      // Waiting to start the 11.6 ms mount at 119.4 ms leaves the first LOW
+      // at 131 ms, over one refresh out of phase with the following LOW.
+      const off = presenter.prepareElapsedFrame(104_900);
+      if (cadence !== 'complete') {
+        expect(off).toBeNull();
+        expect(presenter.arduinoLStates().get('uno')).toBe(true);
+        expect(drawFrame(presenter, 119_400).get('led')).toBe(0);
+        return;
+      }
+      expect(off?.brightness.get('led')).toBe(0);
+      expect(presenter.acknowledgeFrame(off!, 116_500, true)).toBe(true);
+      expect(presenter.prepareFrame(119400)).toBeNull();
+      expect(presenter.arduinoLStates().get('uno')).toBe(false);
+      expect(presenter.presentedMicroseconds).toBe(100600);
+    },
+  );
+
+  it.each([
+    [100, 8, 118_000],
+    [144, 11, 111_333],
+  ])('protects the first phase at %i Hz', (hz, slot, expected) => {
+    const presenter = withDarkFrame();
+    const high = accepted(0, 800, [point(0, 0), point(2, 80), point(800, 80)]);
+    presenter.accept(solved(high), high, 24_000);
+    const first = presenter.prepareElapsedFrame(24_000)!;
+    expect(presenter.acknowledgeFrame(first, 26_700, true)).toBe(true);
+    const raf = (n: number) => 28_000 + Math.round((n * 1e6) / hz);
+    expect(presenter.prepareFrame(raf(0))).toBeNull();
+    for (let i = 1; i < slot; i++) drawFrame(presenter, raf(i));
+    const low = accepted(800, 100_600, [point(800, 80), point(100_004, 0), point(100_600, 0)]);
+    presenter.accept(solved(low), low, 103_200);
+    expect(presenter.prepareElapsedFrame(103_200)).toBeNull();
+    expect(presenter.prepareFrame(raf(slot), 200_007)).toBeNull();
+    expect(raf(slot + 1)).toBe(expected);
+    expect(drawFrame(presenter, expected).get('led')).toBe(0);
+    expect(Math.abs(expected - raf(0) - 100_002)).toBeLessThanOrEqual(2000 + 1e6 / 60);
+  });
 
   it('reserves time to mount the next SVG before deferring the first long D13 edge', () => {
     const presenter = withDarkFrame();

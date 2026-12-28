@@ -1,3 +1,33 @@
+/** A between-frame commit still needs the upcoming refresh. Count the
+ * previous reserved slot just once. Sparse callbacks cannot establish a
+ * complete phase, and a cold start also needs a recently observed refresh. */
+export function filledOpticalPhase({
+  first,
+  refreshes,
+  duration,
+  frame,
+  sinceCommit,
+  visible,
+  sinceRefresh,
+}: {
+  first: boolean;
+  refreshes: number;
+  duration: number;
+  frame: number;
+  sinceCommit: number;
+  visible: number;
+  sinceRefresh: number;
+}) {
+  if (refreshes < 3 || refreshes * frame < duration) return false;
+  // With at least half the interval still available, mounting can overlap
+  // that half without shortening the visible level by another refresh.
+  if (!first) return sinceCommit + frame >= duration;
+  const interval = Math.min(frame, (visible - sinceRefresh) / (refreshes - 1));
+  return (
+    sinceRefresh >= 0 && sinceRefresh < interval / 2 && visible + frame + interval / 2 >= duration
+  );
+}
+
 export interface OpticalPulse {
   edge: number;
   wall: number;
@@ -38,6 +68,13 @@ export function shouldHoldPulse({
   // synchronous mount costs shortens one level and extends the other.
   // Account for both shifts, retaining half a frame of hysteresis.
   const loss = previousCost - cost;
+  // A slow synchronous mount can leave the following refresh closer than
+  // a frame. Share only the measured excess between the two refreshes,
+  // bounded by both the saved work and the phase's remaining slack.
+  const recovery =
+    !betweenFrames && !elapsedAck && short
+      ? Math.max(0, Math.min(loss, next.duration - frame, next.visible + previousCost - frame)) / 2
+      : 0;
   const threshold =
     !betweenFrames && !elapsedAck && loss > 0 && short
       ? Math.max(frame / 2, frame - 2 * loss)
@@ -46,7 +83,7 @@ export function shouldHoldPulse({
     next.visible > 0 &&
     next.visible + cost < next.duration &&
     next.visible + last.visible <= next.duration + last.duration &&
-    lateness + (early ? 0 : reserve) < frame &&
+    lateness + (early ? 0 : reserve) < frame + recovery &&
     (last.high ? next.skew : -next.skew) + cost < -threshold
   );
 }

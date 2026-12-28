@@ -1,4 +1,4 @@
-import { shouldHoldPulse, type OpticalPulse } from './led-pulse-balance';
+import { filledOpticalPhase, shouldHoldPulse, type OpticalPulse } from './led-pulse-balance';
 import {
   alignDisplayScans,
   measuredDisplayScan,
@@ -1033,20 +1033,20 @@ export class LedTemporalPresentation {
       return false;
     const withinOneRefresh = elapsed + FAST_PHASE_MICROSECONDS >= to - from;
     if (path === 'offer' && established) {
-      // Between two out-of-RAF commits compare like endpoints. The reserved
-      // refresh already displayed the previous vector. Do not charge its wait
-      // twice once the phase has occupied every nominal refresh and the actual
-      // commit interval is within one refresh, even on a faster screen.
-      const filledRefreshes =
+      const filled =
         this.i === this.elapsedAckSlot &&
-        this.h > this.i + 1 &&
-        (this.h - this.i + 1) * FAST_PHASE_MICROSECONDS >= to - from &&
-        sinceCommit + FAST_PHASE_MICROSECONDS >= to - from;
-      // Keep the cold-start allowance. Later phases may defer a between-frame
-      // offer only when their actual paint opportunity was materially shorter.
+        filledOpticalPhase({
+          first,
+          refreshes: this.h - this.i + 1,
+          duration: to - from,
+          frame: FAST_PHASE_MICROSECONDS,
+          sinceCommit,
+          visible: elapsed,
+          sinceRefresh: wall - (this.rafStarted ?? -Infinity),
+        });
       if (
-        (this.opticalTransitions !== 1 &&
-          (this.firstRafAfterCommit === null || withinOneRefresh || filledRefreshes)) ||
+        filled ||
+        (!first && (this.firstRafAfterCommit === null || withinOneRefresh)) ||
         wall - transitionWall >= ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS
       )
         return false;
