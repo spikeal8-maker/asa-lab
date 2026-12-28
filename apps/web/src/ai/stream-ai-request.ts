@@ -4,6 +4,7 @@ import {
   isAiToolActivity,
   type AiToolActivity,
 } from '@asa-lab/contracts';
+import { answerPreview } from './ai-preview-check';
 import { fetchWithSessionRefresh } from '../session-fetch';
 import type { AiWebSearchMode, AiImageGenerationJob, AiImageSize } from '@asa-lab/contracts';
 
@@ -41,6 +42,7 @@ export async function streamAiRequest<T>(
   webSearch?: { readonly mode: AiWebSearchMode; readonly weatherCity?: string },
   nativeImage?: { readonly mode: 'off' | 'auto'; readonly size: AiImageSize },
   onActivity?: (activity: AiToolActivity) => void,
+  onPreview?: (status: string) => void,
 ): Promise<AiStreamResponse<T>> {
   return streamCommand(
     threadId,
@@ -62,6 +64,7 @@ export async function streamAiRequest<T>(
     signal,
     scopeHeaders,
     onActivity,
+    onPreview,
   );
 }
 
@@ -75,6 +78,7 @@ export async function streamAiRegeneration<T>(
   model?: string,
   scopeHeaders: Record<string, string> = {},
   onActivity?: (activity: AiToolActivity) => void,
+  onPreview?: (status: string) => void,
 ): Promise<AiStreamResponse<T>> {
   return streamCommand(
     threadId,
@@ -84,6 +88,7 @@ export async function streamAiRegeneration<T>(
     signal,
     scopeHeaders,
     onActivity,
+    onPreview,
   );
 }
 
@@ -95,12 +100,18 @@ async function streamCommand<T>(
   signal: AbortSignal,
   scopeHeaders: Record<string, string>,
   onActivity?: (activity: AiToolActivity) => void,
+  onPreview?: (status: string) => void,
 ): Promise<AiStreamResponse<T>> {
   const response = await fetchWithSessionRefresh(
     '/api/ai/threads/' + encodeURIComponent(threadId) + '/' + operation + '/stream',
     {
       method: 'POST',
-      headers: { ...scopeHeaders, 'content-type': 'application/json', accept: 'text/event-stream' },
+      headers: {
+        ...scopeHeaders,
+        'x-asa-preview-check': '1',
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+      },
       body: JSON.stringify(body),
       signal,
     },
@@ -162,6 +173,10 @@ async function streamCommand<T>(
       )
         throw new AiStreamClientError('ai_stream_invalid', AI_TEXT_UNAVAILABLE);
       onDelta((parsed as { text: string }).text);
+    } else if (kind === 'preview') {
+      void answerPreview(parsed, threadId, scopeHeaders, signal, onPreview).catch(() => {
+        /* The server times out without saving. */
+      });
     } else if (kind === 'activity') {
       if (isAiToolActivity(parsed)) onActivity?.(parsed);
     } else if (kind === 'done') {

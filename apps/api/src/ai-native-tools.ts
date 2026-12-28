@@ -105,16 +105,24 @@ export function parseNativeToolBatch(
 export function artifactMutationRequested(prompt: string, hasFiles: boolean): boolean {
   const text = prompt.trim();
   if (isCapabilityQuestion(text)) return false;
+  // "Остальную игру оставь без изменений" limits the scope of an edit.
+  // An unqualified prohibition still takes precedence over any edit verb.
+  const restrictions = text
+    .replace(
+      /(?<!\p{L})(?:вс[её]\s+)?остальн\p{L}*(?:\s+\p{L}+){0,4}\s+(?:без\s+(?:изменений|правок)|не\s+(?:меняй|изменяй|трогай))/giu,
+      '',
+    )
+    .replace(/не\s+(?:меняй|изменяй|трогай)\s+(?:вс[её]\s+)?остальн\p{L}*/giu, '');
   // This guard only demands a save receipt. It cannot grant tool access.
   if (
     /^(?:объясни|расскажи|покажи как|как (?:мне |можно )?|why\b|how\b|explain\b)/iu.test(text) ||
     /(?:не\s+(?:нужно\s+|надо\s+)?(?:меняй|исправляй|редактируй|изменяй|создавай)|без (?:изменений|правок)|do not (?:edit|change|create))/iu.test(
-      text,
+      restrictions,
     )
   )
     return false;
   const action =
-    /(?:^|[^\p{L}])(?:(?:создай|сделай|сгенерируй|смоделируй|напиши|собери|разработай|добавь|исправь|поправь|измени|поменяй|замени|почини|обнови|переделай|убери|ускорь|замедли|реализуй|доработай|доделай|перепиши|сохрани)(?:те)?|сделать|создать|create|make|build|fix|implement|edit|change|add|update|remove)(?!\p{L})/iu;
+    /(?:^|[^\p{L}])(?:(?:создай|сделай|сгенерируй|смоделируй|напиши|собери|разработай|отредактируй|добавь|исправь|поправь|измени|поменяй|замени|почини|обнови|переделай|убери|ускорь|замедли|реализуй|доработай|доделай|перепиши|сохрани)(?:те)?|сделать|создать|create|make|build|fix|implement|edit|change|add|update|remove)(?!\p{L})/iu;
   if (
     // Speech recognition sometimes transcribes the initial imperative as a future verb.
     (action.test(text) || (/^(?:сделает|создаст)(?:\s|$)/iu.test(text) && !text.endsWith('?'))) &&
