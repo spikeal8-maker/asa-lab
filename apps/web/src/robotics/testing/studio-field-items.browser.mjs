@@ -76,6 +76,18 @@ export async function checkFieldItems(p) {
   };
   const variant = card.getByLabel('Вариант предмета');
   const controls = (name) => card.getByLabel(name, { exact: true });
+  // React commits the document first and then synchronises the numeric draft.
+  async function expectAngle(angle) {
+    await p.waitForFunction(
+      (expected) =>
+        document.querySelector(
+          '#robotics-panel-field .studio-object-card input[aria-label="Угол, °"]',
+        )?.value === String(expected),
+      angle,
+      { timeout: 3000 },
+    );
+    assert.equal(Number(await controls('Угол, °').inputValue()), angle);
+  }
   const set = async (name, value) => {
     const el = controls(name);
     await el.fill(String(value));
@@ -246,16 +258,7 @@ export async function checkFieldItems(p) {
             assert.equal(await dial.getAttribute('aria-valuenow'), '90');
             await click(dialog.getByRole('button', { name: 'Применить' }));
             await dialog.waitFor({ state: 'hidden', timeout: 3000 });
-            // The editor synchronises the numeric draft after the document commit.
-            await p.waitForFunction(
-              (angle) =>
-                document.querySelector(
-                  '#robotics-panel-field .studio-object-card input[aria-label="Угол, °"]',
-                )?.value === String(angle),
-              before + 90,
-              { timeout: 3000 },
-            );
-            assert.equal(Number(await controls('Угол, °').inputValue()), before + 90);
+            await expectAngle(before + 90);
             if (zone) {
               assert.equal(Number(await controls('Курс, °').inputValue()), 12);
               await click(controls('Защитить положение зоны'));
@@ -296,14 +299,10 @@ export async function checkFieldItems(p) {
               ['Z', 35],
             ]) {
               await axis.selectOption(direction);
-              assert.equal(
-                Number(await controls('Угол, °').inputValue()),
-                angle,
-                id + ' ' + direction,
-              );
+              await expectAngle(angle);
             }
             await click(controls('Повернуть вокруг Z на 90°'));
-            assert.equal(Number(await controls('Угол, °').inputValue()), 125);
+            await expectAngle(125);
             await click(controls('Повернуть вокруг X на 90°'));
             assert.equal(await axis.inputValue(), 'X');
             // A world X quarter turn after yaw also changes pitch and heading.
@@ -367,7 +366,7 @@ export async function checkFieldItems(p) {
           await click(status.locator('button'));
           await click(controls('Увеличить карточку'));
           await controls('Ось точного поворота').selectOption('X');
-          assert.equal(Number(await controls('Угол, °').inputValue()), shown);
+          await expectAngle(shown);
           await click(controls('Убрать с поля'));
           await card.waitFor({ state: 'hidden', timeout: 3500 });
           // With a quarter turn around Y, the footprint is only 30 mm wide.
@@ -384,7 +383,7 @@ export async function checkFieldItems(p) {
           await click(controls('Увеличить карточку'));
           assert.equal(Number(await controls('X, см').inputValue()), 5);
           await controls('Ось точного поворота').selectOption('Y');
-          assert.equal(Number(await controls('Угол, °').inputValue()), 90);
+          await expectAngle(90);
           await click(controls('Убрать с поля'));
           await card.waitFor({ state: 'hidden', timeout: 3500 });
           await open();
