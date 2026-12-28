@@ -1,3 +1,4 @@
+import { desk, states, type State } from '../learning/knowledge-desk';
 import { useCallback, useEffect, useState, type JSX } from 'react';
 import { api, VISIBILITY_OPTIONS, type ContentShare, type Visibility } from '../api';
 import './share-dialog.css';
@@ -31,6 +32,18 @@ export function ShareDialog({
   const [level, setLevel] = useState<Visibility>(visibility);
   const [open, setOpen] = useState<boolean>();
   const [published, setPublished] = useState(false);
+  const [review, setReview] = useState<State | null>();
+  useEffect(() => {
+    if (kind !== 'course' || level !== 'public' || !published) return;
+    let active = true;
+    setReview(undefined);
+    void desk<{ state: State | null }>('status', { id: subjectId }).then((result) => {
+      if (active) setReview(result.ok ? result.data.state : null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [kind, level, subjectId, published]);
   const choices: Array<{ value: Visibility; label: string; hint: string; enrollment?: boolean }> =
     kind === 'course'
       ? [
@@ -38,13 +51,13 @@ export function ShareDialog({
           {
             value: 'public',
             label: 'Всем · только просмотр',
-            hint: 'Курс виден в «Знаниях». Новая запись закрыта, записавшиеся продолжают обучение.',
+            hint: 'Доступен просмотр. Записавшиеся продолжают обучение.',
             enrollment: false,
           },
           {
             value: 'public',
             label: 'Всем · бесплатная запись',
-            hint: 'В «Знаниях» можно начать курс без класса и сохранять прогресс в личном аккаунте.',
+            hint: 'Можно записаться без класса и сохранять прогресс.',
             enrollment: true,
           },
         ]
@@ -200,7 +213,7 @@ export function ShareDialog({
 
         {level === 'public' && kind === 'course' ? (
           <div className="share-public-note" role="status">
-            {published ? (
+            {published && review === 'published' ? (
               <a
                 href={'/#/knowledge/' + encodeURIComponent(subjectId)}
                 target="_blank"
@@ -209,11 +222,20 @@ export function ShareDialog({
                 Открыть в «Знаниях» ↗
               </a>
             ) : (
-              <strong>Курс появится в «Знаниях» после публикации.</strong>
+              <strong>
+                {!published
+                  ? 'Сначала опубликуйте версию курса.'
+                  : review === undefined
+                    ? 'Проверяем статус…'
+                    : review
+                      ? states[review] +
+                        ' · Решения администратора доступны в «Знаниях» во вкладке «Уведомления».'
+                      : 'Не удалось проверить статус публикации.'}
+              </strong>
             )}
             <div>
-              Преподаватели смогут взять копию из библиотеки. Чтобы убрать курс из «Знаний»,
-              выберите «Только мне».
+              Для снятия публикации откройте «Знания» → «Мои публикации». Чтобы закрыть и доступ из
+              библиотеки, выберите «Только мне».
             </div>
           </div>
         ) : level === 'public' ? (

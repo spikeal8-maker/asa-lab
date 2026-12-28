@@ -395,6 +395,25 @@ test('named Library exact mixed v1 copy survives source v2 and lost response the
     path: evidenceDir + '/knowledge-enrolled-mobile.png',
     fullPage: true,
   });
+  // The author can withdraw the listing independently of classroom delivery.
+  await ownerReader.goto('/#/knowledge');
+  await ownerReader.getByRole('button', { name: 'Мои публикации', exact: true }).click();
+  const own = ownerReader.getByRole('region', { name: 'Управление знаниями' });
+  const publication = own.locator('.kd-list button').filter({ hasText: title });
+  await publication.click();
+  await own.getByRole('button', { name: 'Снять в черновики' }).click();
+  await own.getByRole('button', { name: 'Подтвердить' }).click();
+  await expect(own.getByRole('status').filter({ hasText: 'Снято в черновики' })).toBeVisible();
+  await studentReader.reload();
+  await expect(
+    studentReader.getByRole('alert').filter({ hasText: 'Курс больше не опубликован' }),
+  ).toBeVisible();
+  await publication.click();
+  await own.getByRole('button', { name: 'Опубликовать', exact: true }).click();
+  await own.getByRole('button', { name: 'Подтвердить' }).click();
+  await expect(own.getByRole('status').filter({ hasText: 'Опубликовано' })).toBeVisible();
+  await studentReader.reload();
+  await expect(studentReader.getByText(/Все материалы изучены/)).toBeVisible();
   await ownerReader.close();
   await studentReader.close();
   await share.getByRole('radio', { name: /Названным преподавателям/ }).click();

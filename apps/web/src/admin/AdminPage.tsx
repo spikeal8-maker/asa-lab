@@ -51,6 +51,7 @@ import {
 import './admin.css';
 import { AdminLogsPage } from './AdminLogsPage';
 import { AiAdminWorkspace } from './AiAdminWorkspace';
+import { KnowledgePublications } from './KnowledgePublications';
 import { AdminPublicationsPage } from './AdminPublicationsPage';
 
 export type AdminAccessState =
@@ -1779,6 +1780,8 @@ function AdminWorkspace({
           <OperationsSection onAccessDenied={onAccessDenied} />
         ) : visibleSection === 'ai' ? (
           <AiAdminWorkspace principalId={profile.principalId} onAccessDenied={onAccessDenied} />
+        ) : visibleSection === 'knowledge' ? (
+          <KnowledgePublications key={selectedScopeKey} onAccessDenied={onAccessDenied} />
         ) : visibleSection === 'publications' ? (
           <AdminPublicationsPage key={selectedScopeKey} onAccessDenied={onAccessDenied} />
         ) : visibleSection === 'logs' ? (

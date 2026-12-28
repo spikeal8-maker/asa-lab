@@ -4,6 +4,7 @@ export type AdminSection =
   | 'overview'
   | 'ai'
   | 'publications'
+  | 'knowledge'
   | 'accounts'
   | 'organizations'
   | 'security'
@@ -25,6 +26,7 @@ const ADMIN_SECTIONS: readonly {
 }[] = [
   { id: 'overview', label: 'Обзор', path: '/admin' },
   { id: 'ai', label: 'ИИ', path: '/admin/ai' },
+  { id: 'knowledge', label: 'Знания', path: '/admin/knowledge' },
   { id: 'publications', label: 'Публикации', path: '/admin/publications' },
   { id: 'accounts', label: 'Пользователи', path: '/admin/users' },
   { id: 'organizations', label: 'Организации', path: '/admin/organizations' },
@@ -63,7 +65,7 @@ export function isAdminLocation(location: { readonly hash: string }): boolean {
 
 export function scopeSupportsAdminSection(scope: AdminScope, section: AdminSection): boolean {
   if (section === 'overview') return true;
-  if (section === 'ai' || section === 'publications') {
+  if (section === 'ai' || section === 'publications' || section === 'knowledge') {
     return scope.kind === 'platform' && scope.role === 'platform_admin';
   }
   if (section === 'accounts') return scope.permissions.includes('administration.accounts.read');
