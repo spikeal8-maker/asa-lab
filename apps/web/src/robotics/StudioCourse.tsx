@@ -7,7 +7,8 @@ import type {
 import type { RoboticsWorldState } from './world';
 import { RoboticsNumberField } from './RoboticsNumberField';
 import { StudioIcon } from './StudioIcon';
-import { FieldRotationDialog } from './StudioPanels';
+import { FieldPanelIcon } from './FieldPanelIcon';
+import { FieldRotationDialog, revealFieldHelp } from './StudioPanels';
 
 export function CourseSummary({
   state,
@@ -92,6 +93,8 @@ export function ZoneCard({
   world,
   commit,
   close,
+  copy,
+  paste,
   duplicate,
   remove,
 }: {
@@ -101,6 +104,8 @@ export function ZoneCard({
   world: RoboticsWorldDocument;
   commit?: (next: RoboticsWorldDocument) => boolean;
   close: () => void;
+  copy?: () => void;
+  paste?: (() => void) | undefined;
   duplicate?: () => void;
   remove?: () => void;
 }) {
@@ -176,11 +181,33 @@ export function ZoneCard({
         </button>
       </header>
       <div className="studio-card-scroll">
+        {more && (
+          <section
+            ref={revealFieldHelp}
+            className="studio-card-help"
+            aria-label="Правила прохождения"
+          >
+            <h3>Как пройти зону</h3>
+            <p>
+              Въезд засчитывается по центру шасси. Курс 0° направлен вправо, 90° — вверх. Финиш
+              фиксирует время после всех зон. Если финиша нет, время фиксирует последний чекпоинт.
+            </p>
+            <p>
+              Включите «Направление», чтобы задать курс въезда и допустимое отклонение. Отметьте
+              «Для датчиков», чтобы датчик линии видел цвет зоны.
+            </p>
+            <p>
+              Замок защищает положение, размер и назначение зоны от изменения, а саму зону от
+              удаления.
+            </p>
+          </section>
+        )}
         <div className="studio-zone-grid">
           <label>
             Зона
             <select
               aria-label="Назначение зоны"
+              disabled={mark.editLocked}
               value={z.role}
               onChange={(e) => {
                 const role = e.target.value as RoboticsCourseZone['role'];
@@ -337,7 +364,12 @@ export function ZoneCard({
                 onCommit={(v) => change({ level: v / 100 })}
               />
             </div>
-            {!checkpoint && (
+            {checkpoint ? (
+              <p className="studio-checkpoint-hint">
+                У круглой зоны нет угла поворота. Для въезда с определённой стороны включите
+                «Направление».
+              </p>
+            ) : (
               <div className="studio-zone-row studio-zone-angle">
                 <RoboticsNumberField
                   label="Угол, °"
@@ -360,14 +392,6 @@ export function ZoneCard({
             onTilt={undefined}
           />
         )}
-        {more && (
-          <>
-            <p>
-              Въезд засчитывается по центру шасси. Курс 0° направлен вправо, 90° — вверх. Финиш
-              фиксирует время после всех зон. Если финиша нет, время фиксирует последний чекпоинт.
-            </p>
-          </>
-        )}
       </div>
       <footer>
         {onPlace ? (
@@ -376,10 +400,32 @@ export function ZoneCard({
           </button>
         ) : (
           <>
-            <button type="button" onClick={duplicate} aria-label="Дублировать зону">
+            <button
+              type="button"
+              onClick={copy}
+              aria-label="Копировать зону"
+              title="Копировать (Ctrl+C)"
+            >
               <StudioIcon name="copy" />
             </button>
-            <button type="button" onClick={remove}>
+            <button
+              type="button"
+              onClick={paste}
+              disabled={!paste}
+              aria-label="Вставить из буфера"
+              title="Вставить (Ctrl+V)"
+            >
+              <StudioIcon name="paste" />
+            </button>
+            <button
+              type="button"
+              onClick={duplicate}
+              aria-label="Дублировать зону"
+              title="Дублировать (Ctrl+D)"
+            >
+              <FieldPanelIcon name="duplicate" />
+            </button>
+            <button type="button" onClick={remove} disabled={mark.editLocked}>
               Удалить
             </button>
           </>

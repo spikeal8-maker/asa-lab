@@ -46,6 +46,25 @@ export function canonicalRoboticsObjectKey(
 function markMatches(mark: RoboticsFloorMark, key: RoboticsObjectKey): boolean {
   return key === `mark:${mark.id}` || (!!mark.groupId && key === `mark-group:${mark.groupId}`);
 }
+// A hit on any stroke of a tile addresses the whole tile, including imported
+// groups where only one stroke carries the editor lock. "fixed" is a separate
+// simulation setting and must not prevent the author from editing a prop.
+export function isRoboticsObjectLocked(
+  world: RoboticsWorldDocument,
+  input: RoboticsObjectKey | null,
+): boolean {
+  if (!input) return false;
+  const key = canonicalRoboticsObjectKey(world, input);
+  const field = world.field;
+  if (key === 'robot') return !!field.robotEditLocked;
+  if (key.startsWith('mark'))
+    return field.floorMarks.some((m) => m.editLocked && markMatches(m, key));
+  if (key.startsWith('wall:'))
+    return field.obstacles.some((w) => w.editLocked && key === 'wall:' + w.id);
+  if (key.startsWith('ball:'))
+    return field.balls.some((b) => b.editLocked && key === 'ball:' + b.id);
+  return field.bodies?.some((b) => b.editLocked && key === 'body:' + b.id) ?? false;
+}
 function assertKey(world: RoboticsWorldDocument, input: RoboticsObjectKey): RoboticsObjectKey {
   const key = canonicalRoboticsObjectKey(world, input);
   if (
@@ -208,6 +227,8 @@ export function removeRoboticsObject(
 ): RoboticsWorldDocument {
   const key = assertKey(world, input);
   if (key === 'robot') throw new Error('Робот не удаляется из проекта.');
+  if (isRoboticsObjectLocked(world, key))
+    throw new Error('Сначала откройте замок в карточке, чтобы удалить объект.');
   return checked({
     ...world,
     field: {

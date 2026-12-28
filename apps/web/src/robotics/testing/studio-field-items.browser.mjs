@@ -148,6 +148,33 @@ export async function checkFieldItems(p) {
           await fit(card.locator('header'), width, height, id + ' header');
           await fit(card.locator('footer'), width, height, id + ' footer');
           await fit(card.locator('.studio-card-scroll'), width, height, id + ' controls');
+          const help = card.getByRole('button', {
+            name:
+              tab === 'objects'
+                ? 'О предмете'
+                : id.startsWith('stamp-zone-')
+                  ? 'Правила прохождения'
+                  : 'О разметке',
+            exact: true,
+          });
+          await card.locator('.studio-card-scroll').evaluate((node) => {
+            node.scrollTop = node.scrollHeight;
+          });
+          await click(help);
+          await card.locator('.studio-card-help').waitFor();
+          assert.ok(
+            await card
+              .locator('.studio-card-help')
+              .evaluate(
+                (node) =>
+                  node.getBoundingClientRect().top <=
+                  node.parentElement.getBoundingClientRect().top + 1,
+              ),
+            id + ' hidden help',
+          );
+          await fit(card, width, height, id + ' help');
+          await click(help);
+          await card.locator('.studio-card-help').waitFor({ state: 'hidden' });
           for (const axis of ['X, см', 'Y, см'])
             assert.ok(await controls(axis).isVisible(), id + axis);
           if (tab === 'objects') {
@@ -253,8 +280,59 @@ export async function checkFieldItems(p) {
           await set('Масса, г', 456);
           await set('X, см', 42.3);
           assert.equal(Number(await controls('Масса, г').inputValue()), 456);
+          await click(controls('Защитить от случайного перемещения'));
+          await controls('Разблокировать редактирование').waitFor();
+          assert.ok(await controls('Убрать с поля').isDisabled());
+          assert.ok(
+            await p
+              .locator('.robotics-field-toolbar')
+              .getByLabel('Удалить выделенное', { exact: true })
+              .isDisabled(),
+          );
+          await p.keyboard.press('Delete');
+          await click(controls('Разблокировать редактирование'));
+          assert.equal(Number(await controls('Масса, г').inputValue()), 456);
           await click(controls('Убрать с поля'));
           await card.waitFor({ state: 'hidden', timeout: 3500 });
+        } else {
+          for (const zone of [false, true]) {
+            await open();
+            await click(
+              area.locator(
+                '[data-robotics-palette-tool="' +
+                  (zone ? 'stamp-zone-checkpoint' : 'stamp-cross') +
+                  '"]',
+              ),
+            );
+            await click(card.locator('.studio-place-object'));
+            const erase = card.getByRole('button', {
+              name: zone ? 'Удалить' : 'Удалить разметку',
+              exact: true,
+            });
+            await erase.waitFor();
+            const lock = controls(zone ? 'Защитить положение зоны' : 'Защитить положение плитки');
+            await click(lock);
+            assert.ok(await erase.isDisabled());
+            await p.keyboard.press('Delete');
+            assert.equal(await lock.getAttribute('aria-pressed'), 'true');
+            await click(lock);
+            if (zone) {
+              const zones = area.locator('rect[data-floor-mark-id]');
+              const n = await zones.count();
+              await click(controls('Копировать зону'));
+              await click(controls('Вставить из буфера'));
+              await zones.nth(n).waitFor({ state: 'attached' });
+              assert.equal(await controls('Назначение зоны').inputValue(), 'checkpoint');
+              await click(erase);
+              await card.waitFor({ state: 'hidden' });
+              await p.keyboard.press('Control+v');
+              await erase.waitFor();
+              assert.equal(await zones.count(), n + 1);
+              assert.equal(await controls('Назначение зоны').inputValue(), 'checkpoint');
+            }
+            await click(erase);
+            await card.waitFor({ state: 'hidden' });
+          }
         }
         console.log(
           'PASS Studio v29',

@@ -13,7 +13,13 @@ import {
   ROBOTICS_OBJECT_MATERIALS,
   type RoboticsObjectAppearance,
 } from '@asa-lab/robotics/world-document';
-import { itemFamily, fieldItemNote, slopeDegrees, sampleMass } from './studio-field-items';
+import {
+  itemFamily,
+  fieldItemNote,
+  fieldMassNote,
+  slopeDegrees,
+  sampleMass,
+} from './studio-field-items';
 import { FIELD_CATALOG, type FieldCatalogItem } from './field-object-presets';
 import type {
   RoboticsWorldDocument,
@@ -1258,6 +1264,12 @@ export function FieldRotationDialog({
   );
 }
 
+// The header stays visible while the user scrolls. Reveal the explanation
+// in this card only, without moving the field behind it.
+export function revealFieldHelp(node: HTMLElement | null) {
+  if (node?.parentElement) node.parentElement.scrollTop = 0;
+}
+
 export function StudioObjectCard({
   item,
   field,
@@ -1514,6 +1526,25 @@ export function StudioObjectCard({
         </button>
       </header>
       <div className="studio-card-scroll">
+        {info && (
+          <section ref={revealFieldHelp} className="studio-card-help" aria-label="О предмете">
+            <h3>Как использовать</h3>
+            <p>{fieldItemNote(item.id)}</p>
+            <p>
+              {fixed
+                ? 'В опыте предмет закреплён.'
+                : 'Во время опыта робот может сдвинуть предмет.'}{' '}
+              Замок в заголовке защищает от перемещения, изменения размеров и удаления в редакторе.
+            </p>
+            <h3>Размеры и масса</h3>
+            <p>
+              {size.map((n) => displayNumber.format(n * 10)).join(' × ')} мм ·{' '}
+              {materialLabel[finish.material]} · {displayNumber.format(mass * 1000)} г
+            </p>
+            <p>{fieldMassNote(item.id, finish, editable)}</p>
+            <p>Если предмет ниже луча дальномера, датчик может его пропустить.</p>
+          </section>
+        )}
         {!selected && <CatalogPreview item={item} />}
         <div className="studio-object-dimensions">
           {['Шир., см', 'Длин., см', 'Выс., см'].map((label, i) =>
@@ -1604,7 +1635,7 @@ export function StudioObjectCard({
             <button
               type="button"
               aria-label="Точный поворот"
-              title="Точный поворот в плоскости поля"
+              title="Добавить угол поворота"
               aria-expanded={precise}
               disabled={locked}
               onClick={() => setPrecise(!precise)}
@@ -1656,7 +1687,12 @@ export function StudioObjectCard({
               />
             </div>
             <div className="studio-card-precise">
-              {item.kind !== 'ball' && (
+              {item.kind === 'ball' ? (
+                <p className="studio-ball-travel">
+                  За один оборот без проскальзывания мяч пройдёт{' '}
+                  {massFormat.format(Math.PI * size[0])} см. Начальный угол для шара не нужен.
+                </p>
+              ) : (
                 <>
                   <label>
                     Ось поворота
@@ -1787,12 +1823,6 @@ export function StudioObjectCard({
           </div>
         )}
         {error && <p role="alert">{error}</p>}
-        {info && (
-          <p>
-            {fieldItemNote(item.id)} {size.map((n) => displayNumber.format(n * 10)).join(' × ')} мм
-            · {materialLabel[finish.material]}
-          </p>
-        )}
       </div>
       {precise && !locked && item.kind !== 'ball' && (
         <FieldRotationDialog
@@ -1838,7 +1868,13 @@ export function StudioObjectCard({
           >
             <FieldPanelIcon name="duplicate" />
           </button>
-          <button type="button" aria-label="Убрать с поля" title="Удалить" onClick={onRemove}>
+          <button
+            type="button"
+            aria-label="Убрать с поля"
+            title="Удалить"
+            disabled={locked}
+            onClick={onRemove}
+          >
             <FieldPanelIcon name="remove" />
           </button>
         </footer>
