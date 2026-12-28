@@ -32,6 +32,7 @@ export async function checkFieldTools(p) {
         kind: 'line',
         start: { xMeters: 0.6, yMeters: 3.1 },
         end: { xMeters: 1.75, yMeters: 3.1 },
+        editLocked: true,
         color: '#123456',
         widthMeters: 0.04,
       },
@@ -125,6 +126,12 @@ export async function checkFieldTools(p) {
   await fill.fill('0');
   await fill.press('Enter');
   assert.ok(Number(await grams.inputValue()) < old);
+  await info.getByRole('button', { name: 'О предмете' }).click();
+  assert.match(
+    await info.locator('.studio-card-help').innerText(),
+    /Заполнение внутреннего объёма — 0 %/,
+  );
+  await info.getByRole('button', { name: 'О предмете' }).click();
   await mass.click();
   const rotate = button('Повернуть предмет').first();
   await rotate.click();
@@ -141,7 +148,15 @@ export async function checkFieldTools(p) {
   await area.locator('.studio-rotate-status button').click();
   const el = area.locator('[data-floor-mark-id="paint"]');
   const hit = await el.boundingBox();
+  await button('Стереть линию').click();
   await p.mouse.click(hit.x + hit.width * 0.93, hit.y);
+  const unlock = info.getByRole('button', { name: 'Разблокировать разметку' });
+  await unlock.waitFor();
+  assert.ok(await info.getByLabel('Удалить разметку').isDisabled());
+  await area.locator('.robotics-field-canvas').focus();
+  await p.keyboard.press('Backspace');
+  assert.equal(await el.count(), 1);
+  await unlock.click();
   await info.getByRole('button', { name: 'Синий' }).click();
   await p.keyboard.press('Control+c');
   await p.keyboard.press('Delete');

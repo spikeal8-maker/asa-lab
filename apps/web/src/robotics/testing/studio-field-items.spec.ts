@@ -7,13 +7,19 @@ import {
 } from '@asa-lab/robotics/world-document';
 import { resizeRoboticsFieldHandle } from '../field-vector-resize';
 import { fieldPivot } from '../studio-field-handles';
-import { createRoboticsTileStamp, rotateRoboticsObject } from '@asa-lab/robotics/world-authoring';
+import {
+  createRoboticsTileStamp,
+  duplicateRoboticsObject,
+  rotateRoboticsObject,
+  removeRoboticsObject,
+  isRoboticsObjectLocked,
+} from '@asa-lab/robotics/world-authoring';
 import { fieldCatalogCards } from '../field-catalog-view';
 import { editableDimensions, fieldMaterialMass } from '../studio-field-handles';
-import { sampleMass, slopeDegrees } from '../studio-field-items';
-import { editMarking, transformTile, positionStamp } from '../studio-marking';
+import { sampleMass, slopeDegrees, fieldMassNote } from '../studio-field-items';
+import { editMarking, pasteMarking, transformTile, positionStamp } from '../studio-marking';
 import { sampleEv3Floor } from '../studio-ev3-preview';
-import { buildCatalogBody } from '../field-object-presets';
+import { buildCatalogBody, buildCatalogWall, buildCatalogBall } from '../field-object-presets';
 
 // Values from Studio v29 detail panels, in grams at their displayed precision.
 const expected = {
@@ -46,6 +52,100 @@ const expected = {
 } as const;
 const cards = fieldCatalogCards('', '', true);
 describe('Studio v29 field catalogue', () => {
+  it('appends a copied checkpoint to the current course without changing the clipboard', () => {
+    const first = createRoboticsTileStamp('zone-checkpoint', createStudioEmptyField(), {
+      xMeters: 0.3,
+      yMeters: 0.9,
+    });
+    const { world } = createRoboticsTileStamp('zone-checkpoint', first.world, {
+      xMeters: 0.6,
+      yMeters: 1.5,
+    });
+    const source = first.world.field.floorMarks.filter(isCourseMark)[0]!;
+    const mark = { ...source, zone: { ...source.zone, ink: true, headingRadians: 0.5 } };
+    const clipboard = { type: 'paint' as const, marks: [mark] };
+    const pasted = pasteMarking(world, clipboard);
+    const again = pasteMarking(pasted.world, clipboard);
+    const zones = again.world.field.floorMarks.filter(isCourseMark);
+    expect(zones.map((m) => m.zone.sequence)).toEqual([1, 2, 3, 4]);
+    expect(zones[2]!.zone).toEqual({ ...mark.zone, sequence: 3 });
+    expect(new Set(zones.map((m) => m.id)).size).toBe(4);
+    expect(mark.zone.sequence).toBe(1);
+    const duplicate = duplicateRoboticsObject(world, first.keys[0]!);
+    expect(
+      duplicate.world.field.floorMarks.filter(isCourseMark).map((m) => m.zone.sequence),
+    ).toEqual([1, 2, 3]);
+  });
+
+  it('rejects duplicate automatic number 99 but still allows a finish', () => {
+    const origin = { xMeters: 0.3, yMeters: 0.9 };
+    const { world, keys } = createRoboticsTileStamp(
+      'zone-checkpoint',
+      createStudioEmptyField(),
+      origin,
+    );
+    const source = world.field.floorMarks.filter(isCourseMark)[0]!;
+    const mark = { ...source, zone: { ...source.zone, sequence: 99 } };
+    const clipboard = { type: 'paint' as const, marks: [mark] };
+    const last = editMarking(world, clipboard);
+    expect(() => pasteMarking(last, clipboard)).toThrow(/№99/);
+    expect(() => duplicateRoboticsObject(last, keys[0]!)).toThrow(/№99/);
+    expect(() => createRoboticsTileStamp('zone-checkpoint', last, origin)).toThrow(/№99/);
+    expect(() => createRoboticsTileStamp('zone-finish', last, origin)).not.toThrow();
+  });
+
+  it('protects the entire tile from an eraser hit on an unlocked segment', () => {
+    const { world, keys } = createRoboticsTileStamp('cross', createStudioEmptyField(), {
+      xMeters: 0.6,
+      yMeters: 1.2,
+    });
+    const strokes = world.field.floorMarks;
+    expect(strokes.length).toBeGreaterThan(1);
+    const locked = {
+      ...world,
+      field: { ...world.field, floorMarks: strokes.map((m, i) => ({ ...m, editLocked: i === 1 })) },
+    };
+    const hit = `mark:${strokes[0]!.id}` as const;
+    expect(isRoboticsObjectLocked(locked, hit)).toBe(true);
+    expect(() => removeRoboticsObject(locked, hit)).toThrow(/замок/);
+    expect(() => removeRoboticsObject(locked, keys[0]!)).toThrow(/замок/);
+    expect(removeRoboticsObject(world, hit).field.floorMarks).toHaveLength(0);
+  });
+  it('keeps editor protection independent of the physical anchor', () => {
+    const world = createStudioEmptyField();
+    const body = buildCatalogBody('box', 'prop', { xMeters: 0.5, yMeters: 0.8 });
+    if (body.kind !== 'box') throw Error('missing box');
+    const fixed = { ...body, fixed: true };
+    const field = {
+      ...world.field,
+      obstacles: [
+        { ...buildCatalogWall('edge', { xMeters: 0.2, yMeters: 1.7 }), editLocked: true },
+      ],
+      balls: [{ ...buildCatalogBall('ball', { xMeters: 0.4, yMeters: 1.3 }), editLocked: true }],
+      bodies: [{ ...fixed, editLocked: true }],
+    };
+    for (const key of ['body:prop', 'wall:edge', 'ball:ball'] as const) {
+      expect(() => removeRoboticsObject({ ...world, field }, key)).toThrow(/замок/);
+    }
+    expect(
+      removeRoboticsObject({ ...world, field: { ...world.field, bodies: [fixed] } }, 'body:prop')
+        .field.bodies,
+    ).toHaveLength(0);
+  });
+  it('explains cylinder contents, print settings and a measured override separately', () => {
+    const can = cards.find((c) => c.id === 'can-500-full')!.studio!.appearance;
+    expect(fieldMassNote('can-500-full', can, false)).toContain('500 г');
+    expect(fieldMassNote('can-500-full', { ...can, massMode: 'manual' }, false)).toContain(
+      'вручную',
+    );
+    expect(
+      fieldMassNote(
+        'block-wood',
+        { ...can, material: 'plastic', massMode: 'auto', infillPercent: 35 },
+        true,
+      ),
+    ).toContain('35 %');
+  });
   it('rotates a finish about its centre, including the sensor footprint and opposite resize corner', () => {
     const { world, keys } = createRoboticsTileStamp('zone-finish', createStudioEmptyField(), {
       xMeters: 0.3,

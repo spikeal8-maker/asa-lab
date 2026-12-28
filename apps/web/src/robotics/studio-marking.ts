@@ -6,7 +6,7 @@ import {
   type RoboticsWorldDocument,
   type RoboticsObjectKey,
 } from '@asa-lab/robotics/world-document';
-import { translateRoboticsObject } from '@asa-lab/robotics/world-authoring';
+import { copyRoboticsFloorMark, translateRoboticsObject } from '@asa-lab/robotics/world-authoring';
 
 export type FieldMarking =
   | { type: 'paint'; marks: RoboticsFloorMark[] }
@@ -63,7 +63,7 @@ export function pasteMarking(world: RoboticsWorldDocument, marking: FieldMarking
     for (const mark of marking.marks) {
       const id = nextRoboticsObjectId(draft, 'mark');
       if (!first) first = id;
-      const copy = { ...mark, id, ...(groupId ? { groupId } : {}) };
+      const copy = copyRoboticsFloorMark(draft, mark, id, groupId ?? undefined);
       draft = {
         ...draft,
         field: { ...draft.field, floorMarks: [...draft.field.floorMarks, copy] },

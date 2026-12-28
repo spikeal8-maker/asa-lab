@@ -79,6 +79,7 @@ import {
   canonicalRoboticsObjectKey,
   createRoboticsTileStamp,
   duplicateRoboticsObject,
+  isRoboticsObjectLocked as positionLocked,
   removeRoboticsObject,
   rotateRoboticsObject,
   translateRoboticsObject,
@@ -556,16 +557,6 @@ function FieldToolArtwork({ kind }: { kind: Tool }) {
   );
 }
 
-function positionLocked(world: RoboticsWorldDocument, key: RoboticsObjectKey | null) {
-  if (!key) return false;
-  if (key === 'robot') return !!world.field.robotEditLocked;
-  if (key.startsWith('mark'))
-    return world.field.floorMarks.some(
-      (m) => m.editLocked && (key === 'mark:' + m.id || key === 'mark-group:' + m.groupId),
-    );
-  return !!physicalItem(world, key)?.editLocked;
-}
-
 function physicalItem(world: RoboticsWorldDocument, key: RoboticsObjectKey | null) {
   return (
     world.field.balls.find((item) => key === 'ball:' + item.id) ??
@@ -762,6 +753,8 @@ export function RobotFieldEditor({
   const replaceImage = useRef<string | undefined>(undefined);
   const zone = world.field.floorMarks.find((m) => 'mark:' + m.id === selection);
   const courseMark = zone && isCourseMark(zone) ? zone : undefined;
+  const copySource =
+    pickedItem ?? marking ?? (courseMark && { type: 'paint' as const, marks: [courseMark] });
   const currentCard = previewItem ?? (objectEditorOpen ? cardFor(pickedItem) : undefined);
   const [catalogCategory, setCatalogCategory] = useState<FieldItemCategory | ''>('');
   const [catalogSearch, setCatalogSearch] = useState('');
@@ -1724,6 +1717,7 @@ export function RobotFieldEditor({
     if (observation || running || pan || event.button !== 0 || !event.isPrimary) return;
     const point = pointerPosition(event);
     if (!point) return;
+    if (pointAction === 'start' && robotLocked) return;
     if (studioMode && (pointAction === 'start' || (tool === 'line' && !tracePoints.length))) {
       event.preventDefault();
       canvasRef.current?.focus({ preventScroll: true });
@@ -1747,8 +1741,7 @@ export function RobotFieldEditor({
       const part = handle.getAttribute('data-vector-handle') as FieldResizeHandle | null;
       const id = handle.getAttribute('data-vector-id');
       if (kind && part && id) {
-        if (kind === 'mark' && world.field.floorMarks.some((m) => m.id === id && m.editLocked))
-          return;
+        if (kind === 'mark' && positionLocked(world, `mark:${id}`)) return;
         event.preventDefault();
         resizeDrag.current = {
           pointerId: event.pointerId,
@@ -1929,6 +1922,7 @@ export function RobotFieldEditor({
       const dx = b.xMeters - a.xMeters,
         dy = b.yMeters - a.yMeters;
       if (stroke.mode === 'start') {
+        if (robotLocked) return;
         const headingRadians =
           Math.hypot(dx, dy) > 0.06 ? Math.atan2(dy, dx) : world.initialPose.headingRadians;
         if (commit({ ...world, initialPose: { ...a, headingRadians } })) {
@@ -2013,7 +2007,7 @@ export function RobotFieldEditor({
     }
   }
   function remove() {
-    if (!selection || selection === 'robot' || running) return;
+    if (!selection || selection === 'robot' || running || positionLocked(world, selection)) return;
     try {
       if (commit(removeRoboticsObject(world, selection))) {
         setSelection(null);
@@ -2281,8 +2275,8 @@ export function RobotFieldEditor({
         return;
       }
       if (!(event.ctrlKey || event.metaKey) || running) return;
-      if (event.code === 'KeyC' && (pickedItem || marking) && !window.getSelection()?.toString())
-        setClipboard(pickedItem ?? marking);
+      if (event.code === 'KeyC' && copySource && !window.getSelection()?.toString())
+        setClipboard(copySource);
       else if (event.code === 'KeyV' && clipboard) paste();
       else if (event.code === 'KeyD' && selection && selection !== 'robot') duplicate();
       else return;
@@ -2293,7 +2287,7 @@ export function RobotFieldEditor({
   });
   function duplicate() {
     if (!selection || selection === 'robot' || running) return;
-    if (studioMode && (pickedItem || marking)) setClipboard(pickedItem ?? marking);
+    if (studioMode && copySource) setClipboard(copySource);
     const step = selection.startsWith('mark-group:') ? (world.field.tiles?.sizeMeters ?? 0.3) : 0.1;
     let lastError: unknown;
     for (const [dx, dy] of [
@@ -3090,7 +3084,7 @@ export function RobotFieldEditor({
               type="button"
               title="Удалить выделенное"
               aria-label="Удалить выделенное"
-              disabled={!canEditSelection}
+              disabled={!canEditSelection || positionLocked(world, selection)}
               onClick={remove}
             >
               <FieldPanelIcon name="remove" />
@@ -3314,6 +3308,7 @@ export function RobotFieldEditor({
                 const target = (event.target as Element).closest('[data-scene-key]');
                 const key = target?.getAttribute('data-scene-key') as RoboticsObjectKey | null;
                 if (pointAction === 'start') {
+                  if (robotLocked) return;
                   const point = pointAt(event.clientX, event.clientY);
                   if (
                     point &&
@@ -3326,10 +3321,16 @@ export function RobotFieldEditor({
                 }
                 if (pointAction === 'erase') {
                   if (key && (key.startsWith('mark:') || key.startsWith('mark-group:'))) {
+                    if (positionLocked(world, key)) {
+                      const selectedKey = canonicalRoboticsObjectKey(world, key);
+                      setPointAction(undefined);
+                      setSelection(selectedKey);
+                      presentSelection(selectedKey);
+                      setError('Чтобы стереть разметку, откройте замок в её карточке.');
+                      return;
+                    }
                     try {
-                      if (
-                        commit(removeRoboticsObject(world, canonicalRoboticsObjectKey(world, key)))
-                      ) {
+                      if (commit(removeRoboticsObject(world, key))) {
                         setSelection(null);
                         setObjectEditorOpen(false);
                         setPointAction(undefined);
@@ -3691,6 +3692,8 @@ export function RobotFieldEditor({
                   mark={courseMark}
                   world={world}
                   commit={commit}
+                  copy={() => setClipboard(copySource)}
+                  paste={clipboard ? paste : undefined}
                   close={() => {
                     setSelection(null);
                     setObjectEditorOpen(false);
