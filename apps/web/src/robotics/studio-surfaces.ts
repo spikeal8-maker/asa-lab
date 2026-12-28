@@ -61,9 +61,13 @@ export function studioSurface(
   const basket = variantId === 'ball-basketball-7' && material === 'rubber';
   const tennis = variantId === 'ball-tennis' && material === 'felt';
   const painted = variantId.startsWith('can-') && material === 'aluminium';
-  const size = basket ? 512 : tennis ? 256 : 128;
+  const moulded =
+    variantId === 'ball-table-tennis' ||
+    variantId === 'ball-pool-50' ||
+    variantId === 'ball-pool-70';
+  const size = basket ? 512 : tennis || moulded ? 256 : 128;
   const pattern = basket ? 'basketball' : tennis ? 'tennis' : painted ? 'can-painted' : material;
-  const key = [pattern, color, width, height].join(':');
+  const key = [pattern, color, width, height, moulded].join(':');
   let data = pixels.get(key);
   if (!data) {
     data = new Uint8Array(4 * size * size);
@@ -130,6 +134,18 @@ export function studioSurface(
           case 'clay':
             light += grain * 0.075 + (cloud(x / 5, y / 5, 19) - 0.5) * 0.045;
             break;
+        }
+        if (moulded) {
+          // Project the mould seam and the small off-axis mark onto the sphere.
+          // Keep the preview, thumbnail and placed object on one pickable mesh.
+          const latitude = Math.PI * ((y + 0.5) / size - 0.5);
+          const phi = (2 * Math.PI * (x + 0.5)) / size;
+          const z = Math.sin(latitude),
+            horizontal = Math.cos(latitude);
+          const seam = Math.abs(0.5 * z + Math.sqrt(0.75) * Math.sin(phi) * horizontal);
+          const mark = (z - Math.cos(phi) * horizontal) * Math.SQRT1_2;
+          light *= 1 - 0.19 * Math.max(0, 1 - seam / 0.018);
+          if (mark > 0.9988) light *= 0.78;
         }
         const offset = (y * size + x) * 4;
         data[offset] = Math.min(255, Math.round(rgb.r * 255 * light));

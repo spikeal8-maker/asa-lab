@@ -131,6 +131,19 @@ it.each(FIELD_CATALOG.filter((item) => item.studio?.kind === 'ball'))(
       expect(focus).toEqual(position);
       view.setPlacementPreview({ key, kind: 'ball', object: { ...ball, ...changed }, valid: true });
       const placement = view.scene.getObjectByName('field-placement-preview')!;
+      if (['ball-table-tennis', 'ball-pool-50', 'ball-pool-70'].includes(variant.id)) {
+        expect(view.readPlacementPreview()).toMatchObject({
+          kind: 'ball',
+          valid: true,
+          meshCount: 1,
+        });
+        for (const group of [root, placement]) {
+          const sphere = group.children[0] as Mesh;
+          expect(sphere).toBeInstanceOf(Mesh);
+          sphere.geometry.computeBoundingSphere();
+          expect(sphere.geometry.boundingSphere!.radius).toBeCloseTo(ball.radiusMeters, 7);
+        }
+      }
       expect(placement.position).toEqual(root.position);
       expect(placement.quaternion.toArray()).toEqual(root.quaternion.toArray());
       view.applySnapshot(undefined, undefined, false, key);

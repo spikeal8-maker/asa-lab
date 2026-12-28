@@ -582,36 +582,19 @@ function footballPatches(group: THREE.Group, radius: number): THREE.BufferGeomet
 // In the editor, pivot a sphere at its true centre so camera tracking,
 // the contact disk and the shadow never orbit as the ball rolls.
 function fieldBall(ball: Parameters<typeof createBall>[0]) {
-  const mesh = createBall(ball, true);
+  const mesh = createBall(ball);
   const r = ball.radiusMeters;
-  if (
-    ball.appearance &&
-    ['ball-pool-50', 'ball-pool-70', 'ball-table-tennis'].includes(ball.appearance.variantId)
-  ) {
-    // A fine mould seam and the small moulding mark make a plain plastic
-    // sphere readable while turning, without changing its pick surface.
-    const material = metal(new THREE.Color(ball.appearance.color).multiplyScalar(0.66), 0.7);
-    const seam = addMesh(mesh, rim(0.994 * r, 0.006 * r), material, 0, 0, r);
-    seam.rotation.x = Math.PI / 3;
-    const mark = addMesh(mesh, new THREE.CircleGeometry(0.049 * r, 20), material, 0, 0, r);
-    mark.rotation.y = Math.PI / 4;
-    mark.translateZ(0.9987 * r);
-    seam.raycast = mark.raycast = () => {};
-  }
   for (const part of mesh.children) part.position.z -= r;
   return mesh;
 }
 
-function createBall(
-  {
-    radiusMeters: radius,
-    appearance,
-  }: {
-    radiusMeters: number;
-    appearance?: RoboticsObjectAppearance;
-  },
-  onField = false,
-): THREE.Group {
+function createBall({
+  radiusMeters: radius,
+  appearance,
+}: {
+  radiusMeters: number;
+  appearance?: RoboticsObjectAppearance;
+}): THREE.Group {
   const group = new THREE.Group();
   const tennis = appearance
     ? appearance.variantId === 'ball-tennis'
@@ -625,7 +608,7 @@ function createBall(
   const plain = !!appearance && !tennis && !basketball && !football;
   // The coloured panels and their seams share the physical outer diameter.
   const shellRadius = plain
-    ? radius * (onField && pool ? 0.994 : 1)
+    ? radius
     : radius * (football ? 0.991 : tennis || basketball ? 0.9985 : pool ? 0.997 : 0.994);
   addMesh(
     group,
@@ -2606,7 +2589,7 @@ export function createCatalogViewport(
     item.kind === 'wall'
       ? createWall(buildCatalogWall(item.id, origin, item))
       : item.kind === 'ball'
-        ? (thumbnail ? createBall : fieldBall)(buildCatalogBall(item.id, origin, item))
+        ? createBall(buildCatalogBall(item.id, origin, item))
         : createBody(buildCatalogBody(item.kind, item.id, origin, item));
   subject.rotation.set(
     item.tiltXRadians ?? 0,
