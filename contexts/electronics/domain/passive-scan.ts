@@ -6,7 +6,8 @@ import type {
   ThermalTransientStateEntry,
 } from './models/capacitor-transient-model.js';
 import {
-  advanceThermalState,
+  type advanceThermalState,
+  prepareThermalAdvance,
   thermalProfileFor,
   thermalProfileKey,
 } from './models/thermal-transient-model.js';
@@ -297,9 +298,7 @@ export function createPassiveScanReader(maxStepMs: number) {
       const before = previous.thermal[i]!;
       if (before.componentId !== column.componentId || before.profileKey !== column.profileKey)
         return undefined;
-      const result = advanceThermalState(
-        column.profile,
-        column.observation,
+      const result = column.advance(
         before.temperatureCelsius,
         before.accumulatedDamage,
         step / 1000,
@@ -324,7 +323,7 @@ export interface ArduinoThermalColumn {
   readonly componentId: string;
   readonly profile: NonNullable<ReturnType<typeof thermalProfileFor>>;
   readonly profileKey: string;
-  readonly observation: ComponentResult;
+  readonly advance: ReturnType<typeof prepareThermalAdvance>;
 }
 
 export function compileThermalColumns(
@@ -341,7 +340,7 @@ export function compileThermalColumns(
       componentId: component.id,
       profile,
       profileKey: thermalProfileKey(component, profile),
-      observation,
+      advance: prepareThermalAdvance(profile, observation),
     });
   }
   return thermal;

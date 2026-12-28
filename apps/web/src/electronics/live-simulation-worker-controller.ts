@@ -18,6 +18,7 @@ import type { SimulationTimedAdvancePayload } from './simulation-worker-protocol
 import {
   acknowledgedArduinoWake,
   planArduinoWake,
+  requestInitialArduinoTime,
   type ArduinoWake,
   type ArduinoWakeSnapshot,
 } from './live-simulation-arduino-wake';
@@ -112,11 +113,8 @@ const DISPLAY_ONLY_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
 };
 const ARDUINO_SOURCE_PROPERTY = 'arduinoSource' as const;
 const RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS = 100_000;
-// Presentation requests are finite even when host demand accumulates faster than
-// physics can advance. This does not change the engine's barriers/work budget.
-// At most 25 ms separates complete observations, including during catch-up.
+// Limit complete observations to 25 ms of model time even during catch-up.
 // A 100 ms observation grid aliases a 50 ms HIGH / 50 ms LOW sketch.
-// This is a model-time bound, not a wall-time/throughput promise.
 const COMPLETE_OBSERVATION_WINDOW_MICROSECONDS = LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS;
 
 function boundedInputObservationHorizon(
@@ -1242,39 +1240,39 @@ export class ElectronicsLiveSimulationWorkerController {
       if (this.earlierScans.length === 5) this.earlierScans.shift();
       this.earlierScans.push([advance.result, temporal]);
     }
-    if (isStartup && completedDocument !== null) {
-      const pull = () => {
-        const current = () =>
+    const callbacks = this.callbacks;
+    if (isStartup && completedDocument && callbacks?.readHostHorizonMicroseconds) {
+      const revision = this.hostDemandRevision;
+      requestInitialArduinoTime({
+        offset: this.horizonOffsetMicroseconds,
+        current: () =>
           generationId === this.generationId &&
+          revision === this.hostDemandRevision &&
           this.canonicalDocument === completedDocument &&
-          this.startupTarget === null &&
-          !this.inFlight;
-        if (!current()) return false;
-        const host = this.callbacks?.readHostHorizonMicroseconds?.();
-        if (
-          !current() ||
-          typeof host !== 'number' ||
-          !Number.isSafeInteger(host) ||
-          host < this.horizonOffsetMicroseconds
-        )
-          return false;
-        const horizon = host - this.horizonOffsetMicroseconds;
-        const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
-        if (horizon <= committed) return horizon === committed;
-        this.firstPositiveObservation = true;
-        this.latestTarget = {
-          requestedHorizonMicroseconds: Math.max(
-            horizon,
-            this.latestTarget?.requestedHorizonMicroseconds ?? 0,
-          ),
-        };
-        this.pump();
-        return false;
-      };
-      if (pull())
-        queueMicrotask(() => {
-          pull();
-        });
+          this.firstPositiveObservation &&
+          !this.startupTarget &&
+          !this.paused &&
+          !this.inFlight &&
+          !this.wakeReservation,
+        read: callbacks.readHostHorizonMicroseconds,
+        request: (elapsed) => {
+          this.latestTarget = {
+            requestedHorizonMicroseconds: Math.max(
+              elapsed,
+              this.latestTarget?.requestedHorizonMicroseconds ?? 0,
+            ),
+          };
+          this.pump();
+        },
+        schedule: callbacks.onInitialReady ? callbacks.scheduleArduinoWake : undefined,
+        reserve: (cancel) => {
+          const token = {};
+          this.wakeReservation = { token, cancel };
+          return () => {
+            if (this.wakeReservation?.token === token) this.wakeReservation = null;
+          };
+        },
+      });
     }
     this.publishInputBudget();
     this.pump();

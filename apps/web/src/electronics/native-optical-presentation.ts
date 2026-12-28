@@ -248,6 +248,16 @@ export class NativeOpticalPresentation {
   private barrier: ((snapshot: NativeOpticalSnapshot) => void) | null = null;
   readonly getSnapshot = () => this.snapshot;
   readonly getCommittedSnapshot = () => this.snapshot.committed;
+  readonly getObservationSnapshot = () => this.snapshot.observation;
+  // Preparation, proposal and rollback still go to every native layout
+  // participant. Result selectors only consume the confirmed snapshot.
+  private committedListeners = new Set<() => void>();
+  readonly subscribeCommitted = (listener: () => void) => {
+    this.committedListeners.add(listener);
+    return () => {
+      this.committedListeners.delete(listener);
+    };
+  };
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
@@ -261,8 +271,12 @@ export class NativeOpticalPresentation {
       )
     )
       return;
-    this.snapshot = { ...this.snapshot, ...patch };
+    const previous = this.snapshot;
+    const next = { ...previous, ...patch };
+    this.snapshot = next;
     for (const listener of [...this.listeners]) listener();
+    if (previous.committed !== next.committed && this.snapshot.committed === next.committed)
+      for (const listener of [...this.committedListeners]) listener();
   }
   setObservation(observation: NativeOpticalObservation | null, proposed = false) {
     if (!observation) this.clearRenderWitness();
