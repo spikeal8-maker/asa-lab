@@ -121,17 +121,55 @@
 .study-layout > article {
   padding: clamp(1rem, 3vw, 2rem);
 }
+.study-outline-toggle {
+  display: none;
+}
+.study-layout > article > p:not(.study-note) {
+  font-size: 1.12rem;
+  line-height: 1.5;
+  color: #175b71;
+  font-weight: 600;
+}
+.study-layout .lesson-blocks > p {
+  max-width: 74ch;
+}
+.study-layout .study-workshop {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 650;
+  color: #075e93;
+  margin-top: 0.65rem;
+}
 .study-layout > article > h2 {
   font-size: clamp(1.3rem, 2.5vw, 1.9rem);
   margin: 0.25rem 0 1rem;
   scroll-margin-top: 5rem;
 }
 .study-pin {
-  padding: 0.9rem;
-  background: #f6fafc;
+  padding: 0;
   border-radius: 12px;
   margin-block: 1rem;
   min-width: 0;
+}
+.study-reader .lesson-material-block,
+.study-reader .lesson-activity-block {
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.study-reader .task-block-zoom-label {
+  position: static;
+  justify-self: end;
+  margin: 0.4rem;
+}
+.study-practice {
+  padding: 1rem;
+  background: #f2f8fc;
+}
+.study-pin > small {
+  font-weight: 650;
+  color: #086d64;
 }
 .study-pin h3 {
   margin-bottom: 0.75rem;
@@ -184,6 +222,26 @@
   color: #0061a6;
 }
 @media (max-width: 800px) {
+  .study-outline-toggle {
+    display: block;
+    text-align: left;
+    background: #f2f8fc;
+    color: #075e93;
+    border: 1px solid #c9dfe9;
+    border-radius: 0.75rem;
+    padding: 0.75rem 1rem;
+    font: inherit;
+    font-weight: 650;
+  }
+  .study-outline-toggle[aria-expanded='false'] + nav {
+    display: none;
+  }
+  .study-layout > article {
+    padding: 0.85rem;
+  }
+  .study-layout .study-practice {
+    padding: 0.75rem;
+  }
   .study-layout {
     grid-template-columns: minmax(0, 1fr);
   }

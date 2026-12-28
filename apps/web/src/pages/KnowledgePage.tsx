@@ -3,7 +3,129 @@ import { api, type PublicKnowledgeItem } from '../api';
 import { KnowledgeReader } from '../components/SelfStudyCourses';
 import type { ReadingPreview } from '../learning/self-study';
 import { PortalLink } from '../components/PortalLink';
-import { KnowledgeCard } from '../creator-portal/HomePublicShelves';
+import './knowledge-page.css';
+
+function lessonCount(count: number) {
+  const form = new Intl.PluralRules('ru').select(count);
+  return count + ' ' + (form === 'one' ? 'урок' : form === 'few' ? 'урока' : 'уроков');
+}
+
+// Use only the reader's access-checked images, in visible lesson order.
+function coverOf(courseId: string, preview: ReadingPreview) {
+  for (const section of preview.sections) {
+    for (const lesson of section.lessons) {
+      for (const block of lesson.blocks) {
+        if (block.hidden || block.type !== 'manual-material') continue;
+        const pin = preview.pinnedItems?.[block.learningActivityVersionId];
+        if (!pin) continue;
+        const prefix =
+          '/api/gallery/knowledge/' +
+          courseId +
+          '/versions/' +
+          preview.versionId +
+          '/pins/' +
+          pin.versionId +
+          '/image/';
+        for (const image of pin.blocks) {
+          if (
+            image.type === 'image' &&
+            /^[a-f0-9]{64}$/.test(image.contentHash) &&
+            image.src === prefix + image.contentHash
+          )
+            return image.src;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+function CourseEntry({
+  item,
+  featured,
+  onOpen,
+}: {
+  item: PublicKnowledgeItem;
+  featured: boolean;
+  onOpen: (id: string) => void;
+}) {
+  const [detail, setDetail] = useState<ReadingPreview | null>(null);
+  const [failedImage, setFailedImage] = useState('');
+  useEffect(() => {
+    // At most one preview per page. The catalogue itself stays usable while it loads.
+    if (!featured) return;
+    let active = true;
+    void api.publicKnowledgeCourse(item.id).then((result) => {
+      if (active && result.ok) setDetail(result.data);
+    });
+    return () => {
+      active = false;
+    };
+  }, [featured, item.id]);
+  const preview = featured ? detail : null;
+  const lessons = preview?.sections.flatMap((section) => section.lessons);
+  const minutes = lessons?.reduce((total, lesson) => total + (lesson.estimatedMinutes ?? 0), 0);
+  const cover = preview && coverOf(item.id, preview);
+  const study = preview?.study;
+  const status = study?.enrolled
+    ? 'Вы записаны'
+    : item.enrollmentOpen === false
+      ? 'Только просмотр'
+      : item.enrollmentOpen
+        ? 'Бесплатно'
+        : null;
+  return (
+    <li className={featured ? 'knowledge-feature' : undefined}>
+      <PortalLink
+        className="knowledge-entry"
+        href={'/#/knowledge/' + encodeURIComponent(item.id)}
+        onNavigate={() => onOpen(item.id)}
+      >
+        {featured && (
+          <div className="knowledge-art" aria-hidden="true">
+            {cover && cover !== failedImage ? (
+              <img alt="" src={cover} onError={() => setFailedImage(cover)} />
+            ) : (
+              <svg viewBox="0 0 280 172" fill="none" strokeLinecap="round" strokeLinejoin="round">
+                <path
+                  d="M37 50Q89 40 140 65Q191 40 243 50V140Q190 132 140 155Q90 132 37 140Z"
+                  fill="#227588"
+                />
+                <path d="M46 35Q95 29 140 55V145Q90 119 46 126Z" fill="#fff" />
+                <path d="M234 35Q185 29 140 55V145Q190 119 234 126Z" fill="#c6e8ed" />
+                <path
+                  d="M64 60L113 69M64 78L104 86M64 96L111 105M163 110L184 83L194 95L219 61"
+                  stroke="#286183"
+                  strokeWidth="6"
+                />
+                <path d="M182 16V76L197 62L212 71V9Z" fill="#ffb452" />
+              </svg>
+            )}
+          </div>
+        )}
+        <div className="knowledge-copy">
+          <div className="knowledge-meta">
+            {status && <span>{status}</span>}
+            <span>{lessonCount(lessons?.length ?? item.lessonCount)}</span>
+            {!!minutes && (
+              <span>
+                {lessons?.every((l) => l.estimatedMinutes) ? 'Около' : 'От'} {minutes} мин
+              </span>
+            )}
+          </div>
+          <h2>{preview?.title ?? item.title}</h2>
+          {(preview ? preview.summary : item.summary) && (
+            <p>{preview ? preview.summary : item.summary}</p>
+          )}
+          <div className="knowledge-byline">
+            <span>{item.isAuthor ? 'Ваш курс' : item.authorName}</span>
+            <strong>{study?.enrolled ? 'Продолжить' : 'Открыть курс'} →</strong>
+          </div>
+        </div>
+      </PortalLink>
+    </li>
+  );
+}
 
 export function KnowledgePage({
   courseId,
@@ -59,15 +181,11 @@ export function KnowledgePage({
           ‹ Все знания
         </PortalLink>
       ) : null}
-      <h1>{course?.title ?? 'Знания'}</h1>
-      {!courseId ? (
-        <p>
-          Выберите курс. Если автор открыл бесплатную запись, нажмите «Начать курс». Продолжить
-          можно в разделе «Моё обучение».
-        </p>
-      ) : course?.summary ? (
-        <p>{course.summary}</p>
-      ) : null}
+      <div className="knowledge-title">
+        <h1>{course?.title ?? 'Знания'}</h1>
+        {!courseId && <PortalLink href="/#/learning?view=self">Моё обучение →</PortalLink>}
+      </div>
+      {course?.summary && <p className="knowledge-intro">{course.summary}</p>}
       {error ? (
         <p role="alert">
           {error}{' '}
@@ -81,13 +199,13 @@ export function KnowledgePage({
       ) : !error && !courseId ? (
         <>
           {items.length ? (
-            <ul className="knowledge-grid">
-              {items.map((item) => (
-                <KnowledgeCard key={item.id} item={item} onOpen={onOpen} />
+            <ul className="knowledge-catalogue">
+              {items.map((item, index) => (
+                <CourseEntry key={item.id} item={item} featured={index === 0} onOpen={onOpen} />
               ))}
             </ul>
           ) : (
-            <p className="home-shelf-state">Публичных курсов пока нет.</p>
+            <p role="status">Публичных курсов пока нет.</p>
           )}
           <div className="knowledge-pagination">
             {offset > 0 ? (
