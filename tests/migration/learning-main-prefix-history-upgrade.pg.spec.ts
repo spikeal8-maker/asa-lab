@@ -826,7 +826,12 @@ const upgradeArtifacts = [
   ],
   [
     '0390',
-    '0390_knowledge_review_followup.sql',
+    '0390_games_number_memory.sql',
+    'ca93f200bd40a37fe36159850aed5423cef4aca2c76efc3f290091b31f6a3c97',
+  ],
+  [
+    '0391',
+    '0391_knowledge_review_followup.sql',
     '5ef0f978c4bd462f816553b55c698d35315af13361b887c788ffb80e0a7c2393',
   ],
 ] as const;

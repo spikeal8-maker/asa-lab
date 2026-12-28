@@ -175,12 +175,12 @@ test('a failed optional medal download leaves the portal running without a reloa
   });
   await page.goto('/#/games');
   await expect(page.locator('html')).toHaveAttribute('data-optional-failure', 'yes');
-  await expect(page.locator('.game-card')).toHaveCount(3);
+  await expect(page.locator('.game-card')).toHaveCount(4);
   expect(await page.evaluate(() => sessionStorage.getItem('asa-vite-preload-recovery'))).toBeNull();
   expect(state.errors).toEqual([]);
 });
 
-test('Games has three cards and games disappear from project shelves and creation', async ({
+test('Games has four cards and games disappear from project shelves and creation', async ({
   page,
 }) => {
   const state = await fixture(page);
@@ -190,7 +190,7 @@ test('Games has three cards and games disappear from project shelves and creatio
     'aria-current',
     'page',
   );
-  await expect(page.locator('.game-card')).toHaveCount(3);
+  await expect(page.locator('.game-card')).toHaveCount(4);
   await expect(page.getByRole('button', { name: /Таблица Шульте/ })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Играть: Шахматы', exact: true })).toBeEnabled();
   const bounds = await page.locator('.game-card').evaluateAll((cards) =>
@@ -200,14 +200,14 @@ test('Games has three cards and games disappear from project shelves and creatio
     }),
   );
   expect(bounds[0]!.width).toBeGreaterThan(250);
-  expect(bounds[2]!.y).toEqual(bounds[0]!.y);
+  expect(bounds[3]!.y).toEqual(bounds[0]!.y);
   expect(Math.abs(bounds[2]!.width - bounds[0]!.width)).toBeLessThan(1);
   await expect(page.locator('.games-heading')).toHaveText('Игры');
   expect(bounds[0]!.y).toEqual(bounds[1]!.y);
   mkdirSync('reports/games', { recursive: true });
   await page.screenshot({ path: 'reports/games/desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator('.game-card')).toHaveCount(3);
+  await expect(page.locator('.game-card')).toHaveCount(4);
   await expect(page.getByRole('button', { name: /Таблица Шульте/ })).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const mobile = await page
@@ -215,6 +215,8 @@ test('Games has three cards and games disappear from project shelves and creatio
     .evaluateAll((cards) => cards.map((card) => card.getBoundingClientRect().y));
   expect(mobile[1]).toBeGreaterThan(mobile[0]!);
   expect(mobile[2]).toBeGreaterThan(mobile[1]!);
+  expect(mobile[3]).toBeGreaterThan(mobile[2]!);
+  await expect(page.getByRole('button', { name: 'Играть: Запомни число' })).toBeEnabled();
   await page.screenshot({ path: 'reports/games/mobile.png', fullPage: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page
@@ -957,4 +959,43 @@ test('Chess and Checkers keep a stationary home screen free of access and leader
     page.off('request', watch);
     expect(urls).toEqual([]);
   }
+});
+
+test('Number memory trains locally, accepts rapid input and cancels a round on exit', async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  await page.setViewportSize({ width: 320, height: 680 });
+  let rounds = 0;
+  page.on('request', (request) => {
+    if (request.url().includes('/memory/round')) rounds++;
+  });
+  await page.goto('/#/games');
+  const enter = page.getByRole('button', { name: 'Играть: Запомни число' });
+  await enter.click();
+  const train = page.getByRole('button', { name: 'Тренировка', exact: true });
+  await train.click();
+  const shown = page.locator('.nm-show .nm-number');
+  const value = (await shown.textContent())!;
+  expect(value).toHaveLength(3);
+  await page.getByRole('button', { name: 'Я запомнил' }).click();
+  await expect(shown).toHaveCount(0);
+  await page.locator('.nm-keys').evaluate((keys, sequence) => {
+    for (const digit of sequence) {
+      const key = Array.from(keys.querySelectorAll('button')).find(
+        (node) => node.textContent === digit,
+      );
+      key!.click();
+    }
+  }, value);
+  await expect(page.getByLabel('Какое число вы видели?')).toHaveValue(value);
+  await page.getByRole('button', { name: 'Проверить', exact: true }).click();
+  await page.getByRole('button', { name: 'Дальше · 4 цифры' }).click();
+  await expect(shown).toHaveText(/^\d{4}$/);
+  await page.getByRole('button', { name: '← Игры' }).click();
+  await enter.click();
+  await expect(train).toBeVisible();
+  expect(rounds).toEqual(0);
+  expect(state.creations()).toBe(0);
+  expect(state.errors).toEqual([]);
 });

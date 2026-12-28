@@ -20,6 +20,7 @@ export const REQUEST_OPERATIONS = [
   'game_awards',
   'game_standings',
   'game_schulte_round',
+  'game_memory_round',
 
   'other_api',
 ] as const;
@@ -49,23 +50,18 @@ export function requestMethod(method: string): string {
 }
 
 export function requestOperation(path: string, method: string, module: string): string {
-  const gameRoute = /^\/api\/games\/(?:chess|checkers)\/(notifications|access|lobby)$/.exec(
-    path,
-  )?.[1];
-  if (method === 'GET' && gameRoute === 'notifications') return 'game_invitations';
-  if (method === 'GET' && gameRoute === 'access') return 'game_access';
-  if (method === 'POST' && gameRoute === 'lobby') return 'game_lobby';
-  if (method === 'POST' && /^\/api\/games\/(chess|checkers)\/matches\/[^/]+\/commands$/.test(path))
-    return 'game_command';
-  if (method === 'GET' && /^\/api\/games\/(chess|checkers)\/matches\/[^/]+$/.test(path))
-    return 'game_state';
-  if (method === 'POST' && /^\/api\/games\/(chess|checkers)\/invites\/[^/]+\/accept$/.test(path))
-    return 'game_accept';
-  if (
-    method === 'POST' &&
-    /^\/api\/games\/(chess|checkers)\/(invites|players\/[^/]+\/challenge)$/.test(path)
-  )
-    return 'game_invite';
+  const board = /^\/api\/games\/(?:chess|checkers)\/(.+)$/.exec(path)?.[1];
+  if (board && method === 'GET') {
+    if (board === 'notifications') return 'game_invitations';
+    if (board === 'access') return 'game_access';
+    if (/^matches\/[^/]+$/.test(board)) return 'game_state';
+  }
+  if (board && method === 'POST') {
+    if (board === 'lobby') return 'game_lobby';
+    if (/^matches\/[^/]+\/commands$/.test(board)) return 'game_command';
+    if (/^invites\/[^/]+\/accept$/.test(board)) return 'game_accept';
+    if (board === 'invites' || /^players\/[^/]+\/challenge$/.test(board)) return 'game_invite';
+  }
   if (
     method === 'GET' &&
     /^\/api\/games\/(avatar-honors|match-honors\/(chess|checkers)\/[^/]+)$/.test(path)
@@ -73,9 +69,10 @@ export function requestOperation(path: string, method: string, module: string): 
     return 'game_awards';
   if (
     method === 'GET' &&
-    /^\/api\/games\/champions\/(chess|checkers|chess-bots|checkers-bots|schulte)$/.test(path)
+    /^\/api\/games\/champions\/((chess|checkers)(-bots)?|schulte|memory)$/.test(path)
   )
     return 'game_standings';
+  if (method === 'POST' && path === '/api/games/memory/round') return 'game_memory_round';
   if (method === 'POST' && path === '/api/games/schulte/round') return 'game_schulte_round';
   if (path === '/api/auth/me') return 'auth_me';
   if (path === '/api/auth/refresh') return 'auth_refresh';

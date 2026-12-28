@@ -245,11 +245,11 @@ function changesSession(path: string): boolean {
 export function beginPortalMutation(path: string, init: RequestInit): () => void {
   if (['GET', 'HEAD'].includes(methodOf(init)) || isTelemetryPath(path)) return () => undefined;
   if (changesSession(path)) return pausePersonalReads().resume;
-  // Presence heartbeats, moves and Schulte rounds cannot change any PORTAL_READS.
+  // Presence heartbeats, moves and number game rounds cannot change any PORTAL_READS.
   // Leave concurrent project and identity reads shared across these frequent POSTs.
   if (
     methodOf(init) === 'POST' &&
-    /^\/api\/games\/(?:(?:chess|checkers)\/(?:lobby|matches\/[^/]+\/commands)|schulte\/round)$/.test(
+    /^\/api\/games\/(?:(?:chess|checkers)\/(?:lobby|matches\/[^/]+\/commands)|(?:schulte|memory)\/round)$/.test(
       pathname(path),
     )
   )

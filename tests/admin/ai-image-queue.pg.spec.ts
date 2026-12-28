@@ -121,7 +121,8 @@ const schoolPendingFiles = [
   '0387_knowledge_public_enrollment.sql',
   '0388_knowledge_editorial.sql',
   '0389_ai_chat_checks.sql',
-  '0390_knowledge_review_followup.sql',
+  '0390_games_number_memory.sql',
+  '0391_knowledge_review_followup.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.

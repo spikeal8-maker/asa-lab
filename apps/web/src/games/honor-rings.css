@@ -51,6 +51,20 @@
   stroke-dasharray: 38 8;
   animation: honor-pulse 2.4s ease-in-out infinite alternate;
 }
+.honor-memory {
+  color: #7951cf;
+}
+.honor-face .honor-memory {
+  animation-duration: 23s;
+  animation-direction: reverse;
+}
+.honor-memory circle {
+  stroke-dasharray: 14 4 3 4;
+  stroke-linecap: round;
+}
+.honor-face .honor-memory.honor-ten circle {
+  stroke-dasharray: 9 5;
+}
 @keyframes honor-turn {
   to {
     transform: rotate(360deg);
@@ -66,8 +80,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .honor-face g,
-  .honor-face circle {
+  .honor-face g[class],
+  .honor-face g[class] circle {
     animation: none;
   }
 }
@@ -81,9 +95,6 @@
 }
 .honor-face .honor-chess.honor-ten circle {
   stroke-dasharray: 6 3;
-}
-.honor-face .honor-checkers.honor-ten circle {
-  stroke-dasharray: 1 5;
 }
 .honor-face .honor-schulte.honor-ten circle {
   stroke-dasharray: 26 4;
@@ -125,5 +136,10 @@
 :has(> .avatar-medals[data-count='2']) > img,
 :has(> .avatar-medals[data-count='3']) > img {
   scale: 0.88;
+  border-radius: 50%;
+}
+
+:has(> .avatar-medals[data-count='4']) > img {
+  scale: 0.72;
   border-radius: 50%;
 }
