@@ -2942,7 +2942,7 @@
   aspect-ratio: 1;
   border: 2px solid rgb(255 255 255 / 72%);
   border-radius: 50%;
-  background: rgb(29 52 60 / 36%);
+  background: rgb(29 52 60 / 65%);
   box-shadow: 0 0 0 2px rgb(20 37 43 / 12%);
 }
 
@@ -2960,8 +2960,11 @@
 .checkers-v2-piece-slot {
   display: grid;
   place-items: center;
-  will-change: transform;
-  transition: transform 220ms cubic-bezier(0.22, 0.72, 0.24, 1);
+  transition: transform 160ms cubic-bezier(0.22, 0.72, 0.24, 1);
+}
+
+.checkers-v2-piece-slot[data-motion-steps]:not([data-motion-steps='1']) {
+  transition: none;
 }
 
 .checkers-v2-piece {
@@ -2978,9 +2981,9 @@
     0 5px 0 var(--piece-edge),
     0 8px 11px rgb(18 27 32 / 28%);
   transition:
-    transform 140ms ease,
-    box-shadow 140ms ease,
-    outline-color 140ms ease;
+    transform 80ms ease,
+    box-shadow 80ms ease,
+    outline-color 80ms ease;
 }
 
 .checkers-v2-piece::before,
@@ -3124,6 +3127,7 @@
 
 .checkers-v2-cell {
   position: relative;
+  touch-action: manipulation;
   min-width: 0;
   min-height: 0;
   padding: 0;
@@ -3137,8 +3141,7 @@
   cursor: pointer;
 }
 
-.checkers-v2-cell.movable:not(:disabled):hover::after,
-.checkers-v2-cell.destination:not(:disabled):hover::after {
+.checkers-v2-cell:is(.movable, .destination):enabled:hover::after {
   position: absolute;
   inset: 8%;
   border: 2px solid rgb(255 255 255 / 56%);
@@ -3146,6 +3149,7 @@
   content: '';
 }
 
+.checkers-v2-cell:enabled:active,
 .checkers-v2-cell:focus-visible {
   z-index: 7;
   outline: 4px solid var(--board-accent);
@@ -3188,18 +3192,6 @@
 
   .checkers-board-v2-coordinates {
     font-size: 9px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .checkers-v2-piece-slot,
-  .checkers-v2-piece {
-    transition: none;
-  }
-
-  .checkers-v2-piece-slot.capture-ghost,
-  .checkers-v2-piece-slot.forced-capture .checkers-v2-piece,
-  .checkers-v2-piece.promoted {
-    animation: none;
   }
 }
 /* CK-104A — game feel and rule clarity */
@@ -3285,6 +3277,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .checkers-v2-piece-slot.capture-ghost {
+    display: none;
+  }
+
   .checkers-v2-piece-slot,
   .checkers-v2-piece,
   .checkers-v2-piece-slot.capture-ghost,

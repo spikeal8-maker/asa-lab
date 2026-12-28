@@ -30,7 +30,7 @@ type Scores = {
   badges: string[] | null;
   wins: number | null;
 };
-type Game = 'chess' | 'checkers' | 'schulte' | 'chess-bots' | 'checkers-bots';
+type Game = 'chess' | 'checkers' | 'schulte' | 'memory' | 'chess-bots' | 'checkers-bots';
 const names = { platform: 'Платформа', classroom: 'Класс', school: 'Школа' };
 export function useCircles(game: 'chess' | 'checkers' = 'chess', enabled = true) {
   const [unavailable, setUnavailable] = useState(false);
@@ -94,7 +94,7 @@ export function useCircles(game: 'chess' | 'checkers' = 'chess', enabled = true)
     ) : null;
   return { scope, scopes, picker, ready, reconnect };
 }
-export function useScores(game: Game, scope?: ChessNetworkScope, size = 5, revision = 0) {
+export function useScores(game: Game, scope?: ChessNetworkScope, size = 5) {
   const [state, setState] = useState<{ key: string; data: Scores | null }>();
   const [days, changeDays] = useState(() => {
     try {
@@ -118,6 +118,23 @@ export function useScores(game: Game, scope?: ChessNetworkScope, size = 5, revis
   const room = scope === 'classroom' ? selectedRoom : undefined;
   const key = [game, scope, size, days, room].join('/');
   const [retry, setRetry] = useState(0);
+  // A score invalidates the displayed snapshot without competing with play.
+  // Only an explicit opening after a change needs another leaderboard read.
+  const changed = useRef(false);
+  useEffect(() => {
+    if (!scope) return;
+    const bots = game.endsWith('-bots');
+    const event = bots
+      ? 'bot-score'
+      : game === 'chess' || game === 'checkers'
+        ? 'network-victory'
+        : game + '-score';
+    const invalidate = (e: Event) => {
+      if (!bots || game === (e as CustomEvent<string>).detail + '-bots') changed.current = true;
+    };
+    window.addEventListener(event, invalidate);
+    return () => window.removeEventListener(event, invalidate);
+  }, [game, scope]);
   useEffect(() => {
     if (!scope || failed !== key || loading) return;
     const retryOnReconnect = () => setRetry((n) => n + 1);
@@ -136,6 +153,8 @@ export function useScores(game: Game, scope?: ChessNetworkScope, size = 5, revis
     setLoading(true);
     // Coalesce rapid filter changes before they reach the database. Never poll.
     const load = () => {
+      // Invalidate again if a newer result arrives while this read is in flight.
+      changed.current = false;
       requestedKey.current = key;
       void call<Scores>(
         '/api/games/champions/' +
@@ -173,7 +192,7 @@ export function useScores(game: Game, scope?: ChessNetworkScope, size = 5, revis
       clearTimeout(pending);
       controller.abort();
     };
-  }, [game, scope, size, key, days, revision, retry, room]);
+  }, [game, scope, size, key, days, retry, room]);
   return {
     game,
     scope,
@@ -184,6 +203,10 @@ export function useScores(game: Game, scope?: ChessNetworkScope, size = 5, revis
     selectRoom,
     data: state?.key === key ? state.data : undefined,
     reload: () => setRetry((n) => n + 1),
+    onOpen: () => {
+      if (changed.current) setRetry((n) => n + 1);
+      window.dispatchEvent(new Event('game-standings-open'));
+    },
   };
 }
 export function Results({
@@ -250,15 +273,23 @@ export function Champions({
       : scopes.includes('platform')
         ? 'platform'
         : scopes[0];
-  const [open, setOpen] = useState(false);
-  const scores = useScores(game, open ? scope : undefined);
+  const [loaded, setLoaded] = useState(false);
+  const scores = useScores(game, loaded ? scope : undefined);
   if (!scope) return null;
   return (
-    <details className="game-champions" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details
+      className="game-champions"
+      onToggle={(e) => {
+        if (e.currentTarget.open) {
+          setLoaded(true);
+          scores.onOpen();
+        }
+      }}
+    >
       <summary>
         Лидеры за {scores.days} дней · {names[scope]}
       </summary>
-      {open && (
+      {loaded && (
         <>
           {scopes.length > 1 && (
             <select
@@ -282,29 +313,21 @@ export function Champions({
     </details>
   );
 }
-function useBotRevision(game?: 'chess' | 'checkers') {
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    if (!game) return;
-    const update = (event: Event) => {
-      if ((event as CustomEvent).detail === game) setRevision((n) => n + 1);
-    };
-    window.addEventListener('bot-score', update);
-    return () => window.removeEventListener('bot-score', update);
-  }, [game]);
-  return revision;
-}
 export function useBotRanking(game: 'chess' | 'checkers', enabled = true) {
   const circles = useCircles(game, enabled);
   const scope = enabled ? circles.scope : undefined;
   const picker = circles.picker;
-  const revision = useBotRevision(enabled ? game : undefined);
-  const scores = useScores(game === 'chess' ? 'chess-bots' : 'checkers-bots', scope, 5, revision);
+  const scores = useScores(game === 'chess' ? 'chess-bots' : 'checkers-bots', scope);
   const data = scores.data;
   const badge = (id: string) =>
     data?.badges?.includes(id) ? <span className="bot-beaten">✓ Побеждён</span> : null;
   const panel = scope ? (
-    <details className="game-champions bot-ranks">
+    <details
+      className="game-champions bot-ranks"
+      onToggle={(e) => {
+        if (e.currentTarget.open) scores.onOpen();
+      }}
+    >
       <summary>
         Против ботов · {scores.days} дней {data ? ' · ' + (data.recent ?? 0) + ' очк.' : ''}
       </summary>
@@ -384,12 +407,9 @@ export function HomeLeaders({
         ? 'platform'
         : scopes[0];
   const [bots, setBots] = useState(false);
-  const revision = useBotRevision(bots ? game : undefined);
   const scores = useScores(
     bots ? (game === 'chess' ? 'chess-bots' : 'checkers-bots') : game,
     scope,
-    5,
-    revision,
   );
   return (
     <Podium scores={scores} title={bots ? 'Против ботов' : 'По сети'}>
@@ -528,8 +548,10 @@ export function Podium({
     setIndex(i);
     dialog.current?.showModal();
   };
-  const timed = scores.game === 'schulte',
+  const memory = scores.game === 'memory',
+    timed = scores.game === 'schulte',
     bots = scores.game.endsWith('-bots');
+  const metric = memory ? 'Максимум цифр' : timed ? 'Лучшее время' : bots ? 'Очки' : 'Победы';
   const value = (r: Leader) =>
     !r.score ? '—' : timed ? seconds(r.score) : String(r.score) + (bots ? ' очк.' : '');
   useEffect(() => {
@@ -570,6 +592,7 @@ export function Podium({
         aria-haspopup="dialog"
         type="button"
         onClick={() => {
+          scores.onOpen();
           setExpanded(true);
           table.current?.showModal();
         }}
@@ -627,14 +650,17 @@ export function Podium({
             className="gp-refresh"
             disabled={scores.loading}
             type="button"
-            onClick={scores.reload}
+            onClick={() => {
+              scores.reload();
+              window.dispatchEvent(new Event('game-standings-refresh'));
+            }}
           >
             {scores.stale ? 'Повторить обновление' : 'Обновить данные'}
           </button>
         )}
-        <h3>{timed ? 'Самые быстрые' : 'Топ-10'}</h3>
+        <h3>{timed ? 'Самые быстрые' : memory ? 'Самые длинные числа' : 'Топ-10'}</h3>
         <p>
-          {title} · {scores.days} дней · {timed ? 'Лучшее время' : bots ? 'Очки' : 'Победы'}
+          {title} · {scores.days} дней · {metric}
         </p>
         {expanded && (
           <Results scores={scores} mode={timed ? 'time' : bots ? 'bots' : 'wins'} onSelect={open} />
@@ -661,12 +687,14 @@ export function Podium({
                 <dt>Место</dt>
                 <dd>{card.rank ? '№ ' + card.rank : '—'}</dd>
               </div>
+              {!memory && (
+                <div>
+                  <dt>{timed ? 'Попытки' : bots ? 'Победы' : 'Партии'}</dt>
+                  <dd>{card.games}</dd>
+                </div>
+              )}
               <div>
-                <dt>{timed ? 'Попытки' : bots ? 'Победы' : 'Партии'}</dt>
-                <dd>{card.games}</dd>
-              </div>
-              <div>
-                <dt>{timed ? 'Лучшее время' : bots ? 'Очки' : 'Победы'}</dt>
+                <dt>{metric}</dt>
                 <dd>{value(card)}</dd>
               </div>
             </dl>

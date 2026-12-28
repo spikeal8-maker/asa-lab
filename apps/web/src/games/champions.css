@@ -469,6 +469,11 @@
   border-radius: 50%;
   background: var(--asa-cyan-500);
 }
+.gp-honors .honor-memory::before {
+  background: #7951cf;
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
 .gp-honors .honor-chess:before {
   background: var(--asa-amber-500);
   border-radius: 2px;
@@ -510,6 +515,10 @@
   inset: 0;
   min-width: 0;
   min-height: 0;
+}
+.asa-live-player .honor-face[data-count='4'] img,
+.game-podium .honor-face[data-count='4'] img {
+  scale: 0.79;
 }
 .asa-live-player .asa-live-avatar.honor-face::after {
   z-index: 1;

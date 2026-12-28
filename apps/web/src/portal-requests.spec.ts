@@ -44,6 +44,7 @@ describe('session mutation personal-read admission', () => {
       '/api/games/chess/lobby',
       '/api/games/checkers/matches/abc/commands',
       '/api/games/schulte/round',
+      '/api/games/memory/round',
     ]) {
       const done = beginPortalMutation(path, { method: 'POST' });
       requests.push(read());
