@@ -62,12 +62,35 @@ it('previews and saves the real electronics story without publishing it', async 
   await click('Новая статья');
   await click('Вставить статью о схемах ASA Lab');
   await click('Предпросмотр');
-  expect(host.querySelectorAll('tbody .kd-symbol svg')).toHaveLength(10);
-  expect(host.querySelectorAll('.kd-story a')).toHaveLength(6);
+  expect(host.querySelectorAll('tbody .kd-symbol svg')).toHaveLength(11);
+  const sources = Array.from(host.querySelectorAll('.kd-story a'), (a) => a.getAttribute('href'));
+  expect(sources).toHaveLength(15);
+  for (const standard of ['2.730-73', '2.755-87', '2.721-74', '2.722-68', '2.736-68', '2.741-68']) {
+    expect(sources).toContain('https://normadocs.ru/gost_' + standard);
+  }
   await act(async () => {
     await vi.dynamicImportSettled();
   });
-  expect(host.querySelectorAll('tbody [data-part]')).toHaveLength(10);
+  const symbols = Array.from(host.querySelectorAll('tbody tr'), (row) => [
+    row.querySelector('.kd-symbol')?.textContent,
+    row.querySelector('[data-symbol]')?.getAttribute('data-symbol'),
+    row.querySelector('[data-part]')?.getAttribute('data-part'),
+  ]);
+  expect(symbols).toEqual([
+    ['GB1', 'GB', 'battery-3v'],
+    ['R1', 'R', 'resistor-axial'],
+    ['C1', 'C', 'electrolytic-capacitor'],
+    ['VD1', 'VD', 'diode-do41'],
+    ['HL1', 'HL', 'led-5mm'],
+    ['SA1', 'SA', 'switch-spst'],
+    ['SB1', 'SB', 'button-tactile-6mm'],
+    ['M1', 'M', 'dc-motor'],
+    ['G1', 'G', 'signal-generator'],
+    ['BQ1', 'BQ', 'piezo-disc'],
+    ['HA1', 'HA', 'piezo-passive-buzzer'],
+  ]);
+  expect(host.querySelector('tbody [data-symbol="HL"] circle')).toBeTruthy();
+  expect(host.querySelector('tbody [data-symbol="VD"] circle')).toBeNull();
   expect(host.querySelectorAll('.kd-board [data-wire]')).toHaveLength(4);
   expect(host.querySelectorAll('.kd-board [data-part]')).toHaveLength(4);
   const lamp = () =>
@@ -95,7 +118,12 @@ it('previews and saves the real electronics story without publishing it', async 
   expect(current()).toBeLessThan(before);
   await click('Схема');
   expect(host.querySelector('.kd-bench svg')?.textContent).toContain('680 Ом');
+  const outline = () => host.querySelectorAll('.kd-bench [data-symbol="HL"] circle');
+  expect(outline()).toHaveLength(1);
+  expect(outline()[0]?.getAttribute('fill')).toBe('#ffb5a8');
   await click('Разомкнуть SA1');
+  expect(outline()).toHaveLength(1);
+  expect(outline()[0]?.getAttribute('fill')).toBe('none');
   expect(host.textContent).toContain('Тока нет');
   await click('Сохранить черновик');
   const writes = api.mock.calls.filter(([, init]) => init?.method === 'POST');

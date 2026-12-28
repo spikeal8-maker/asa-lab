@@ -33,8 +33,7 @@ function Diagram({ closed, lit, ohms }: { closed: boolean; lit: boolean; ohms: n
           <CircuitSymbol kind="R" closed={false} />
         </g>
         <g transform="translate(309 82) rotate(90)">
-          {lit && <circle r="19" fill="#ffb5a8" stroke="#e64327" />}
-          <CircuitSymbol kind="HL" closed={false} />
+          <CircuitSymbol kind="HL" closed={false} lit={lit} />
         </g>
       </g>
       <g fontSize="13" fontWeight="600" fill="#193857" textAnchor="middle">
@@ -72,19 +71,20 @@ function Lamp() {
     </figure>
   );
 }
-const designator = /^(GB|R|C|VD|HL|SA|SB|G|M|BQ)\d+$/;
+const designator = /^(GB|R|C|VD|HL|SA|SB|G|M|BQ|HA)\d+$/;
 function cell(value: string) {
   const code = designator.exec(value);
   return code ? (
     <span className="kd-symbol">
       <svg
         aria-hidden="true"
-        viewBox="-35 -26 70 52"
+        viewBox="-35 -28 70 56"
+        strokeLinejoin="round"
         stroke="currentColor"
         fill="none"
         strokeWidth="2"
       >
-        <CircuitSymbol kind={code[1]!} closed={false} />
+        <CircuitSymbol kind={code[1]!} closed={false} electrolytic={code[1] === 'C'} />
       </svg>
       {value}
     </span>

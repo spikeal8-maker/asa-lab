@@ -25,7 +25,8 @@ const components: Record<string, string> = {
   SB: 'button-tactile-6mm',
   M: 'dc-motor',
   G: 'signal-generator',
-  BQ: 'piezo-passive-buzzer',
+  BQ: 'piezo-disc',
+  HA: 'piezo-passive-buzzer',
 };
 let loading: Promise<void> | undefined;
 function load() {

@@ -108,15 +108,13 @@ export function SchematicView({
               <g {...clickable(c.id)} key={c.id} transform={`translate(192 ${y})`}>
                 <title>{catalogEntry(c)?.label ?? c.name}</title>
                 <path d="M0 -46V-30M0 30V46" />
-                <g
-                  transform={
-                    /^(BAT-|negative|ground|cathode|minus|K|-)$/.test(pin)
-                      ? 'rotate(-90)'
-                      : 'rotate(90)'
-                  }
-                >
-                  <CircuitSymbol kind={kind} closed={contactClosed(c)} vertical />
-                </g>
+                <CircuitSymbol
+                  kind={kind}
+                  closed={contactClosed(c)}
+                  vertical
+                  leadingPin={pin}
+                  electrolytic={c.componentTypeId === 'electrolytic-capacitor'}
+                />
                 <text x="32" y="-3" style={{ textAnchor: 'start' }}>
                   {ref.get(c.id)}
                 </text>
@@ -142,7 +140,6 @@ export function SchematicView({
         {path.map(({ row, left }, i) => {
           const c = row.component;
           const kind = symbolOf(row);
-          const reverse = /^(BAT-|negative|ground|cathode|minus|K|-)$/.test(left.pin);
           const label = catalogEntry(c)?.label ?? c.name;
           const value = partValue(c, kind);
           return (
@@ -152,9 +149,12 @@ export function SchematicView({
               <text y="-30">{ref.get(c.id)}</text>
               <text y="32">{value}</text>
               <path d="M-50 0H-30M30 0H50" />
-              <g transform={reverse ? 'scale(-1 1)' : undefined}>
-                <CircuitSymbol kind={kind} closed={contactClosed(c)} />
-              </g>
+              <CircuitSymbol
+                kind={kind}
+                closed={contactClosed(c)}
+                leadingPin={left.pin}
+                electrolytic={c.componentTypeId === 'electrolytic-capacitor'}
+              />
             </g>
           );
         })}
