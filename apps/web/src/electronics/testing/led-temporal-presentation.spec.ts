@@ -580,6 +580,54 @@ describe('one early elapsed optical phase', () => {
     },
   );
 
+  it('keeps a short phase until the next refresh when mounting its successor would occupy the next wake', () => {
+    const presenter = withDarkFrame();
+    // Replay the irregular refresh and mount intervals in tenths of a millisecond.
+    // The repeated slots have no new electrical edge. The next one is due at 280037 µs.
+    const slots = [
+      [137, 242],
+      [271, 276],
+      [467, 473],
+      [573, 645],
+      [800, 807],
+      [907, 987],
+      [1132, 1140],
+      [1244, 1247],
+      [1407, 1479],
+      [1654, 1659],
+      [1743, 1839],
+      [1983, 1994],
+      [2073, 2077],
+      [2242, 2311],
+      [2406, 2512],
+      [2576, 2672],
+    ] as const;
+    let from = 0,
+      level = 0,
+      index = 0;
+    const change = () => {
+      const at = 2 + Math.floor(index / 2) * 40_005 + (index % 2) * 20_002;
+      const next = accepted(from, at, [point(from, level), point(at, 80 - level)]);
+      presenter.accept(solved(next), next, at);
+      from = at;
+      level = 80 - level;
+      index++;
+    };
+    for (const [slot, [raf, ack]] of slots.entries()) {
+      if (![1, 7, 12].includes(slot)) change();
+      const f = presenter.prepareFrame(raf * 100)!;
+      expect(presenter.acknowledgeFrame(f, ack * 100)).toBe(true);
+    }
+    change();
+    expect(presenter.prepareElapsedFrame(272_500)).toBeNull();
+    expect(presenter.sample().get('led')).toBe(80);
+    const low = presenter.prepareFrame(285_100)!;
+    expect(low.brightness.get('led')).toBe(0);
+    expect(presenter.acknowledgeFrame(low, 285_400)).toBe(true);
+    change();
+    expect(presenter.prepareFrame(299_000)?.brightness.get('led')).toBe(80);
+  });
+
   it('uses an early offer when the confirmed successor ends before the next paint', () => {
     const presenter = withDarkFrame();
     const observation = accepted(0, 145_000, [

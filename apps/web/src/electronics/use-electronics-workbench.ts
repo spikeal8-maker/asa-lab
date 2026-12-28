@@ -65,7 +65,11 @@ import {
 } from './workbench-geometry';
 import { useWorkbenchButtonPresses } from './use-workbench-button-presses';
 import { useWorkbenchProjectState } from './use-workbench-project-state';
-import { LedTemporalPresentation, classroomRequestedHorizon } from './led-temporal-presentation';
+import {
+  LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS,
+  LedTemporalPresentation,
+  classroomRequestedHorizon,
+} from './led-temporal-presentation';
 import type { LedAssetPreparation, LedAssetReadiness } from './ProductionComponentVisual';
 import {
   NativeOpticalPresentation,
@@ -727,10 +731,10 @@ export function useElectronicsWorkbenchHost(
     const startupBudgetMs = electronicsColdStartBudgetMs(
       import.meta.env.VITE_ASA_ELECTRONICS_STARTUP_PROFILE,
     );
-    let startupDeadline: number | null = null;
-    const clearStartupDeadline = () => {
-      if (startupDeadline !== null) window.clearTimeout(startupDeadline);
-      startupDeadline = null;
+    let startupTimer: number | null = null;
+    const clearStartupTimer = () => {
+      if (startupTimer !== null) window.clearTimeout(startupTimer);
+      startupTimer = null;
     };
     let previousSerial: readonly WorkbenchSerialProjection[] = [];
     let lastCircuitMessage: SimulationStatusMessage | null = null;
@@ -1114,7 +1118,7 @@ export function useElectronicsWorkbenchHost(
     simulationCommandRef.current = dispatch;
     const fail = (failure: SimulationFailure) => {
       if (!currentSession()) return;
-      clearStartupDeadline();
+      clearStartupTimer();
       active = false;
       pendingCommands.length = 0;
       if (reportSimulationDiagnostics)
@@ -1133,8 +1137,8 @@ export function useElectronicsWorkbenchHost(
       setSimulationMessage(simulationFailureMessage(failure));
     };
     const armStartupDeadline = () => {
-      clearStartupDeadline();
-      startupDeadline = window.setTimeout(() => {
+      clearStartupTimer();
+      startupTimer = window.setTimeout(() => {
         if (!currentSession() || generationConfirmed) return;
         fail(
           new SimulationFailure(
@@ -1285,7 +1289,7 @@ export function useElectronicsWorkbenchHost(
           }
           if (!generationConfirmed) {
             generationConfirmed = true;
-            clearStartupDeadline();
+            clearStartupTimer();
             // A cold toolbar/inspector render can otherwise block receipt
             // of the first positive slice while the OFF vector is mounting.
             // Only the status UI is interruptible. The clock, the native
@@ -1294,9 +1298,20 @@ export function useElectronicsWorkbenchHost(
               setGenerationPending(false);
               confirmSimulationStarted();
             };
-            if (ledTemporal?.components.length && !simulationPacing.explicit)
+            if (!ledTemporal?.components.length || simulationPacing.explicit) showRunning();
+            else if (!nativeOpticalPresentation.getSnapshot().preparation?.assets.size)
               startTransition(showRunning);
-            else showRunning();
+            else {
+              // Preflight has warmed a lit image for the pending first transition.
+              // Even interruptible React work can consume the first refresh.
+              // Give the first LED observation one window before rendering the
+              // toolbar. Stop, failure and a new generation clear this timer.
+              startupTimer = window.setTimeout(() => {
+                startupTimer = null;
+                // Suspense may detach the layout without ending this run.
+                if (currentSession() && generationConfirmed) startTransition(showRunning);
+              }, LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS / 1000);
+            }
           }
           if (ledTemporal && opticsIdle) queueMicrotask(publishElapsedFrame);
           queueNativePreparation();
@@ -1358,7 +1373,7 @@ export function useElectronicsWorkbenchHost(
     }
     return () => {
       active = false;
-      clearStartupDeadline();
+      clearStartupTimer();
       if (animationFrame !== null) window.cancelAnimationFrame(animationFrame);
       pendingCommands.length = 0;
       ledPresentation.reset();
