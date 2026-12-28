@@ -74,6 +74,13 @@ it('gates immutable course versions, complaints and editorial decisions on the a
     const read = (actor: string, mode: string, id = course) =>
       scalar("knowledge_desk($1,$2,$3,'all','',0)", [actor, mode, id]);
     const visible = () => scalar('knowledge_visible($1,$2)', [course, reader.id]);
+    const inLibrary = () =>
+      scalar('EXISTS(SELECT FROM course_catalogue_preview_v2($1,$2,$3,$4))', [
+        course,
+        reader.id,
+        reader.account,
+        reader.tenant,
+      ]);
     await version(1);
     expect(await visible()).toBe(true);
     await db.exec('RESET ROLE');
@@ -108,15 +115,19 @@ it('gates immutable course versions, complaints and editorial decisions on the a
     expect(await visible()).toBe(true);
     await act(admin.id, 'block', 5);
     await version(3);
+    expect(await inLibrary()).toBe(false);
     expect(await act(admin.id, 'publish', 7)).toEqual({ error: 'invalid' });
     await act(admin.id, 'unblock', 7);
     await act(admin.id, 'publish', 8);
     expect(await visible()).toBe(true);
     await version(4);
     expect(await visible()).toBe(true);
+    expect(await inLibrary()).toBe(true);
     await act(author.id, 'withdraw', 10);
+    expect(await inLibrary()).toBe(true);
     expect(await visible()).toBe(false);
     await version(5);
+    expect(await inLibrary()).toBe(true);
     expect(await visible()).toBe(false);
     await act(author.id, 'publish', 12);
     expect(await visible()).toBe(true);

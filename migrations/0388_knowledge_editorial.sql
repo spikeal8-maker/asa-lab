@@ -261,7 +261,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     ) THEN p_owner=p_principal
     WHEN p_owner=p_principal THEN true
     WHEN p_kind='course' AND p_visibility='public' AND EXISTS (
-      SELECT FROM public.knowledge_editions e WHERE e.id=p_subject_id AND e.state IN ('hidden','blocked','removed','revision','draft')
+      -- Withdrawing from Knowledge does not change the author's separate library share.
+      SELECT FROM public.knowledge_editions e WHERE e.id=p_subject_id AND e.state IN ('hidden','blocked','removed','revision')
     ) THEN false
     WHEN p_visibility='public' THEN true
     WHEN p_visibility='school' THEN p_tenant=p_viewer_tenant

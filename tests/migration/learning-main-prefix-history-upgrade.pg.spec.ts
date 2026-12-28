@@ -817,7 +817,7 @@ const upgradeArtifacts = [
   [
     '0388',
     '0388_knowledge_editorial.sql',
-    '771dc6f52bb7c86218f1c22a49d04ae2d4fc89c16819fecb4ce945725e42dc46',
+    'bf8f81eb790d2737e989006b5c52cdcf897bf5e0b67f5c5d37f9f5cd0f046443',
   ],
 ] as const;
 

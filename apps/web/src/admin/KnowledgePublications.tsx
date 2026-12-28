@@ -357,6 +357,12 @@ function Review({
             >
               <strong>{actions[action]}</strong>
               <span>{confirmation[action]}</span>
+              {course && action === 'withdraw' && !entry.withdrawn && (
+                <span>
+                  Доступ для преподавателей в библиотеке сохранится. Чтобы закрыть и его, выберите
+                  «Только мне» в настройках курса.
+                </span>
+              )}
               {entry.reports > 0 && action !== 'dismiss' && mustExplain && (
                 <span>Показанные жалобы будут закрыты этим решением.</span>
               )}
