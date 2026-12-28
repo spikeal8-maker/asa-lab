@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { StudioIcon } from './StudioIcon';
-import { FieldRotationDialog } from './StudioPanels';
+import { FieldRotationDialog, revealFieldHelp } from './StudioPanels';
 import { RoboticsNumberField } from './RoboticsNumberField';
 import { transformTile, type FieldMarking } from './studio-marking';
 import type { RoboticsFieldDecoration } from '@asa-lab/robotics/world-document';
@@ -44,7 +44,7 @@ export function StudioMarkCard({
     (first.tileWidthMeters !== undefined ||
       first.backingMeters !== undefined ||
       first.label === 'Плитка трассы');
-  const locked = !!first?.editLocked;
+  const locked = lines.some((m) => m.editLocked);
   const inverse = lines.some((m) => !!m.backingMeters);
   const resize = (patch: Parameters<typeof transformTile>[2]) =>
     onChange({ type: 'paint', marks: transformTile(lines, tileSize, patch) });
@@ -90,29 +90,29 @@ export function StudioMarkCard({
     >
       <header>
         <strong>{title}</strong>
+        {(tile || locked) && (
+          <button
+            type="button"
+            aria-label={tile ? 'Защитить положение плитки' : 'Разблокировать разметку'}
+            aria-pressed={locked}
+            onClick={() =>
+              onChange({
+                type: 'paint',
+                marks: lines.map((m) => ({ ...m, editLocked: !locked })),
+              })
+            }
+          >
+            <StudioIcon name={locked ? 'lock' : 'unlock'} />
+          </button>
+        )}
         {tile && (
-          <>
-            <button
-              type="button"
-              aria-label="Защитить положение плитки"
-              aria-pressed={locked}
-              onClick={() =>
-                onChange({
-                  type: 'paint',
-                  marks: lines.map((m) => ({ ...m, editLocked: !locked })),
-                })
-              }
-            >
-              <StudioIcon name={locked ? 'lock' : 'unlock'} />
-            </button>
-            <button
-              type="button"
-              aria-label={expanded ? 'Уменьшить карточку' : 'Увеличить карточку'}
-              onClick={() => setExpanded(!expanded)}
-            >
-              <StudioIcon name="expand" />
-            </button>
-          </>
+          <button
+            type="button"
+            aria-label={expanded ? 'Уменьшить карточку' : 'Увеличить карточку'}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <StudioIcon name="expand" />
+          </button>
         )}
         <button
           type="button"
@@ -133,6 +133,20 @@ export function StudioMarkCard({
         </button>
       </header>
       <div className="studio-card-scroll">
+        {info && (
+          <section ref={revealFieldHelp} className="studio-card-help" aria-label="О разметке">
+            <h3>Как использовать</h3>
+            <p>
+              {text
+                ? 'Надпись служит пояснением. Датчики её не считывают.'
+                : visual
+                  ? 'Изменяйте размер за углы. Удерживайте Shift для сохранения пропорций.'
+                  : tile
+                    ? 'Датчики считывают линию и подложку. Колёса свободно проезжают по разметке. Замок защищает плитку целиком, в том числе от ластика.'
+                    : 'Датчики считывают разметку. Потяните за линию, чтобы переместить её целиком.'}
+            </p>
+          </section>
+        )}
         <div className="studio-mark-inputs">
           {text && (
             <label className="studio-mark-text">
@@ -344,13 +358,10 @@ export function StudioMarkCard({
             ))}
           </div>
         )}
-        {info && (
-          <p>
-            {text
-              ? 'Надпись служит пояснением. Датчики её не считывают.'
-              : visual
-                ? 'Изменяйте размер за углы. Удерживайте Shift для сохранения пропорций.'
-                : 'Датчики считывают разметку. Потяните за линию, чтобы переместить её целиком.'}
+        {tile && expanded && (
+          <p className="studio-tile-hint">
+            {inverse ? 'Белая линия на тёмной подложке.' : 'Линия на прозрачной основе.'} Поворот и
+            размер меняют всю плитку.
           </p>
         )}
       </div>
@@ -389,7 +400,13 @@ export function StudioMarkCard({
             >
               <FieldPanelIcon name="duplicate" />
             </button>
-            <button type="button" title="Удалить" aria-label="Удалить разметку" onClick={onRemove}>
+            <button
+              type="button"
+              title="Удалить"
+              aria-label="Удалить разметку"
+              disabled={locked}
+              onClick={onRemove}
+            >
               <FieldPanelIcon name="remove" />
             </button>
           </>

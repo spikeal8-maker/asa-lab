@@ -80,6 +80,29 @@ export function itemFamily(id: string): keyof typeof families {
 }
 export const fieldItemNote = (id: string) => families[itemFamily(id)];
 
+// Keep the explanation tied to the same choices as the mass editor. A saved
+// sample without a mass mode may have been weighed before it was imported.
+export function fieldMassNote(id: string, finish: RoboticsObjectAppearance, editable: boolean) {
+  if (finish.massMode === 'manual')
+    return 'Масса задана вручную. При изменении размера она сохранится. Смена материала вернёт автоматический расчёт.';
+  if (id.startsWith('can-')) {
+    const fill = id.endsWith('-full') ? (id.startsWith('can-330') ? 330 : 500) : 0;
+    return fill
+      ? `Масса оболочки зависит от материала. Вода добавляет ${fill} г.`
+      : 'Пустая банка. Учитывается только масса оболочки.';
+  }
+  if (!editable)
+    return 'За основу взята масса образца. При смене материала она пересчитывается по отношению плотностей.';
+  if (!finish.massMode)
+    return 'Используется масса образца. При изменении размеров сохраняется средняя плотность.';
+  const shell = (finish.shellMm ?? 2).toLocaleString('ru-RU');
+  if (finish.material === 'plastic')
+    return `Толщина оболочки до ${shell} мм. Заполнение внутреннего объёма — ${(finish.infillPercent ?? 20).toLocaleString('ru-RU')} %.`;
+  if (finish.material === 'paper' || finish.material === 'pvc')
+    return `Внутри полость. В расчёт входят стенки толщиной до ${shell} мм.`;
+  return 'Масса рассчитана по объёму детали и плотности материала.';
+}
+
 export function slopeDegrees(id: string, depth: number, height: number) {
   if (id !== 'ramp-30' && id !== 'hill-30') return undefined;
   return (Math.atan2(height, id === 'hill-30' ? depth / 2 : depth) * 180) / Math.PI;
