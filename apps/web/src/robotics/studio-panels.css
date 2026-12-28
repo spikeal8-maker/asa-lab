@@ -983,7 +983,7 @@
   color: inherit;
   font-size: 18px;
 }
-.studio-object-card > canvas {
+.studio-card-scroll > canvas {
   /* Keep the preview on its own clipped layer above the field's WebGL surface. */
   clip-path: inset(0 round 5px);
   width: 100%;
@@ -995,14 +995,11 @@
   background: #f6f7fb;
 }
 @media (min-width: 761px) and (pointer: fine) {
-  .studio-object-card:not([data-expanded='true']) > canvas {
+  .studio-object-card:not([data-expanded='true']) .studio-card-scroll > canvas {
     height: 106px;
   }
 }
-.studio-object-card[data-expanded='true'] > canvas {
-  height: clamp(110px, 32vh, 270px);
-}
-.studio-object-card > canvas:active {
+.studio-card-scroll > canvas:active {
   cursor: grabbing;
 }
 .studio-object-dimensions {
@@ -1137,7 +1134,7 @@
   font-size: 11px;
   color: #6b7f9d;
 }
-.studio-v29 .studio-exact-turn .studio-turn-inputs input {
+.studio-exact-turn .studio-turn-inputs :is(input, select) {
   padding: 0 5px;
   line-height: 1.25;
   opacity: 1;
@@ -1166,6 +1163,30 @@
   touch-action: none;
   user-select: none;
   cursor: grab;
+}
+@media (pointer: coarse) {
+  .studio-exact-turn .studio-turn-inputs :is(input, select) {
+    font-size: 16px;
+  }
+}
+@media (max-height: 520px) and (min-width: 580px) {
+  .studio-exact-turn {
+    width: min(525px, calc(100vw - 24px));
+  }
+  .studio-exact-turn form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 202px;
+    column-gap: 12px;
+    align-items: center;
+  }
+  .studio-exact-turn :is(header, footer) {
+    grid-column: 1/-1;
+  }
+  .studio-exact-turn .studio-turn-dial {
+    grid-column: 2;
+    grid-row: 2 / span 3;
+    margin: 0 auto;
+  }
 }
 .studio-turn-dial:focus-visible {
   outline: 2px solid #667ee4;

@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { parseRoboticsWorldDocument } from '../world';
-import { createStudioEmptyField } from '@asa-lab/robotics/world-document';
+import {
+  courseCorner,
+  isCourseMark,
+  createStudioEmptyField,
+} from '@asa-lab/robotics/world-document';
+import { resizeRoboticsFieldHandle } from '../field-vector-resize';
+import { fieldPivot } from '../studio-field-handles';
 import { createRoboticsTileStamp, rotateRoboticsObject } from '@asa-lab/robotics/world-authoring';
 import { fieldCatalogCards } from '../field-catalog-view';
 import { editableDimensions, fieldMaterialMass } from '../studio-field-handles';
@@ -40,6 +46,39 @@ const expected = {
 } as const;
 const cards = fieldCatalogCards('', '', true);
 describe('Studio v29 field catalogue', () => {
+  it('rotates a finish about its centre, including the sensor footprint and opposite resize corner', () => {
+    const { world, keys } = createRoboticsTileStamp('zone-finish', createStudioEmptyField(), {
+      xMeters: 0.3,
+      yMeters: 0.9,
+    });
+    const first = world.field.floorMarks[0]!;
+    if (!isCourseMark(first)) throw Error('missing finish');
+    const source = {
+      ...world,
+      field: { ...world.field, floorMarks: [{ ...first, zone: { ...first.zone, ink: true } }] },
+    };
+    const turned = rotateRoboticsObject(source, keys[0]!, Math.PI / 4);
+    const m = turned.field.floorMarks[0]!;
+    if (!isCourseMark(m)) throw Error('missing finish');
+    const pivot = fieldPivot(turned, keys[0]!)!;
+    expect(pivot.xMeters).toBeCloseTo(first.xMeters + first.widthMeters / 2);
+    const right = { xMeters: pivot.xMeters + 0.18, yMeters: pivot.yMeters };
+    const outside = { xMeters: pivot.xMeters + 0.14, yMeters: pivot.yMeters + 0.14 };
+    expect(sampleEv3Floor(turned.field, right).kind).toBe('mark');
+    expect(sampleEv3Floor(turned.field, outside).kind).toBe('floor');
+    expect(sampleEv3Floor(source.field, right).kind).toBe('floor');
+    const fixed = courseCorner(m, -1);
+    const resized = resizeRoboticsFieldHandle(turned, 'mark', m.id, 'end', {
+      xMeters: pivot.xMeters,
+      yMeters: fixed.yMeters + 0.4 * Math.SQRT2,
+    });
+    const n = resized.field.floorMarks[0]!;
+    if (!isCourseMark(n)) throw Error('missing resized finish');
+    expect(n.widthMeters).toBeCloseTo(0.4);
+    expect(n.widthMeters).toEqual(n.heightMeters);
+    expect(courseCorner(n, -1).xMeters).toBeCloseTo(fixed.xMeters);
+    expect(courseCorner(n, -1).yMeters).toBeCloseTo(fixed.yMeters);
+  });
   it('keeps object order and separates the Lab samples', () => {
     expect(cards.map((c) => c.id)).toEqual(Object.keys(expected));
   });

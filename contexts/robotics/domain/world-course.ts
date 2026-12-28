@@ -1,4 +1,5 @@
 import {
+  courseCoordinates,
   isCourseMark,
   type RoboticsWorldDocument,
   type RoboticsPoint,
@@ -31,14 +32,8 @@ function read(field: Field) {
   cache.set(field, course);
   return course;
 }
-function local(p: RoboticsPoint, m: RoboticsCourseMark) {
-  return [
-    (2 * (p.xMeters - m.xMeters)) / m.widthMeters - 1,
-    (2 * (p.yMeters - m.yMeters)) / m.heightMeters - 1,
-  ] as const;
-}
 function inside(p: RoboticsPoint, m: RoboticsCourseMark, z: number) {
-  const [x, y] = local(p, m);
+  const [x, y] = courseCoordinates(m, p);
   return (
     Math.abs(z - m.zone.level) <= 0.055 &&
     (m.zone.role === 'checkpoint' ? x * x + y * y : Math.max(Math.abs(x), Math.abs(y))) <= 1 + 1e-9
@@ -46,8 +41,8 @@ function inside(p: RoboticsPoint, m: RoboticsCourseMark, z: number) {
 }
 // Intersect the whole physics step. A fast pass may start and end outside a narrow gate.
 function entry(a: RoboticsPoint, b: RoboticsPoint, m: RoboticsCourseMark, z: number, dz: number) {
-  const [x, y] = local(a, m),
-    [u, v] = local(b, m);
+  const [x, y] = courseCoordinates(m, a),
+    [u, v] = courseCoordinates(m, b);
   let lo = 0,
     hi = 1;
   function slab(start: number, travel: number) {

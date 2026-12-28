@@ -1,3 +1,4 @@
+import { courseCoordinates, isCourseMark } from '@asa-lab/robotics/world-document';
 import type {
   RoboticsFloorMark,
   RoboticsPoint,
@@ -78,15 +79,13 @@ function intersectsCurve(
 
 function covers(mark: RoboticsFloorMark, point: RoboticsPoint): boolean {
   if (mark.kind === 'area') {
-    if (mark.zone) {
+    if (isCourseMark(mark)) {
       if (!mark.zone.ink) return false;
-      if (mark.zone.role === 'checkpoint')
-        return (
-          Math.hypot(
-            (2 * (point.xMeters - mark.xMeters)) / mark.widthMeters - 1,
-            (2 * (point.yMeters - mark.yMeters)) / mark.heightMeters - 1,
-          ) <= 1
-        );
+      const [x, y] = courseCoordinates(mark, point);
+      return (
+        (mark.zone.role === 'checkpoint' ? x * x + y * y : Math.max(Math.abs(x), Math.abs(y))) <=
+        1 + 1e-9
+      );
     }
     return (
       point.xMeters >= mark.xMeters &&

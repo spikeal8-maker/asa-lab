@@ -1747,6 +1747,8 @@ export function RobotFieldEditor({
       const part = handle.getAttribute('data-vector-handle') as FieldResizeHandle | null;
       const id = handle.getAttribute('data-vector-id');
       if (kind && part && id) {
+        if (kind === 'mark' && world.field.floorMarks.some((m) => m.id === id && m.editLocked))
+          return;
         event.preventDefault();
         resizeDrag.current = {
           pointerId: event.pointerId,
@@ -3685,6 +3687,7 @@ export function RobotFieldEditor({
               courseMark &&
               objectEditorOpen && (
                 <ZoneCard
+                  key={courseMark.id}
                   mark={courseMark}
                   world={world}
                   commit={commit}

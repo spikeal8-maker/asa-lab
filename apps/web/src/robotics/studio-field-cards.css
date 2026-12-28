@@ -1,20 +1,15 @@
 /* Shared compact and expanded v29 editor, including short landscape screens. */
-.studio-v29 .studio-object-card[data-object-id] > :is(header, footer) {
-  position: sticky;
-  z-index: 2;
-  background: white;
+.studio-v29 .studio-object-card:is([data-object-id], [data-stamp-draft]) {
+  overflow: hidden;
 }
-.studio-v29 .studio-object-card[data-object-id] > header {
-  top: 0;
-}
-.studio-v29 .studio-object-card[data-object-id] > footer {
-  bottom: 0;
-}
-.studio-v29 .studio-object-card[data-object-id] > :not(canvas) {
-  flex-shrink: 0;
+.studio-card-scroll {
+  min-height: 0;
   min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
 }
-.studio-v29 .studio-object-card[data-object-id][data-expanded='true'] > canvas {
+.studio-v29 .studio-object-card[data-object-id][data-expanded='true'] .studio-card-scroll > canvas {
   height: 116px;
   flex-shrink: 0;
 }
@@ -37,6 +32,7 @@
 }
 .studio-v29 :is(.studio-card-precise, .studio-card-coordinates) label {
   display: grid;
+  margin: 0;
   min-width: 0;
   gap: 2px;
   color: #516079;
@@ -56,11 +52,16 @@
   background: #f8faff;
 }
 .studio-v29 .studio-field-slope {
-  padding: 3px 8px;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 3px;
   color: #445775;
 }
-.studio-field-slope b {
-  float: right;
+.studio-field-slope svg {
+  width: 14px;
+  height: 14px;
 }
 .studio-v29 .studio-track-upload,
 .studio-v29 .studio-track-upload button,
@@ -104,7 +105,10 @@
   max-width: calc(100% - 12px);
 }
 @media (max-width: 760px), (max-height: 520px) {
-  .studio-v29 .studio-object-card[data-object-id][data-expanded='true'] > canvas {
+  .studio-v29
+    .studio-object-card[data-object-id][data-expanded='true']
+    .studio-card-scroll
+    > canvas {
     height: 80px;
   }
   .studio-v29 :is(.studio-card-precise, .studio-card-coordinates) :is(input, select) {
@@ -118,20 +122,6 @@
 .studio-v29 .studio-object-card:is([data-tile='true'], .studio-course-card)[data-expanded='true'] {
   width: min(344px, calc(100% - 12px));
 }
-.studio-v29 .studio-object-card[data-stamp-draft] > :is(header, footer) {
-  position: sticky;
-  z-index: 2;
-  background: white;
-}
-.studio-v29 .studio-object-card[data-stamp-draft] > header {
-  top: 0;
-}
-.studio-v29 .studio-object-card[data-stamp-draft] > footer {
-  bottom: 0;
-}
-.studio-v29 .studio-object-card[data-stamp-draft] > * {
-  flex-shrink: 0;
-}
 .studio-v29 .studio-object-card .studio-mark-inputs .studio-tile-inverse {
   display: flex;
   align-items: center;
@@ -142,6 +132,9 @@
 .studio-v29 .studio-object-card .studio-mark-inputs .studio-tile-inverse input {
   width: 16px;
   height: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
 }
 .studio-v29 .studio-mark-inputs select {
   font-size: 12px;
@@ -153,22 +146,90 @@
   background: #f8faff;
 }
 
-.studio-v29 .studio-object-card[data-tile='true']:not([data-expanded='true']) .studio-mark-inputs {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr);
+.studio-v29 .studio-object-card[data-tile='true'] .studio-mark-inputs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px 4px;
+  padding: 6px 7px;
 }
-.studio-v29
-  .studio-object-card[data-tile='true']:not([data-expanded='true'])
-  .studio-mark-inputs
-  > button {
+.studio-v29 .studio-object-card[data-tile='true'] .studio-mark-inputs label {
+  margin: 0;
+  line-height: 1.2;
+}
+.studio-v29 .studio-mark-card[data-tile='true'] .studio-tile-turns,
+.studio-v29 .studio-zone-turns {
+  display: flex;
+  align-self: end;
+  justify-content: flex-end;
+  gap: 3px;
+}
+.studio-v29 .studio-zone-turns button {
+  min-width: 27px;
+  height: 28px;
+  padding: 0 4px;
+  border: 1px solid var(--studio-line);
+  background: #f7f9fd;
+}
+.studio-v29 .studio-zone-angle small {
+  max-width: 62%;
+}
+.studio-v29 .studio-mark-card[data-tile='true'] .studio-mark-inputs .studio-tile-inverse {
+  order: 1;
   grid-column: 1/-1;
-  justify-self: end;
+  min-height: 16px;
+  padding: 0;
+  line-height: 1;
 }
 .studio-v29 .studio-object-card[data-tile='true']:not([data-expanded='true']) .studio-mark-inputs {
-  row-gap: 2px;
-  padding-block: 4px;
+  padding-block: 5px;
+  row-gap: 4px;
+}
+.studio-v29 .studio-object-card[data-tile='true'] .studio-mark-inputs input[type='number'] {
+  min-height: 28px;
+  height: 28px;
+}
+.studio-v29 .studio-mark-card[data-tile='true']:not([data-expanded='true']) .studio-tile-turns {
+  grid-area: 1/3;
+}
+.studio-v29 .studio-mark-card[data-tile='true'][data-expanded='true'] .studio-tile-inverse {
+  order: 0;
+  grid-column: auto;
+  align-self: center;
+  min-height: 30px;
+}
+.studio-v29 .studio-mark-card[data-tile='true'][data-expanded='true'] .studio-tile-turns {
+  justify-content: center;
+}
+.studio-v29 .studio-object-card .studio-card-precise {
+  gap: 5px;
+}
+.studio-v29 .studio-object-card .studio-mass-inputs input[type='color'] {
+  padding: 2px;
+  cursor: pointer;
+}
+@media (pointer: fine) {
+  .studio-v29 .studio-object-card .studio-object-dimensions {
+    padding: 5px 7px;
+  }
+  .studio-v29 .studio-object-dimensions :is(.robotics-number-field input, b) {
+    height: 28px;
+    min-height: 28px;
+  }
+  .studio-v29
+    .studio-object-card[data-object-id][data-expanded='true']
+    .studio-card-scroll
+    > canvas {
+    height: 130px;
+  }
+  .studio-v29 .studio-object-card .studio-zone-grid .robotics-number-field input {
+    min-height: 28px;
+    height: 28px;
+  }
 }
 .studio-v29 .studio-object-card.studio-course-card .studio-zone-grid {
-  padding-block: 5px;
+  padding: 6px 7px 3px;
+  grid-template-columns: minmax(76px, 1.3fr) 34px minmax(62px, 1fr) minmax(58px, 1fr);
+  gap: 4px;
+  align-items: end;
 }
 .studio-v29 .studio-object-card.studio-course-card :is(.studio-zone-grid, .studio-zone-row) label {
   margin: 0;
@@ -206,5 +267,37 @@
     right: 6px;
     top: 82px;
     max-height: calc(100dvh - 90px);
+  }
+}
+@media (pointer: coarse) {
+  .studio-v29
+    .studio-object-card:is([data-object-id], [data-stamp-draft])
+    :is(input[type='number'], select) {
+    font-size: 16px;
+    min-height: 30px;
+  }
+  .studio-v29 .studio-zone-turns button {
+    min-width: 28px;
+    height: 30px;
+  }
+  .studio-v29 .studio-object-card header .studio-mass-toggle {
+    width: auto;
+    min-width: 0;
+    max-width: 38%;
+  }
+  .studio-v29 .studio-object-card[data-tile='true'] .studio-mark-inputs input[type='number'] {
+    min-height: 30px;
+    padding-inline: 4px;
+  }
+  .studio-v29 .studio-object-card .studio-object-dimensions .robotics-number-field input {
+    padding-inline: 3px;
+  }
+  .studio-v29 .studio-object-card .studio-zone-grid select,
+  .studio-v29 .studio-object-card .studio-mark-inputs select {
+    text-overflow: ellipsis;
+    padding-inline: 2px;
+  }
+  .studio-v29 .studio-object-card .studio-zone-row label:has(input[type='checkbox']) {
+    min-height: 30px;
   }
 }

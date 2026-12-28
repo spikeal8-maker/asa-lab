@@ -1294,6 +1294,7 @@ export function createFieldSpatialScene(
       if (mark.zone) {
         const zone = mark.zone;
         const circle = zone.role === 'checkpoint';
+        item.rotation.z = zone.headingRadians ?? 0;
         item.position.z += zone.level + 0.0006;
         material.opacity = zone.ink ? 1 : 0.3;
         const ring = new THREE.MeshBasicMaterial({
@@ -1341,7 +1342,7 @@ export function createFieldSpatialScene(
             0,
             0.001,
           );
-          arrow.rotation.z = (zone.direction * Math.PI) / 180;
+          arrow.rotation.z = (zone.direction * Math.PI) / 180 - item.rotation.z;
           arrow.position.x = w * 0.34 * Math.cos(arrow.rotation.z);
           arrow.position.y = w * 0.34 * Math.sin(arrow.rotation.z);
           arrow.renderOrder = rim.renderOrder;
