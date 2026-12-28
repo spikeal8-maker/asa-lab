@@ -35,7 +35,13 @@ export function StudioMarkCard({
   const visual = marking.type === 'visual' ? marking.visual : undefined;
   const lines = marking.type === 'paint' ? marking.marks : [];
   const first = lines[0];
-  const tile = first && first.kind !== 'area' && first.groupId && first.label === 'Плитка трассы';
+  const tile =
+    first &&
+    first.kind !== 'area' &&
+    first.groupId &&
+    (first.tileWidthMeters !== undefined ||
+      first.backingMeters !== undefined ||
+      first.label === 'Плитка трассы');
   const locked = !!first?.editLocked;
   const inverse = lines.some((m) => !!m.backingMeters);
   const resize = (patch: Parameters<typeof transformTile>[2]) =>
