@@ -8,7 +8,7 @@ const idleSubscribe = () => () => {};
 const emptyObservation = () => null;
 export function useCommittedObservation(presentation: NativeOpticalPresentation | null) {
   return useSyncExternalStore(
-    presentation?.subscribe ?? idleSubscribe,
+    presentation?.subscribeCommitted ?? idleSubscribe,
     presentation?.getCommittedSnapshot ?? emptyObservation,
     emptyObservation,
   );
@@ -81,7 +81,11 @@ export function useCommittedWorkbenchPresentation<T extends CommittedPresentatio
     const result = presentation?.getCommittedSnapshot()?.result ?? null;
     return select ? select(committedResultProjection(result)) : result;
   };
-  useSyncExternalStore(presentation?.subscribe ?? idleSubscribe, getSnapshot, emptyObservation);
+  useSyncExternalStore(
+    presentation?.subscribeCommitted ?? idleSubscribe,
+    getSnapshot,
+    emptyObservation,
+  );
   const projection = committedResultProjection(
     presentation?.getCommittedSnapshot()?.result ?? null,
   );

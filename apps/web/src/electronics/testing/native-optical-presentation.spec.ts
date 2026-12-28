@@ -56,6 +56,48 @@ describe('mounted-owner native optical projection port', () => {
     port.setObservation(null);
     expect(notify).toHaveBeenCalledTimes(2);
   });
+  it('only wakes result consumers when committed physics changes', () => {
+    const port = new NativeOpticalPresentation();
+    const previous = observation('previous');
+    const next = observation('next');
+    port.setObservation(previous);
+    const all = vi.fn();
+    const confirmed = vi.fn(() => port.getCommittedSnapshot());
+    port.subscribe(all);
+    const unsubscribe = port.subscribeCommitted(confirmed);
+    port.setPreparation({ token: 'next', assets: new Map([['red', 'lit']]) });
+    port.setRollback(previous.ledAssets);
+    port.setObservation(next, true);
+    expect(port.getObservationSnapshot()).toBe(next);
+    expect(port.getCommittedSnapshot()).toBe(previous);
+    expect(confirmed).not.toHaveBeenCalled();
+    port.commit(next);
+    expect(all).toHaveBeenCalledTimes(4);
+    expect(confirmed).toHaveReturnedWith(next);
+    const stale = observation('stale');
+    port.setObservation(stale, true);
+    port.setObservation(next);
+    port.commit(stale);
+    expect(confirmed).toHaveBeenCalledTimes(1);
+    port.setObservation(null);
+    expect(confirmed).toHaveBeenCalledTimes(2);
+    expect(confirmed).toHaveLastReturnedWith(null);
+    unsubscribe();
+    port.setObservation(previous);
+    expect(confirmed).toHaveBeenCalledTimes(2);
+  });
+  it('only publishes the replacement if a layout observer invalidates the first commit', () => {
+    const port = new NativeOpticalPresentation();
+    const first = observation('first');
+    const replacement = observation('replacement');
+    const seen: (NativeOpticalObservation | null)[] = [];
+    port.subscribeCommitted(() => seen.push(port.getCommittedSnapshot()));
+    port.subscribe(() => {
+      if (port.getCommittedSnapshot() === first) port.setObservation(replacement);
+    });
+    port.setObservation(first);
+    expect(seen).toEqual([replacement]);
+  });
   it('waits for every native LED and Arduino layout in the identical vector snapshot', () => {
     const port = new NativeOpticalPresentation(),
       ack = vi.fn();
