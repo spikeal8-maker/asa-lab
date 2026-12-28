@@ -179,9 +179,9 @@ export class GalleryController {
     const skip = offset && /^\d{1,6}$/.test(offset) ? Number(offset) : 0;
     const take = limit === '10' ? 10 : 24;
     const result = await this.requirePool().query(
-      `SELECT id, title, summary, author_name, created_at, item_count, is_author, enrollment_open
+      `SELECT id, title, summary, author_name, created_at, item_count, is_author, enrollment_open, knowledge_pick(id) AS featured
          FROM knowledge_catalogue($1, NULL)
-        ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
+        ORDER BY featured DESC, created_at DESC, id DESC LIMIT $2 OFFSET $3`,
       [viewer.principalId, take + 1, skip],
     );
     const rows = result.rows as Array<{
@@ -193,6 +193,7 @@ export class GalleryController {
       item_count: number | string;
       is_author: boolean;
       enrollment_open: boolean;
+      featured?: boolean;
     }>;
     return {
       items: rows.slice(0, take).map((row) => ({
@@ -204,6 +205,7 @@ export class GalleryController {
         lessonCount: Number(row.item_count),
         isAuthor: row.is_author,
         enrollmentOpen: row.enrollment_open,
+        ...(row.featured ? { featured: true } : {}),
       })),
       nextOffset: rows.length > take ? skip + take : null,
     };
@@ -211,13 +213,21 @@ export class GalleryController {
 
   @Get('knowledge/:courseId')
   @Header('Cache-Control', 'private, no-store')
-  async knowledgeCourse(@Req() request: FastifyRequest, @Param('courseId') courseId: string) {
+  async knowledgeCourse(
+    @Req() request: FastifyRequest,
+    @Param('courseId') courseId: string,
+    @Query('review') review?: string,
+  ) {
     const viewer = await this.requireViewer(request);
     this.requireUuid(courseId, 'course');
     // Visibility and published version are read in one SQL snapshot. Hiding a
     // course revokes this direct URL too; no preview is served from client cache.
     const result = await this.requirePool().query(
-      `SELECT entry.author_name,entry.is_author,entry.enrollment_open,preview.*
+      review === '1' &&
+        !viewer.isSeat &&
+        !Object.prototype.hasOwnProperty.call(request.cookies, STUDENT_SESSION_COOKIE)
+        ? "SELECT 'Предпросмотр' AS author_name,false AS is_author,false AS enrollment_open,preview.* FROM knowledge_inspect($1,$2) preview"
+        : `SELECT entry.author_name,entry.is_author,entry.enrollment_open,preview.*
          FROM knowledge_catalogue($2,$1) entry
          CROSS JOIN LATERAL knowledge_course(entry.id,$2) preview`,
       [courseId, viewer.principalId],
@@ -232,7 +242,12 @@ export class GalleryController {
     // The teacher catalogue endpoint requires educator rights. Public readers
     // use a separately authorised URL bound to the visible edition and pin.
     const readerUrl = (url: string) =>
-      url.replace('/api/catalogue/courses/', '/api/gallery/knowledge/');
+      url.replace('/api/catalogue/courses/', '/api/gallery/knowledge/') +
+      (review === '1' &&
+      !viewer.isSeat &&
+      !Object.prototype.hasOwnProperty.call(request.cookies, STUDENT_SESSION_COOKIE)
+        ? '?review=1'
+        : '');
     for (const pin of Object.values(preview.pinnedItems ?? {})) {
       if (pin.sampleImage) pin.sampleImage = readerUrl(pin.sampleImage);
       for (const block of pin.blocks) {
@@ -270,6 +285,7 @@ export class GalleryController {
     @Param('pinId') pinId: string,
     @Param('role') role: string,
     @Param('contentHash') contentHash: string,
+    @Query('review') review?: string,
   ): Promise<void> {
     const viewer = await this.requireViewer(request);
     for (const id of [courseId, versionId, pinId]) this.requireUuid(id, 'media source');
@@ -277,7 +293,11 @@ export class GalleryController {
       throw new HttpException(error('validation_error', 'Неверная ссылка на материал.'), 400);
     }
     const result = await this.requirePool().query(
-      'SELECT * FROM knowledge_media($1,$2,$3,$4,$5,$6)',
+      review === '1' &&
+        !viewer.isSeat &&
+        !Object.prototype.hasOwnProperty.call(request.cookies, STUDENT_SESSION_COOKIE)
+        ? 'SELECT * FROM knowledge_inspect_media($1,$2,$3,$4,$5,$6)'
+        : 'SELECT * FROM knowledge_media($1,$2,$3,$4,$5,$6)',
       [
         courseId,
         viewer.principalId,

@@ -4,6 +4,7 @@ export type AdminSection =
   | 'overview'
   | 'ai'
   | 'publications'
+  | 'knowledge'
   | 'accounts'
   | 'organizations'
   | 'security'
@@ -18,21 +19,23 @@ export interface AdminNavigationItem {
   readonly href: string;
 }
 
-const ADMIN_SECTIONS: readonly {
-  readonly id: AdminSection;
-  readonly label: string;
-  readonly path: string;
-}[] = [
-  { id: 'overview', label: 'Обзор', path: '/admin' },
-  { id: 'ai', label: 'ИИ', path: '/admin/ai' },
-  { id: 'publications', label: 'Публикации', path: '/admin/publications' },
-  { id: 'accounts', label: 'Пользователи', path: '/admin/users' },
-  { id: 'organizations', label: 'Организации', path: '/admin/organizations' },
-  { id: 'security', label: 'Безопасность', path: '/admin/security' },
-  { id: 'confirmations', label: 'Подтверждения', path: '/admin/confirmations' },
-  { id: 'operations', label: 'Система', path: '/admin/system' },
-  { id: 'logs', label: 'Логи', path: '/admin/logs' },
-  { id: 'audit', label: 'История', path: '/admin/history' },
+// Keep the route slug equal to the section id except for existing public URLs.
+// This table is part of the portal's initial navigation even outside the admin UI.
+function sectionRoute(id: AdminSection, label: string, slug: string = id) {
+  return { id, label, path: slug ? '/admin/' + slug : '/admin' };
+}
+const ADMIN_SECTIONS = [
+  sectionRoute('overview', 'Обзор', ''),
+  sectionRoute('ai', 'ИИ'),
+  sectionRoute('knowledge', 'Знания'),
+  sectionRoute('publications', 'Публикации'),
+  sectionRoute('accounts', 'Пользователи', 'users'),
+  sectionRoute('organizations', 'Организации'),
+  sectionRoute('security', 'Безопасность'),
+  sectionRoute('confirmations', 'Подтверждения'),
+  sectionRoute('operations', 'Система', 'system'),
+  sectionRoute('logs', 'Логи'),
+  sectionRoute('audit', 'История', 'history'),
 ];
 
 export const ADMIN_HREF = '/#/admin';
@@ -63,15 +66,17 @@ export function isAdminLocation(location: { readonly hash: string }): boolean {
 
 export function scopeSupportsAdminSection(scope: AdminScope, section: AdminSection): boolean {
   if (section === 'overview') return true;
-  if (section === 'ai' || section === 'publications') {
+  if (section === 'ai' || section === 'publications' || section === 'knowledge') {
     return scope.kind === 'platform' && scope.role === 'platform_admin';
   }
-  if (section === 'accounts') return scope.permissions.includes('administration.accounts.read');
-  if (section === 'organizations') {
-    return scope.permissions.includes('administration.organizations.read');
+  if (
+    section === 'accounts' ||
+    section === 'organizations' ||
+    section === 'security' ||
+    section === 'audit'
+  ) {
+    return scope.permissions.includes(`administration.${section}.read`);
   }
-  if (section === 'security') return scope.permissions.includes('administration.security.read');
-  if (section === 'audit') return scope.permissions.includes('administration.audit.read');
   return scope.kind === 'platform' && scope.permissions.includes('administration.operations.read');
 }
 

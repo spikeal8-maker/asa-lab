@@ -1,9 +1,14 @@
-import { useEffect, useState } from 'react';
+import { Editorial, PostPage, Report, type Shelf } from '../learning/knowledge-editorial';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { api, type PublicKnowledgeItem } from '../api';
 import { KnowledgeReader } from '../components/SelfStudyCourses';
 import type { ReadingPreview } from '../learning/self-study';
 import { PortalLink } from '../components/PortalLink';
 import './knowledge-page.css';
+
+const OwnPublications = lazy(() =>
+  import('../admin/KnowledgePublications').then((m) => ({ default: m.OwnPublications })),
+);
 
 function lessonCount(count: number) {
   const form = new Intl.PluralRules('ru').select(count);
@@ -105,6 +110,9 @@ function CourseEntry({
         )}
         <div className="knowledge-copy">
           <div className="knowledge-meta">
+            {(item as PublicKnowledgeItem & { featured?: boolean }).featured && (
+              <span>Рекомендуем</span>
+            )}
             {status && <span>{status}</span>}
             <span>{lessonCount(lessons?.length ?? item.lessonCount)}</span>
             {!!minutes && (
@@ -136,6 +144,9 @@ export function KnowledgePage({
   onOpen: (id: string) => void;
   onBack: () => void;
 }): JSX.Element {
+  const [shelf, setShelf] = useState<Shelf | 'mine'>('all');
+  const post = courseId?.startsWith('post-');
+  const showCourses = !!courseId || shelf === 'all' || shelf === 'course';
   const [items, setItems] = useState<PublicKnowledgeItem[]>([]);
   const [course, setCourse] = useState<ReadingPreview | null>(null);
   const [offset, setOffset] = useState(0);
@@ -144,6 +155,7 @@ export function KnowledgePage({
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   useEffect(() => {
+    if (post || !showCourses) return;
     let current = true;
     setBusy(true);
     setError(null);
@@ -173,7 +185,8 @@ export function KnowledgePage({
     return () => {
       current = false;
     };
-  }, [courseId, offset, reload]);
+  }, [courseId, offset, reload, post, showCourses]);
+  if (post && courseId) return <PostPage key={courseId} id={courseId.slice(5)} onBack={onBack} />;
   return (
     <main className="portal-content knowledge-page" id="main-content" tabIndex={-1}>
       {courseId ? (
@@ -185,8 +198,42 @@ export function KnowledgePage({
         <h1>{course?.title ?? 'Знания'}</h1>
         {!courseId && <PortalLink href="/#/learning?view=self">Моё обучение →</PortalLink>}
       </div>
-      {course?.summary && <p className="knowledge-intro">{course.summary}</p>}
-      {error ? (
+      {!courseId && (
+        <>
+          <nav className="kd-bar kd-tabs" aria-label="Разделы знаний">
+            {(
+              [
+                ['all', 'Все'],
+                ['course', 'Курсы'],
+                ['article', 'Статьи'],
+                ['news', 'Новости'],
+                ['mine', 'Мои публикации'],
+                ['messages', 'Уведомления'],
+              ] as const
+            ).map(([id, title]) => (
+              <button
+                key={id}
+                aria-pressed={shelf === id}
+                onClick={() => {
+                  setOffset(0);
+                  setShelf(id);
+                }}
+              >
+                {title}
+              </button>
+            ))}
+          </nav>
+          {shelf === 'mine' ? (
+            <Suspense fallback={<p role="status">Загружаем публикации…</p>}>
+              <OwnPublications />
+            </Suspense>
+          ) : (
+            shelf !== 'course' && <Editorial key={shelf} filter={shelf} onOpen={onOpen} />
+          )}
+        </>
+      )}
+      {courseId && course?.summary && <p className="knowledge-intro">{course.summary}</p>}
+      {showCourses && error ? (
         <p role="alert">
           {error}{' '}
           <button type="button" onClick={() => setReload((n) => n + 1)}>
@@ -194,7 +241,7 @@ export function KnowledgePage({
           </button>
         </p>
       ) : null}
-      {busy ? (
+      {!showCourses ? null : busy ? (
         <p role="status">Загружаем…</p>
       ) : !error && !courseId ? (
         <>
@@ -222,12 +269,16 @@ export function KnowledgePage({
         </>
       ) : null}
       {!busy && !error && course && courseId ? (
-        <KnowledgeReader
-          key={courseId}
-          course={course}
-          courseId={courseId}
-          onReload={() => setReload((n) => n + 1)}
-        />
+        <>
+          {' '}
+          <KnowledgeReader
+            key={courseId}
+            course={course}
+            courseId={courseId}
+            onReload={() => setReload((n) => n + 1)}
+          />{' '}
+          <Report key={courseId} id={courseId} />
+        </>
       ) : null}
     </main>
   );
