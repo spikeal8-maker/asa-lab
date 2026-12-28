@@ -821,7 +821,12 @@ const upgradeArtifacts = [
   ],
   [
     '0389',
-    '0389_knowledge_review_followup.sql',
+    '0389_ai_chat_checks.sql',
+    '9b660849b93cf59e6eb861283b7a68387d9d47da79307ce787dd6ab62aa9d80c',
+  ],
+  [
+    '0390',
+    '0390_knowledge_review_followup.sql',
     '5ef0f978c4bd462f816553b55c698d35315af13361b887c788ffb80e0a7c2393',
   ],
 ] as const;

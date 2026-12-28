@@ -431,6 +431,7 @@ export function AiChatPage({
   const interactionBusy =
     media.submitting || composerBusy || creatingChat || threadActionBusy || preparingImages;
   const [loading, setLoading] = useState(true);
+  const [previewStatus, setPreviewStatus] = useState('');
   const [toolActivities, setToolActivities] = useState<readonly AiToolActivity[]>([]);
   const [error, setError] = useState<string | null>(null);
   function dismissModelNotice() {
@@ -1345,6 +1346,7 @@ export function AiChatPage({
     setPendingMessage({ requestId, text });
     setStreamedText('');
     setBusy(true);
+    setPreviewStatus('');
     setToolActivities([]);
     setError(null);
     const version = ++selectedVersion.current;
@@ -1414,6 +1416,9 @@ export function AiChatPage({
           (activity) => {
             if (version === selectedVersion.current)
               setToolActivities((current) => updateToolActivities(current, activity));
+          },
+          (status) => {
+            if (version === selectedVersion.current) setPreviewStatus(status);
           },
         );
         if (version !== selectedVersion.current) return;
@@ -1497,6 +1502,7 @@ export function AiChatPage({
       setPendingMessage(null);
       setStreamedText('');
       setBusy(false);
+      setPreviewStatus('');
       setToolActivities([]);
     }
   }
@@ -1582,6 +1588,7 @@ export function AiChatPage({
     const version = ++selectedVersion.current;
     requestBusy.current = true;
     setBusy(true);
+    setPreviewStatus('');
     setToolActivities([]);
     setError(null);
     setPendingMessage(null);
@@ -1603,6 +1610,9 @@ export function AiChatPage({
         (activity) => {
           if (version === selectedVersion.current)
             setToolActivities((current) => updateToolActivities(current, activity));
+        },
+        (status) => {
+          if (version === selectedVersion.current) setPreviewStatus(status);
         },
       );
       if (version !== selectedVersion.current) return;
@@ -1632,6 +1642,7 @@ export function AiChatPage({
       activeStream.current = null;
       requestBusy.current = false;
       setBusy(false);
+      setPreviewStatus('');
       setToolActivities([]);
       setStreamedText('');
     }
@@ -2306,7 +2317,10 @@ export function AiChatPage({
                     />
                   ) : null}
                   {busy ? (
-                    <AiActivity responding={Boolean(streamedText)} activities={toolActivities} />
+                    <>
+                      <AiActivity responding={Boolean(streamedText)} activities={toolActivities} />
+                      {previewStatus && <small role="status">{previewStatus}</small>}
+                    </>
                   ) : null}
 
                   {imageUi.busy && imageJob?.threadId === currentId && imageJob.prompt ? (

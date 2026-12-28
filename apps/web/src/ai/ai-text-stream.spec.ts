@@ -39,6 +39,7 @@ describe('fresh answer transport', () => {
           'x-asa-ai-seat': 'seat',
           'content-type': 'application/json',
           accept: 'text/event-stream',
+          'x-asa-preview-check': '1',
         },
         body: JSON.stringify({
           sourceUserMessageId: 'original-question',

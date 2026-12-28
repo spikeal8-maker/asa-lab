@@ -272,7 +272,17 @@ it('shows only configured providers, reorders tied visible rows and saves checkb
   expect(
     host.querySelector('[aria-label="Показывать пользователям: Gemma 4 31B · Ollama Cloud"]'),
   ).not.toBeNull();
-  expect(host.querySelectorAll('.ai-default-limits input[type=number]')).toHaveLength(2);
+  expect(host.querySelectorAll('.ai-default-limits input[type=number]')).toHaveLength(3);
+  const rate = host.querySelector<HTMLInputElement>('.ai-default-limits input[max="10000"]')!;
+  const attempts = host.querySelector<HTMLSelectElement>('.ai-default-limits select')!;
+  expect(rate.value).toBe('30');
+  expect(attempts.value).toBe('2');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(rate, '120');
+    rate.dispatchEvent(new Event('input', { bubbles: true }));
+    attempts.value = '1';
+    attempts.dispatchEvent(new Event('change', { bubbles: true }));
+  });
   expect(host.querySelectorAll('.asa-ai-policy-model-row input[type=number]')).toHaveLength(0);
   const click = async (label: string) =>
     act(async () => host.querySelector<HTMLButtonElement>('[aria-label="' + label + '"]')!.click());
@@ -292,6 +302,8 @@ it('shows only configured providers, reorders tied visible rows and saves checkb
     systemPrompt: initial.systemPrompt,
     defaultModel: 'deepseek-flash',
     allowedModels: ['deepseek-flash', 'deepseek-v4-pro'],
+    messagesPerHour: 120,
+    previewRepairAttempts: 1,
     providerOrder: { openai: -50, deepseek: 1, 'ollama-cloud': 0, retired: 42 },
     modelPreferences: expect.arrayContaining([
       { id: 'gpt-6-luna', eligible: true, order: -99 },

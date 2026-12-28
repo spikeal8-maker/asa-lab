@@ -84,6 +84,8 @@ export function AdminAiGenerationPolicy({
   const [defaultLimits, setDefaultLimits] = useState<
     NonNullable<AiGenerationPolicy['defaultLimits']>
   >({});
+  const [messagesPerHour, setMessagesPerHour] = useState('30');
+  const [previewRepairAttempts, setPreviewRepairAttempts] = useState(2);
   const [catalogRefreshHours, setCatalogRefreshHours] = useState(6);
   const [limitsFor, setLimitsFor] = useState<string | null>(null);
   const [modelPreferences, setModelPreferences] = useState<
@@ -112,6 +114,8 @@ export function AdminAiGenerationPolicy({
     setAllowedModels(data.allowedModels);
     setDefaultModel(data.defaultModel);
     setDefaultLimits(data.defaultLimits ?? {});
+    setMessagesPerHour(String(data.messagesPerHour ?? 30));
+    setPreviewRepairAttempts(data.previewRepairAttempts ?? 2);
     setCatalogRefreshHours(data.catalogRefreshHours ?? 6);
     setModelPreferences(data.modelPreferences ?? []);
     setProviderOrder(data.providerOrder ?? {});
@@ -177,6 +181,8 @@ export function AdminAiGenerationPolicy({
       systemPrompt !== config.systemPrompt ||
       defaultModel !== config.defaultModel ||
       JSON.stringify(allowedModels) !== JSON.stringify(config.allowedModels) ||
+      Number(messagesPerHour) !== (config.messagesPerHour ?? 30) ||
+      previewRepairAttempts !== (config.previewRepairAttempts ?? 2) ||
       catalogRefreshHours !== (config.catalogRefreshHours ?? 6) ||
       defaultLimits.contextTokens !== config.defaultLimits?.contextTokens ||
       defaultLimits.responseTokens !== config.defaultLimits?.responseTokens ||
@@ -217,7 +223,9 @@ export function AdminAiGenerationPolicy({
           p.responseTokens > 32768 ||
           p.responseTokens >= (p.contextTokens ?? Infinity))),
   );
+  const invalidRate = !/^[1-9]\d{0,4}$/.test(messagesPerHour) || Number(messagesPerHour) > 10000;
   const valid =
+    !invalidRate &&
     !invalidLimits &&
     systemPrompt.trim().length > 0 &&
     systemPrompt.length <= 12000 &&
@@ -261,6 +269,12 @@ export function AdminAiGenerationPolicy({
           modelPreferences,
           ...(config.defaultLimits !== undefined || Object.keys(defaultLimits).length
             ? { defaultLimits }
+            : {}),
+          ...(config.messagesPerHour !== undefined || messagesPerHour !== '30'
+            ? { messagesPerHour: Number(messagesPerHour) }
+            : {}),
+          ...(config.previewRepairAttempts !== undefined || previewRepairAttempts !== 2
+            ? { previewRepairAttempts }
             : {}),
           ...(config.catalogRefreshHours !== undefined || catalogRefreshHours !== 6
             ? { catalogRefreshHours }
@@ -767,8 +781,48 @@ export function AdminAiGenerationPolicy({
                           историю, инструкции, инструменты и ответ. Пустое поле оставляет предел
                           модели и подключения. У модели можно задать более низкий предел.
                         </p>
+                        <p>
+                          Лимит сообщений действует на один профиль за последние 60 минут во всех
+                          чатах. Проверка запуска HTML проходит перед сохранением. Исправления
+                          используют токены той же модели в рамках одного сообщения. При нуле
+                          попыток проверка остаётся включённой.
+                        </p>
                       </InfoHint>
                     </div>
+                    <label>
+                      <span>Сообщений в час</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        step={1}
+                        inputMode="numeric"
+                        disabled={busy}
+                        value={messagesPerHour}
+                        aria-invalid={invalidRate}
+                        onChange={(e) => {
+                          setMessagesPerHour(e.target.value);
+                          setNotice('');
+                        }}
+                      />
+                      {invalidRate && <span role="alert">От 1 до 10 000</span>}
+                    </label>
+                    <label>
+                      <span>Автоисправление HTML</span>
+                      <select
+                        disabled={busy}
+                        value={previewRepairAttempts}
+                        onChange={(e) => {
+                          setPreviewRepairAttempts(Number(e.target.value));
+                          setNotice('');
+                        }}
+                      >
+                        <option value={0}>Только проверка</option>
+                        <option value={1}>1 попытка</option>
+                        <option value={2}>2 попытки</option>
+                        <option value={3}>3 попытки</option>
+                      </select>
+                    </label>
                     {(['contextTokens', 'responseTokens'] as const).map((field) => (
                       <label key={field}>
                         <span>{field === 'contextTokens' ? 'Контекст' : 'Ответ'} · токенов</span>
