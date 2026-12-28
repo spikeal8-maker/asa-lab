@@ -9,14 +9,16 @@ export interface RoboticsPose extends RoboticsPoint {
 }
 
 export const ROBOTICS_OBJECT_MATERIALS = [
-  'plastic',
-  'felt',
-  'rubber',
   'foam',
   'wood',
+  'plastic',
+  'pvc',
+  'rubber',
+  'felt',
   'aluminium',
-  'clay',
   'paper',
+  'clay',
+  'ceramic',
 ] as const;
 export type RoboticsObjectMaterial = (typeof ROBOTICS_OBJECT_MATERIALS)[number];
 export interface RoboticsObjectAppearance {
@@ -101,6 +103,11 @@ export type RoboticsBody = RoboticsBodyBase &
       }
   );
 export interface RoboticsMarkGroup {
+  readonly editLocked?: boolean;
+  /** Tile footprint in its local frame. Old, square tiles only carry backingMeters. */
+  readonly tileWidthMeters?: number;
+  readonly tileDepthMeters?: number;
+  readonly tileHeadingRadians?: number;
   /** Backing of the first stroke of an inverse tile, centred at groupPivot. */
   readonly backingMeters?: number;
   readonly groupId?: string;
@@ -220,6 +227,8 @@ export interface RoboticsWorldDocument {
     readonly gridMeters: number;
     readonly templateLabel?: string;
     readonly checkpointOrder?: boolean;
+    /** Protect the authored start from accidental editor gestures, never the running drive. */
+    readonly robotEditLocked?: boolean;
     readonly table?: 'circle';
     /** Rigid-body profiles use the same perimeter for contacts and distance readings. */
     readonly border?: boolean;
@@ -921,6 +930,30 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       if (mark.kind !== 'line' && mark.kind !== 'curve')
         throw new Error('Штамп состоит из линий и кривых.');
       group = {
+        ...(mark.tileWidthMeters !== undefined || mark.tileDepthMeters !== undefined
+          ? {
+              tileWidthMeters: limited(
+                mark.tileWidthMeters,
+                'ширина плитки',
+                ROBOTICS_TILE_LIMITS.sizeMeters,
+              ),
+              tileDepthMeters: limited(
+                mark.tileDepthMeters,
+                'длина плитки',
+                ROBOTICS_TILE_LIMITS.sizeMeters,
+              ),
+            }
+          : {}),
+        ...(mark.tileHeadingRadians !== undefined
+          ? {
+              tileHeadingRadians: bounded(
+                mark.tileHeadingRadians,
+                'угол плитки',
+                -Math.PI,
+                Math.PI,
+              ),
+            }
+          : {}),
         ...(mark.backingMeters === undefined
           ? {}
           : {
@@ -934,7 +967,13 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
         groupPivot: point(mark.groupPivot, 'центр штампа'),
       };
     }
-    const common = { id: objectId(mark.id), ...label(mark.label), color: mark.color, ...group };
+    const common = {
+      id: objectId(mark.id),
+      ...label(mark.label),
+      color: mark.color,
+      ...group,
+      ...(objectFlag(mark.editLocked, 'защита разметки') && { editLocked: true }),
+    };
     if (mark.kind === 'line') {
       const start = point(mark.start, 'начало линии');
       const end = point(mark.end, 'конец линии');
@@ -1248,6 +1287,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
         'шаг сетки',
         extended ? { min: 0.02, max: 1 } : ROBOTICS_FIELD_LIMITS.gridMeters,
       ),
+      ...(objectFlag(field.robotEditLocked, 'защита старта') && { robotEditLocked: true }),
       ...(field.checkpointOrder === undefined
         ? {}
         : { checkpointOrder: objectFlag(field.checkpointOrder, 'Зоны по порядку') }),

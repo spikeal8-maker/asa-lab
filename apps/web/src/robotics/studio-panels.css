@@ -2339,7 +2339,7 @@
     [data-mobile-dock]
     .robotics-field-palette-grid[data-catalog='tracks'] {
     grid-template-columns: none;
-    grid-auto-columns: clamp(112px, 31vw, 142px);
+    grid-auto-columns: 100px;
     gap: 6px;
     padding: 6px 0;
     scroll-snap-type: x proximity;

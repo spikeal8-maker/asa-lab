@@ -1,6 +1,7 @@
 /* global document,console,process,HTMLCanvasElement,window */
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
+import { checkFieldItems } from './studio-field-items.browser.mjs';
 import { checkFieldTools } from './studio-field-tools.browser.mjs';
 import { checkFieldEditing } from './studio-field-edit.browser.mjs';
 import { chromium } from '@playwright/test';
@@ -458,6 +459,7 @@ try {
     assert.equal(await height.inputValue(), '150');
     console.log('PASS desktop and mobile stack placement and removal');
     await checkFieldTools(p);
+    await checkFieldItems(p);
     assert.deepEqual(errors, []);
     console.log('PASS live EV3 fork, speed selection, readings and mobile field + robot + blocks');
     // A machine may have a working Canvas 2D context but no WebGL 2 at all.

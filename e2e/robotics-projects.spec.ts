@@ -4072,8 +4072,12 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
   expect(crossMembers(rotated.draft.document)).not.toEqual(
     crossMembers(beforeRotation.draft.document),
   );
-  for (const mark of crossMembers(rotated.draft.document))
+  for (const mark of crossMembers(rotated.draft.document)) {
     expect(mark.groupPivot).toEqual(cross.groupPivot);
+    expect(mark.tileWidthMeters).toBe(0.3);
+    expect(mark.tileDepthMeters).toBe(0.3);
+    expect(mark.tileHeadingRadians).toBeCloseTo(Math.PI / 2, 9);
+  }
   await page.getByRole('button', { name: 'Дублировать предмет', exact: true }).click();
   const duplicated = await saved(page, projectId);
   expect(duplicated.draft.document.world.field.floorMarks).toHaveLength(
@@ -4403,14 +4407,19 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
     expect(artifact.world.field.floorMarks).toEqual(
       source.world.field.floorMarks.map((mark) => {
         const geometry = { ...mark };
+        // The v6 viewer gets the transformed stroke points, not the editor's
+        // frame for subsequent resizes. Keep comparing every published point.
         delete geometry.groupId;
         delete geometry.groupPivot;
+        delete geometry.tileWidthMeters;
+        delete geometry.tileDepthMeters;
+        delete geometry.tileHeadingRadians;
         return geometry;
       }),
     );
     expect(artifact.world.field.bodies.find((body) => body.id === canId)?.xMeters).toBe(0.99);
     expect(JSON.stringify(artifact)).not.toMatch(
-      /physics|massKg|Coefficient|restitution|groupId|groupPivot|arduino|bindings|circuit|atMicroseconds|robotVelocity/,
+      /physics|massKg|Coefficient|restitution|groupId|groupPivot|tileWidthMeters|tileDepthMeters|tileHeadingRadians|editLocked|arduino|bindings|circuit|atMicroseconds|robotVelocity/,
     );
     expect((await viewer.request.get(`/api/projects/${projectId}`)).status()).toBe(404);
     for (const width of WIDTHS) {
