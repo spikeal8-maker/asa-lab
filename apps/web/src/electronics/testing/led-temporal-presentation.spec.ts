@@ -696,6 +696,44 @@ describe('one early elapsed optical phase', () => {
     }
   });
 
+  it.each([
+    { first: 10_000, lit: 1_000, dark: 6_000 },
+    { first: 3_000, lit: 6_000, dark: 1_000 },
+  ])('keeps 20 ms duty with $lit µs lit and $dark µs dark mounts', ({ first, lit, dark }) => {
+    const presenter = withDarkFrame();
+    const shown: number[] = [];
+    const edge = (i: number) => 2 + Math.floor(i / 2) * 40_005 + (i % 2) * 20_002;
+    let index = 0;
+    for (let raf = first; raf <= 450_000 && shown.length < 21; raf += 16_667) {
+      const at = edge(index);
+      if (at + 2_500 <= raf) {
+        const from = index === 0 ? 0 : edge(index - 1);
+        const level = index % 2 === 0 ? 80 : 0;
+        const next = accepted(from, at, [point(from, 80 - level), point(at, level)]);
+        presenter.accept(solved(next), next, at + 2_500);
+        index++;
+      }
+      const before = presenter.sample().get('led');
+      const frame = presenter.prepareFrame(raf);
+      if (!frame) continue;
+      const level = frame.brightness.get('led')!;
+      const ack = raf + (level === before ? 0 : level ? lit : dark);
+      expect(presenter.acknowledgeFrame(frame, ack)).toBe(true);
+      expect(presenter.arduinoLStates().get('uno')).toBe(level > 0);
+      if (level !== before) shown.push(ack);
+    }
+    expect(shown).toHaveLength(21);
+    const late = shown.map((at, i) => at - edge(i));
+    for (const [i, value] of late.entries()) {
+      expect(value).toBeGreaterThanOrEqual(0);
+      expect(value).toBeLessThanOrEqual(2_000 + 2e6 / 60);
+      for (const n of [1, 2])
+        if (i >= n) expect(Math.abs(value - late[i - n]!)).toBeLessThanOrEqual(2_000 + 1e6 / 60);
+    }
+    const on = shown.reduce((sum, at, i) => (i % 2 ? sum + at - shown[i - 1]! : sum), 0);
+    expect(Math.abs(on / (shown[20]! - shown[0]!) - 20_002 / 40_005)).toBeLessThanOrEqual(0.05);
+  });
+
   // Refresh start and visibility in 0.1 ms from two Chromium short20 traces.
   // A repeated refresh has no new acknowledged electrical transition yet.
   const layoutSlots = [

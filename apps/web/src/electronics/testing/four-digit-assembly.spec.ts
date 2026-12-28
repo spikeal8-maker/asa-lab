@@ -175,6 +175,20 @@ it.each(['', 'breadboard-small', 'breadboard-medium', 'breadboard-large'])(
       expect(frame.executionStatus).toBe('ready');
       expect(frame).toStrictEqual(advanceElectronicsToHorizon(parsed.document, request));
       if (frame.executionStatus !== 'ready') throw Error('Initial solve failed');
+      // The next scan starts with a warm layout. A reversal swaps the
+      // loaded digit outputs while the same components retain their heat.
+      const reversal = {
+        requestedHorizonMicroseconds: 24000,
+        state: structuredClone(frame.state),
+        inputEvents: [
+          { ...events[1], atMicroseconds: 12501 },
+          { ...events[0], atMicroseconds: 16400 },
+          { ...events[1], atMicroseconds: 22001 },
+        ],
+      };
+      const reversed = runScan(parsed.document, reversal);
+      expect(reversed.executionStatus).toBe('ready');
+      expect(reversed).toStrictEqual(advanceElectronicsToHorizon(parsed.document, reversal));
       const follow = { requestedHorizonMicroseconds: 24000, state: structuredClone(frame.state) };
       const resumed = createElectronicsAdvanceSession(parsed.document, follow);
       try {

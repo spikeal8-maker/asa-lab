@@ -1,3 +1,4 @@
+import { shouldHoldPulse, type OpticalPulse } from './led-pulse-balance';
 import {
   alignDisplayScans,
   measuredDisplayScan,
@@ -329,14 +330,7 @@ export class LedTemporalPresentation {
   private firstRafAfterCommit: number | null = null;
   private paintDeferred = false;
   private opticalTransitions: 0 | 1 | 2 = 0;
-  private pulse: {
-    edge: number;
-    wall: number;
-    high: boolean;
-    visible: number;
-    duration: number;
-    skew: number;
-  } | null = null;
+  private pulse: OpticalPulse | null = null;
 
   /** Reanchor only this host adapter; pending frames retain their original ACK. */
   setPlaybackRate(rate: number, wallMicroseconds: number): void {
@@ -930,8 +924,6 @@ export class LedTemporalPresentation {
 
   private balanceShortPulse(target: number, wall: number, betweenFrames: boolean): boolean {
     const last = this.pulse;
-    // At most one extra refresh. Only compensate a shortened period
-    // when the accumulated imbalance exceeds a full physical phase.
     if (!last || !this.e || this.h !== this.i + (betweenFrames ? 0 : 1)) return false;
     const next = this.shortPulseAt(target, wall);
     if (!next) return false;
@@ -939,17 +931,16 @@ export class LedTemporalPresentation {
     // Budget for the level we are about to show. Until both have been measured,
     // keep the last synchronous commit as the estimate.
     const cost = (next.high ? this.highLayoutCost : this.lowLayoutCost) ?? this.layoutCost;
-    const reserve =
-      !betweenFrames && this.i === this.elapsedAckSlot && next.visible < FAST_PHASE_MICROSECONDS
-        ? Math.max(cost, FAST_PHASE_MICROSECONDS / 2)
-        : cost;
-    return (
-      next.visible > 0 &&
-      next.visible + cost < next.duration &&
-      next.visible + last.visible <= next.duration + last.duration &&
-      wall - this.e.w + this.e.m - next.edge + reserve < FAST_PHASE_MICROSECONDS &&
-      (last.high ? next.skew : -next.skew) + cost < -next.duration
-    );
+    return shouldHoldPulse({
+      last,
+      next,
+      betweenFrames,
+      elapsedAck: this.i === this.elapsedAckSlot,
+      previousCost: this.layoutCost,
+      cost,
+      lateness: wall - this.e.w + this.e.m - next.edge,
+      frame: FAST_PHASE_MICROSECONDS,
+    });
   }
 
   /** A held phase must be confirmed by every LED and the onboard indicator. */
