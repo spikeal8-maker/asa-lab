@@ -1,5 +1,12 @@
 import { strokePath } from './studio-pen';
-import { courseCorner, isCourseMark } from '@asa-lab/robotics/world-document';
+import {
+  basis,
+  bodyRotation,
+  courseCorner,
+  isCourseMark,
+  terrainParts,
+  tilted,
+} from '@asa-lab/robotics/world-document';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { StudioRobotPlan } from './StudioRobotPlan';
 import { useId, type MouseEventHandler, type PointerEventHandler } from 'react';
@@ -41,11 +48,53 @@ export type RoboticsFieldGeometry = Pick<RoboticsWorldDocument, 'robot' | 'initi
     readonly field: Omit<RoboticsWorldDocument['field'], 'balls' | 'bodies'> & {
       readonly balls: readonly Pick<
         RoboticsWorldDocument['field']['balls'][number],
-        'id' | 'label' | 'appearance' | 'xMeters' | 'yMeters' | 'radiusMeters' | 'baseHeightMeters'
+        | 'id'
+        | 'label'
+        | 'appearance'
+        | 'xMeters'
+        | 'yMeters'
+        | 'radiusMeters'
+        | 'baseHeightMeters'
+        | 'headingRadians'
+        | 'tiltXRadians'
+        | 'tiltYRadians'
       >[];
       readonly bodies?: readonly RoboticsBodyGeometry[];
     };
   };
+
+// Project the actual vertices. A tilted ramp or box is generally not a
+// rectangle. The transparent hit target and the 3D highlight use the same hull.
+export function projectedHull<T extends { x: number; y: number }>(vertices: readonly T[]) {
+  const points = [...vertices].sort((a, b) => a.x - b.x || a.y - b.y);
+  const half = () => {
+    const hull: T[] = [];
+    for (const v of points) {
+      while (hull.length > 1) {
+        const a = hull[hull.length - 2]!,
+          b = hull[hull.length - 1]!;
+        if ((b.x - a.x) * (v.y - a.y) - (b.y - a.y) * (v.x - a.x) > 1e-12) break;
+        hull.pop();
+      }
+      hull.push(v);
+    }
+    hull.pop();
+    return hull;
+  };
+  const lower = half();
+  points.reverse();
+  return lower.concat(half());
+}
+
+// Visible half of a great circle in the orthographic fallback.
+function seamPath(axis: readonly [number, number, number], radius: number) {
+  const [x, y, z] = axis;
+  const length = Math.hypot(x, y);
+  if (length < 1e-7) return undefined;
+  const u = (-y * radius) / length,
+    v = (-x * radius) / length;
+  return `M${u} ${v} A${radius} ${Math.abs(z) * radius} ${(Math.atan2(v, u) * 180) / Math.PI} 0 ${z < 0 ? 1 : 0} ${-u} ${-v}`;
+}
 
 export function RobotField({
   world,
@@ -696,26 +745,56 @@ export function RobotField({
               </text>
             </g>
           ) : null}
-          {world.field.obstacles.map((obstacle) => (
-            <rect
-              key={obstacle.id}
-              data-obstacle-id={obstacle.id}
-              data-scene-key={`wall:${obstacle.id}`}
-              data-object-kind="wall"
-              data-field-ghost={ghostMarker(`wall:${obstacle.id}`)}
-              transform={`rotate(${(-(obstacle.headingRadians ?? 0) * 180) / Math.PI} ${(obstacle.xMeters + obstacle.widthMeters / 2) * 1000} ${height - (obstacle.yMeters + obstacle.heightMeters / 2) * 1000})`}
-              x={obstacle.xMeters * 1000}
-              y={height - (obstacle.yMeters + obstacle.heightMeters) * 1000}
-              width={obstacle.widthMeters * 1000}
-              height={obstacle.heightMeters * 1000}
-              rx="3"
-              fill={obstacle.appearance?.color ?? `url(#robotics-obstacle-${id})`}
-              stroke={selection === `wall:${obstacle.id}` ? '#087d9b' : '#576f7d'}
-              strokeWidth={selection === `wall:${obstacle.id}` ? viewStroke * 1.8 : 4}
-            />
-          ))}
+          {world.field.obstacles.map((obstacle) =>
+            tilted(obstacle) ? (
+              <g
+                key={obstacle.id}
+                data-obstacle-id={obstacle.id}
+                data-scene-key={`wall:${obstacle.id}`}
+                data-object-kind="wall"
+                data-field-ghost={ghostMarker(`wall:${obstacle.id}`)}
+                fill={obstacle.appearance?.color ?? `url(#robotics-obstacle-${id})`}
+                stroke={selection === `wall:${obstacle.id}` ? '#087d9b' : '#576f7d'}
+                strokeWidth={selection === `wall:${obstacle.id}` ? viewStroke * 1.8 : 4}
+              >
+                {terrainParts(obstacle).map((part, index) => (
+                  <polygon
+                    key={index}
+                    points={projectedHull(part.vertices)
+                      .map((p) => `${p.x * 1000},${height - p.y * 1000}`)
+                      .join(' ')}
+                  />
+                ))}
+              </g>
+            ) : (
+              <rect
+                key={obstacle.id}
+                data-obstacle-id={obstacle.id}
+                data-scene-key={`wall:${obstacle.id}`}
+                data-object-kind="wall"
+                data-field-ghost={ghostMarker(`wall:${obstacle.id}`)}
+                transform={`rotate(${(-(obstacle.headingRadians ?? 0) * 180) / Math.PI} ${(obstacle.xMeters + obstacle.widthMeters / 2) * 1000} ${height - (obstacle.yMeters + obstacle.heightMeters / 2) * 1000})`}
+                x={obstacle.xMeters * 1000}
+                y={height - (obstacle.yMeters + obstacle.heightMeters) * 1000}
+                width={obstacle.widthMeters * 1000}
+                height={obstacle.heightMeters * 1000}
+                rx="3"
+                fill={obstacle.appearance?.color ?? `url(#robotics-obstacle-${id})`}
+                stroke={selection === `wall:${obstacle.id}` ? '#087d9b' : '#576f7d'}
+                strokeWidth={selection === `wall:${obstacle.id}` ? viewStroke * 1.8 : 4}
+              />
+            ),
+          )}
           {world.field.balls.map((ball) => {
-            const current = state?.balls.find((entry) => entry.id === ball.id) ?? ball;
+            const snapshot = state?.balls.find((entry) => entry.id === ball.id);
+            const current = snapshot ?? ball;
+            const axes =
+              renderLayer === 'full'
+                ? basis(
+                    snapshot?.spatial?.rotation ??
+                      bodyRotation(ball, current.headingRadians ?? ball.headingRadians),
+                  )
+                : undefined;
             const radius = ball.radiusMeters * 1000;
             return (
               <g
@@ -758,7 +837,7 @@ export function RobotField({
                   strokeWidth={selection === `ball:${ball.id}` ? viewStroke * 1.8 : radius * 0.06}
                 />
                 <path
-                  d={`M${-radius * 0.66} ${radius * 0.59}Q${-radius * 0.08} ${-radius * 0.12} ${radius * 0.76} ${-radius * 0.56}`}
+                  d={axes && seamPath(axes[0], radius)}
                   fill="none"
                   stroke="#863d20"
                   strokeOpacity={ball.appearance?.material === 'plastic' ? 0 : 0.55}
@@ -767,7 +846,7 @@ export function RobotField({
                   pointerEvents="none"
                 />
                 <path
-                  d={`M${-radius * 0.83} ${-radius * 0.35}Q${-radius * 0.15} ${radius * 0.03} ${radius * 0.58} ${radius * 0.77}`}
+                  d={axes && seamPath(axes[1], radius)}
                   fill="none"
                   stroke="#873b1b"
                   strokeOpacity={ball.appearance?.material === 'plastic' ? 0 : 0.47}

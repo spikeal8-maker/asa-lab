@@ -40,14 +40,24 @@
   align-items: center;
   min-height: 57px;
 }
-.studio-v29 .studio-object-card .studio-ball-travel {
-  grid-column: 1 / -1;
-  margin: 0;
-  display: flex;
+/* Keep all three axes and the dial reachable on a narrow phone. */
+.studio-v29 .studio-object-card[data-object-id] .studio-object-turns {
+  gap: 3px;
   align-items: center;
+}
+.studio-v29 .studio-object-card[data-object-id] .studio-object-turns button {
+  gap: 2px;
+  padding-inline: 3px;
+  min-width: 28px;
+}
+.studio-v29 .studio-object-card[data-object-id] .studio-object-turns button[aria-label] {
+  white-space: nowrap;
+}
+.studio-v29
+  .studio-object-card[data-object-id^='ball-']
+  .studio-card-precise
+  > label:not(.studio-card-variant) {
   min-height: 50px;
-  line-height: 1.35;
-  color: #516079;
 }
 .studio-v29 .studio-object-card[data-object-id][data-expanded='true'] .studio-card-scroll > canvas {
   height: 116px;
@@ -369,5 +379,87 @@
   /* Leave room for the grip above the catalogue without shrinking touch targets. */
   .studio-v29 .studio-object-card[data-object-id][data-expanded='true']:has(canvas) {
     max-height: calc(100% - 26px);
+  }
+}
+
+.studio-v29 .studio-turn-rings {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.studio-v29 .studio-turn-rings [data-turn-axis='X'] {
+  --turn-ink: #ce626a;
+}
+.studio-v29 .studio-turn-rings [data-turn-axis='Y'] {
+  --turn-ink: #62a383;
+}
+.studio-v29 .studio-turn-rings [data-turn-axis='Z'] {
+  --turn-ink: #668bd8;
+}
+.studio-v29 .studio-turn-rings svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.studio-v29 .studio-turn-rings path {
+  stroke: var(--turn-ink);
+  stroke-width: 3px;
+  fill: none;
+  pointer-events: stroke;
+  stroke-linecap: round;
+  cursor: grab;
+  touch-action: none;
+  filter: drop-shadow(0 1px 1px #fff9);
+}
+.studio-v29 .studio-turn-rings .studio-turn-hit {
+  stroke: transparent;
+  stroke-width: 13px;
+  filter: none;
+}
+.studio-v29 .studio-turn-rings button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 2px solid var(--turn-ink);
+  border-radius: 50%;
+  font:
+    700 13px/1 system-ui,
+    sans-serif;
+  color: #172541;
+  background: white;
+  box-shadow: 0 1px 4px #17254140;
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+}
+.studio-v29 .studio-turn-rings button:is(:hover, :focus-visible) {
+  outline: 2px solid var(--turn-ink);
+  outline-offset: 2px;
+}
+.studio-v29 .studio-turn-rings[data-dragging] button {
+  cursor: grabbing;
+}
+.studio-v29 .studio-turn-rings[data-dragging='X'] [data-turn-axis]:not([data-turn-axis='X']),
+.studio-v29 .studio-turn-rings[data-dragging='Y'] [data-turn-axis]:not([data-turn-axis='Y']),
+.studio-v29 .studio-turn-rings[data-dragging='Z'] [data-turn-axis]:not([data-turn-axis='Z']) {
+  opacity: 0.3;
+}
+@media (any-pointer: coarse) {
+  .studio-v29 .studio-turn-rings .studio-turn-hit {
+    stroke-width: 22px;
+  }
+  .studio-v29 .studio-turn-rings button {
+    width: 36px;
+    height: 36px;
   }
 }

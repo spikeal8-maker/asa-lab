@@ -11,6 +11,7 @@ import { snapFieldPoint } from './studio-field-snap';
 import { useFieldAudio } from './studio-field-audio';
 import { fieldTurn, fieldPivot } from './studio-field-handles';
 import { StudioFieldHandles } from './StudioFieldHandles';
+import { StudioTurnHandles } from './StudioTurnHandles';
 import { CourseSummary, ZoneCard, TurnRobot, LegacyCourse, zoneColors } from './StudioCourse';
 import { isCourseMark, usesAssemblyMass } from '@asa-lab/robotics/world-document';
 import { driveAssembly, fittedDrive, rangeMount } from './studio-dynamics';
@@ -65,7 +66,7 @@ import {
   createRoboticsFloorMark,
   getRoboticsPhysicsMode,
   setRoboticsPhysicsMode,
-  terrainHeight,
+  terrainBottom,
   isRoboticsWorldV3,
   nextRoboticsObjectId,
   ROBOTICS_SCENE_LIMITS,
@@ -116,7 +117,7 @@ import {
   makeImageProbe,
   optimizeFieldImage,
 } from './field-files';
-import { RobotObjectInspector, tiltFieldBody } from './RobotObjectInspector';
+import { RobotObjectInspector, orientFieldObject, type FieldAngles } from './RobotObjectInspector';
 import {
   resizeRoboticsFieldHandle,
   type FieldResizeKind,
@@ -557,6 +558,19 @@ function FieldToolArtwork({ kind }: { kind: Tool }) {
   );
 }
 
+// The card and its dial always address the centre. Wall documents store
+// the unrotated lower-left corner, including when a rotation is previewed.
+function fieldCardOrigin(item: FieldCatalogItem, field: RoboticsWorldDocument['field']) {
+  const center = item.center ?? { xMeters: field.widthMeters / 2, yMeters: field.heightMeters / 2 };
+  const spec = item.studio;
+  return spec?.kind === 'wall'
+    ? {
+        xMeters: center.xMeters - spec.widthMm / 2000,
+        yMeters: center.yMeters - spec.depthMm / 2000,
+      }
+    : center;
+}
+
 function physicalItem(world: RoboticsWorldDocument, key: RoboticsObjectKey | null) {
   return (
     world.field.balls.find((item) => key === 'ball:' + item.id) ??
@@ -868,7 +882,8 @@ export function RobotFieldEditor({
   }, [studioMode, observation, active]);
   const [pan, setPan] = useState(false);
   const [dropHover, setDropHover] = useState(false);
-  const [placement, setPlacement] = useState<{
+  const [rotationPreview, setRotationPreview] = useState<FieldAngles | null>(null);
+  const [hoverPlacement, setPlacement] = useState<{
     tool: PlacementTool;
     position: RoboticsPoint;
   } | null>(null);
@@ -1297,13 +1312,11 @@ export function RobotFieldEditor({
       return;
     if (position) {
       try {
-        const point = placementPoint(
-          world,
-          placingTool,
-          position,
-          exact ? false : snap,
-          catalogVariant,
-        );
+        // A tilted board can fit even when its unrotated corner lies outside the field.
+        const point =
+          exact && placingTool === 'wall'
+            ? position
+            : placementPoint(world, placingTool, position, exact ? false : snap, catalogVariant);
         if (!point) {
           setError('Перетащите предмет внутрь границ поля.');
           return;
@@ -1320,7 +1333,9 @@ export function RobotFieldEditor({
     // (especially a competition field) for each click in the palette.
     function* candidates() {
       if (placingTool !== 'stamp')
-        yield { xMeters: world.field.widthMeters / 2, yMeters: world.field.heightMeters / 2 };
+        yield catalogVariant?.studio && placingTool === catalogVariant.kind
+          ? fieldCardOrigin(catalogVariant, world.field)
+          : { xMeters: world.field.widthMeters / 2, yMeters: world.field.heightMeters / 2 };
       const start = placingTool === 'stamp' ? 0 : step;
       for (let y = start; y < world.field.heightMeters; y += step)
         for (let x = start; x < world.field.widthMeters; x += step)
@@ -2391,6 +2406,13 @@ export function RobotFieldEditor({
       : toggle.current;
     requestAnimationFrame(() => target?.focus({ preventScroll: true }));
   }
+  const placement = useMemo(
+    () =>
+      rotationPreview && previewItem
+        ? { tool: previewItem.kind, position: fieldCardOrigin(previewItem, world.field) }
+        : hoverPlacement,
+    [hoverPlacement, previewItem, rotationPreview, world.field],
+  );
   const ghost = useMemo(() => {
     if (
       observation ||
@@ -2400,10 +2422,14 @@ export function RobotFieldEditor({
     ) {
       return null;
     }
-    const point = placementPoint(world, placement.tool, placement.position, snap, catalogVariant);
+    const rotating = rotationPreview && previewItem;
+    const variant = rotating ? { ...previewItem, ...rotationPreview } : catalogVariant;
+    const point = rotating
+      ? placement.position
+      : placementPoint(world, placement.tool, placement.position, snap, variant);
     if (!point) return null;
     try {
-      const next = sceneAt(world, placement.tool, point, stamp, turns, catalogVariant, draftMarks);
+      const next = sceneAt(world, placement.tool, point, stamp, turns, variant, draftMarks);
       return {
         world: next.world,
         key: canonicalRoboticsObjectKey(next.world, next.key),
@@ -2416,6 +2442,8 @@ export function RobotFieldEditor({
     fieldView,
     observation,
     placement,
+    previewItem,
+    rotationPreview,
     running,
     snap,
     stamp,
@@ -2987,7 +3015,7 @@ export function RobotFieldEditor({
               <>
                 <button
                   type="button"
-                  title="Повернуть предмет · тяните по горизонтали"
+                  title="Повернуть предмет · тяните кольцо оси или сам предмет"
                   aria-label="Повернуть предмет"
                   aria-pressed={turnTool}
                   disabled={running}
@@ -3471,7 +3499,13 @@ export function RobotFieldEditor({
                     view={fieldView}
                     robotCamera={robotCamera}
                     active={active && !(topView && editingPreview)}
-                    topMove={topView && renderDraft && studioAssembly ? topMove : null}
+                    topMove={
+                      rotationPreview && !previewItem && selection && !running && !observation
+                        ? { key: selection, dxMeters: 0, dyMeters: 0, angles: rotationPreview }
+                        : topView && renderDraft && studioAssembly
+                          ? topMove
+                          : null
+                    }
                     topProjection={projection}
                     placementPreview={placementPreview}
                     onReady={handleSpatialReady}
@@ -3575,6 +3609,30 @@ export function RobotFieldEditor({
                   commit={commit}
                 />
               )}
+            {active &&
+              studioMode &&
+              turnTool &&
+              selection &&
+              pickedItem &&
+              !pickedItem.editLocked &&
+              interactive &&
+              !pan &&
+              !robotCamera &&
+              !observation &&
+              !running &&
+              extended &&
+              !previewItem &&
+              spatialReady && (
+                <StudioTurnHandles
+                  world={world}
+                  selection={selection}
+                  controls={spatialControls.current}
+                  view={fieldView}
+                  onPreview={setRotationPreview}
+                  onAngle={setTurnAngle}
+                  onCommit={(angles) => orientFieldObject(world, pickedItem, angles, commit)}
+                />
+              )}
             {topSvg && scaleMeters ? (
               <div
                 className="robotics-side-scale robotics-svg-scale"
@@ -3607,9 +3665,29 @@ export function RobotFieldEditor({
                 <span>
                   {turnAngle !== undefined
                     ? Math.round((turnAngle * 180) / Math.PI) + '°'
-                    : 'Тяните предмет влево или вправо'}
+                    : pickedItem?.editLocked
+                      ? 'Снимите замок в карточке'
+                      : pickedItem && extended && spatialReady
+                        ? 'Тяните за кольцо нужной оси'
+                        : 'Тяните предмет влево или вправо'}
                 </span>
-                <button type="button" onClick={() => setTurnTool(false)}>
+                <button
+                  type="button"
+                  onClick={() => setTurnTool(false)}
+                  onTouchEnd={(event) => {
+                    // Chromium can suppress the synthetic click immediately after a ring drag.
+                    if (event.touches.length || event.changedTouches.length !== 1) return;
+                    const touch = event.changedTouches[0];
+                    if (
+                      !event.currentTarget.contains(
+                        document.elementFromPoint(touch.clientX, touch.clientY),
+                      )
+                    )
+                      return;
+                    event.preventDefault();
+                    setTurnTool(false);
+                  }}
+                >
                   Готово
                 </button>
               </div>
@@ -3774,7 +3852,7 @@ export function RobotFieldEditor({
                     !previewItem &&
                     pickedItem &&
                     ('kind' in pickedItem || 'radiusMeters' in pickedItem)
-                      ? terrainHeight(world.field.obstacles, pickedItem.xMeters, pickedItem.yMeters)
+                      ? terrainBottom(world.field.obstacles, pickedItem)
                       : 0
                   }
                   item={currentCard}
@@ -3787,46 +3865,22 @@ export function RobotFieldEditor({
                     if (dockTab === 'properties') setDockTab('objects');
                   }}
                   onSettings={openDockProperties}
-                  onPlace={() => {
-                    const { center, studio } = currentCard;
-                    if (!center) return add(undefined, currentCard.kind);
+                  onPlace={() =>
                     add(
-                      studio?.kind === 'wall'
-                        ? {
-                            xMeters: center.xMeters - studio.widthMm / 2000,
-                            yMeters: center.yMeters - studio.depthMm / 2000,
-                          }
-                        : center,
+                      currentCard.center ? fieldCardOrigin(currentCard, world.field) : undefined,
                       currentCard.kind,
                       true,
-                    );
-                  }}
-                  onRotate={rotate}
-                  onTilt={
-                    previewItem &&
-                    extended &&
-                    (previewItem.kind === 'box' || previewItem.kind === 'can')
-                      ? (axis, delta) => {
-                          const key = axis === 'X' ? 'tiltXRadians' : 'tiltYRadians';
-                          const angle = (previewItem[key] ?? 0) + delta;
-                          return editCard({
-                            ...previewItem,
-                            [key]: Math.atan2(Math.sin(angle), Math.cos(angle)),
-                          });
-                        }
-                      : !previewItem && pickedItem && 'kind' in pickedItem && extended
-                        ? (axis, delta) => {
-                            const tilt = axis === 'X' ? 'tiltXRadians' : 'tiltYRadians';
-                            return tiltFieldBody(
-                              world,
-                              pickedItem,
-                              tilt,
-                              (pickedItem[tilt] ?? 0) + delta,
-                              commit,
-                            );
-                          }
-                        : undefined
+                    )
                   }
+                  onPreview={setRotationPreview}
+                  onOrient={(angles) => {
+                    if (running) return false;
+                    if (previewItem) return editCard({ ...previewItem, ...angles });
+                    if (!pickedItem || pickedItem.editLocked) return false;
+                    if (!extended)
+                      return rotate(angles.headingRadians - (pickedItem.headingRadians ?? 0));
+                    return orientFieldObject(world, pickedItem, angles, commit);
+                  }}
                   onCopy={() => setClipboard(pickedItem)}
                   onChange={editCard}
                   onPaste={clipboard ? paste : undefined}
