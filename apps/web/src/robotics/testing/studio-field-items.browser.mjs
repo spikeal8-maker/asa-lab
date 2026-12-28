@@ -178,6 +178,16 @@ export async function checkFieldItems(p) {
           for (const axis of ['X, см', 'Y, см'])
             assert.ok(await controls(axis).isVisible(), id + axis);
           if (tab === 'objects') {
+            for (const axis of ['X', 'Y', 'Z'])
+              assert.ok(
+                await controls('Повернуть вокруг ' + axis + ' на 90°').isEnabled(),
+                id + ' ' + axis,
+              );
+            assert.deepEqual(
+              await controls('Ось точного поворота').locator('option').allTextContents(),
+              ['X', 'Y', 'Z'],
+            );
+            assert.ok(await controls('Точный поворот').isEnabled(), id);
             assert.equal(await controls('Расчёт массы').inputValue(), 'auto');
             assert.ok(Number(await controls('Масса, г').inputValue()) > 0);
             if (id === 'foam-30') {
@@ -206,9 +216,9 @@ export async function checkFieldItems(p) {
             id === 'stamp-turn' ||
             id === 'stamp-zone-start' ||
             id === 'stamp-zone-finish' ||
-            id === 'can-500-empty'
+            ['can-500-empty', 'ball-tennis', 'ramp-30', 'hill-30'].includes(id)
           ) {
-            const tilt = id === 'can-500-empty';
+            const tilt = tab === 'objects';
             const zone = id.startsWith('stamp-zone');
             if (tilt) await controls('Ось точного поворота').selectOption('Y');
             if (zone) {
@@ -257,6 +267,126 @@ export async function checkFieldItems(p) {
           await card.waitFor({ state: 'hidden', timeout: 3500 });
         }
         if (tab === 'objects') {
+          for (const id of ['ball-football-5', 'ramp-30', 'hill-30']) {
+            await open();
+            await click(area.locator('[data-robotics-palette-tool="' + id + '"]'));
+            await click(controls('Увеличить карточку'));
+            await set('X, см', 50);
+            await set('Y, см', 85);
+            const axis = controls('Ось точного поворота');
+            for (const [direction, angle] of [
+              ['X', 17],
+              ['Y', -24],
+              ['Z', 35],
+            ]) {
+              await axis.selectOption(direction);
+              await set('Угол, °', angle);
+            }
+            if (id === 'ball-football-5') await variant.selectOption('ball-tennis');
+            await click(card.locator('.studio-place-object'));
+            await controls('Убрать с поля').waitFor();
+            await click(controls('Увеличить карточку'));
+            if (id === 'ball-football-5') {
+              assert.equal(await variant.inputValue(), 'ball-tennis');
+              await variant.selectOption('ball-basketball-7');
+            }
+            for (const [direction, angle] of [
+              ['X', 17],
+              ['Y', -24],
+              ['Z', 35],
+            ]) {
+              await axis.selectOption(direction);
+              assert.equal(
+                Number(await controls('Угол, °').inputValue()),
+                angle,
+                id + ' ' + direction,
+              );
+            }
+            await click(controls('Повернуть вокруг Z на 90°'));
+            assert.equal(Number(await controls('Угол, °').inputValue()), 125);
+            await click(controls('Повернуть вокруг X на 90°'));
+            assert.equal(await axis.inputValue(), 'X');
+            // A world X quarter turn after yaw also changes pitch and heading.
+            await axis.selectOption('Y');
+            assert.notEqual(Number(await controls('Угол, °').inputValue()), -24);
+            assert.equal(Number(await controls('X, см').inputValue()), 50);
+            assert.equal(Number(await controls('Y, см').inputValue()), 85);
+            await click(controls('Защитить от случайного перемещения'));
+            await controls('Разблокировать редактирование').waitFor();
+            for (const direction of ['X', 'Y', 'Z'])
+              assert.ok(await controls('Повернуть вокруг ' + direction + ' на 90°').isDisabled());
+            assert.ok(await controls('Точный поворот').isDisabled());
+            assert.ok(await controls('Угол, °').isDisabled());
+            await click(controls('Разблокировать редактирование'));
+            await click(controls('Убрать с поля'));
+            await card.waitFor({ state: 'hidden', timeout: 3500 });
+          }
+          await open();
+          await click(area.locator('[data-robotics-palette-tool="ball-football-5"]'));
+          await click(controls('Увеличить карточку'));
+          await set('X, см', 230);
+          await set('Y, см', 185);
+          await click(card.locator('.studio-place-object'));
+          await controls('Убрать с поля').waitFor();
+          await click(p.getByRole('button', { name: 'Повернуть предмет', exact: true }).first());
+          const ring = area.locator('button[data-turn-axis="X"]');
+          await ring.waitFor();
+          for (const direction of ['X', 'Y', 'Z'])
+            await fit(
+              area.locator('button[data-turn-axis="' + direction + '"]'),
+              width,
+              height,
+              'turn ' + direction,
+            );
+          const b = await ring.boundingBox();
+          const start = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+          if (phone)
+            await cdp.send('Input.dispatchTouchEvent', {
+              type: 'touchStart',
+              touchPoints: [start],
+            });
+          else {
+            await p.mouse.move(start.x, start.y);
+            await p.mouse.down();
+          }
+          for (const d of [10, 25, 40, 52]) {
+            const point = { x: start.x + 0.6 * d, y: start.y + d };
+            if (phone)
+              await cdp.send('Input.dispatchTouchEvent', {
+                type: 'touchMove',
+                touchPoints: [point],
+              });
+            else await p.mouse.move(point.x, point.y);
+          }
+          const status = area.locator('.studio-rotate-status');
+          const shown = Number.parseInt(await status.locator('span').textContent(), 10);
+          assert.ok(Math.abs(shown) > 0 && shown % 15 === 0, 'rotation preview ' + shown);
+          if (phone)
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          else await p.mouse.up();
+          await click(status.locator('button'));
+          await click(controls('Увеличить карточку'));
+          await controls('Ось точного поворота').selectOption('X');
+          assert.equal(Number(await controls('Угол, °').inputValue()), shown);
+          await click(controls('Убрать с поля'));
+          await card.waitFor({ state: 'hidden', timeout: 3500 });
+          // With a quarter turn around Y, the footprint is only 30 mm wide.
+          // Its original corner is outside the field, its actual hull is inside.
+          await open();
+          await click(area.locator('[data-robotics-palette-tool="ramp-30"]'));
+          await click(controls('Увеличить карточку'));
+          await set('X, см', 5);
+          await set('Y, см', 80);
+          await controls('Ось точного поворота').selectOption('Y');
+          await set('Угол, °', 90);
+          await click(card.locator('.studio-place-object'));
+          await controls('Убрать с поля').waitFor();
+          await click(controls('Увеличить карточку'));
+          assert.equal(Number(await controls('X, см').inputValue()), 5);
+          await controls('Ось точного поворота').selectOption('Y');
+          assert.equal(Number(await controls('Угол, °').inputValue()), 90);
+          await click(controls('Убрать с поля'));
+          await card.waitFor({ state: 'hidden', timeout: 3500 });
           await open();
           await click(area.locator('[data-robotics-palette-tool="can-330-empty"]'));
           await click(controls('Увеличить карточку'));
