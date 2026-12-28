@@ -9248,11 +9248,18 @@ parallel_lanes:
         one-shot notification audio, authoritative rules/clocks, reconnect and durable
         terminal history. Preserve existing lessons, assignments and local/bot play.
         This owner-selected scope supersedes the old R1 private-invite-only UI limit.
+        On 2026-12-28 the owner explicitly extended this Games task to the four-game
+        catalogue (Checkers, Chess, Schulte and «Запомни число»), faster input
+        feedback, presentation, and a working number-memory game with its own
+        circle-scoped leaderboard and avatar honors. Reuse existing verified Games
+        identities, teacher restrictions, and podium rules. Scope includes Web,
+        Games API and storage, additive migration, related tests and upgrade checks.
       next_action: >-
-        Deliver one bounded Checkers parity candidate, reuse existing Games identity,
-        network policy and notification safety mechanisms, add focused real two-user
-        PostgreSQL/Chromium evidence and NEW independent L3 exact-SHA review. Follow
-        normal checked publication to main; no installation or live database actions.
+        Deliver the four-game update with responsive input, verified memory scores
+        and top-three and top-ten rings. The owner authorized isolated CI, independent
+        review and checked merge to main. Require focused PostgreSQL and Chromium
+        evidence and NEW independent L3 exact-SHA review. No installation, VM100
+        access or live database actions.
       exclusions:
         - Rated play, matchmaking queues, new infrastructure and unrelated cleanup.
         - Tenant/RLS/Auth weakening or synthetic Games tenant.
