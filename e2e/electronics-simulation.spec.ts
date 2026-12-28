@@ -4289,6 +4289,10 @@ test.describe('ELECTRONICS-525 complete instrument mirror matrix', () => {
               expect(String(afterClose.shellClass)).toContain('library-collapsed');
             }
             const inspector = page.getByRole('complementary', { name: 'Параметры выделения' });
+            await expect(frequency).toBeHidden();
+            await inspector
+              .getByRole('button', { name: 'Открыть параметры компонента', exact: true })
+              .tap();
             const collapse = inspector.getByRole('button', {
               name: 'Свернуть параметры компонента',
               exact: true,

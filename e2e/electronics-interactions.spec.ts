@@ -7757,6 +7757,12 @@ for (const [width, height] of [
       if (!resistorId) throw new Error('Missing placed resistor identity');
       const grab = await pointOnBody(page, resistorId);
       const oldX = await resistor.getAttribute('data-x');
+      const beforeTap = await readEditorDocument();
+      const stageBefore = await page.locator('.workbench-canvas').getAttribute('viewBox');
+      await gesture(grab, { x: grab.x + 4, y: grab.y + 3 });
+      await frames(page);
+      expect(await readEditorDocument()).toEqual(beforeTap);
+      await expect(page.locator('.workbench-canvas')).toHaveAttribute('viewBox', stageBefore!);
       await gesture(grab, { x: grab.x + 18, y: grab.y + 20 });
       await expect(resistor).not.toHaveAttribute('data-x', oldX!);
       const movedX = await resistor.getAttribute('data-x');
@@ -7794,8 +7800,7 @@ for (const [width, height] of [
       });
       await page.touchscreen.tap(clearPoint.x, clearPoint.y);
       await expect(page.getByTestId('component-compact-properties')).toHaveCount(0);
-      // The inspector releases part of the stage on close. Measure both terminals
-      // against the final SVG viewBox after ResizeObserver has run.
+      // Verify that the exposed terminals still receive native gestures after deselection.
       await frames(page);
       const source = wireTerminal(page, 'battery', 'BAT+');
       const target = wireTerminal(page, 'led', 'cathode');
@@ -8038,6 +8043,31 @@ test.describe('owner D3-D6 acceptance', () => {
 
     await selectBody('battery');
     const batteryStart = await position('battery');
+    // Drag the selected part under its own panel. Only the panel may move aside.
+    const inspector = page.locator('.workbench-inspector.component-selected');
+    const panel = await inspector.boundingBox();
+    if (!panel) throw new Error('Inspector missing');
+    const canvas = page.locator('.workbench-canvas');
+    const beforeDrag = await canvas.getAttribute('viewBox');
+    const body = await pointOnBody(page, 'battery');
+    const drop = { x: panel.x + panel.width / 2, y: panel.y + panel.height / 2 };
+    await page.mouse.move(body.x, body.y);
+    await page.mouse.down();
+    await page.mouse.move(drop.x, drop.y, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(() => position('battery')).not.toEqual(batteryStart);
+    await expect(inspector).toBeVisible();
+    await expect
+      .poll(() =>
+        inspector.evaluate((element, p) => {
+          const area = element.getBoundingClientRect();
+          return p.x < area.left || p.x > area.right || p.y < area.top || p.y > area.bottom;
+        }, drop),
+      )
+      .toBe(true);
+    expect(await canvas.getAttribute('viewBox')).toBe(beforeDrag);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => position('battery')).toEqual(batteryStart);
     await page.keyboard.press('ArrowRight');
     await expect
       .poll(async () => position('battery'))
@@ -8273,6 +8303,15 @@ test.describe('owner D3-D6 acceptance', () => {
     await page.locator('.workbench-library-collapse').click();
     await expect(library).toHaveClass(/collapsed/);
 
+    const placement = async () => {
+      await frames(page);
+      return {
+        canvas: await page.locator('.workbench-canvas').boundingBox(),
+        viewBox: await page.locator('.workbench-canvas').getAttribute('viewBox'),
+        pin: await wireTerminal(page, 'battery', 'BAT+').boundingBox(),
+      };
+    };
+    const position = await placement();
     const selectedPoint = await pointOnBody(page, 'battery');
     await page.mouse.click(selectedPoint.x, selectedPoint.y);
 
@@ -8284,6 +8323,18 @@ test.describe('owner D3-D6 acceptance', () => {
     await disclosure.click();
     await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
     await expect(panel.getByTestId('component-compact-properties')).toBeVisible();
+    expect(await placement()).toEqual(position);
+    const readings = panel.getByRole('button', { name: /Техническое состояние/ });
+    const help = panel.getByRole('button', { name: /Справка о компоненте/ });
+    await readings.click();
+    await expect(readings).toHaveAttribute('aria-expanded', 'true');
+    expect(await placement()).toEqual(position);
+    await help.click();
+    await expect(readings).toHaveAttribute('aria-expanded', 'false');
+    await expect(panel.getByRole('region', { name: 'Справка' })).toBeVisible();
+    expect(await placement()).toEqual(position);
+    await help.click();
+    expect(await placement()).toEqual(position);
 
     const panelBox = await panel.boundingBox();
     const stageBox = await page.locator('.workbench-stage').boundingBox();

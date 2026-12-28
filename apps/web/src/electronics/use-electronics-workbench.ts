@@ -1585,7 +1585,7 @@ export function useElectronicsWorkbenchHost(
     if (
       stage &&
       drag.bounds &&
-      !(Math.hypot(client.x - drag.startClient.x, client.y - drag.startClient.y) < 3)
+      Math.hypot(client.x - drag.startClient.x, client.y - drag.startClient.y) >= drag.dragThreshold
     ) {
       const world = clientToWorld(
         client.x,
@@ -2873,8 +2873,7 @@ export function useElectronicsWorkbenchHost(
         ...document,
         components: document.components.filter((part) => componentIds.includes(part.id)),
       }),
-      startedInSimulation: simulationRunning,
-      structuralEditStarted: false,
+      dragThreshold: event.pointerType === 'touch' ? 8 : 3,
     };
     setDraggingComponents(true);
     if (stageRef.current) stageRef.current.dataset['componentDragging'] = 'true';
@@ -3210,6 +3209,10 @@ export function useElectronicsWorkbenchHost(
     const drag = componentDragRef.current;
     if (drag && drag.pointerId === event.pointerId && document) {
       const delta = componentDragDelta(drag, client);
+      if (!delta.x && !delta.y && !dragPreviewRef.current) {
+        visualFrameRef.current?.cancel();
+        return;
+      }
       visualFrameRef.current?.schedule(() => {
         const stage = stageRef.current;
         if (!stage || componentDragRef.current !== drag) return;
