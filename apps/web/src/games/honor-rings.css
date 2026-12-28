@@ -54,11 +54,6 @@
 .honor-memory {
   color: #7951cf;
 }
-.gp-honors .honor-memory::before {
-  background: #7951cf;
-  border-radius: 2px;
-  transform: rotate(45deg);
-}
 .honor-face .honor-memory {
   animation-duration: 23s;
   animation-direction: reverse;
@@ -100,9 +95,6 @@
 }
 .honor-face .honor-chess.honor-ten circle {
   stroke-dasharray: 6 3;
-}
-.honor-face .honor-checkers.honor-ten circle {
-  stroke-dasharray: 1 5;
 }
 .honor-face .honor-schulte.honor-ten circle {
   stroke-dasharray: 26 4;
@@ -150,9 +142,4 @@
 :has(> .avatar-medals[data-count='4']) > img {
   scale: 0.72;
   border-radius: 50%;
-}
-
-.asa-live-player .honor-face[data-count='4'] img,
-.game-podium .honor-face[data-count='4'] img {
-  scale: 0.79;
 }

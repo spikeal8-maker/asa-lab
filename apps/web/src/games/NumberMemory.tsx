@@ -124,16 +124,16 @@ function Arena({
   scope,
   ready,
   record,
-  changed,
   busy,
 }: {
   scope: string | undefined;
   ready: boolean;
   record: number | null | undefined;
-  changed: () => void;
   busy: (active: boolean) => void;
 }) {
   const [turn, set] = useState<Turn>({ stage: 'home' });
+  const [confirmed, setConfirmed] = useState(0);
+  const best = Math.max(record ?? 0, confirmed);
   const request = useRef<AbortController>();
   const complete = useRef(false);
   const showing = turn.stage === 'show' ? turn.current : undefined;
@@ -226,7 +226,7 @@ function Arena({
     });
     if (correct) {
       window.dispatchEvent(new Event('memory-score'));
-      changed();
+      setConfirmed(response.data.best);
     }
   }
   if (turn.stage === 'home' || turn.stage === 'starting') {
@@ -266,8 +266,8 @@ function Arena({
         ) : (
           <small>
             {scope
-              ? record
-                ? 'Личный рекорд · ' + digits(record)
+              ? best
+                ? 'Личный рекорд · ' + digits(best)
                 : 'В зачёте самое длинное число'
               : ready
                 ? 'Тренировка без записи в рейтинг'
@@ -395,13 +395,7 @@ export default function NumberMemory({ back }: { back: () => void }) {
             </div>
           </Podium>
         </header>
-        <Arena
-          scope={scope}
-          ready={ready}
-          record={scores.data?.personal}
-          changed={scores.reload}
-          busy={setActive}
-        />
+        <Arena scope={scope} ready={ready} record={scores.data?.personal} busy={setActive} />
       </div>
     </main>
   );

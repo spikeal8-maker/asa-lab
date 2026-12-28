@@ -27,13 +27,7 @@ const SchulteRecords = memo(function SchulteRecords({
   scope,
   picker,
 }: Pick<ReturnType<typeof useCircles>, 'scope' | 'picker'> & { size: number }) {
-  const [revision, setRevision] = useState(0);
-  const scores = useScores('schulte', scope, size, revision);
-  useEffect(() => {
-    const refresh = () => setRevision((v) => v + 1);
-    window.addEventListener('schulte-score', refresh);
-    return () => window.removeEventListener('schulte-score', refresh);
-  }, []);
+  const scores = useScores('schulte', scope, size);
 
   const record = (ms: number | null | undefined) => (ms ? seconds(ms) : '—');
 

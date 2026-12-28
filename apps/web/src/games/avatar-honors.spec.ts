@@ -35,7 +35,12 @@ it('keeps the strongest tier once per game for combined platform and class resul
     ]),
   ).toEqual(['chess', 'checkers', 'schulte-10', 'memory']);
 });
-it('shares a read across the portal, refreshes after a scored win, and fences a previous login', async () => {
+async function events(...names: string[]) {
+  await act(async () => {
+    for (const name of names) window.dispatchEvent(new Event(name));
+  });
+}
+it('defers scored awards until standings or navigation, shares each refresh and fences a previous login', async () => {
   (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
@@ -59,27 +64,31 @@ it('shares a read across the portal, refreshes after a scored win, and fences a 
       root.render(render('seat:current'));
     });
     await act(async () => finish({ ok: true, data: { self: ['schulte'] } }));
+    await events('game-standings-open', 'hashchange');
+    expect(request).toHaveBeenCalledTimes(2);
     expect(container.querySelectorAll('.honor-chess.honor-ten')).toHaveLength(2);
     expect(container.querySelectorAll('.honor-schulte')).toHaveLength(0);
     request.mockResolvedValueOnce({ ok: true, data: { self: ['chess', 'checkers', 'schulte'] } });
-    await act(async () => {
-      window.dispatchEvent(new Event('network-victory'));
-    });
+    await events('network-victory', 'bot-score', 'schulte-score', 'memory-score', 'memory-score');
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(container.querySelectorAll('.honor-chess.honor-ten')).toHaveLength(2);
+    await events('game-standings-open', 'hashchange');
     expect(request).toHaveBeenCalledTimes(3);
     expect(container.querySelectorAll('svg g')).toHaveLength(6);
     expect(container.querySelectorAll('.honor-ten')).toHaveLength(0);
     request.mockRejectedValueOnce(new Error('offline'));
-    await act(async () => {
-      window.dispatchEvent(new Event('bot-score'));
-    });
+    await events('game-standings-open', 'hashchange');
+    expect(request).toHaveBeenCalledTimes(3);
+    await events('game-standings-refresh');
+    expect(request).toHaveBeenCalledTimes(4);
     expect(container.querySelectorAll('svg g')).toHaveLength(6);
     request.mockResolvedValueOnce({
       ok: true,
       data: { self: ['chess', 'checkers', 'schulte', 'memory-10'] },
     });
-    await act(async () => {
-      window.dispatchEvent(new Event('memory-score'));
-    });
+    await events('memory-score');
+    expect(request).toHaveBeenCalledTimes(4);
+    await events('hashchange');
     expect(request).toHaveBeenCalledTimes(5);
     expect(container.querySelectorAll('[data-count="4"] .honor-memory.honor-ten')).toHaveLength(2);
     expect(container.querySelectorAll('.honor-memory path')).toHaveLength(0);
@@ -93,6 +102,41 @@ it('shares a read across the portal, refreshes after a scored win, and fences a 
     setTelemetryContext(null, false, 'unknown');
   }
 });
+
+it.each(['network-victory', 'bot-score', 'schulte-score', 'memory-score'])(
+  'defers %s across an avatar remount and ignores a late initial response',
+  async (event) => {
+    (
+      globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    let finish!: (result: unknown) => void;
+    request.mockReset().mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    account('player');
+    const face = createElement(Face, { actor: 'account:player' });
+    try {
+      await act(async () => root.render(face));
+      await events(event);
+      await act(async () => root.render(null));
+      await act(async () => root.render(face));
+      expect(request).toHaveBeenCalledTimes(1);
+      request.mockResolvedValueOnce({ ok: true, data: { self: ['memory'] } });
+      await events('game-standings-open');
+      await act(async () => finish({ ok: true, data: { self: ['chess'] } }));
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('.honor-memory')).toBeTruthy();
+      expect(container.querySelector('.honor-chess')).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      setTelemetryContext(null, false, 'unknown');
+    }
+  },
+);
 
 it('shares only pending roster reads, clears the previous session and retries a failed header after cooldown', async () => {
   (
@@ -113,6 +157,8 @@ it('shares only pending roster reads, clears the previous session and retries a 
     await act(async () => root.render(room));
     expect(request).toHaveBeenCalledTimes(1);
     expect(container.textContent).toBe('chesschess');
+    await events('schulte-score', 'game-standings-open', 'game-standings-refresh', 'hashchange');
+    expect(request).toHaveBeenCalledTimes(1);
     request.mockResolvedValueOnce({ ok: false, status: 403 });
     await act(async () => invalidatePortalSession());
     expect(container.textContent).toBe('');
@@ -148,6 +194,7 @@ it('does not reissue a header read when logout retires a still-mounted avatar', 
   try {
     await act(async () => root.render(createElement(Face, { actor: 'account:leaving' })));
     expect(container.querySelector('.honor-chess')).toBeTruthy();
+    await events('schulte-score');
     await act(async () => {
       const hold = pausePersonalReads();
       notifySessionLoggedOut();
@@ -157,6 +204,7 @@ it('does not reissue a header read when logout retires a still-mounted avatar', 
     expect(container.querySelector('.honor-chess')).toBeNull();
     await act(async () => setTelemetryContext(null, true, 'home'));
     await act(async () => account('next'));
+    await events('game-standings-open', 'hashchange', 'game-standings-refresh');
     expect(request).toHaveBeenCalledTimes(1);
     await act(async () => root.render(createElement(Face, { actor: 'account:next' })));
     expect(request).toHaveBeenCalledTimes(2);

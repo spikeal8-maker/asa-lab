@@ -429,13 +429,37 @@ test('Game hub: Schulte training, mobile ranking and no project writes', async (
     await page.setViewportSize({ width: 1280, height: 840 });
     await page.screenshot({ path: info.outputPath('schulte-result-desktop.png') });
     await page.getByRole('button', { name: 'Закрыть рейтинг' }).click();
+    const initialThree = page.waitForResponse((r) => {
+      const url = new URL(r.url());
+      return (
+        url.pathname === '/api/games/champions/schulte' && url.searchParams.get('size') === '3'
+      );
+    });
     await page.getByRole('button', { name: '3×3' }).click();
+    expect((await initialThree).ok()).toBe(true);
     await expect(page.locator('.game-champions .is-me')).toHaveCount(0);
+    sizeReads.length = 0;
+    let honorReads = 0;
+    page.on('request', (req) => {
+      const url = new URL(req.url());
+      if (url.pathname === '/api/games/avatar-honors' && !url.searchParams.has('classroom'))
+        honorReads++;
+    });
     await page.getByRole('button', { name: 'Начать игру' }).click();
     await expect(page.getByText('На время', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '2', exact: true }).click();
     for (let i = 1; i <= 9; i++)
       await page.getByRole('button', { name: String(i), exact: true }).click({ delay: 100 });
+    await expect(page.locator('.st-finish [role="status"]')).toContainText(
+      /(?:Личный рекорд|Ваше время|В зачёте) ·/,
+    );
+    expect(sizeReads).toEqual([]);
+    expect(honorReads).toBe(0);
+    await page.getByRole('button', { name: 'Достижения' }).click();
+    await expect(page.locator('.game-champions .is-me')).toBeVisible();
+    await expect.poll(() => honorReads).toBe(1);
+    expect(sizeReads).toEqual(['3']);
+    await page.getByRole('button', { name: 'Закрыть рейтинг' }).click();
     await expect(page.locator('.gp-winner').first()).toBeVisible();
     await page.getByRole('button', { name: '8×8' }).click();
     await page.getByRole('button', { name: 'Начать игру' }).click();
