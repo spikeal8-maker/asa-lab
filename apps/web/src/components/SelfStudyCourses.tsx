@@ -103,25 +103,17 @@ function ReadingPin({
       </p>
     );
   return (
-    <section className="study-pin">
+    <section className={practice ? 'study-pin study-practice' : 'study-pin'}>
       <small>
-        {practice ? 'Задание' : 'Материал'}
-        {pin.moduleKey ? ' · ' + moduleLabel(pin.moduleKey) : ''} · Версия {pin.versionNumber}
+        {practice ? 'Практика' : 'Материал'}
+        {pin.moduleKey ? ' · ' + moduleLabel(pin.moduleKey) : ''}
       </small>
       <h3>{pin.title}</h3>
       <AssignmentView compact assignment={pin} />
-      {practice ? (
-        <p className="study-note">
-          Можно потренироваться самостоятельно. Для сдачи на проверку нужна выдача преподавателя.
-          {pin.moduleKey === 'electronics' ? (
-            <>
-              {' '}
-              <a href="/#/home" target="_blank" rel="noopener noreferrer">
-                Открыть мастерскую в соседней вкладке ↗
-              </a>
-            </>
-          ) : null}
-        </p>
+      {practice && pin.moduleKey === 'electronics' ? (
+        <a className="study-workshop" href="/#/home" target="_blank" rel="noopener noreferrer">
+          Открыть мастерскую ↗
+        </a>
       ) : null}
     </section>
   );
@@ -142,6 +134,7 @@ export function KnowledgeReader({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [confirmSwitch, setConfirmSwitch] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const index = Math.max(
     0,
@@ -180,6 +173,7 @@ export function KnowledgeReader({
       }
       setStudy({ ...study, ...result.data, enrolled: true });
       setSelected(result.data.lastLessonId);
+      setOutlineOpen(false);
       title.current?.focus();
     } else
       setError(
@@ -207,7 +201,10 @@ export function KnowledgeReader({
       setStudy({ ...study, ...result.data });
     }
     setSelected(target.id);
-    if (!markRead) title.current?.focus();
+    if (!markRead) {
+      setOutlineOpen(false);
+      title.current?.focus();
+    }
   }
   if (!lesson) return <p>В опубликованной версии нет доступных уроков.</p>;
   const previous = lessons[index - 1],
@@ -229,17 +226,11 @@ export function KnowledgeReader({
             {study?.canEnroll && !study.enrolled ? <span>Бесплатно · в своём темпе</span> : null}
           </div>
           {modules.length ? <p>Инструменты · {modules.join(', ')}</p> : null}
-          {practice ? (
-            <p>
-              Здесь сохраняются место чтения и отметки о материалах. Сдача заданий и оценки доступны
-              только по назначению преподавателя.
-            </p>
-          ) : null}
+          {practice && !study?.isAuthor && <p>Практика для самопроверки, без оценки.</p>}
           {study?.isAuthor ? (
             <p>
               Ваш курс в «Знаниях».{' '}
-              {study.enrollmentOpen ? 'Бесплатная запись открыта.' : 'Запись закрыта.'} Вы видите
-              опубликованную версию.
+              {study.enrollmentOpen ? 'Бесплатная запись открыта.' : 'Запись закрыта.'}
             </p>
           ) : study?.enrollmentOpen === false && !study.enrolled ? (
             <p>Запись закрыта. Материалы доступны для просмотра.</p>
@@ -304,7 +295,16 @@ export function KnowledgeReader({
         </p>
       ) : null}
       <div className="study-layout">
-        <nav aria-label="Программа курса">
+        <button
+          type="button"
+          className="study-outline-toggle"
+          aria-expanded={outlineOpen}
+          aria-controls="study-course-outline"
+          onClick={() => setOutlineOpen(!outlineOpen)}
+        >
+          {outlineOpen ? 'Скрыть программу' : 'Программа курса'} · {index + 1} из {lessons.length}
+        </button>
+        <nav aria-label="Программа курса" id="study-course-outline">
           <h2>Программа</h2>
           {course.sections.map((section) => (
             <section key={section.id}>
