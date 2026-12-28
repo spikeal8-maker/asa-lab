@@ -29,7 +29,7 @@ const notices: Readonly<Record<string, string>> = {
   ai_provider_invalid_request: refused,
   ai_provider_invalid_parameters: refused,
   ai_provider_rate_limit: busy,
-  ai_rate_limit: busy,
+  ai_rate_limit: 'Исчерпан часовой лимит сообщений этого профиля. Попробуйте позже.',
   ai_budget_exhausted: quota,
   ai_platform_quota_exhausted: quota,
   ai_paid_limit: quota,
@@ -68,6 +68,21 @@ export function aiPublicErrorMessage(code: string, fallback = AI_TEXT_UNAVAILABL
 }
 
 export const AI_CHAT_TOOLS = AI_TOOL_IDS;
+export interface AiPreviewResult {
+  readonly status:
+    | 'ok'
+    | 'skipped'
+    | 'syntax'
+    | 'initializer'
+    | 'reference'
+    | 'type'
+    | 'null'
+    | 'rejected'
+    | 'dependency'
+    | 'runtime'
+    | 'unavailable';
+  readonly line?: number;
+}
 export type AiChatTool = AiToolId;
 export interface AiToolActivity {
   readonly tool: AiChatTool;
