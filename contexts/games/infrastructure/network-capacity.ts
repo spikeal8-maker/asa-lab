@@ -31,9 +31,13 @@ export function busy(reason: 'queue_full' | 'slot_timeout' | 'statement_timeout'
 
 // An offer lasts only until the synchronous grant below. No idle connection
 // or transaction is retained in the queue, including when a waiter expires.
-export type GameSlot = {
-  inbox?: { client: pg.PoolClient; remaining: number; until: number };
-};
+type Checkout = { client: pg.PoolClient; acquiredAt: number; transactions: number };
+export type GameSlot = { inbox?: Checkout };
+
+const NORMAL_BATCH = 4;
+const NORMAL_WINDOW_MS = 250;
+const MAX_BATCH = 12;
+const MAX_WINDOW_MS = 500;
 type Waiter = {
   session: string | undefined;
   background: boolean;
@@ -48,6 +52,9 @@ export class GameSlots {
   private backgroundActive = 0;
   private sessions = new Set<string>();
   private waiting = new Set<Waiter>();
+  // The replacement is queued at pg or running its first transaction.
+  // Never holds a previous session, an open transaction or a response.
+  private rotating: GameSlot | undefined;
   constructor(
     private readonly max: number,
     private readonly queueLimit = 32,
@@ -94,6 +101,20 @@ export class GameSlots {
       this.waiting.add(waiter);
     });
   }
+  private nextInbox(current: GameSlot, checkout: Checkout): GameSlot {
+    const age = performance.now() - checkout.acquiredAt;
+    // Rotate one busy checkout at a time. Otherwise every inbox slot can
+    // rejoin the back of the portal queue together, leaving no reader.
+    // These limits are per physical checkout, never reset on a handoff.
+    const due = checkout.transactions >= NORMAL_BATCH || age >= NORMAL_WINDOW_MS;
+    if (due && !this.rotating) {
+      this.rotating = {};
+      return this.rotating;
+    }
+    if (checkout.transactions >= MAX_BATCH || age >= MAX_WINDOW_MS) return {};
+    delete current.inbox;
+    return { inbox: checkout };
+  }
   async run<T>(
     operation: (slot: GameSlot) => Promise<T>,
     session?: string,
@@ -104,6 +125,7 @@ export class GameSlots {
     try {
       return await operation(slot);
     } finally {
+      if (this.rotating === slot) this.rotating = undefined;
       if (session !== undefined) this.sessions.delete(session);
       this.active--;
       if (background) this.backgroundActive--;
@@ -122,11 +144,9 @@ export class GameSlots {
             this.active === this.backgroundActive &&
             slot.inbox &&
             next.inbox &&
-            next.background &&
-            performance.now() < slot.inbox.until
+            next.background
           ) {
-            next.grant({ inbox: slot.inbox });
-            delete slot.inbox;
+            next.grant(this.nextInbox(slot, slot.inbox));
           } else next.grant({});
           firstGrant = false;
         }
