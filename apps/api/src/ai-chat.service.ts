@@ -2691,7 +2691,7 @@ export class AiChatService {
           fileTools.some((t) => t.function.name !== 'read_working_file') &&
           artifactMutationRequested(prompt, working.length > 0);
         const editIntent =
-          /(?:исправь|поправь|измени|поменяй|обнови|добавь|почини|замени|ускорь|замедли|убери|доработай|переделай|доделай|перепиши|edit\b|update\b|change\b|add\b|fix\b|remove\b)/iu.test(
+          /(?:исправь|поправь|отредактируй|измени|поменяй|обнови|добавь|почини|замени|ускорь|замедли|убери|доработай|переделай|доделай|перепиши|edit\b|update\b|change\b|add\b|fix\b|remove\b)/iu.test(
             prompt,
           );
         const writeTool =
@@ -3029,6 +3029,7 @@ export class AiChatService {
 
         capturedUsage = result.usage;
         let searchImages: ReadonlyMap<string, string> | undefined;
+        let retriedMissingWrite = false;
         const executeFiles = async (
           current: typeof result,
           preceding: readonly NativeToolResult[] = [],
@@ -3036,6 +3037,38 @@ export class AiChatService {
           nextInstructions = instructions,
           nextImages = preparedPageImages,
         ): Promise<typeof result> => {
+          // A text-only "saved" response is not a write. Ask once for the missing
+          // file call, without replaying search, media, or a successful mutation.
+          if (
+            previewCheck &&
+            requiresFileWrite &&
+            fileMutationUnconfirmed &&
+            !savedFile &&
+            !failedPreview &&
+            !retriedMissingWrite &&
+            repairLimit > 0 &&
+            !current.stopped &&
+            !combined.aborted &&
+            !current.toolCalls?.length &&
+            /готово|сохранил|создал|обновил|изменил|добавил|исправил|сохран[её]н|обновл[её]н|измен[её]н|\b(?:saved|updated|created|done)\b/iu.test(
+              current.text,
+            ) &&
+            nextTools.some((t) => t.function.name === writeTool)
+          ) {
+            retriedMissingWrite = true;
+            const retry = await invokeModel({
+              instructions:
+                nextInstructions +
+                '\nПредыдущий ответ не содержал вызова для записи. Файл не сохранён. Выполни ' +
+                writeTool +
+                ' через инструмент. Не сообщай об успехе без подтверждения.',
+              tools: nextTools.filter((t) => isFileTool(t.function.name)),
+              toolResults: [...preceding, ...fileResults],
+              pageImages: nextImages,
+            });
+            capturedUsage = addNativeUsage(capturedUsage, retry.usage);
+            current = retry;
+          }
           for (const call of current.toolCalls ?? [])
             if (!callOrder.has(call)) callOrder.set(call, callOrder.size);
           for (

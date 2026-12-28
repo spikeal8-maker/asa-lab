@@ -501,6 +501,39 @@ it('repairs a rejected browser candidate in the same model turn, preserving the 
     expect(
       await service.workingFiles.read(owner.principal_id, thread.id, 'preview.html'),
     ).toMatchObject({ version: 1, content: correct });
+    mode = 'normal';
+    const original = responseText;
+    try {
+      responseText = 'Готово. Файл preview.html обновлён (версия 2).';
+      const deltas: string[] = [];
+      const empty = await service.sendStream(
+        owner.principal_id,
+        thread.id,
+        'Отредактируй preview.html, добавь кнопку и оставь остальную игру без изменений.',
+        randomUUID(),
+        (d) => deltas.push(d),
+        new AbortController().signal,
+        'llamacpp-local',
+        undefined,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        check,
+      );
+      expect(deltas.join('')).not.toContain('версия 2');
+      expect(empty.messages.at(-1)?.content).toContain('не подтверждены');
+      expect(
+        sends.mock.calls.filter(([, opts]) =>
+          String(opts?.body).includes('Предыдущий ответ не содержал вызова для записи'),
+        ),
+      ).toHaveLength(1);
+      expect(check).toHaveBeenCalledTimes(2);
+    } finally {
+      responseText = original;
+      mode = 'tools';
+    }
     previewEdit = true;
     previewCandidates = ['bad1', 'bad2', 'bad3'];
     const rejected = vi.fn(async () => ({ status: 'syntax' as const, line: 1 }));
