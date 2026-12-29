@@ -1940,6 +1940,51 @@ describe('Electronics canonical Worker controller', () => {
     controller.dispose();
   });
 
+  it.each(['elapsed', 'zero', 'reentrant', 'stop', 'reanchor', 'poll'] as const)(
+    'uses one cancellable host wake after two zero reads at H0 (%s)',
+    async (action) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor);
+      let host = 0;
+      let reads = 0;
+      const cancel = vi.fn();
+      const schedule = vi.fn<NonNullable<LiveSimulationWorkerCallbacks['scheduleArduinoWake']>>(
+        () => cancel,
+      );
+      controller.start('bootstrap', circuit, {
+        onResult: vi.fn(),
+        onFailure: vi.fn(),
+        readHostHorizonMicroseconds: () => {
+          if (++reads === 3 && action === 'reentrant') {
+            controller.reanchorHostDemand();
+            host = 0;
+            return 500;
+          }
+          return host;
+        },
+        onInitialReady: vi.fn(),
+        scheduleArduinoWake: schedule,
+      });
+      await completeCanonicalStart(executor, 1);
+      expect(executor.advances).toHaveLength(1);
+      expect(schedule).toHaveBeenCalledTimes(1);
+      const [due, dispatch] = schedule.mock.calls[0]!;
+      expect(due).toBe(1000);
+      if (action !== 'zero') host = 500;
+      if (action === 'stop') controller.stop();
+      if (action === 'reanchor') controller.reanchorHostDemand();
+      if (action === 'poll') controller.update(circuit, host);
+      dispatch();
+      await flush();
+      expect(schedule).toHaveBeenCalledTimes(1);
+      expect(cancel).toHaveBeenCalledTimes(['stop', 'reanchor', 'poll'].includes(action) ? 1 : 0);
+      expect(executor.advances.map((call) => call.requestedHorizonMicroseconds)).toEqual(
+        action === 'elapsed' || action === 'poll' ? [0, 500] : [0],
+      );
+      controller.dispose();
+    },
+  );
+
   it('retains the first positive slice after both H0 clock reads round to zero', async () => {
     const executor = new FakeExecutor();
     const controller = new ElectronicsLiveSimulationWorkerController(executor);

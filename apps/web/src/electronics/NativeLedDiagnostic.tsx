@@ -2,11 +2,10 @@ import { useSyncExternalStore } from 'react';
 import type { SchematicComponent } from '../api';
 import type { ElectronicsWorkbenchController } from './use-electronics-workbench';
 import type { diagnosticBadgeGeometry } from './workbench-geometry';
-import { diagnosticsGroupedByComponent } from './diagnostic-presentation';
-import { EMPTY_NATIVE_OPTICAL_SNAPSHOT } from './native-optical-presentation';
+import { committedResultProjection } from './committed-result-presentation';
 
 const idleSubscribe = () => () => {};
-const idleSnapshot = () => EMPTY_NATIVE_OPTICAL_SNAPSHOT;
+const idleSnapshot = () => null;
 
 /** The small diagnostic consumer follows the same observation as the native LED body. */
 export function NativeLedDiagnostic({
@@ -35,15 +34,14 @@ export function NativeLedDiagnostic({
   readonly badgeGeometry: ReturnType<typeof diagnosticBadgeGeometry>;
 }) {
   const port = entryKey === 'led-5mm' && c.simulationRunning ? c.nativeOpticalPresentation : null;
-  const snapshot = useSyncExternalStore(
+  const observation = useSyncExternalStore(
     port?.subscribe ?? idleSubscribe,
-    port?.getSnapshot ?? idleSnapshot,
+    port?.getObservationSnapshot ?? idleSnapshot,
     idleSnapshot,
   );
-  const observation = snapshot.observation;
   if (entryKey === 'led-5mm' && c.simulationRunning && !observation) return null;
   const componentDiagnostics = observation
-    ? (diagnosticsGroupedByComponent(observation.result.diagnostics).get(component.id) ?? [])
+    ? (committedResultProjection(observation.result).diagnosticsByComponent.get(component.id) ?? [])
     : (c.diagnosticsByComponent.get(component.id) ?? []);
   const diagnostics = componentDiagnostics.map((diagnostic) => diagnostic.code);
   const actionableDiagnostics = componentDiagnostics.filter(

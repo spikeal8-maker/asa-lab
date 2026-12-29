@@ -2383,6 +2383,58 @@ describe('mounted workbench LED temporal display', () => {
     // A resource that needed loading publishes on a subsequent RAF/layout ACK.
     await frame(16);
   }
+  it.each(['running', 'stop', 'restart'])(
+    'keeps the first LED observation clear of the toolbar render (%s)',
+    async (action) => {
+      await mount();
+      await act(async () => workbench.toggleSimulation());
+      const lit = observed([{ atMicroseconds: 0, brightness: 80, current: 0.01 }]);
+      const input = worker().start.mock.calls[0]![1] as SchematicDocument;
+      await act(async () => worker().callbacks!.onPreflightAssets!(lit.result, input));
+      const off = observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]);
+      await receive(off, true);
+      await tick(10);
+      // The clock is running even though the status UI has not rendered yet.
+      expect(worker().update.mock.calls.at(-1)?.[1]).toBeGreaterThan(0);
+      expect(workbench.simulationStatus).toBe('starting');
+      if (action === 'stop') await act(async () => workbench.toggleSimulation());
+      if (action === 'restart') await act(async () => worker().callbacks!.onGenerationPending!());
+      await tick(16);
+      expect(workbench.simulationStatus === 'running').toBe(action === 'running');
+      if (action === 'restart') {
+        await receive(off, true);
+        await tick(26);
+        expect(workbench.simulationStatus).toBe('running');
+      }
+    },
+  );
+
+  it('finishes the deferred startup status when Suspense temporarily hides the first LED frame', async () => {
+    const scene = () => createElement(Suspense, { fallback: 'pending' }, createElement(Probe));
+    await act(async () => root.render(scene()));
+    await act(async () => workbench.toggleSimulation());
+    const lit = observed([{ atMicroseconds: 0, brightness: 80, current: 0.01 }]);
+    const input = worker().start.mock.calls[0]![1] as SchematicDocument;
+    await act(async () => worker().callbacks!.onPreflightAssets!(lit.result, input));
+    await receive(observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]), true);
+    expect(workbench.simulationStatus).toBe('starting');
+    let resume!: () => void;
+    await act(async () => {
+      suspendRender = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      root.render(scene());
+    });
+    expect(host.textContent).toContain('pending');
+    await tick(26);
+    await act(async () => {
+      suspendRender = null;
+      resume();
+    });
+    expect(host.textContent).not.toContain('pending');
+    expect(workbench.simulationStatus).toBe('running');
+  });
+
   async function startOptical(half: number) {
     await mount();
     await act(async () => workbench.toggleSimulation());

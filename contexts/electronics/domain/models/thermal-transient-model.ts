@@ -307,13 +307,19 @@ export function thermalFailureExcluded(
   );
 }
 
-function advanceAtLoad(
-  profile: ThermalProfile,
-  loadRatio: number,
-  previousTemperatureCelsius: number,
-  previousAccumulatedDamage: number,
-  stepSeconds: number,
-): ThermalObservation {
+/** Compile only a fixed electrical load. Each physical step still integrates
+ * its own duration, initial temperature, recovery and failure threshold. */
+export function prepareThermalAdvance(profile: ThermalProfile, result: ComponentResult) {
+  if (profile.caseKelvinPerWatt !== undefined)
+    return (temperature: number, _damage: number, seconds: number) =>
+      batteryHeating(profile, result, temperature, seconds);
+  const ratio = electricalLoadRatio(result, profile);
+  const rates = thermalRates(profile, ratio);
+  return (temperature: number, damage: number, seconds: number) =>
+    advanceAtLoad(profile, ratio, temperature, damage, seconds, rates);
+}
+
+function thermalRates(profile: ThermalProfile, loadRatio: number) {
   // Once the declared destructive load has been reached, a still larger
   // electrical ratio must not compress several seconds of physical damage
   // into a single render frame. The profile owns the failure time; the raw
@@ -323,9 +329,6 @@ function advanceAtLoad(
     profile.ambientCelsius +
     profile.ratedTemperatureRiseCelsius *
       Math.pow(boundedThermalLoadRatio, profile.temperatureLoadExponent);
-  const decay = Math.exp(-stepSeconds / profile.thermalTimeConstantSeconds);
-  const temperatureCelsius =
-    targetTemperature + (previousTemperatureCelsius - targetTemperature) * decay;
   const overloadFraction = Math.min(
     1,
     Math.max(0, (loadRatio - 1) / Math.max(0.001, profile.destructiveLoadRatio - 1)),
@@ -333,10 +336,22 @@ function advanceAtLoad(
   const damageRate =
     (overloadFraction * overloadFraction) / profile.failureDelayAtDestructiveSeconds;
   const recoveryRate = loadRatio <= 1 ? 0.02 : 0;
-  const accumulatedDamage = Math.max(
-    0,
-    previousAccumulatedDamage + stepSeconds * (damageRate - recoveryRate),
-  );
+  return { targetTemperature, damagePerSecond: damageRate - recoveryRate };
+}
+
+function advanceAtLoad(
+  profile: ThermalProfile,
+  loadRatio: number,
+  previousTemperatureCelsius: number,
+  previousAccumulatedDamage: number,
+  stepSeconds: number,
+  rates = thermalRates(profile, loadRatio),
+): ThermalObservation {
+  const { targetTemperature, damagePerSecond } = rates;
+  const decay = Math.exp(-stepSeconds / profile.thermalTimeConstantSeconds);
+  const temperatureCelsius =
+    targetTemperature + (previousTemperatureCelsius - targetTemperature) * decay;
+  const accumulatedDamage = Math.max(0, previousAccumulatedDamage + stepSeconds * damagePerSecond);
   const failed = accumulatedDamage >= 1 || temperatureCelsius >= profile.failureTemperatureCelsius;
   const state = failed
     ? 'failed'

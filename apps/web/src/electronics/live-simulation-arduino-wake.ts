@@ -130,3 +130,53 @@ export function acknowledgedArduinoWake(
   if (shortTail && !coalesceIdlePolls) return null;
   return { dueMicroseconds: due, coalesceIdlePolls };
 }
+
+/** A zero observation starts the host clock. Only a read from that same clock
+ * may admit the first positive slice, even if a callback reanchors it. */
+export function requestInitialArduinoTime({
+  offset,
+  current,
+  read,
+  request,
+  schedule,
+  reserve,
+}: {
+  offset: number;
+  current: () => boolean;
+  read: () => number | null;
+  request: (elapsed: number) => void;
+  schedule: ((due: number, dispatch: () => void) => (() => void) | null) | undefined;
+  reserve: (cancel: () => void) => () => void;
+}) {
+  const pull = () => {
+    if (!current()) return false;
+    const host = read();
+    if (!current() || host === null || !Number.isSafeInteger(host) || host < offset) return false;
+    if (host === offset) return true;
+    request(host - offset);
+    return false;
+  };
+  if (!pull()) return;
+  queueMicrotask(() => {
+    // Two reads can fall in the same clock tick. Give the editor one wake
+    // at the first slice limit. A third zero must not rearm the timer.
+    if (!pull() || !schedule) return;
+    const due = offset + 1000;
+    if (!Number.isSafeInteger(due)) return;
+    let fired = false;
+    let release: (() => void) | undefined;
+    const cancel = schedule(due, () => {
+      fired = true;
+      if (!release) return;
+      release();
+      release = undefined;
+      pull();
+    });
+    if (!cancel) return;
+    if (fired || !current()) return cancel();
+    release = reserve(() => {
+      release = undefined;
+      cancel();
+    });
+  });
+}

@@ -6125,9 +6125,7 @@ export function createArduinoElectricalCheckpointSolver(
         continue;
       }
       const epoch = epochs.get(column.componentId);
-      const observation = advanceThermalState(
-        column.profile,
-        column.observation,
+      const observation = column.advance(
         epoch?.temperatureCelsius ?? prior.temperatureCelsius,
         epoch?.accumulatedDamage ?? prior.accumulatedDamage,
         epoch ? (Math.round(timeMs * 1000) - epoch.atMicroseconds) / 1_000_000 : stepMs / 1000,
