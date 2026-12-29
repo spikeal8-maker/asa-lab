@@ -31,6 +31,7 @@ export type ArduinoCompletion = {
 };
 
 const KEYWORDS = new Set([
+  'volatile',
   'break',
   'case',
   'continue',
@@ -72,6 +73,7 @@ const CONSTANTS = new Set([
   'A4',
   'A5',
   'CHANGE',
+  'BIN',
   'DEC',
   'FALLING',
   'false',
@@ -89,6 +91,17 @@ const CONSTANTS = new Set([
 ]);
 
 const BUILTINS = new Set([
+  'digitalPinToInterrupt',
+  'interrupts',
+  'Timer1',
+  'initialize',
+  'start',
+  'stop',
+  'peek',
+  'readString',
+  'readStringUntil',
+  'parseInt',
+  'parseFloat',
   'analogRead',
   'analogReference',
   'analogWrite',
@@ -125,6 +138,161 @@ const BUILTINS = new Set([
 type ArduinoCompletionDefinition = Omit<ArduinoCompletion, 'support'>;
 
 const COMPLETION_DEFINITIONS = {
+  'Serial.end': {
+    label: 'Serial.end',
+    detail: 'Закрывает порт и очищает очередь приёма.',
+    insertText: 'Serial.end();',
+    example: 'Serial.end();',
+    lineComplete: true,
+  },
+  'Serial.peek': {
+    label: 'Serial.peek',
+    detail: 'Показывает первый байт без удаления или −1 для пустого буфера.',
+    insertText: 'int nextByte = Serial.peek();',
+    example: 'int nextByte = Serial.peek();',
+    lineComplete: true,
+  },
+  'Serial.write': {
+    label: 'Serial.write',
+    detail: 'Передаёт один байт или строку и возвращает число байтов.',
+    insertText: 'Serial.write(65);',
+    example: 'Serial.write(65);',
+    lineComplete: true,
+  },
+  'Serial.setTimeout': {
+    label: 'Serial.setTimeout',
+    detail: 'Меняет время ожидания очередного байта в миллисекундах.',
+    insertText: 'Serial.setTimeout(100);',
+    example: 'Serial.setTimeout(100);',
+    lineComplete: true,
+  },
+  'Serial.readString': {
+    label: 'Serial.readString',
+    detail: 'Читает до таймаута. Строка вмещает до 1024 байт.',
+    insertText: 'String line = Serial.readString();',
+    example: 'String line = Serial.readString();',
+    lineComplete: true,
+  },
+  'Serial.readStringUntil': {
+    label: 'Serial.readStringUntil',
+    detail: 'Читает до байта-разделителя или таймаута. Удаляет разделитель из очереди.',
+    insertText: "String line = Serial.readStringUntil('\\n');",
+    example: "String line = Serial.readStringUntil('\\n');",
+    lineComplete: true,
+  },
+  'Serial.parseInt': {
+    label: 'Serial.parseInt',
+    detail: 'Читает целое до первого разделителя. Доступен вызов без аргументов.',
+    insertText: 'long value = Serial.parseInt();',
+    example: 'long value = Serial.parseInt();',
+    lineComplete: true,
+  },
+  'Serial.parseFloat': {
+    label: 'Serial.parseFloat',
+    detail: 'Читает число с десятичной точкой. Доступен вызов без аргументов.',
+    insertText: 'float value = Serial.parseFloat();',
+    example: 'float value = Serial.parseFloat();',
+    lineComplete: true,
+  },
+  digitalPinToInterrupt: {
+    label: 'digitalPinToInterrupt',
+    detail: 'На Uno D2 даёт 0, D3 даёт 1, другие выводы дают −1.',
+    insertText: 'int irq = digitalPinToInterrupt(2);',
+    example: 'int irq = digitalPinToInterrupt(2);',
+    lineComplete: true,
+  },
+  attachInterrupt: {
+    label: 'attachInterrupt',
+    detail:
+      'Для D2 и D3 поддержаны LOW, CHANGE, RISING и FALLING. Обработчик void без параметров выполняется без вложенных прерываний.',
+    insertText: 'attachInterrupt(digitalPinToInterrupt(2), onEdge, RISING);',
+    example: 'attachInterrupt(digitalPinToInterrupt(2), onEdge, RISING);',
+    lineComplete: true,
+  },
+  detachInterrupt: {
+    label: 'detachInterrupt',
+    detail: 'Отключает обработчик выбранного внешнего прерывания.',
+    insertText: 'detachInterrupt(digitalPinToInterrupt(2));',
+    example: 'detachInterrupt(digitalPinToInterrupt(2));',
+    lineComplete: true,
+  },
+  interrupts: {
+    label: 'interrupts',
+    detail: 'Разрешает выполнение обработчиков прерываний.',
+    insertText: 'interrupts();',
+    example: 'interrupts();',
+    lineComplete: true,
+  },
+  noInterrupts: {
+    label: 'noInterrupts',
+    detail: 'Приостанавливает обработчики до interrupts().',
+    insertText: 'noInterrupts();',
+    example: 'noInterrupts();',
+    lineComplete: true,
+  },
+  'TimerOne.h': {
+    label: 'TimerOne.h',
+    detail: 'Подключает модель периодического таймера Timer1 без регистров AVR.',
+    insertText: '#include <TimerOne.h>',
+    example: '#include <TimerOne.h>',
+    lineComplete: true,
+  },
+  'Timer1.initialize': {
+    label: 'Timer1.initialize',
+    detail: 'Устанавливает период в микросекундах модельного времени.',
+    insertText: 'Timer1.initialize(1000);',
+    example: 'Timer1.initialize(1000);',
+    lineComplete: true,
+  },
+  'Timer1.attachInterrupt': {
+    label: 'Timer1.attachInterrupt',
+    detail: 'Вызывает функцию void без параметров каждый период таймера.',
+    insertText: 'Timer1.attachInterrupt(onTick);',
+    example: 'Timer1.attachInterrupt(onTick);',
+    lineComplete: true,
+  },
+  'Timer1.detachInterrupt': {
+    label: 'Timer1.detachInterrupt',
+    detail: 'Снимает обработчик периодического таймера.',
+    insertText: 'Timer1.detachInterrupt();',
+    example: 'Timer1.detachInterrupt();',
+    lineComplete: true,
+  },
+  'Timer1.start': {
+    label: 'Timer1.start',
+    detail: 'Запускает новый период таймера.',
+    insertText: 'Timer1.start();',
+    example: 'Timer1.start();',
+    lineComplete: true,
+  },
+  'Timer1.stop': {
+    label: 'Timer1.stop',
+    detail: 'Останавливает периодический таймер.',
+    insertText: 'Timer1.stop();',
+    example: 'Timer1.stop();',
+    lineComplete: true,
+  },
+  RISING: {
+    label: 'RISING',
+    detail: 'Переход с LOW на HIGH.',
+    insertText: 'RISING',
+    example: 'attachInterrupt(0, onEdge, RISING);',
+    lineComplete: false,
+  },
+  FALLING: {
+    label: 'FALLING',
+    detail: 'Переход с HIGH на LOW.',
+    insertText: 'FALLING',
+    example: 'attachInterrupt(0, onEdge, FALLING);',
+    lineComplete: false,
+  },
+  CHANGE: {
+    label: 'CHANGE',
+    detail: 'Любое изменение уровня.',
+    insertText: 'CHANGE',
+    example: 'attachInterrupt(0, onEdge, CHANGE);',
+    lineComplete: false,
+  },
   'Servo.h': {
     label: 'Servo.h',
     detail: 'Подключить встроенный адаптер Servo',
@@ -405,6 +573,14 @@ export const ARDUINO_COMPLETIONS: readonly ArduinoCompletion[] = Object.values(
 const SOURCE_COMPLETIONS: readonly ArduinoCompletion[] = [
   ...ARDUINO_COMPLETIONS,
   {
+    label: 'volatile',
+    detail: 'Переменная, общая с обработчиком прерывания',
+    insertText: 'volatile',
+    example: 'volatile int count = 0;',
+    lineComplete: false,
+    support: ARDUINO_LANGUAGE_FEATURE_SUPPORT.volatile.status,
+  },
+  {
     label: 'char',
     detail: 'Один байт со знаком от −128 до 127',
     insertText: 'char',
@@ -511,7 +687,7 @@ export function arduinoCompletionsAt(
   limit = 7,
 ): { readonly from: number; readonly items: readonly ArduinoCompletion[] } | null {
   const beforeCursor = source.slice(0, cursor);
-  const match = /(?<![\w.])(?:(?:Serial|Servo)\.)?[A-Za-z_]\w*$/i.exec(beforeCursor);
+  const match = /(?<![\w.])(?:(?:Serial|Servo|Timer1)\.)?[A-Za-z_]\w*$/i.exec(beforeCursor);
   if (!match || match[0].length < 2) return null;
   const prefix = match[0].toLowerCase();
   const items = SOURCE_COMPLETIONS.filter((item) =>

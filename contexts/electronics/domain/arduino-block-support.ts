@@ -36,7 +36,9 @@ export const ARDUINO_BLOCK_SUPPORT = {
   asa_for: LIMITED('Повторяет тело цикла с проверкой условия и изменением счётчика.'),
   asa_builtin_led: SUPPORTED('Управляет цифровым выводом D13.'),
   asa_digital_write: SUPPORTED('Устанавливает цифровой уровень на D0–D13 и A0–A5.'),
-  asa_analog_write: LIMITED('ШИМ представлен средним постоянным напряжением.'),
+  asa_analog_write: LIMITED(
+    'ШИМ выдаёт импульсы 0 и 5 В на D3, D5, D6, D9, D10 и D11. На остальных цифровых выводах порог равен 128.',
+  ),
   asa_servo_write: LIMITED('Задаёт угол Servo импульсами 50 Гц на подключённом выводе.'),
   asa_tone: LIMITED('Создаёт сигнал 0/5 В заданной частоты; такты таймера AVR не воспроизводятся.'),
   asa_play_note: LIMITED('Создаёт звуковой сигнал выбранной ноты.'),
@@ -44,7 +46,9 @@ export const ARDUINO_BLOCK_SUPPORT = {
   asa_serial_print: LIMITED(
     'Выводит число или текст в монитор порта; побитовый сигнал UART не воспроизводится.',
   ),
-  asa_rgb_write: LIMITED('Три ШИМ-канала представлены средними постоянными напряжениями.'),
+  asa_rgb_write: LIMITED(
+    'На выводах ШИМ каждый канал RGB переключается между 0 и 5 В со своей скважностью.',
+  ),
   asa_lcd_setup: UNSUPPORTED('ЖК-экран ещё не связан с Arduino-рантаймом.'),
   asa_lcd_print: UNSUPPORTED('ЖК-экран ещё не связан с Arduino-рантаймом.'),
   asa_lcd_cursor: UNSUPPORTED('ЖК-экран ещё не связан с Arduino-рантаймом.'),

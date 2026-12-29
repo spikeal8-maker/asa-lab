@@ -1,4 +1,5 @@
 import {
+  arrayInitializer,
   lexicalValue,
   prepareExpression,
   quotedEnd,
@@ -7,19 +8,27 @@ import {
   type ExpressionSyntax,
   type PreparedExpression,
   type Token,
+  MAX_ADVANCE_STATEMENTS,
+  MAX_CLOCK_MICROSECONDS,
+  ArduinoPulseWaitSignal,
+  ArduinoUltrasonicAdapterWaitSignal,
+  finite,
+  clamp,
+  digitalTerminalFromPin,
+  arduinoDigitalReading,
+  ExpressionParser,
+  evaluate,
+  evaluateValue,
+  evaluateAny,
+  validateCallArguments,
 } from './arduino-expressions.js';
 import {
   combine,
-  expressionBinding,
-  makeString,
   mutateString,
-  quotedValue,
-  requireNumber,
   serialBytes,
+  formattedSerialBytes,
   setText,
   stringBytes,
-  stringMethod,
-  textValue,
   validExpressionValue,
   type ExpressionValue,
 } from './arduino-text.js';
@@ -29,24 +38,24 @@ import {
   stableOwnedLoop,
   type StableOwnedLoop,
 } from './arduino-stable-loop.js';
-import { draw, seed, valid } from './arduino-random.js';
+import { seed, valid } from './arduino-random.js';
 import {
   arduinoSwitchSections,
   arduinoSwitchType,
   arduinoSwitchCase,
 } from './arduino-switch-syntax.js';
 import {
+  ArduinoInterruptController,
+  executeInterruptCommand,
+  interruptMode,
+  validArduinoInterrupts,
+  type ArduinoInterruptState,
   maskArduinoFunctionSyntax,
   parseArduinoVoidFunctions,
   reservedArduinoFunctionIdentifier,
   type ArduinoVoidFunction,
 } from './arduino-user-functions.js';
-import {
-  ADC_OBSERVATION,
-  unconnectedAdcReading,
-  type ObservedArduinoInputs,
-} from './arduino-adc-observation.js';
-import type { Terminal } from './document.js';
+import { type Terminal } from './document.js';
 import {
   ARDUINO_RUNTIME_EVENT_QUEUE_LIMIT,
   ArduinoRuntimeEventQueue,
@@ -58,7 +67,6 @@ import {
 } from './arduino-runtime-history.js';
 import {
   advanceArduinoPulseWait,
-  beginArduinoPulseWait,
   isArduinoPulseWaitState,
   type ArduinoPulseWaitState,
 } from './arduino-pulse-runtime.js';
@@ -70,7 +78,6 @@ import {
   initialArduinoServoRuntimeState,
   isArduinoServoRuntimeState,
   parseServoStatement,
-  readArduinoServo,
   syncArduinoServoDeclarations,
   writeArduinoServo,
   type ArduinoServoRuntimeState,
@@ -79,11 +86,9 @@ import {
   appendArduinoSerialTx,
   appendArduinoSerialBytes,
   parseArduinoSerialStringLiteral,
-  arduinoSerialAvailable,
   beginArduinoSerial,
   initialArduinoSerialState,
   isArduinoSerialState,
-  readArduinoSerial,
   splitArduinoSerialArguments,
   type ArduinoSerialState,
 } from './arduino-serial-runtime.js';
@@ -98,17 +103,15 @@ import {
 } from './arduino-waveform-runtime.js';
 import {
   ArduinoArithmeticError,
+  ARRAY_CELL_LIMIT,
   assignBinding,
   binaryValue,
   bindingFor,
-  commonType,
   convertValue,
   numericValue,
-  parseNumericLiteral,
   readBinding,
   scopeNumbers,
   serializeScopes,
-  unaryValue,
   validScopes,
   zeroValue,
   type ArduinoNumericType,
@@ -116,6 +119,7 @@ import {
   type ArduinoScopeSnapshot,
   type ArduinoValue,
 } from './arduino-values.js';
+export { arduinoDigitalReading, arduinoAnalogReading } from './arduino-expressions.js';
 
 export type ArduinoPinMode = 'INPUT' | 'INPUT_PULLUP' | 'OUTPUT';
 
@@ -195,7 +199,14 @@ interface ArduinoUltrasonicAdapterState {
   readonly phase: 'trigger-low-delay' | 'trigger-high-delay' | 'pulse';
 }
 
+// An edge can complete a measurement while an ISR owns the instruction clock.
+// Keep its timestamp until the suspended expression can consume the result.
+interface RuntimePulseWait extends ArduinoPulseWaitState {
+  readonly completedAtUs?: number;
+}
+
 interface ArduinoFunctionFrame {
+  readonly interrupt?: { readonly handler: string; readonly resumeUs: number };
   readonly callerFunction?: string;
   readonly returnProgramCounter: number;
   /** Suspended caller locals; globals remain shared in state.scopes[0]. */
@@ -217,6 +228,7 @@ export interface ArduinoRuntimeState {
   readonly programCounter: number;
   readonly activeFunction?: string;
   readonly functionFrames?: readonly ArduinoFunctionFrame[];
+  readonly interrupts?: ArduinoInterruptState;
   readonly loopIterationActive: boolean;
   readonly loopStartedAtMs: number;
   readonly loopIterations: number;
@@ -224,7 +236,7 @@ export interface ArduinoRuntimeState {
   readonly eventQueue: readonly ArduinoRuntimeEvent[];
   readonly pendingEvaluation?: ArduinoPendingEvaluation;
   readonly randomState?: number;
-  readonly pulseWait?: ArduinoPulseWaitState | null;
+  readonly pulseWait?: RuntimePulseWait | null;
   readonly ultrasonicAdapter?: ArduinoUltrasonicAdapterState | null;
   readonly serial?: ArduinoSerialState;
   readonly servo?: ArduinoServoRuntimeState;
@@ -293,15 +305,17 @@ interface ArduinoEvaluationReplay {
   entries: (ArduinoEvaluationEntry | null)[];
 }
 
-interface RuntimeState {
+export interface RuntimeState {
   readonly scopes: ArduinoScope[];
   evaluationReplay?: ArduinoEvaluationReplay | undefined;
+  interruptController?: ArduinoInterruptController | undefined;
+  checkHandler?: (name: string) => void;
   randomState?: number | undefined;
   readonly validateOnly?: boolean;
   readonly inputs: ArduinoTerminalVoltages;
   readonly actions: ArduinoProgramAction[];
   readonly diagnostics: ArduinoRuntimeDiagnostic[];
-  pulseWait: ArduinoPulseWaitState | null;
+  pulseWait: RuntimePulseWait | null;
   ultrasonicAdapter: ArduinoUltrasonicAdapterState | null;
   serial: ArduinoSerialState | null;
   servo: ArduinoServoRuntimeState;
@@ -361,29 +375,9 @@ export type CompiledInstruction =
 
 const MAX_STATEMENTS = 512;
 const MAX_LOOP_ADVANCES = 4_096;
-const MAX_ADVANCE_STATEMENTS = 16_384;
 const MIN_LOOP_DURATION_MS = 1;
-const DEFAULT_PULSE_IN_TIMEOUT_US = 1_000_000;
-// Leave enough floating-point precision for lossless microsecond <-> ms state serialization.
-const MAX_CLOCK_MICROSECONDS = 2 ** 50 - 1;
 const MAX_CLOCK_TARGET_MS = (MAX_CLOCK_MICROSECONDS - 1000) / 1000;
 const PWM_TERMINALS = new Set<Terminal>(['d3', 'd5', 'd6', 'd9', 'd10', 'd11']);
-
-class ArduinoPulseWaitSignal {
-  constructor(readonly wakeAtMicroseconds: number) {}
-}
-
-class ArduinoUltrasonicAdapterWaitSignal {
-  constructor(readonly wakeAtMicroseconds: number) {}
-}
-
-function finite(value: number, fallback = 0): number {
-  return Number.isFinite(value) ? value : fallback;
-}
-
-function clamp(value: number, minimum: number, maximum: number): number {
-  return Math.min(maximum, Math.max(minimum, finite(value)));
-}
 
 function clockHorizonMilliseconds(value: number): number {
   // Values such as 1.001 ms must survive binary floating-point round trips.
@@ -431,7 +425,8 @@ function incrementWaitText(instruction: CompiledInstruction | undefined): string
       : instruction?.kind === 'branch'
         ? instruction.condition
         : '';
-  return /(?:\?|\+\+|--|\b(?:random(?:Seed)?|Serial\s*\.\s*read)\s*\()/i.test(text) &&
+  if (/\bSerial\s*\.\s*(?:readString(?:Until)?|parseInt|parseFloat)\s*\(/.test(text)) return text;
+  return /(?:\?|\+\+|--|\b(?:random(?:Seed)?|Serial\s*\.\s*(?:read|write))\s*\()/i.test(text) &&
     /\b(?:pulseIn|readUltrasonicCm)\s*\(/i.test(text)
     ? text
     : undefined;
@@ -460,17 +455,32 @@ function validEvaluationFrontier(pending: ArduinoPendingEvaluation): boolean {
   );
 }
 
+// Peripheral continuations always belong to the foreground, even when a
+// checkpoint is taken in a helper called by the ISR. Globals remain shared.
+function foregroundContext(state: ArduinoRuntimeState) {
+  const index = state.functionFrames?.findIndex((frame) => !!frame.interrupt) ?? -1;
+  if (index < 0) return state;
+  const frame = state.functionFrames![index]!;
+  return {
+    activeFunction: frame.callerFunction,
+    programCounter: frame.returnProgramCounter,
+    functionFrames: state.functionFrames!.slice(0, index),
+    scopes: [state.scopes[0]!, ...frame.scopes],
+  };
+}
+
 function pendingEvaluationIsValid(state: ArduinoRuntimeState): boolean {
   const pending = state.pendingEvaluation;
   if (pending === undefined) return true;
   try {
+    const caller = foregroundContext(state);
     return Boolean(
       pending &&
-      (state.pulseWait || state.ultrasonicAdapter) &&
+      (state.pulseWait || state.ultrasonicAdapter || state.serial?.wait) &&
       pending.programFingerprint === state.programFingerprint &&
       pending.phase === state.phase &&
-      pending.programCounter === state.programCounter &&
-      pending.callContext === functionCallContext(state.activeFunction, state.functionFrames) &&
+      pending.programCounter === caller.programCounter &&
+      pending.callContext === functionCallContext(caller.activeFunction, caller.functionFrames) &&
       Array.isArray(pending.streams) &&
       pending.streams.length > 0 &&
       pending.streams.reduce(
@@ -486,7 +496,7 @@ function pendingEvaluationIsValid(state: ArduinoRuntimeState): boolean {
       Array.isArray(pending.entries) &&
       pending.entries.length > 0 &&
       pending.entries.length <= MAX_ADVANCE_STATEMENTS &&
-      pending.entries.some((entry) => entry !== null) &&
+      (state.serial?.wait || pending.entries.some((entry) => entry !== null)) &&
       validEvaluationFrontier(pending) &&
       pending.entries.every(
         (entry, index) =>
@@ -535,7 +545,7 @@ function runtimeStateIsValid(
             frame &&
             (frame.callerFunction === undefined || typeof frame.callerFunction === 'string') &&
             Number.isSafeInteger(frame.returnProgramCounter) &&
-            frame.returnProgramCounter > 0 &&
+            frame.returnProgramCounter >= (frame.interrupt ? 0 : 1) &&
             Array.isArray(frame.scopes) &&
             validScopes([{}, ...frame.scopes]),
         )) &&
@@ -584,7 +594,15 @@ function runtimeStateIsValid(
     (state.pulseWait == null ||
       (isArduinoPulseWaitState(state.pulseWait) &&
         isArduinoGpioTerminal(state.pulseWait.terminal) &&
-        state.pulseWait.deadlineMicroseconds <= MAX_CLOCK_MICROSECONDS)) &&
+        state.pulseWait.deadlineMicroseconds <= MAX_CLOCK_MICROSECONDS &&
+        (state.pulseWait.completedAtUs === undefined ||
+          (!!state.interrupts &&
+            state.pulseWait.phase === 'measure-pulse' &&
+            Number.isSafeInteger(state.pulseWait.completedAtUs) &&
+            state.pulseWait.completedAtUs >= state.pulseWait.pulseStartedAtMicroseconds! &&
+            state.pulseWait.completedAtUs <= state.pulseWait.deadlineMicroseconds &&
+            state.pulseWait.completedAtUs <=
+              microsecondsFromMilliseconds(state.virtualTimeMs))))) &&
     (state.ultrasonicAdapter == null ||
       (isArduinoGpioTerminal(state.ultrasonicAdapter.triggerTerminal) &&
         isArduinoGpioTerminal(state.ultrasonicAdapter.echoTerminal) &&
@@ -593,6 +611,17 @@ function runtimeStateIsValid(
         ))) &&
     valid(state.randomState) &&
     (state.serial === undefined || isArduinoSerialState(state.serial)) &&
+    (!state.serial?.wait ||
+      (!state.pulseWait &&
+        !state.ultrasonicAdapter &&
+        state.serial.wait.deadlineMicroseconds <= MAX_CLOCK_MICROSECONDS &&
+        (state.serial.wait.deadlineMicroseconds >=
+          (state.functionFrames?.find((frame) => frame.interrupt)?.interrupt?.resumeUs ??
+            microsecondsFromMilliseconds(state.resumeAtMs)) ||
+          // A timeout can expire inside an ISR. Its first foreground
+          // instruction is then due immediately after the ISR returns.
+          state.interrupts?.eligibleAtUs ===
+            microsecondsFromMilliseconds(state.resumeAtMs) + 1))) &&
     (state.servo === undefined || isArduinoServoRuntimeState(state.servo)) &&
     runtimeHistoryIsValid(state, history) &&
     state.variables !== null &&
@@ -652,638 +681,6 @@ function consumeStatement(state: RuntimeState): boolean {
   return true;
 }
 
-function digitalTerminalFromPin(pin: number): Terminal | null {
-  const rounded = Math.round(pin);
-  if (rounded >= 0 && rounded <= 13) return `d${rounded}`;
-  if (rounded >= 14 && rounded <= 19) return `a${rounded - 14}`;
-  return null;
-}
-
-function analogTerminalFromPin(pin: number): Terminal | null {
-  const rounded = Math.round(pin);
-  if (rounded >= 0 && rounded <= 5) return `a${rounded}`;
-  if (rounded >= 14 && rounded <= 19) return `a${rounded - 14}`;
-  return null;
-}
-
-function groundVoltage(inputs: ArduinoTerminalVoltages): number {
-  for (const terminal of ['power-gnd-1', 'power-gnd-2', 'gnd-top'] as const) {
-    const value = inputs[terminal];
-    if (value !== undefined && Number.isFinite(value)) return value;
-  }
-  return 0;
-}
-
-function referenceVoltage(inputs: ArduinoTerminalVoltages): number {
-  const measured = Number(inputs['power-5v']) - groundVoltage(inputs);
-  return Number.isFinite(measured) && measured > 0.1 ? measured : 5;
-}
-
-export function arduinoAnalogReading(inputs: ArduinoTerminalVoltages, terminal: Terminal): number {
-  const context = (inputs as ObservedArduinoInputs)[ADC_OBSERVATION];
-  if (context?.unconnected.has(terminal)) return unconnectedAdcReading(context, terminal);
-  const voltage = Number(inputs[terminal]) - groundVoltage(inputs);
-  return Math.round(
-    (clamp(voltage, 0, referenceVoltage(inputs)) / referenceVoltage(inputs)) * 1023,
-  );
-}
-
-export function arduinoDigitalReading(inputs: ArduinoTerminalVoltages, terminal: Terminal): 0 | 1 {
-  const voltage = Number(inputs[terminal]) - groundVoltage(inputs);
-  return finite(voltage) >= referenceVoltage(inputs) * 0.5 ? 1 : 0;
-}
-
-class ExpressionParser {
-  private index = 0;
-  private replayStream: number | undefined;
-
-  constructor(
-    private readonly tokens: readonly Token[],
-    private readonly state: RuntimeState,
-    private suppressed = 0,
-  ) {}
-
-  private get validateOnly(): boolean {
-    return Boolean(this.state.validateOnly || this.suppressed);
-  }
-
-  parse(): ExpressionValue {
-    const value = this.parseConditional();
-    if (this.current())
-      throw new SyntaxError(
-        `Лишний элемент «${this.current()!.value}» в выражении. Проверьте точку с запятой.`,
-      );
-    return value;
-  }
-
-  validateUnarySpan(start: number, end: number, type: ExpressionValue['type']): boolean {
-    this.index = start;
-    const value = this.parseUnary();
-    return this.index === end && value.type === type;
-  }
-
-  private current(): Token | undefined {
-    return this.tokens[this.index];
-  }
-
-  private take(value?: string): Token | undefined {
-    const token = this.current();
-    if (!token || (value !== undefined && token.value !== value)) return undefined;
-    this.index += 1;
-    return token;
-  }
-
-  private parseConditional(): ExpressionValue {
-    const condition = this.parseOr();
-    if (!this.take('?')) return condition;
-    const selected = requireNumber(condition).value !== 0;
-    if (!selected) this.suppressed++;
-    const whenTrue = this.parseConditional();
-    if (!selected) this.suppressed--;
-    if (!this.take(':')) throw new SyntaxError('Ожидается : в условном выражении.');
-    if (selected) this.suppressed++;
-    const whenFalse = this.parseConditional();
-    if (selected) this.suppressed--;
-    if (textValue(whenTrue) || textValue(whenFalse)) {
-      if (!textValue(whenTrue) || !textValue(whenFalse))
-        throw new SyntaxError('Несовместимые типы в условном выражении.');
-      const chosen = selected ? whenTrue : whenFalse;
-      return whenTrue.type === whenFalse.type ? chosen : { type: 'String', value: chosen.value };
-    }
-    const type =
-      whenTrue.type === whenFalse.type ? whenTrue.type : commonType(whenTrue.type, whenFalse.type);
-    return convertValue(selected ? whenTrue : whenFalse, type, this.validateOnly);
-  }
-
-  private parseOr(): ExpressionValue {
-    let value = this.parseAnd();
-    while (this.take('||')) {
-      const skip = requireNumber(value).value !== 0;
-      if (skip) this.suppressed++;
-      const right = this.parseAnd();
-      if (skip) this.suppressed--;
-      const truth = requireNumber(right).value !== 0;
-      value = numericValue('bool', Number(skip || truth));
-    }
-    return value;
-  }
-
-  private parseAnd(): ExpressionValue {
-    let value = this.parseEquality();
-    while (this.take('&&')) {
-      const skip = requireNumber(value).value === 0;
-      if (skip) this.suppressed++;
-      const right = this.parseEquality();
-      if (skip) this.suppressed--;
-      const truth = requireNumber(right).value !== 0;
-      value = numericValue('bool', Number(!skip && truth));
-    }
-    return value;
-  }
-
-  private parseEquality(): ExpressionValue {
-    let value = this.parseComparison();
-    while (this.current()?.value === '==' || this.current()?.value === '!=') {
-      const operator = this.take()?.value;
-      const right = this.parseComparison();
-      value = combine(operator!, value, right, this.validateOnly);
-    }
-    return value;
-  }
-
-  private parseComparison(): ExpressionValue {
-    let value = this.parseAdditive();
-    while (['<', '<=', '>', '>='].includes(this.current()?.value ?? '')) {
-      const operator = this.take()?.value;
-      const right = this.parseAdditive();
-      value = combine(operator!, value, right, this.validateOnly);
-    }
-    return value;
-  }
-
-  private parseAdditive(): ExpressionValue {
-    let value = this.parseMultiplicative();
-    while (this.current()?.value === '+' || this.current()?.value === '-') {
-      const operator = this.take()?.value;
-      const right = this.parseMultiplicative();
-      value = combine(operator!, value, right, this.validateOnly);
-    }
-    return value;
-  }
-
-  private parseMultiplicative(): ExpressionValue {
-    let value = this.parseUnary();
-    while (['*', '/', '%'].includes(this.current()?.value ?? '')) {
-      const operator = this.take()?.value;
-      const right = this.parseUnary();
-      value = combine(operator!, value, right, this.validateOnly);
-    }
-    return value;
-  }
-
-  // Only identifiers wrapped in parentheses retain scalar lvalue identity.
-  private lvalue(index = this.index): { name: string; end: number } | undefined {
-    if (this.tokens[index]?.value === '(') {
-      const inner = this.lvalue(index + 1);
-      return inner && this.tokens[inner.end]?.value === ')'
-        ? { name: inner.name, end: inner.end + 1 }
-        : undefined;
-    }
-    const token = this.tokens[index];
-    return token?.kind === 'identifier' ? { name: token.value, end: index + 1 } : undefined;
-  }
-
-  private increment(name: string, operator: string, prefix: boolean): ArduinoValue {
-    const binding = bindingFor(this.state.scopes, name);
-    if (binding.constant) throw new SyntaxError(`Нельзя изменять const «${name}».`);
-    if (binding.type === 'bool')
-      throw new SyntaxError(
-        'Инкремент bool не поддерживается; используйте присваивание true/false.',
-      );
-    const old = readBinding(this.state.scopes, name, this.validateOnly);
-    // Validation and short-circuit suppression must never write a binding.
-    if (this.validateOnly) return old;
-    assignBinding(
-      this.state.scopes,
-      name,
-      binaryValue(operator === '++' ? '+' : '-', old, numericValue('int', 1)),
-      false,
-    );
-    return prefix ? readBinding(this.state.scopes, name, false) : old;
-  }
-
-  private parseUnary(): ExpressionValue {
-    const replay = this.validateOnly ? undefined : this.state.evaluationReplay;
-    if (!replay) return this.readUnary();
-    if (this.replayStream === undefined) {
-      this.replayStream = replay.streams.findIndex(
-        (stream) =>
-          stream.length === this.tokens.length &&
-          stream.every((token, index) => token === this.tokens[index]!.value),
-      );
-      if (this.replayStream < 0) {
-        this.replayStream = replay.streams.length;
-        replay.streams.push(this.tokens.map((token) => token.value));
-      }
-    }
-    const stream = this.replayStream;
-    const key = replay.cursor++;
-    const parent = replay.stack[replay.stack.length - 1] ?? -1;
-    if (key < replay.parents.length && replay.parents[key] !== parent)
-      throw new SyntaxError('Некорректная граница продолжения выражения.');
-    replay.parents[key] = parent;
-    const cached = replay.entries[key];
-    if (cached) {
-      if (
-        cached.stream !== stream ||
-        cached.start !== this.index ||
-        cached.end > this.tokens.length
-      )
-        throw new SyntaxError('Некорректное продолжение выражения.');
-      this.index = cached.end;
-      replay.cursor = cached.next;
-      return cached.value;
-    }
-    if (key >= MAX_ADVANCE_STATEMENTS)
-      throw new SyntaxError('Превышен лимит продолжения выражения.');
-    // Reserve unfinished ancestors too, so JSON preserves occurrence identities.
-    replay.entries[key] = null;
-    const start = this.index;
-    replay.stack.push(key);
-    try {
-      const value = this.readUnary();
-      replay.entries[key] = { stream, start, end: this.index, next: replay.cursor, value };
-      return value;
-    } finally {
-      replay.stack.pop();
-    }
-  }
-
-  private readUnary(): ExpressionValue {
-    if (
-      this.current()?.value === '(' &&
-      this.tokens[this.index + 1]?.value === 'char' &&
-      this.tokens[this.index + 2]?.value === ')'
-    ) {
-      this.index += 3;
-      return convertValue(requireNumber(this.parseUnary()), 'char', this.validateOnly);
-    }
-    if (['++', '--'].includes(this.current()?.value ?? '')) {
-      const operator = this.take()!.value;
-      const target = this.lvalue();
-      if (!target) throw new SyntaxError('Инкремент требует изменяемую скалярную переменную.');
-      this.index = target.end;
-      return this.increment(target.name, operator, true);
-    }
-    if (['!', '-', '+'].includes(this.current()?.value ?? '')) {
-      const operator = this.take()!.value;
-      return unaryValue(operator, requireNumber(this.parseUnary()), this.validateOnly);
-    }
-    const target = this.lvalue();
-    if (target && ['++', '--'].includes(this.tokens[target.end]?.value ?? '')) {
-      this.index = target.end + 1;
-      return this.increment(target.name, this.tokens[target.end]!.value, false);
-    }
-    return this.parsePrimary();
-  }
-
-  private parsePrimary(): ExpressionValue {
-    let value = this.parseAtom();
-    while (textValue(value)) {
-      if (this.take('[')) {
-        const index = this.parseConditional();
-        if (!this.take(']')) throw new SyntaxError('Ожидается ].');
-        return stringMethod(value.value, 'charAt', [index]);
-      }
-      if (!this.take('.')) break;
-      const method = this.take();
-      if (value.type !== 'String' || method?.kind !== 'identifier' || !this.take('('))
-        throw new SyntaxError('Ожидается вызов метода String.');
-      const args: ExpressionValue[] = [];
-      if (this.current()?.value !== ')') {
-        do {
-          args.push(this.parseConditional());
-        } while (this.take(','));
-      }
-      if (!this.take(')')) throw new SyntaxError('Ожидается ).');
-      value = stringMethod(value.value, method.value, args, this.validateOnly);
-    }
-    return value;
-  }
-
-  private parseAtom(): ExpressionValue {
-    const token = this.take();
-    if (!token) throw new SyntaxError('Ожидается выражение.');
-    if (token.kind === 'quoted') return quotedValue(token.value);
-    if (token.kind === 'number') return parseNumericLiteral(token.value);
-    if (token.value === '(') {
-      const value = this.parseConditional();
-      if (!this.take(')')) throw new SyntaxError('Ожидается закрывающая скобка.');
-      return value;
-    }
-    if (token.kind !== 'identifier') throw new SyntaxError(`Неожиданный элемент «${token.value}».`);
-    if (token.value === 'Serial' && this.take('.')) {
-      const method = this.take();
-      if (!method || method.kind !== 'identifier' || !['available', 'read'].includes(method.value))
-        throw new SyntaxError(
-          'Поддерживаются только Serial.available() и Serial.read() в выражениях.',
-        );
-      if (!this.take('(') || !this.take(')'))
-        throw new SyntaxError(`Serial.${method.value}() не принимает аргументы.`);
-      if (this.validateOnly) return numericValue('int', method.value === 'read' ? -1 : 0);
-      if (method.value === 'available')
-        return numericValue('int', arduinoSerialAvailable(this.state.serial ?? undefined));
-      const read = readArduinoSerial(this.state.serial ?? undefined);
-      this.state.serial = read.state ?? null;
-      return numericValue('int', read.value);
-    }
-    if (this.state.servo.objects[token.value] && this.take('.')) {
-      const method = this.take();
-      if (!method || method.kind !== 'identifier' || method.value !== 'read')
-        throw new SyntaxError(
-          `Для Servo object «${token.value}» в выражении поддерживается только read().`,
-        );
-      if (!this.take('(') || !this.take(')'))
-        throw new SyntaxError(`${token.value}.read() не принимает аргументы.`);
-      return numericValue(
-        'int',
-        this.state.validateOnly ? 0 : readArduinoServo(this.state.servo, token.value),
-      );
-    }
-    if (this.current()?.value === '(') {
-      this.take('(');
-      const macro = ['min', 'max', 'abs', 'constrain'].includes(token.value);
-      const argumentsList: ExpressionValue[] = [];
-      const argumentTokens: Array<readonly Token[]> = [];
-      if (this.current()?.value !== ')') {
-        do {
-          const start = this.index;
-          if (macro) this.suppressed++;
-          argumentsList.push(this.parseConditional());
-          if (macro) this.suppressed--;
-          argumentTokens.push(this.tokens.slice(start, this.index));
-        } while (this.take(','));
-      }
-      if (!this.take(')')) throw new SyntaxError('Ожидается закрывающая скобка вызова.');
-      if (token.value === 'String') return makeString(argumentsList, this.validateOnly);
-      const numbers = argumentsList.map(requireNumber);
-      if (token.value === 'char') {
-        if (numbers.length !== 1) throw new SyntaxError('char() требует один аргумент.');
-        return convertValue(numbers[0]!, 'char', this.validateOnly);
-      }
-      if (macro) return this.macro(token.value, numbers, argumentTokens);
-      return this.call(token.value, numbers);
-    }
-    return (
-      lexicalValue(token) ?? expressionBinding(this.state.scopes, token.value, this.validateOnly)
-    );
-  }
-
-  // Arduino.h defines these as conditional macros, not eager JS functions.
-  // Parse/type-check every argument, but evaluate only the selected branches,
-  // including repeated reads in the selected macro expansion.
-  private macro(
-    name: string,
-    types: readonly ArduinoValue[],
-    tokens: readonly (readonly Token[])[],
-  ): ArduinoValue {
-    validateCallArguments(name, types.length, true);
-    const conditionalType = (a: ArduinoNumericType, b: ArduinoNumericType): ArduinoNumericType =>
-      a === b ? a : commonType(a, b);
-    const type =
-      name === 'abs'
-        ? conditionalType(types[0]!.type, unaryValue('-', types[0]!, true).type)
-        : name === 'constrain'
-          ? conditionalType(types[1]!.type, conditionalType(types[2]!.type, types[0]!.type))
-          : conditionalType(types[0]!.type, types[1]!.type);
-    if (this.validateOnly) return zeroValue(type);
-    const read = (index: number): ArduinoValue =>
-      requireNumber(new ExpressionParser(tokens[index]!, this.state).parse());
-    let value: ArduinoValue;
-    if (name === 'abs')
-      value = binaryValue('>', read(0), zeroValue()).value ? read(0) : unaryValue('-', read(0));
-    else if (name === 'constrain')
-      value = binaryValue('<', read(0), read(1)).value
-        ? read(1)
-        : binaryValue('>', read(0), read(2)).value
-          ? read(2)
-          : read(0);
-    else
-      value = binaryValue(name === 'min' ? '<' : '>', read(0), read(1)).value ? read(0) : read(1);
-    return convertValue(value, type);
-  }
-
-  call(name: string, argumentsList: readonly ArduinoValue[]): ArduinoValue {
-    validateCallArguments(name, argumentsList.length, true);
-    if (this.state.scopes.some((scope) => scope.has(name)))
-      throw new SyntaxError(`«${name}» — переменная, а не функция.`);
-    const lower = name.toLowerCase();
-    if (lower === 'random')
-      return this.validateOnly ? zeroValue('long') : draw(this.state, argumentsList);
-    if (lower === 'analogread') {
-      if (this.validateOnly) return zeroValue();
-      const terminal = analogTerminalFromPin(convertValue(argumentsList[0]!, 'byte').value);
-      return numericValue('int', terminal ? arduinoAnalogReading(this.state.inputs, terminal) : 0);
-    }
-    if (lower === 'digitalread') {
-      if (this.validateOnly) return zeroValue();
-      const terminal = digitalTerminalFromPin(convertValue(argumentsList[0]!, 'byte').value);
-      return numericValue('int', terminal ? arduinoDigitalReading(this.state.inputs, terminal) : 0);
-    }
-    if (lower === 'map') {
-      const [value, fromLow, fromHigh, toLow, toHigh] = argumentsList.map((arg) =>
-        convertValue(arg, 'long', this.validateOnly),
-      );
-      const binary = (operator: string, a: ArduinoValue, b: ArduinoValue): ArduinoValue =>
-        binaryValue(operator, a, b, this.validateOnly);
-      return binary(
-        '+',
-        binary(
-          '/',
-          binary('*', binary('-', value!, fromLow!), binary('-', toHigh!, toLow!)),
-          binary('-', fromHigh!, fromLow!),
-        ),
-        toLow!,
-      );
-    }
-    if (lower === 'millis')
-      return this.validateOnly
-        ? zeroValue('unsigned long')
-        : numericValue('unsigned long', Math.floor(this.state.simulationTimeMs) % 4294967296);
-    if (lower === 'micros')
-      return this.validateOnly
-        ? zeroValue('unsigned long')
-        : numericValue(
-            'unsigned long',
-            microsecondsFromMilliseconds(this.state.simulationTimeMs) % 4294967296,
-          );
-    if (lower === 'readultrasoniccm') {
-      if (this.validateOnly) return zeroValue('float');
-      const triggerTerminal = digitalTerminalFromPin(convertValue(argumentsList[0]!, 'byte').value);
-      const echoTerminal = digitalTerminalFromPin(convertValue(argumentsList[1]!, 'byte').value);
-      if (!triggerTerminal || !echoTerminal) return zeroValue('float');
-      const nowMicroseconds = microsecondsFromMilliseconds(this.state.simulationTimeMs);
-      const pending = this.state.ultrasonicAdapter;
-      if (
-        pending &&
-        (pending.triggerTerminal !== triggerTerminal || pending.echoTerminal !== echoTerminal)
-      )
-        throw new SyntaxError('Продолжение readUltrasonicCm() не соответствует текущему вызову.');
-      if (!pending) {
-        this.state.actions.push(
-          { kind: 'pin-mode', terminal: triggerTerminal, mode: 'OUTPUT' },
-          { kind: 'write', terminal: triggerTerminal, targetVoltage: 0 },
-        );
-        this.state.ultrasonicAdapter = {
-          triggerTerminal,
-          echoTerminal,
-          phase: 'trigger-low-delay',
-        };
-        throw new ArduinoUltrasonicAdapterWaitSignal(
-          Math.min(MAX_CLOCK_MICROSECONDS, nowMicroseconds + 2),
-        );
-      }
-      if (pending.phase === 'trigger-low-delay') {
-        this.state.actions.push({
-          kind: 'write',
-          terminal: triggerTerminal,
-          targetVoltage: 5,
-        });
-        this.state.ultrasonicAdapter = {
-          triggerTerminal,
-          echoTerminal,
-          phase: 'trigger-high-delay',
-        };
-        throw new ArduinoUltrasonicAdapterWaitSignal(
-          Math.min(MAX_CLOCK_MICROSECONDS, nowMicroseconds + 10),
-        );
-      }
-      if (pending.phase === 'trigger-high-delay') {
-        this.state.actions.push(
-          { kind: 'write', terminal: triggerTerminal, targetVoltage: 0 },
-          { kind: 'pin-mode', terminal: echoTerminal, mode: 'INPUT' },
-        );
-        this.state.ultrasonicAdapter = { triggerTerminal, echoTerminal, phase: 'pulse' };
-        throw new ArduinoUltrasonicAdapterWaitSignal(
-          Math.min(MAX_CLOCK_MICROSECONDS, nowMicroseconds + 1),
-        );
-      }
-      const duration = this.call('pulseIn', [argumentsList[1]!, numericValue('byte', 1)]);
-      this.state.ultrasonicAdapter = null;
-      return numericValue('float', duration.value * 0.01723);
-    }
-    if (lower === 'pulsein') {
-      if (this.validateOnly) return zeroValue('unsigned long');
-      const terminal = digitalTerminalFromPin(convertValue(argumentsList[0]!, 'byte').value);
-      const target = convertValue(argumentsList[1]!, 'byte').value;
-      if (target !== 0 && target !== 1)
-        throw new SyntaxError('pulseIn() принимает только HIGH или LOW как состояние импульса.');
-      if (!terminal) return zeroValue('unsigned long');
-      const timeoutMicroseconds = argumentsList[2]
-        ? convertValue(argumentsList[2], 'unsigned long').value
-        : DEFAULT_PULSE_IN_TIMEOUT_US;
-      const nowMicroseconds = microsecondsFromMilliseconds(this.state.simulationTimeMs);
-      const targetHigh = target === 1;
-      const targetActive =
-        (arduinoDigitalReading(this.state.inputs, terminal) !== 0) === targetHigh;
-      const pending = this.state.pulseWait;
-      if (
-        pending &&
-        (pending.terminal !== terminal ||
-          pending.targetHigh !== targetHigh ||
-          pending.timeoutMicroseconds !== timeoutMicroseconds)
-      )
-        throw new SyntaxError('Продолжение pulseIn() не соответствует текущему вызову.');
-      const step = pending
-        ? advanceArduinoPulseWait(pending, nowMicroseconds, targetActive)
-        : beginArduinoPulseWait(
-            terminal,
-            targetHigh,
-            timeoutMicroseconds,
-            nowMicroseconds,
-            Math.min(MAX_CLOCK_MICROSECONDS, nowMicroseconds + timeoutMicroseconds),
-            targetActive,
-          );
-      if (step.status === 'done') {
-        this.state.pulseWait = null;
-        return numericValue('unsigned long', step.durationMicroseconds % 4294967296);
-      }
-      this.state.pulseWait = step.state;
-      throw new ArduinoPulseWaitSignal(step.state.deadlineMicroseconds);
-    }
-    throw new SyntaxError(`Команда «${name}» не поддерживается.`);
-  }
-}
-
-function evaluate(expression: string, state: RuntimeState): number {
-  return evaluateValue(expression, state).value;
-}
-
-function evaluateValue(expression: string, state: RuntimeState): ArduinoValue {
-  return requireNumber(evaluateAny(expression, state));
-}
-
-function evaluateAny(expression: string, state: RuntimeState): ExpressionValue {
-  const prepared = state.expressions?.[expression];
-  if (prepared?.syntax && !state.evaluationReplay) return evaluateSyntax(prepared.syntax, state);
-  const tokens = prepared?.syntax
-    ? tokenize(expression)
-    : (prepared?.tokens ?? tokenize(expression));
-  state.prepareExpression?.(expression, tokens);
-  return new ExpressionParser(tokens, state).parse();
-}
-
-function evaluateSyntax(
-  node: ExpressionSyntax,
-  state: RuntimeState,
-  suppressed = false,
-): ArduinoValue {
-  const validateOnly = Boolean(state.validateOnly || suppressed);
-  if (node.kind === 'literal') return node.value;
-  if (node.kind === 'binding') return readBinding(state.scopes, node.name, validateOnly);
-  if (node.kind === 'unary')
-    return unaryValue(node.operator, evaluateSyntax(node.operand, state, suppressed), validateOnly);
-  if (node.kind === 'conditional') {
-    const selected = evaluateSyntax(node.condition, state, suppressed).value !== 0;
-    const whenTrue = evaluateSyntax(node.whenTrue, state, suppressed || !selected);
-    const whenFalse = evaluateSyntax(node.whenFalse, state, suppressed || selected);
-    const type =
-      whenTrue.type === whenFalse.type ? whenTrue.type : commonType(whenTrue.type, whenFalse.type);
-    return convertValue(selected ? whenTrue : whenFalse, type, validateOnly);
-  }
-  if (node.kind === 'call') {
-    if (
-      state.ownedClockCalls &&
-      node.args.length === 0 &&
-      (node.name === 'millis' || node.name === 'micros')
-    )
-      return state.ownedClockCalls.adapters[suppressed ? 1 : 0].call(
-        node.name,
-        state.ownedClockCalls.arguments,
-      );
-    const args = node.args.map((arg) => evaluateSyntax(arg, state, suppressed));
-    return new ExpressionParser([], state, Number(suppressed)).call(node.name, args);
-  }
-  const left = evaluateSyntax(node.left, state, suppressed);
-  const skip =
-    node.operator === '||' ? left.value !== 0 : node.operator === '&&' && left.value === 0;
-  const right = evaluateSyntax(node.right, state, suppressed || skip);
-  if (node.operator === '||') return numericValue('bool', Number(skip || right.value !== 0));
-  if (node.operator === '&&') return numericValue('bool', Number(!skip && right.value !== 0));
-  return binaryValue(node.operator, left, right, validateOnly);
-}
-
-function validateCallArguments(name: string, count: number, expression = false): void {
-  const valueCalls: Readonly<Record<string, readonly [number, number]>> = {
-    random: [0, 2],
-    digitalRead: [1, 1],
-    analogRead: [1, 1],
-    millis: [0, 0],
-    micros: [0, 0],
-    pulseIn: [2, 3],
-    readUltrasonicCm: [2, 2],
-    map: [5, 5],
-    constrain: [3, 3],
-    abs: [1, 1],
-    min: [2, 2],
-    max: [2, 2],
-  };
-  const commandCalls: Readonly<Record<string, readonly [number, number]>> = {
-    randomSeed: [1, 1],
-    pinMode: [2, 2],
-    digitalWrite: [2, 2],
-    analogWrite: [2, 2],
-    delay: [1, 1],
-    delayMicroseconds: [1, 1],
-    tone: [2, 3],
-    noTone: [1, 1],
-  };
-  const range = valueCalls[name] ?? (expression ? undefined : commandCalls[name]);
-  if (!range) throw new SyntaxError(`Команда «${name}» не поддерживается в этом выражении.`);
-  if (count < range[0] || count > range[1])
-    throw new SyntaxError(`Неверное число аргументов ${name}().`);
-}
-
 function functionBody(source: string, name: 'setup' | 'loop', syntax = source): string | null {
   const declaration = new RegExp(`\\bvoid\\s+${name}\\s*\\(\\s*(?:void\\s*)?\\)\\s*\\{`).exec(
     syntax,
@@ -1306,8 +703,8 @@ function functionBody(source: string, name: 'setup' | 'loop', syntax = source): 
 function balancedSlice(
   source: string,
   start: number,
-  open: '(' | '{',
-  close: ')' | '}',
+  open: '(' | '{' | '[',
+  close: ')' | '}' | ']',
 ): { readonly content: string; readonly end: number } | null {
   if (source[start] !== open) return null;
   let depth = 1;
@@ -1344,14 +741,47 @@ function splitArguments(source: string): readonly string[] {
 }
 
 function executeSerialMemberStatement(statement: string, state: RuntimeState): boolean {
-  const call = /^Serial\s*\.\s*(begin|print|println)\s*\(([\s\S]*)\)$/.exec(statement);
+  const call = /^Serial\s*\.\s*([A-Za-z_]\w*)\s*\(([\s\S]*)\)$/.exec(statement);
   if (!call) return false;
   const method = call[1]!;
   const argumentsList = splitArduinoSerialArguments(call[2] ?? '');
-  const expected = method === 'begin' || method === 'print' ? [1, 1] : [0, 1];
+  if (!['begin', 'end', 'print', 'println', 'setTimeout'].includes(method)) {
+    evaluateAny(statement, state);
+    return true;
+  }
+  const expected =
+    method === 'end'
+      ? [0, 0]
+      : method === 'print'
+        ? [1, 2]
+        : method === 'println'
+          ? [0, 2]
+          : [1, 1];
   if (argumentsList.length < expected[0] || argumentsList.length > expected[1])
     throw new SyntaxError(`Serial.${method}() получил неверное число аргументов.`);
 
+  if (method === 'end') {
+    if (!state.validateOnly && state.serial)
+      state.serial = {
+        ...state.serial,
+        begun: false,
+        baudRate: undefined,
+        rx: [],
+        txPrefix: undefined,
+      };
+    return true;
+  }
+  if (method === 'setTimeout') {
+    const ms = evaluateValue(argumentsList[0]!, state);
+    if (!state.validateOnly) {
+      if (!Number.isSafeInteger(ms.value) || ms.value < 0 || ms.value > 0xffffffff)
+        throw new SyntaxError(
+          'Serial.setTimeout() требует целое число миллисекунд от 0 до 4294967295.',
+        );
+      state.serial = { ...(state.serial ?? initialArduinoSerialState()), timeoutMs: ms.value };
+    }
+    return true;
+  }
   if (method === 'begin') {
     const rawBaud = evaluateValue(argumentsList[0]!, state);
     const baud = convertValue(rawBaud, 'unsigned long', state.validateOnly).value;
@@ -1371,7 +801,18 @@ function executeSerialMemberStatement(statement: string, state: RuntimeState): b
       : arg.startsWith('"') && quotedEnd(arg, 0) === arg.length - 1
         ? parseArduinoSerialStringLiteral(arg)
         : null;
-  const text = literal ?? serialBytes(evaluateAny(arg!, state));
+  const format = argumentsList[1];
+  if (literal !== null && format !== undefined)
+    throw new SyntaxError('Формат Serial применяется только к числу.');
+  const text =
+    literal ??
+    (format !== undefined
+      ? formattedSerialBytes(
+          evaluateAny(arg!, state),
+          evaluateValue(format, state),
+          Boolean(state.validateOnly),
+        )
+      : serialBytes(evaluateAny(arg!, state)));
   if (!state.validateOnly) {
     const append = literal === null ? appendArduinoSerialBytes : appendArduinoSerialTx;
     state.serial = append(
@@ -1411,6 +852,31 @@ function executeServoMemberStatement(statement: string, state: RuntimeState): bo
   return true;
 }
 
+function subscripts(source: string, start: number) {
+  const indices: string[] = [];
+  let end = start;
+  while (source[end] === '[') {
+    const part = balancedSlice(source, end, '[', ']');
+    if (!part || indices.length === 2) return null;
+    indices.push(part.content.trim());
+    end = skipWhitespace(source, part.end);
+  }
+  return { indices, rest: source.slice(end) };
+}
+
+function parseAssignment(compact: string): readonly string[] | null {
+  const scalar = /^([A-Za-z_]\w*)\s*(=|\+=|-=|\*=|\/=|%=)\s*([\s\S]+)$/.exec(compact);
+  if (scalar) return scalar.slice();
+  const prefix = /^([A-Za-z_]\w*)\s*\[/.exec(compact);
+  if (!prefix) return null;
+  const target = subscripts(compact, prefix[0].length - 1);
+  if (!target) return null;
+  const assignment = /^(=|\+=|-=|\*=|\/=|%=)\s*([\s\S]+)$/.exec(target.rest);
+  return assignment
+    ? [compact, prefix[1]!, assignment[1]!, assignment[2]!, ...target.indices]
+    : null;
+}
+
 function prepareStatement(statement: string): PreparedStatement {
   const compact = statement.trim();
   // Plain capture arrays retain no RegExp input/groups metadata outside the byte budget.
@@ -1419,8 +885,7 @@ function prepareStatement(statement: string): PreparedStatement {
     compact,
     member: /^[A-Za-z_]\w*\s*\./.test(compact),
     declaration: parseDeclaration(compact),
-    assignment:
-      /^([A-Za-z_]\w*)\s*(=|\+=|-=|\*=|\/=|%=)\s*([\s\S]+)$/.exec(compact)?.slice() ?? null,
+    assignment: parseAssignment(compact),
     increment: /^(?:\+\+|--)?([A-Za-z_]\w*)(\+\+|--)?$/.exec(compact)?.slice() ?? null,
     call,
     arguments: call ? splitArguments(call[2] ?? '') : [],
@@ -1434,6 +899,23 @@ function executeSimpleStatement(
 ): void {
   const compact = prepared ? prepared.compact : statement.trim();
   if (!compact || !consumeStatement(state)) return;
+  if (
+    (state.interruptController || state.checkHandler) &&
+    executeInterruptCommand(
+      compact,
+      splitArguments,
+      (arg) => evaluate(arg, state),
+      (name) => {
+        if (state.scopes.some((scope) => scope.has(name)))
+          throw new SyntaxError('Обработчик должен быть функцией.');
+        state.checkHandler?.(name);
+      },
+      (pin) => !!arduinoDigitalReading(state.inputs, pin),
+      microsecondsFromMilliseconds(state.simulationTimeMs),
+      state.interruptController,
+    )
+  )
+    return;
   if (
     (!prepared || prepared.member) &&
     (executeSerialMemberStatement(compact, state) ||
@@ -1449,30 +931,34 @@ function executeSimpleStatement(
     declareVariable(declaration, state);
     return;
   }
-  const assignment = prepared
-    ? prepared.assignment
-    : /^([A-Za-z_]\w*)\s*(=|\+=|-=|\*=|\/=|%=)\s*([\s\S]+)$/.exec(compact);
+  const assignment = prepared ? prepared.assignment : parseAssignment(compact);
   if (assignment) {
     const name = assignment[1]!;
     const binding = bindingFor(state.scopes, name);
     if (binding.type === 'String') {
+      if (assignment.length > 4)
+        throw new SyntaxError('Запись по индексу String не поддерживается.');
       const check = Boolean(state.validateOnly);
       const rhs = evaluateAny(assignment[3]!, state);
       const result = assignment[2] === '=' ? rhs : combine(assignment[2]![0]!, binding, rhs, check);
       setText(state.scopes, name, result, check);
       return;
     }
+    const indices =
+      assignment.length > 4
+        ? assignment.slice(4).map((index) => evaluateValue(index, state))
+        : undefined;
     const value = evaluateValue(assignment[3]!, state);
     const result =
       assignment[2] === '='
         ? value
         : binaryValue(
             assignment[2]![0]!,
-            readBinding(state.scopes, name, Boolean(state.validateOnly)),
+            readBinding(state.scopes, name, Boolean(state.validateOnly), indices),
             value,
             state.validateOnly,
           );
-    assignBinding(state.scopes, name, result, Boolean(state.validateOnly));
+    assignBinding(state.scopes, name, result, Boolean(state.validateOnly), indices);
     return;
   }
   const increment = prepared
@@ -1498,6 +984,13 @@ function executeSimpleStatement(
   }
 
   const call = prepared ? prepared.call : /^([A-Za-z_]\w*)\s*\(([\s\S]*)\)$/.exec(compact);
+  if (
+    !call &&
+    /^(?:\+\+|--)\s*[A-Za-z_]\w*\s*\[|^[A-Za-z_]\w*\s*\[[\s\S]*\]\s*(?:\+\+|--)$/.test(compact)
+  ) {
+    evaluateValue(compact, state);
+    return;
+  }
   if (!call)
     throw new SyntaxError('Не удалось разобрать команду. Проверьте синтаксис и точку с запятой.');
   const name = call[1]!.toLowerCase();
@@ -2123,22 +1616,97 @@ interface GlobalDeclaration {
   readonly type: ArduinoNumericType | 'String';
   readonly constant: boolean;
   readonly initializer?: string;
+  readonly dimensions?: readonly string[];
   readonly line?: number;
 }
 
 function parseDeclaration(statement: string): GlobalDeclaration | null {
   const match =
-    /^(const\s+)?(unsigned\s+long|unsigned\s+int|int|long|float|double|bool|boolean|byte|char|String)\s+([A-Za-z_]\w*)\s*(?:=\s*([\s\S]+))?$/.exec(
+    /^((?:const\s+(?:volatile\s+)?|volatile\s+(?:const\s+)?))?(unsigned\s+long|unsigned\s+int|int|long|float|double|bool|boolean|byte|char|String)\s+([A-Za-z_]\w*)\s*(?:=\s*([\s\S]+)|(\[[\s\S]*))?$/.exec(
       statement.trim(),
     );
   if (!match) return null;
   const type = match[2]!.replace(/\s+/g, ' ');
+  const array = match[5] ? subscripts(match[5], 0) : null;
+  const initializer = array ? array.rest.replace(/^=\s*(?=\{)/, '') : match[4];
   return {
     name: match[3]!,
     type: (type === 'boolean' ? 'bool' : type) as GlobalDeclaration['type'],
-    constant: Boolean(match[1]),
-    ...(match[4] ? { initializer: match[4] } : {}),
+    constant: Boolean(match[1]?.includes('const')),
+    ...(match[5] ? { dimensions: array ? array.indices : [] } : {}),
+    ...(initializer ? { initializer } : {}),
   };
+}
+
+// Keep only syntax, never a resolved size, initializer value or live binding.
+const arrayLists = new WeakMap<GlobalDeclaration, ReturnType<typeof arrayInitializer>>();
+
+function declareArray(declaration: GlobalDeclaration, state: RuntimeState, global: boolean): void {
+  const { name, type, constant, initializer } = declaration;
+  const sizes = declaration.dimensions!;
+  if (type === 'String' || !sizes.length || sizes[1] === '')
+    throw new SyntaxError('Поддерживаются числовые массивы с одним или двумя измерениями.');
+  let entries = arrayLists.get(declaration);
+  if (!entries) {
+    entries = initializer ? arrayInitializer(initializer) : [];
+    // Do not leak or replay a partially initialized binding across a wait.
+    if (
+      entries
+        .flat()
+        .some((expression) =>
+          tokenize(expression).some((token) => token.kind === 'identifier' && token.value === name),
+        )
+    )
+      throw new SyntaxError(`Массив «${name}» доступен только после завершения инициализации.`);
+    arrayLists.set(declaration, entries);
+  }
+  const count = (expression: string): number | undefined => {
+    const n = evaluateValue(expression, state);
+    if (n.type === 'float' || n.type === 'double')
+      throw new SyntaxError('Размер массива должен быть целым числом.');
+    // Validation reads symbolic bindings as zero. Check their actual size
+    // when the declaration executes, without evaluating any input twice.
+    if (state.validateOnly && !/^[+-]?\s*\d+$/.test(expression)) return undefined;
+    if (n.value < 1 || n.value > ARRAY_CELL_LIMIT)
+      throw new SyntaxError(`Размер массива «${name}» должен быть от 1 до ${ARRAY_CELL_LIMIT}.`);
+    return n.value;
+  };
+  const size = sizes[0] ? count(sizes[0]) : undefined;
+  const columns = sizes[1] ? count(sizes[1]) : 1;
+  const nested = entries.some(Array.isArray);
+  if (nested && (sizes.length !== 2 || !entries.every(Array.isArray)))
+    throw new SyntaxError('Укажите отдельный список значений для каждой строки массива.');
+  const rows = nested ? entries.length : Math.ceil(entries.length / (columns ?? 1));
+  if (!sizes[0] && !rows) throw new SyntaxError(`Укажите размер массива «${name}».`);
+  if (
+    (size && (nested || columns) && rows > size) ||
+    (columns && entries.some((row) => Array.isArray(row) && row.length > columns))
+  )
+    throw new SyntaxError(`Слишком много значений для массива «${name}».`);
+  const dimensions = [size ?? rows];
+  if (sizes.length === 2) dimensions.push(columns ?? 1);
+  const length = dimensions[0]! * (columns ?? 1);
+  if (length > ARRAY_CELL_LIMIT)
+    throw new SyntaxError(`В массиве «${name}» допустимо до ${ARRAY_CELL_LIMIT} элементов.`);
+  const scope = state.scopes[state.scopes.length - 1]!;
+  const values = new Array<number | null>(state.validateOnly ? 0 : length).fill(
+    global || initializer ? 0 : null,
+  );
+  scope.set(name, { type, constant, value: null, array: { dimensions, values } });
+  try {
+    let offset = 0;
+    for (const entry of entries) {
+      const start = offset;
+      for (const expression of typeof entry === 'string' ? [entry] : entry) {
+        const value = convertValue(evaluateValue(expression, state), type, state.validateOnly);
+        if (!state.validateOnly) values[offset++] = value.value;
+      }
+      if (nested) offset = start + (columns ?? 1);
+    }
+  } catch (error) {
+    scope.delete(name);
+    throw error;
+  }
 }
 
 function declareVariable(
@@ -2150,13 +1718,14 @@ function declareVariable(
   const scope = state.scopes[state.scopes.length - 1]!;
   if (scope.has(name)) throw new SyntaxError(`Повторное объявление «${name}» в одной области.`);
   if (
-    /^(?:true|false|HIGH|LOW|INPUT|OUTPUT|INPUT_PULLUP|LED_BUILTIN|A[0-5]|int|long|float|double|bool|boolean|byte|char|String|HEX|BIN|DEC|OCT|const|unsigned|void|if|else|for|while|do|break|continue|switch)$/.test(
+    /^(?:true|false|HIGH|LOW|INPUT|OUTPUT|INPUT_PULLUP|LED_BUILTIN|A[0-5]|int|long|float|double|bool|boolean|byte|char|String|HEX|BIN|DEC|OCT|const|volatile|CHANGE|RISING|FALLING|Timer1|unsigned|void|if|else|for|while|do|break|continue|switch)$/.test(
       name,
     )
   )
     throw new SyntaxError(`Зарезервированное имя «${name}».`);
   if (constant && !initializer)
     throw new SyntaxError(`const «${name}» требует начального значения.`);
+  if (declaration.dimensions) return declareArray(declaration, state, global);
   if (type === 'String') {
     const value = initializer ? stringBytes(evaluateAny(initializer, state)) : '';
     scope.set(name, { type, constant, value });
@@ -2189,6 +1758,13 @@ function globalDeclarations(
   for (let index = 0; index < source.length; index += 1) {
     if (source[index] === '"' || source[index] === "'") {
       index = quotedEnd(source, index);
+      continue;
+    }
+    if (source[index] === '{' && depth === 0 && /\]\s*=?\s*$/.test(source.slice(start, index))) {
+      // Initializer braces belong to the declaration up to its semicolon.
+      const list = balancedSlice(source, index, '{', '}');
+      if (!list) break;
+      index = list.end - 1;
       continue;
     }
     if (source[index] === '{') {
@@ -2241,6 +1817,7 @@ function initializeGlobals(
 interface ArduinoProgramCompilation {
   readonly cleanSource: string;
   readonly fingerprint: string;
+  readonly interruptHandlers?: readonly string[];
   readonly declarations: readonly GlobalDeclaration[];
   readonly servoDeclarations: readonly string[];
   readonly setupInstructions: readonly CompiledInstruction[];
@@ -2299,22 +1876,39 @@ function functionFramesMatch(
     !compilation.functions ||
     !state.functionFrames?.length ||
     !Array.from(state.scopes).every(Boolean) ||
-    (state.phase === 'loop' && !state.loopIterationActive)
+    (state.phase === 'loop' && !state.loopIterationActive && !state.functionFrames[0]?.interrupt)
   )
     return false;
   let caller: string | undefined;
+  let interrupt = false;
   for (const frame of state.functionFrames) {
     if (frame.callerFunction !== caller) return false;
     const stream = runtimeInstructions(compilation, state.phase, caller);
     const instruction = stream[frame.returnProgramCounter - 1];
     if (
-      instruction?.kind !== 'user-call' ||
+      frame.returnProgramCounter > stream.length ||
       frame.scopes.length !== instructionScopeDepth(stream, frame.returnProgramCounter) - 1
     )
       return false;
     if (caller !== undefined && !functionParametersMatch(compilation, caller, frame.scopes[0]))
       return false;
-    caller = instruction.name;
+    if (frame.interrupt !== undefined) {
+      if (
+        interrupt ||
+        !frame.interrupt ||
+        !state.interrupts ||
+        !compilation.interruptHandlers?.includes(frame.interrupt.handler) ||
+        !Number.isSafeInteger(frame.interrupt.resumeUs) ||
+        frame.interrupt.resumeUs < 0 ||
+        frame.interrupt.resumeUs > MAX_CLOCK_MICROSECONDS
+      )
+        return false;
+      interrupt = true;
+      caller = frame.interrupt.handler;
+    } else {
+      if (instruction?.kind !== 'user-call') return false;
+      caller = instruction.name;
+    }
   }
   return (
     caller === state.activeFunction &&
@@ -2469,7 +2063,10 @@ function compileArduinoProgram(source: string): ArduinoProgramCompilation {
     if (instruction.kind === 'simple' && instruction.prepared) freezeSyntax(instruction.prepared);
     Object.freeze(instruction);
   }
-  for (const declaration of compilation.declarations) Object.freeze(declaration);
+  for (const declaration of compilation.declarations) {
+    if (declaration.dimensions) Object.freeze(declaration.dimensions);
+    Object.freeze(declaration);
+  }
   Object.freeze(compilation.declarations);
   Object.freeze(compilation.servoDeclarations);
   Object.freeze(compilation.setupInstructions);
@@ -2498,6 +2095,11 @@ function compileUncachedArduinoProgram(source: string): ArduinoProgramCompilatio
   const locations = new Map<object, { start: number; length: number }>();
   const helpers = parseArduinoVoidFunctions(cleanSource);
   const functionSyntax = maskArduinoFunctionSyntax(cleanSource);
+  const usesInterrupts =
+    /\b(?:Timer1\s*\.|(?:attachInterrupt|detachInterrupt|interrupts|noInterrupts)\s*\()/.test(
+      functionSyntax,
+    );
+  const interruptHandlers = new Set<string>();
   // Retain numeric expression compilation in mixed sketches, including GPIO
   // calculations that share a loop with a String-based command parser.
   const textNames = new Set(
@@ -2648,12 +2250,44 @@ function compileUncachedArduinoProgram(source: string): ArduinoProgramCompilatio
       servo: initialArduinoServoRuntimeState(servoDeclarations),
       simulationTimeMs: 0,
       statementCount: 0,
+      ...(usesInterrupts
+        ? {
+            checkHandler(name: string) {
+              const fn = functions[name];
+              if (!fn || fn.definition.parameters.length)
+                throw new SyntaxError(
+                  'Обработчик прерывания должен быть функцией void без параметров.',
+                );
+              const visited = new Set<string>();
+              const check = (id: string) => {
+                if (visited.has(id)) return;
+                visited.add(id);
+                const body = functions[id]!;
+                if (
+                  /\b(?:delay|delayMicroseconds|pulseIn|readUltrasonicCm|Serial\s*\.\s*(?:readString(?:Until)?|parseInt|parseFloat))\s*\(/.test(
+                    maskArduinoFunctionSyntax(body.definition.body),
+                  )
+                )
+                  throw new SyntaxError(
+                    'В обработчике прерывания нельзя использовать команды ожидания.',
+                  );
+                for (const action of body.instructions)
+                  if (action.kind === 'user-call') check(action.name);
+              };
+              check(name);
+              interruptHandlers.add(name);
+            },
+          }
+        : {}),
       prepareExpression(expression, tokens) {
         if (!Object.hasOwn(expressions, expression))
-          expressions[expression] =
-            textNames.size && tokens.some((token) => textNames.has(token.value))
-              ? { tokens }
-              : prepareExpression(tokens);
+          expressions[expression] = tokens.some(
+            (token) =>
+              (textNames.size && textNames.has(token.value)) ||
+              interruptMode(token.value) !== undefined,
+          )
+            ? { tokens }
+            : prepareExpression(tokens);
       },
     };
     let position = { start: 0, length: 0 };
@@ -2805,6 +2439,7 @@ function compileUncachedArduinoProgram(source: string): ArduinoProgramCompilatio
   return {
     cleanSource,
     fingerprint: programFingerprint(source),
+    ...(usesInterrupts ? { interruptHandlers: Object.freeze([...interruptHandlers]) } : {}),
     declarations,
     servoDeclarations,
     setupInstructions,
@@ -2851,6 +2486,26 @@ export function ownedArduinoRuntimeStateMatchesProgram(
   return runtimeStateMatchesProgram(source, state, verifiedRuntimeHistory(owner, state));
 }
 
+// Check immutable extents without replaying calls, input reads or increments.
+function arrayExtent(
+  node: ExpressionSyntax | undefined,
+  globals: ArduinoScopeSnapshot,
+): ArduinoValue | undefined {
+  if (!node) return undefined;
+  if (node.kind === 'literal') return node.value;
+  if (node.kind === 'binding') {
+    const value = globals[node.name];
+    if (value?.constant && value.type !== 'String' && value.value !== null)
+      return numericValue(value.type, value.value);
+  }
+  if (node.kind === 'binary' && ['+', '-', '*', '/', '%'].includes(node.operator)) {
+    const a = arrayExtent(node.left, globals);
+    const b = arrayExtent(node.right, globals);
+    if (a && b) return binaryValue(node.operator, a, b, false);
+  }
+  return undefined;
+}
+
 function runtimeStateMatchesProgram(
   source: string,
   state: ArduinoRuntimeState,
@@ -2858,9 +2513,64 @@ function runtimeStateMatchesProgram(
 ): boolean {
   if (!state || !runtimeStateIsValid(state, history)) return false;
   const compilation = compileArduinoProgram(source);
+  if (
+    compilation.interruptHandlers
+      ? !state.interrupts ||
+        !validArduinoInterrupts(
+          state.interrupts,
+          compilation.interruptHandlers,
+          MAX_CLOCK_MICROSECONDS,
+        )
+      : state.interrupts !== undefined
+  )
+    return false;
   if (!functionFramesMatch(compilation, state)) return false;
+  for (const declaration of compilation.declarations) {
+    const sizes = declaration.dimensions;
+    const binding = state.scopes[0]?.[declaration.name];
+    if (!sizes) {
+      if (binding?.type !== 'String' && binding?.array) return false;
+      continue;
+    }
+    if (!binding || binding.type === 'String') return false;
+    const array = binding.array;
+    if (
+      !array ||
+      binding.type !== declaration.type ||
+      binding.constant !== declaration.constant ||
+      sizes.length !== array.dimensions.length ||
+      sizes.some((size, i) => {
+        if (!size) return false;
+        try {
+          const syntax = compilation.expressions[size]?.syntax;
+          const expected = arrayExtent(syntax, state.scopes[0]!);
+          return expected !== undefined && expected.value !== array.dimensions[i];
+        } catch {
+          return true;
+        }
+      })
+    )
+      return false;
+    if (!sizes[0]) {
+      const entries = arrayLists.get(declaration);
+      if (
+        !entries ||
+        array.dimensions[0] !==
+          (Array.isArray(entries[0])
+            ? entries.length
+            : Math.ceil(entries.length / (array.dimensions[1] ?? 1)))
+      )
+        return false;
+    }
+  }
   const instructions = runtimeInstructions(compilation, state.phase, state.activeFunction);
-  const replayText = incrementWaitText(instructions[state.programCounter]);
+  const caller =
+    state.pulseWait || state.ultrasonicAdapter || state.serial?.wait
+      ? foregroundContext(state)
+      : state;
+  const replayText = incrementWaitText(
+    runtimeInstructions(compilation, state.phase, caller.activeFunction)[caller.programCounter],
+  );
   if (state.pendingEvaluation) {
     if (!replayText) return false;
     const expressions = Object.keys(compilation.expressions)
@@ -2878,7 +2588,7 @@ function runtimeStateMatchesProgram(
     )
       return false;
     const validation: RuntimeState = {
-      scopes: state.scopes.map((scope) => new Map(Object.entries(scope))),
+      scopes: caller.scopes.map((scope) => new Map(Object.entries(scope))),
       validateOnly: true,
       inputs: {},
       actions: [],
@@ -2908,6 +2618,11 @@ function runtimeStateMatchesProgram(
       return false;
     }
   }
+  if (
+    state.serial?.wait &&
+    (!state.pendingEvaluation || !replayText?.includes(state.serial.wait.method))
+  )
+    return false;
   if (replayText && (state.pulseWait || state.ultrasonicAdapter) && !state.pendingEvaluation)
     return false;
   const servoDeclarations = compilation.servoDeclarations;
@@ -2952,6 +2667,8 @@ export function advanceClockedArduinoRuntime(
   options: {
     readonly instructionBudget?: number;
     readonly pulseInputSample?: boolean;
+    /** No new input or electrical event occurred before this display horizon. */
+    readonly alignIdleClock?: boolean;
     readonly stopAtElectricalBoundary?: boolean;
   } = {},
 ): ArduinoRuntimeAdvance {
@@ -2967,6 +2684,10 @@ export function advanceClockedArduinoRuntime(
     ),
     Boolean(options.pulseInputSample),
     Boolean(options.stopAtElectricalBoundary),
+    undefined,
+    0,
+    undefined,
+    Boolean(options.alignIdleClock),
   );
 }
 
@@ -3058,7 +2779,9 @@ export function createOwnedClockedArduinoRuntime(
   // Other supported programmes keep the public interpreter's original importer.
   if (
     compilation.diagnostics.length ||
+    compilation.interruptHandlers !== undefined ||
     compilation.functions !== undefined ||
+    compilation.declarations.some((declaration) => declaration.dimensions) ||
     compilation.servoDeclarations.length ||
     (initial &&
       (initial.serial ||
@@ -3078,7 +2801,8 @@ export function createOwnedClockedArduinoRuntime(
       (instruction) =>
         instruction.kind === 'switch' ||
         (instruction.kind === 'simple' &&
-          (instruction.prepared?.member ||
+          (instruction.prepared?.declaration?.dimensions ||
+            instruction.prepared?.member ||
             (instruction.prepared?.call &&
               !['pinMode', 'digitalWrite', 'analogWrite', 'delay', 'delayMicroseconds'].includes(
                 instruction.prepared.call[1]!,
@@ -3174,10 +2898,12 @@ function advanceRuntime(
   owned?: OwnedRuntimeMemory,
   loopWindow = 0,
   cursor?: ScanInstructionCursor,
+  alignIdleClock = false,
 ): ArduinoRuntimeAdvance {
   const retained =
     cursor &&
     previous &&
+    !previous.interrupts &&
     cursor.state === previous &&
     cursor.source === source &&
     previous.virtualTimeMs <= simulationTimeMs &&
@@ -3253,7 +2979,8 @@ function advanceRuntime(
     (previous.faults.length > 0 ||
       (previous.virtualTimeMs === targetTimeMs &&
         previous.ultrasonicAdapter == null &&
-        !(previous.pulseWait && pulseInputSample)))
+        !previous.serial?.wait &&
+        !((previous.pulseWait || previous.interrupts?.external.length) && pulseInputSample)))
   ) {
     return {
       executionStatus: previous.faults.length > 0 ? 'fault' : 'ready',
@@ -3302,17 +3029,37 @@ function advanceRuntime(
   const setupActions: ArduinoProgramAction[] = [];
   const loopActions: ArduinoProgramAction[] = [];
   const resetAtMs = previous && previous.virtualTimeMs <= targetTimeMs ? targetTimeMs : 0;
+  const irq = compilation.interruptHandlers
+    ? new ArduinoInterruptController(compatible ? previous.interrupts : undefined)
+    : undefined;
   let resumeAtMs = compatible ? previous.resumeAtMs : resetAtMs;
   let pendingEvaluation = compatible ? previous.pendingEvaluation : undefined;
   let pulseWait = compatible ? (previous.pulseWait ?? null) : null;
   let ultrasonicAdapter = compatible ? (previous.ultrasonicAdapter ?? null) : null;
   let serial = compatible ? (previous.serial ?? null) : null;
+  let servicing = compatible && !!previous.functionFrames?.some((frame) => frame.interrupt);
+  // An RX arrival or GPIO barrier advances the *foreground* wake only. Never
+  // shorten a running ISR, and keep an earlier timer wake when re-arming it.
+  const wakeForeground = (atUs: number) => {
+    if (servicing) return;
+    if (irq?.state.parkedUntilUs != null) {
+      irq.state.parkedUntilUs = Math.min(irq.state.parkedUntilUs, atUs);
+      return;
+    }
+    const next = irq ? Math.max(atUs, irq.state.eligibleAtUs - 1) : atUs;
+    resumeAtMs = Math.min(resumeAtMs, next / 1000);
+  };
+  const arrival = serial?.wait && serial.begun ? serial.rx?.[0]?.atMicroseconds : undefined;
+  if (compatible && arrival !== undefined)
+    wakeForeground(Math.max(microsecondsFromMilliseconds(previous.virtualTimeMs), arrival));
   let servo = syncArduinoServoDeclarations(
     compatible ? previous.servo : undefined,
     servoDeclarations,
   );
-  if (clocked && compatible && pulseWait && pulseInputSample && resumeAtMs > targetTimeMs)
-    resumeAtMs = targetTimeMs;
+  // The direct solver re-enters with an input reader at a waveform boundary.
+  // The instruction scheduler explicitly marks the corresponding samples.
+  if (compatible && pulseWait && (clocked ? pulseInputSample : readInputs))
+    wakeForeground(microsecondsFromMilliseconds(targetTimeMs));
   let rng = compatible ? previous.randomState : undefined;
   let phase: ArduinoRuntimeState['phase'] = compatible ? previous.phase : 'setup';
   let programCounter = compatible ? previous.programCounter : 0;
@@ -3450,6 +3197,7 @@ function advanceRuntime(
   }
   const instructionState: RuntimeState = workspace?.state ?? {
     scopes,
+    interruptController: irq,
     expressions: compilation.expressions,
     get inputs() {
       sampledElectricalInput = true;
@@ -3505,13 +3253,69 @@ function advanceRuntime(
     activeFunction = caller.callerFunction;
     programCounter = caller.returnProgramCounter;
     consumeClockInstruction();
+    if (caller.interrupt && irq) {
+      servicing = false;
+      // Give a ready foreground instruction a turn even under sustained LOW.
+      irq.state.eligibleAtUs = Math.min(
+        MAX_CLOCK_MICROSECONDS,
+        microsecondsFromMilliseconds(resumeAtMs) + 1,
+      );
+      const rxAt = serial?.wait && serial.begun ? serial.rx?.[0]?.atMicroseconds : undefined;
+      const wake = pulseWait?.completedAtUs ?? rxAt ?? caller.interrupt.resumeUs;
+      resumeAtMs = Math.max(resumeAtMs, Math.min(wake, caller.interrupt.resumeUs) / 1000);
+    }
   };
-  while (
+
+  const sampleInterrupts = (at: number) => {
+    if (!irq || (!irq.state.external.length && !pulseWait)) return;
+    sampledElectricalInput = true;
+    const frame = readInputs
+      ? readInputs({ simulationTimeMs: at / 1000, pinModes, outputVoltages, tones })
+      : inputs;
+    irq.sample((pin) => !!arduinoDigitalReading(frame, pin));
+    // Observe pulse edges independently of the interrupted expression. The
+    // foreground will resume its original replay exactly once, after return.
+    if (pulseWait && pulseWait.completedAtUs === undefined) {
+      const active = !!arduinoDigitalReading(frame, pulseWait.terminal) === pulseWait.targetHigh;
+      const step = advanceArduinoPulseWait(pulseWait, at, active);
+      if (step.status === 'waiting') pulseWait = step.state;
+      else if (
+        pulseWait.phase === 'measure-pulse' &&
+        !active &&
+        at <= pulseWait.deadlineMicroseconds
+      )
+        pulseWait = { ...pulseWait, completedAtUs: at };
+    }
+  };
+  let earliestUs = compatible ? microsecondsFromMilliseconds(previous.virtualTimeMs) + 1 : 0;
+  const targetUs = irq ? microsecondsFromMilliseconds(targetTimeMs) : 0;
+  const armInterrupts = () => {
+    if (!irq) return;
+    const foreground = irq.state.parkedUntilUs ?? microsecondsFromMilliseconds(resumeAtMs);
+    let wake = !servicing ? Math.min(foreground, irq.nextWake(earliestUs)) : foreground;
+    // An input barrier can arrive inside a long delay. The post-GPIO sample
+    // of an already committed instant can only dispatch on the next tick.
+    if (
+      !alignIdleClock &&
+      wake > targetUs &&
+      (irq.state.external.length || (pulseWait && pulseInputSample)) &&
+      (earliestUs <= targetUs ||
+        (pulseInputSample && compatible && previous.virtualTimeMs === targetTimeMs))
+    ) {
+      sampleInterrupts(targetUs);
+      if (!servicing) wake = Math.min(foreground, irq.nextWake(Math.max(targetUs, earliestUs)));
+    }
+    irq.state.parkedUntilUs = wake < foreground ? foreground : null;
+    resumeAtMs = wake / 1000;
+  };
+  for (
+    irq && armInterrupts();
     resumeAtMs <= targetTimeMs &&
     (clocked
       ? executedInstructions < instructionBudget
       : completedLoops < MAX_LOOP_ADVANCES && advanceStatementCount < MAX_ADVANCE_STATEMENTS) &&
-    diagnostics.length === 0
+    diagnostics.length === 0;
+    irq && armInterrupts()
   ) {
     if (
       stopAtElectricalBoundary &&
@@ -3580,6 +3384,42 @@ function advanceRuntime(
       }
     }
     expireTones(resumeAtMs, tones, emit);
+    if (irq) {
+      const now = microsecondsFromMilliseconds(resumeAtMs);
+      earliestUs = now + 1;
+      irq.observeTimer(now);
+      sampleInterrupts(now);
+      const handler = !servicing ? irq.take(now) : undefined;
+      const parked = irq.state.parkedUntilUs;
+      irq.state.parkedUntilUs = null;
+      if (handler) {
+        if (functionFrames.length >= 128) {
+          diagnostics.push({
+            code: 'compile_error',
+            severity: 'error',
+            message: 'Превышена глубина вызовов функций.',
+          });
+          break;
+        }
+        functionFrames.push({
+          ...(activeFunction === undefined ? {} : { callerFunction: activeFunction }),
+          returnProgramCounter: programCounter,
+          scopes: serializeScopes(scopes.slice(1)),
+          interrupt: { handler, resumeUs: parked ?? now },
+        });
+        resetLocalScopes(scopes);
+        servicing = true;
+        activeFunction = handler;
+        programCounter = 0;
+        consumeClockInstruction();
+        if (!clocked) advanceStatementCount++;
+        continue;
+      }
+      if (parked !== null) {
+        resumeAtMs = parked / 1000;
+        continue;
+      }
+    }
     const instructions =
       activeFunction === undefined
         ? phase === 'setup'
@@ -3603,7 +3443,7 @@ function advanceRuntime(
       continue;
     }
 
-    if (phase === 'loop' && !loopIterationActive) {
+    if (phase === 'loop' && !loopIterationActive && !servicing) {
       loopIterationActive = true;
       loopStartedAtMs = resumeAtMs;
       loopIterations += 1;
@@ -3677,15 +3517,16 @@ function advanceRuntime(
     instructionState.randomState = rng;
     instructionState.simulationTimeMs = resumeAtMs;
     instructionState.statementCount = clocked ? 0 : continuousStatementCount;
-    instructionState.evaluationReplay = incrementWaitText(instruction)
-      ? {
-          cursor: 0,
-          parents: pendingEvaluation ? [...pendingEvaluation.parents] : [],
-          stack: [],
-          streams: pendingEvaluation ? [...pendingEvaluation.streams] : [],
-          entries: pendingEvaluation ? [...pendingEvaluation.entries] : [],
-        }
-      : undefined;
+    instructionState.evaluationReplay =
+      !servicing && incrementWaitText(instruction)
+        ? {
+            cursor: 0,
+            parents: pendingEvaluation ? [...pendingEvaluation.parents] : [],
+            stack: [],
+            streams: pendingEvaluation ? [...pendingEvaluation.streams] : [],
+            entries: pendingEvaluation ? [...pendingEvaluation.entries] : [],
+          }
+        : undefined;
     const statementCountBefore = instructionState.statementCount;
     let pulseBlocked = false;
     let ultrasonicAdapterBlocked = false;
@@ -3772,20 +3613,21 @@ function advanceRuntime(
       }
     }
     const replay = instructionState.evaluationReplay;
-    pendingEvaluation =
-      (pulseBlocked || ultrasonicAdapterBlocked) && replay
-        ? {
-            programFingerprint: fingerprint,
-            phase,
-            programCounter,
-            ...(activeFunction === undefined
-              ? {}
-              : { callContext: functionCallContext(activeFunction, functionFrames)! }),
-            parents: replay.parents,
-            streams: replay.streams,
-            entries: replay.entries,
-          }
-        : undefined;
+    if (!servicing)
+      pendingEvaluation =
+        (pulseBlocked || ultrasonicAdapterBlocked) && replay
+          ? {
+              programFingerprint: fingerprint,
+              phase,
+              programCounter,
+              ...(activeFunction === undefined
+                ? {}
+                : { callContext: functionCallContext(activeFunction, functionFrames)! }),
+              parents: replay.parents,
+              streams: replay.streams,
+              entries: replay.entries,
+            }
+          : undefined;
     pulseWait = instructionState.pulseWait;
     ultrasonicAdapter = instructionState.ultrasonicAdapter;
     serial = instructionState.serial;
@@ -3896,6 +3738,7 @@ function advanceRuntime(
       loopIterations,
       nextEventSequence,
       eventQueue: eventQueue.snapshot(owned !== undefined),
+      ...(irq ? { interrupts: irq.state } : {}),
       ...(pendingEvaluation ? { pendingEvaluation } : {}),
       ...(rng !== undefined && { randomState: rng }),
       ...(pulseWait ? { pulseWait } : {}),
@@ -3971,5 +3814,5 @@ export function resetArduinoRuntime(
 }
 
 export function arduinoSourceUsesInputReads(source: string): boolean {
-  return /\b(?:analogRead|digitalRead|pulseIn)\s*\(/.test(removeComments(source));
+  return /\b(?:analogRead|digitalRead|pulseIn|attachInterrupt)\s*\(/.test(removeComments(source));
 }

@@ -99,10 +99,32 @@ const ARDUINO_COMMAND_TITLES = {
   random: 'Случайное число',
   randomSeed: 'Начальное значение случайных чисел',
   'Serial.begin': 'Открыть последовательный порт',
+  'Serial.end': 'Закрыть последовательный порт',
   'Serial.print': 'Напечатать без переноса',
-  'Serial.println': 'Напечатать с новой строки',
+  'Serial.println': 'Напечатать и перейти на новую строку',
   'Serial.available': 'Проверить входящие данные',
-  'Serial.read': 'Прочитать входящие данные',
+  'Serial.read': 'Прочитать входящий байт',
+  'Serial.peek': 'Посмотреть первый байт',
+  'Serial.write': 'Отправить байт или строку',
+  'Serial.setTimeout': 'Настроить ожидание данных',
+  'Serial.readString': 'Прочитать строку до паузы',
+  'Serial.readStringUntil': 'Прочитать строку до разделителя',
+  'Serial.parseInt': 'Прочитать целое число',
+  'Serial.parseFloat': 'Прочитать дробное число',
+  digitalPinToInterrupt: 'Найти номер прерывания по выводу',
+  attachInterrupt: 'Обрабатывать сигнал на входе',
+  detachInterrupt: 'Отключить внешнее прерывание',
+  interrupts: 'Разрешить прерывания',
+  noInterrupts: 'Приостановить обработку прерываний',
+  'TimerOne.h': 'Подключить таймер Timer1',
+  'Timer1.initialize': 'Задать период таймера',
+  'Timer1.attachInterrupt': 'Вызвать функцию по таймеру',
+  'Timer1.detachInterrupt': 'Отключить обработчик таймера',
+  'Timer1.start': 'Запустить таймер с начала периода',
+  'Timer1.stop': 'Остановить таймер',
+  RISING: 'Переход от LOW к HIGH',
+  FALLING: 'Переход от HIGH к LOW',
+  CHANGE: 'Любое изменение уровня',
   HIGH: 'Высокий логический уровень',
   LOW: 'Низкий логический уровень',
   INPUT: 'Цифровой вход',
@@ -116,7 +138,7 @@ const REFERENCE_METADATA = {
     signature: '#include <Servo.h>',
     category: 'io',
     limits:
-      'Поддерживается только встроенный адаптер Servo; произвольные библиотеки не загружаются.',
+      'Подключите Servo.h и объявите объект перед setup(). Используется встроенная модель Servo. Загрузка произвольных библиотек недоступна.',
     example: '#include <Servo.h>\nServo servo;',
   },
   'Servo.attach': {
@@ -146,20 +168,24 @@ const REFERENCE_METADATA = {
   readUltrasonicCm: {
     signature: 'readUltrasonicCm(triggerPin, echoPin)',
     category: 'io',
-    limits: 'Встроенный адаптер ASA: измерение trigger/echo через pulseIn по времени симуляции.',
+    limits:
+      'Встроенная команда ASA для датчика с раздельными Trigger и Echo. Измеряет время импульса через pulseIn. Нельзя вызывать из обработчика прерывания.',
     example: 'int distance = readUltrasonicCm(7, 8);',
   },
   setup: {
     signature: 'void setup()',
     category: 'program',
-    limits: 'Выполняется один раз при запуске симуляции.',
-    example: 'void setup() {\n  pinMode(13, OUTPUT);\n}',
+    limits:
+      'Вызывается один раз до loop() при каждом запуске или сбросе. Объявите функцию без аргументов с типом void.',
+    example: 'void setup() {\n  pinMode(13, OUTPUT);\n  digitalWrite(13, HIGH);\n}',
   },
   loop: {
     signature: 'void loop()',
     category: 'program',
-    limits: 'Повторяется по виртуальному времени симуляции.',
-    example: 'void loop() {\n  digitalWrite(13, HIGH);\n}',
+    limits:
+      'Начинается после завершения setup(). Планировщик ограничивает число операций за один шаг симуляции.',
+    example:
+      'void loop() {\n  digitalWrite(13, HIGH);\n  delay(500);\n  digitalWrite(13, LOW);\n  delay(500);\n}',
   },
   pinMode: {
     signature: 'pinMode(pin, mode)',
@@ -183,24 +209,26 @@ const REFERENCE_METADATA = {
     signature: 'analogRead(pin)',
     category: 'io',
     limits: 'Аналоговые входы A0–A5; результат 0–1023.',
-    example: 'int value = analogRead(A0);',
+    example: 'Serial.begin(9600);\nint value = analogRead(A0);\nSerial.println(value);',
   },
   analogWrite: {
     signature: 'analogWrite(pin, value)',
     category: 'io',
-    limits: 'D3, D5, D6, D9, D10, D11; значение 0–255, пока как среднее DC.',
+    limits:
+      'ШИМ переключает выход между 0 и 5 В. Частота на D5 и D6 равна 980 Гц, на D3, D9, D10 и D11 — 490 Гц. Значение 0 задаёт LOW, 255 задаёт HIGH. На остальных цифровых выводах уровень меняется при значении 128.',
     example: 'analogWrite(9, 128);',
   },
   delay: {
     signature: 'delay(milliseconds)',
     category: 'time',
-    limits: 'Неотрицательное число миллисекунд виртуального времени.',
+    limits:
+      'Укажите целое число от 0 до 4294967295 мс. Прерывания продолжают работать во время паузы. В обработчике прерывания задержка недоступна.',
     example: 'delay(1000);',
   },
   delayMicroseconds: {
     signature: 'delayMicroseconds(microseconds)',
     category: 'time',
-    limits: 'Неотрицательное число микросекунд виртуального времени.',
+    limits: 'Целое число от 0 до 65535 мкс. Нельзя использовать внутри обработчика прерывания.',
     example: 'delayMicroseconds(50);',
   },
   tone: {
@@ -219,31 +247,31 @@ const REFERENCE_METADATA = {
     signature: 'map(value, fromLow, fromHigh, toLow, toHigh)',
     category: 'math',
     limits: 'Целочисленное линейное преобразование диапазона.',
-    example: 'int pwm = map(sensor, 0, 1023, 0, 255);',
+    example: 'int sensor = analogRead(A0);\nint pwm = map(sensor, 0, 1023, 0, 255);',
   },
   constrain: {
     signature: 'constrain(value, minimum, maximum)',
     category: 'math',
     limits: 'Ограничивает число указанными границами.',
-    example: 'value = constrain(value, 0, 255);',
+    example: 'int value = analogRead(A0);\nvalue = constrain(value, 0, 255);',
   },
   abs: {
     signature: 'abs(value)',
     category: 'math',
     limits: 'Числовое абсолютное значение.',
-    example: 'int magnitude = abs(value);',
+    example: 'int offset = analogRead(A0) - 512;\nint magnitude = abs(offset);',
   },
   min: {
     signature: 'min(left, right)',
     category: 'math',
     limits: 'Возвращает меньшее числовое значение.',
-    example: 'int limited = min(value, 255);',
+    example: 'int limited = min(analogRead(A0), 255);',
   },
   max: {
     signature: 'max(left, right)',
     category: 'math',
     limits: 'Возвращает большее числовое значение.',
-    example: 'int limited = max(value, 0);',
+    example: 'int limited = max(analogRead(A0) - 512, 0);',
   },
   millis: {
     signature: 'millis()',
@@ -260,7 +288,8 @@ const REFERENCE_METADATA = {
   pulseIn: {
     signature: 'pulseIn(pin, level[, timeout])',
     category: 'time',
-    limits: 'Длительность level на pin в мкс; 0 — таймаут timeout. Без точности тактов AVR.',
+    limits:
+      'Возвращает длительность импульса HIGH или LOW в микросекундах. При превышении времени ожидания возвращает 0. Нельзя вызывать из обработчика прерывания.',
     example: 'long width = pulseIn(7, HIGH, 1000);',
   },
   random: {
@@ -278,32 +307,196 @@ const REFERENCE_METADATA = {
   'Serial.begin': {
     signature: 'Serial.begin(baudRate)',
     category: 'serial',
-    limits: 'baudRate сохраняется для монитора; побитовый обмен UART не моделируется.',
+    limits:
+      'Скорость задаётся положительным целым числом до 4294967295. Монитор передаёт байты без моделирования отдельных битов UART.',
     example: 'Serial.begin(9600);',
   },
-  'Serial.print': {
-    signature: 'Serial.print(value)',
+  'Serial.end': {
+    signature: 'Serial.end()',
     category: 'serial',
-    limits: 'Можно вывести число, char, String или текст в кавычках. История вывода ограничена.',
-    example: 'Serial.begin(9600);\nSerial.print(42);',
+    limits:
+      'Очищает непрочитанные байты. История вывода остаётся в мониторе. Для продолжения снова вызовите Serial.begin().',
+    example: 'Serial.begin(9600);\nSerial.end();',
+  },
+  'Serial.print': {
+    signature: 'Serial.print(value[, format])',
+    category: 'serial',
+    limits:
+      'Для целого укажите DEC, HEX, OCT или BIN, для дробного числа — от 0 до 9 знаков после точки. Текст и char выводятся без второго аргумента. В истории остаётся до 256 записей.',
+    example: 'Serial.begin(9600);\nSerial.print(255, HEX);',
   },
   'Serial.println': {
-    signature: 'Serial.println(value)',
+    signature: 'Serial.println([value[, format]])',
     category: 'serial',
-    limits: 'Можно вывести число, char, String или текст в кавычках. История вывода ограничена.',
-    example: 'Serial.begin(9600);\nSerial.println(42);',
+    limits:
+      'Для целых доступны DEC, HEX, OCT и BIN. У дробного числа можно задать от 0 до 9 знаков после точки. Без аргументов выводится только перенос строки.',
+    example: 'Serial.begin(9600);\nSerial.println(3.125, 3);',
   },
   'Serial.available': {
     signature: 'Serial.available()',
     category: 'serial',
-    limits: 'Монитор передаёт байты в ограниченную очередь платы.',
-    example: 'if (Serial.available()) { }',
+    limits:
+      'После Serial.begin() возвращает число байтов в очереди приёма, максимум 256. Одна буква в UTF-8 может занять несколько байтов.',
+    example: 'int pending = Serial.available();\nSerial.println(pending);',
   },
   'Serial.read': {
     signature: 'Serial.read()',
     category: 'serial',
-    limits: 'Монитор передаёт байты в ограниченную очередь платы.',
-    example: 'int incoming = Serial.read();',
+    limits:
+      'После Serial.begin() извлекает первый байт из очереди. Если данных нет, сразу возвращает −1. Сохраните результат в int, чтобы отличить −1 от 255.',
+    example: 'int incoming = Serial.read();\nSerial.println(incoming);',
+  },
+  'Serial.peek': {
+    signature: 'Serial.peek()',
+    category: 'serial',
+    limits:
+      'После Serial.begin() возвращает байт от 0 до 255, сохраняя его в очереди. При пустой очереди сразу возвращает −1.',
+    example: 'int nextByte = Serial.peek();\nSerial.println(nextByte);',
+  },
+  'Serial.write': {
+    signature: 'Serial.write(value)',
+    category: 'serial',
+    limits:
+      'Принимает один байт или строку и возвращает число отправленных байтов. Монитор показывает текст в UTF-8. Вариант с буфером и длиной недоступен.',
+    example: 'Serial.begin(9600);\nSerial.write(65);',
+  },
+  'Serial.setTimeout': {
+    signature: 'Serial.setTimeout(ms)',
+    category: 'serial',
+    limits:
+      'От 0 до 4294967295 мс времени симуляции. По умолчанию 1000 мс. При чтении строки или числа отсчёт начинается заново после каждого байта.',
+    example: 'Serial.begin(9600);\nSerial.setTimeout(100);',
+  },
+  'Serial.readString': {
+    signature: 'Serial.readString()',
+    category: 'serial',
+    limits:
+      'Возвращает до 1024 байт UTF-8 после паузы, заданной через Serial.setTimeout(). При отсутствии данных вернёт пустую строку. Нельзя вызывать из обработчика прерывания.',
+    example:
+      'Serial.begin(9600);\nSerial.setTimeout(100);\nString message = Serial.readString();\nSerial.println(message);',
+  },
+  'Serial.readStringUntil': {
+    signature: 'Serial.readStringUntil(delimiter)',
+    category: 'serial',
+    limits:
+      'Поглощает один байт разделителя, оставляя его за пределами строки. По тайм-ауту возвращает уже прочитанное. Лимит строки 1024 байта. Нельзя вызывать из обработчика прерывания.',
+    example:
+      "Serial.begin(9600);\nString line = Serial.readStringUntil('\\n');\nSerial.println(line);",
+  },
+  'Serial.parseInt': {
+    signature: 'Serial.parseInt()',
+    category: 'serial',
+    limits:
+      'Пропускает текст до цифры или минуса и читает десятичное число типа long. Оставляет следующий разделитель во входной очереди. По тайм-ауту без числа возвращает 0. Только без аргументов и вне обработчика прерывания.',
+    example: 'Serial.begin(9600);\nlong count = Serial.parseInt();\nSerial.println(count);',
+  },
+  'Serial.parseFloat': {
+    signature: 'Serial.parseFloat()',
+    category: 'serial',
+    limits:
+      'Читает десятичную дробь с точкой, без экспоненты. Следующий разделитель остаётся в очереди. По тайм-ауту без числа возвращает 0. Только без аргументов и вне обработчика прерывания.',
+    example:
+      'Serial.begin(9600);\nfloat reading = Serial.parseFloat();\nSerial.println(reading, 2);',
+  },
+  digitalPinToInterrupt: {
+    signature: 'digitalPinToInterrupt(pin)',
+    category: 'io',
+    limits:
+      'На Uno вывод D2 даёт номер 0, D3 даёт 1, остальные выводы дают −1. В attachInterrupt передавайте номер прерывания.',
+    example: 'int irq = digitalPinToInterrupt(2);',
+  },
+  attachInterrupt: {
+    signature: 'attachInterrupt(interrupt, handler, mode)',
+    category: 'io',
+    limits:
+      'На Uno доступны D2 и D3. Задайте LOW, CHANGE, RISING или FALLING. Перед setup() объявите функцию void onEdge() без параметров. В обработчике нельзя ждать через delay, pulseIn или чтение строки и числа из Serial.',
+    example:
+      'pinMode(2, INPUT_PULLUP);\nattachInterrupt(digitalPinToInterrupt(2), onEdge, FALLING);',
+  },
+  detachInterrupt: {
+    signature: 'detachInterrupt(interrupt)',
+    category: 'io',
+    limits: 'Снимает обработчик INT0 на D2 или INT1 на D3. Режим самого вывода сохраняется.',
+    example: 'detachInterrupt(digitalPinToInterrupt(2));',
+  },
+  interrupts: {
+    signature: 'interrupts()',
+    category: 'control',
+    limits:
+      'Возобновляет вызовы обработчиков после noInterrupts(). Для каждого источника может ожидать один вызов.',
+    example: 'noInterrupts();\nint sample = digitalRead(2);\ninterrupts();',
+  },
+  noInterrupts: {
+    signature: 'noInterrupts()',
+    category: 'control',
+    limits:
+      'Отключает вызовы внешних прерываний и таймера. Несколько событий одного источника могут объединиться. Завершайте короткий участок кода командой interrupts().',
+    example: 'noInterrupts();\nint level = digitalRead(2);\ninterrupts();',
+  },
+  'TimerOne.h': {
+    signature: '#include <TimerOne.h>',
+    category: 'time',
+    limits:
+      'Поместите подключение и обработчик перед setup(). Встроенный адаптер поддерживает один периодический обработчик. Регистры AVR и сторонний код не загружаются.',
+    example: '#include <TimerOne.h>\nvolatile unsigned long ticks = 0;\nvoid onTick() { ticks++; }',
+  },
+  'Timer1.initialize': {
+    signature: 'Timer1.initialize([microseconds])',
+    category: 'time',
+    limits:
+      'Задаёт целый период от 1 до 4294967295 мкс времени симуляции. По умолчанию период равен одной секунде. Отсчёт начинается заново.',
+    example: 'Timer1.initialize(1000);',
+  },
+  'Timer1.attachInterrupt': {
+    signature: 'Timer1.attachInterrupt(handler[, microseconds])',
+    category: 'time',
+    limits:
+      'Подключите TimerOne.h и объявите void onTick() перед setup(). Обработчик должен завершаться без ожиданий и вызовов delay. Вторым аргументом можно задать период в мкс.',
+    example: 'Timer1.initialize(1000);\nTimer1.attachInterrupt(onTick);',
+  },
+  'Timer1.detachInterrupt': {
+    signature: 'Timer1.detachInterrupt()',
+    category: 'time',
+    limits: 'Снимает обработчик Timer1, сохраняя период и ход таймера.',
+    example: 'Timer1.detachInterrupt();',
+  },
+  'Timer1.start': {
+    signature: 'Timer1.start()',
+    category: 'time',
+    limits:
+      'Перезапускает отсчёт на полный заданный период. Обработчик должен быть подключён отдельно.',
+    example: 'Timer1.start();',
+  },
+  'Timer1.stop': {
+    signature: 'Timer1.stop()',
+    category: 'time',
+    limits:
+      'Приостанавливает отсчёт Timer1. Сохраняет период и обработчик для нового запуска через Timer1.start().',
+    example: 'Timer1.stop();',
+  },
+  RISING: {
+    signature: 'RISING',
+    category: 'constant',
+    limits:
+      'Срабатывает при переходе от LOW к HIGH. Если кнопка соединяет вход с подтяжкой и землю, это отпускание. Объявите void onEdge() перед setup().',
+    example:
+      'pinMode(2, INPUT_PULLUP);\nattachInterrupt(digitalPinToInterrupt(2), onEdge, RISING);',
+  },
+  FALLING: {
+    signature: 'FALLING',
+    category: 'constant',
+    limits:
+      'Срабатывает при переходе от HIGH к LOW. Если кнопка соединяет вход с подтяжкой и землю, это нажатие. Объявите void onEdge() перед setup().',
+    example:
+      'pinMode(2, INPUT_PULLUP);\nattachInterrupt(digitalPinToInterrupt(2), onEdge, FALLING);',
+  },
+  CHANGE: {
+    signature: 'CHANGE',
+    category: 'constant',
+    limits:
+      'Срабатывает при обоих переходах. Одно нажатие с отпусканием даёт два события. Объявите void onEdge() перед setup().',
+    example:
+      'pinMode(2, INPUT_PULLUP);\nattachInterrupt(digitalPinToInterrupt(2), onEdge, CHANGE);',
   },
   HIGH: {
     signature: 'HIGH',
@@ -426,9 +619,28 @@ const LANGUAGE_REFERENCE_METADATA = {
     signature: 'String label = "Pin ";',
     category: 'types',
     limits:
-      'String() создаёт пустую строку. String(n, base) принимает основание 2–36, а String(x, digits) для дроби выводит 0–9 знаков. Соединяйте строки через + или +=, сравнивайте через == или !=. Чтение по индексу [i] и charAt(i) возвращает один байт. Доступны substring, startsWith, endsWith, indexOf, equals, equalsIgnoreCase, toInt и toFloat. Вызывайте trim, replace, remove, concat, toUpperCase и toLowerCase отдельными командами. Смена регистра и equalsIgnoreCase учитывают только латинские буквы ASCII.',
+      'Максимальный размер — 1024 байта UTF-8. String() создаёт пустую строку. String(n, base) принимает основание 2–36, а String(x, digits) для дроби выводит 0–9 знаков. Соединяйте строки через + или +=, сравнивайте через == или !=. Чтение по индексу [i] и charAt(i) возвращает один байт. Доступны substring, startsWith, endsWith, indexOf, equals, equalsIgnoreCase, toInt и toFloat. Вызывайте trim, replace, remove, concat, toUpperCase и toLowerCase отдельными командами. Смена регистра и equalsIgnoreCase учитывают только латинские буквы ASCII.',
     example:
       'Serial.begin(9600);\nString label = "Pin ";\nlabel += String(13);\nSerial.println(label);',
+  },
+  array: {
+    command: 'array',
+    title: 'Массив значений',
+    signature: 'тип имя[размер] / тип имя[строки][столбцы]',
+    category: 'types',
+    limits:
+      'Числовые массивы с одним или двумя измерениями вмещают до 2048 элементов. Индексы целые и начинаются с нуля. Первый размер можно опустить при инициализации списком. Чтение за границами массива вызывает ошибку.',
+    example:
+      'const byte leds[] = {12, 13};\npinMode(leds[1], OUTPUT);\ndigitalWrite(leds[1], HIGH);',
+  },
+  volatile: {
+    command: 'volatile',
+    title: 'Общая переменная для прерываний',
+    signature: 'volatile тип имя = значение;',
+    category: 'types',
+    limits:
+      'Поместите переменную и обработчик перед setup(). Для чтения многобайтного счётчика без прерываний используйте noInterrupts() и interrupts(). Само слово volatile не защищает от прерывания.',
+    example: 'volatile unsigned long edges = 0;\nvoid onEdge() { edges++; }',
   },
   constant: {
     command: 'const',
@@ -446,7 +658,7 @@ const LANGUAGE_REFERENCE_METADATA = {
     category: 'types',
     limits:
       'Тип и значение сохраняются через паузы. Локальная переменная исчезает при выходе из своего блока; Reset начинает программу заново.',
-    example: 'counter += 1;',
+    example: 'int counter = 0;\ncounter += 1;',
   },
   if: {
     command: 'if',
@@ -480,7 +692,7 @@ const LANGUAGE_REFERENCE_METADATA = {
     signature: 'while (условие) { ... }',
     category: 'control',
     limits: 'Повторяет тело, пока условие истинно; есть защитный лимит операций.',
-    example: 'while (digitalRead(2) == HIGH) {\n  digitalWrite(13, HIGH);\n}',
+    example: 'int count = 0;\nwhile (count < 3) {\n  count++;\n}',
   },
   switch: {
     command: 'switch',
@@ -495,7 +707,8 @@ const LANGUAGE_REFERENCE_METADATA = {
     title: 'Цикл с проверкой в конце',
     signature: 'do { ... } while (...);',
     category: 'control',
-    limits: 'Тело выполняется хотя бы раз. Есть лимит операций.',
+    limits:
+      'Тело выполняется хотя бы раз. Следите за числом повторений, планировщик ограничивает количество операций за шаг.',
     example: 'int n=0;\ndo {n++;} while(n<3);',
   },
   comparison: {
@@ -520,7 +733,8 @@ const LANGUAGE_REFERENCE_METADATA = {
     signature: 'условие1 && условие2',
     category: 'logic',
     limits: 'Истина получается, только когда истинны оба условия.',
-    example: 'if (sensor > 300 && sensor < 700) {\n  digitalWrite(13, HIGH);\n}',
+    example:
+      'int sensor = analogRead(A0);\nif (sensor > 300 && sensor < 700) {\n  digitalWrite(13, HIGH);\n}',
   },
   'logical-or': {
     command: 'logical-or',
@@ -528,7 +742,8 @@ const LANGUAGE_REFERENCE_METADATA = {
     signature: 'условие1 || условие2',
     category: 'logic',
     limits: 'Истина получается, когда истинно хотя бы одно условие.',
-    example: 'if (button1 == HIGH || button2 == HIGH) {\n  digitalWrite(13, HIGH);\n}',
+    example:
+      'if (digitalRead(2) == HIGH || digitalRead(7) == HIGH) {\n  digitalWrite(13, HIGH);\n}',
   },
   'logical-not': {
     command: 'logical-not',
@@ -536,7 +751,7 @@ const LANGUAGE_REFERENCE_METADATA = {
     signature: '!условие',
     category: 'logic',
     limits: 'Меняет истину на ложь и ложь на истину.',
-    example: 'if (!pressed) {\n  digitalWrite(13, LOW);\n}',
+    example: 'bool pressed = digitalRead(2) == LOW;\nif (!pressed) {\n  digitalWrite(13, LOW);\n}',
   },
   arithmetic: {
     command: 'arithmetic',
@@ -593,6 +808,7 @@ export function filterArduinoCommandReference(
       entry.summary,
       entry.limits,
       entry.command.startsWith('Servo') ? 'библиотеки библиотека libraries серво сервопривод' : '',
+      entry.command.startsWith('Timer') ? 'TimerOne Timer1 таймер' : '',
       ARDUINO_COMMAND_CATEGORY_LABELS[entry.category],
       ARDUINO_COMMAND_CATEGORY_SEARCH_TERMS[entry.category],
     ]

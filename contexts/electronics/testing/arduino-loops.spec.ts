@@ -31,8 +31,8 @@ function through(source: string, horizon = 20, budget = 16384, serialized = true
 const sketch = (body: string) => `int total=0; void setup(){${body}} void loop(){delay(100);}`;
 
 describe('Arduino loop control semantics', () => {
-  it('advertises only bounded do support and retains unrelated unsupported features', () => {
-    expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT['do-while'].status).toBe('limited');
+  it('advertises tested do/while support and retains unrelated unsupported features', () => {
+    expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT['do-while'].status).toBe('supported');
     expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT.switch.status).toBe('limited');
     for (const body of ['goto label;label:;']) {
       expect(

@@ -32,27 +32,39 @@ function withoutCopy(value: unknown): unknown {
 }
 
 describe('Arduino check copy preserves the published before behavior', () => {
-  it.each(Object.entries(before.cases))('%s retains every non-message field', (_, baseline) => {
-    const source = baseline.source;
-    const actual = {
-      source,
-      diagnostics: analyseArduinoSourceSupport(source),
-      syntax: analyseArduinoProgramSyntax(source),
-      blocked: arduinoSourceHasUnsupportedFeatures(source),
-      runtime: advanceClockedArduinoRuntime(source, {}, 1),
-    };
-    // Includes ordered diagnostics, original UTF16 ranges, admission and actual
-    // numerical/runtime state and events, not merely the displayed counts.
-    expect(JSON.stringify(withoutCopy(actual))).toBe(JSON.stringify(withoutCopy(baseline)));
-  });
+  it.each(Object.entries(before.cases))(
+    '%s preserves execution and diagnostic ranges across capability upgrades',
+    (_, baseline) => {
+      const source = baseline.source;
+      const actual = {
+        source,
+        diagnostics: analyseArduinoSourceSupport(source),
+        syntax: analyseArduinoProgramSyntax(source),
+        blocked: arduinoSourceHasUnsupportedFeatures(source),
+        runtime: advanceClockedArduinoRuntime(source, {}, 1),
+      };
+      // Includes ordered diagnostics, original UTF16 ranges, admission and actual
+      // numerical/runtime state and events, not merely the displayed counts.
+      const original = baseline as typeof baseline & { diagnostics: { code: string }[] };
+      const diagnostics = original.diagnostics
+        .filter((d) => !['increment', 'bounded-control-flow'].includes(d.code))
+        .map((d) => (d.code === 'averaged-pwm' ? { ...d, code: 'pwm-pins' } : d));
+      expect(JSON.stringify(withoutCopy(actual))).toBe(
+        JSON.stringify(withoutCopy({ ...original, diagnostics })),
+      );
+    },
+  );
 
-  it('preserves the registry except for the verified GPIO scan and text types', () => {
+  it('checks the complete registry including GPIO, text, arrays, Serial and timers', () => {
     const { asa_scan_digits, ...originalBlocks } = ARDUINO_BLOCK_SUPPORT;
     expect(asa_scan_digits.status).toBe('supported');
     const { 'type-char': character, ...language } = ARDUINO_LANGUAGE_FEATURE_SUPPORT;
-    expect(character.status).toBe('limited');
+    expect(character.status).toBe('supported');
     expect(language['type-text'].status).toBe('limited');
-    const baseline = before.registries as { language: Record<string, { status: string }> };
+    const baseline = before.registries as {
+      commands: Record<string, { status: string }>;
+      language: Record<string, { status: string }>;
+    };
     expect(baseline.language['type-text']?.status).toBe('unsupported');
     expect(baseline.language).not.toHaveProperty('type-char');
     expect(
@@ -64,7 +76,44 @@ describe('Arduino check copy preserves the published before behavior', () => {
     ).toStrictEqual(
       withoutCopy({
         ...baseline,
-        language: { ...baseline.language, 'type-text': { status: 'limited' } },
+        commands: {
+          ...baseline.commands,
+          setup: { status: 'supported' },
+          loop: { status: 'supported' },
+          'Serial.end': { status: 'supported' },
+          'Serial.peek': { status: 'supported' },
+          'Serial.write': { status: 'limited' },
+          'Serial.setTimeout': { status: 'supported' },
+          'Serial.readString': { status: 'limited' },
+          'Serial.readStringUntil': { status: 'limited' },
+          'Serial.parseInt': { status: 'limited' },
+          'Serial.parseFloat': { status: 'limited' },
+          digitalPinToInterrupt: { status: 'supported' },
+          attachInterrupt: { status: 'limited' },
+          detachInterrupt: { status: 'supported' },
+          interrupts: { status: 'supported' },
+          noInterrupts: { status: 'supported' },
+          'TimerOne.h': { status: 'limited' },
+          'Timer1.initialize': { status: 'limited' },
+          'Timer1.attachInterrupt': { status: 'limited' },
+          'Timer1.detachInterrupt': { status: 'limited' },
+          'Timer1.start': { status: 'limited' },
+          'Timer1.stop': { status: 'limited' },
+          RISING: { status: 'supported' },
+          FALLING: { status: 'supported' },
+          CHANGE: { status: 'supported' },
+        },
+        language: {
+          ...baseline.language,
+          'type-text': { status: 'limited' },
+          'type-float': { status: 'supported' },
+          assignment: { status: 'supported' },
+          array: { status: 'limited' },
+          volatile: { status: 'supported' },
+          for: { status: 'supported' },
+          while: { status: 'supported' },
+          'do-while': { status: 'supported' },
+        },
       }),
     );
   });
