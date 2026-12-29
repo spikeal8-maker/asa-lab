@@ -111,6 +111,7 @@ const TIMED_CONTROL_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
 };
 const DISPLAY_ONLY_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
   multimeter: ['meterRange'],
+  'arduino-uno': ['arduinoSerialOpen'],
 };
 const ARDUINO_SOURCE_PROPERTY = 'arduinoSource' as const;
 const RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS = 100_000;
@@ -153,7 +154,9 @@ function stripTimedRuntimeInputs(document: SchematicDocument): unknown {
         if (component.kind === 'photoresistor') delete stateProperties.illumination;
         for (const property of TIMED_CONTROL_PROPERTIES[component.componentTypeId ?? ''] ?? [])
           delete stateProperties[property];
-        for (const property of DISPLAY_ONLY_PROPERTIES[component.componentTypeId ?? ''] ?? [])
+        const displayType =
+          component.variantId === 'arduino-uno' ? 'arduino-uno' : (component.componentTypeId ?? '');
+        for (const property of DISPLAY_ONLY_PROPERTIES[displayType] ?? [])
           delete stateProperties[property];
         delete stateProperties[ARDUINO_SOURCE_PROPERTY];
         if (Object.keys(stateProperties).length > 0) clone.stateProperties = stateProperties;

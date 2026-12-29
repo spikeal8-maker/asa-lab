@@ -32,6 +32,7 @@ import { rasteriseSvgStage } from '../modules/svg-snapshot';
 const loadArduinoCodePanel = () =>
   import('../electronics/ArduinoCodePanel').then((module) => ({
     default: module.ArduinoCodePanel,
+    warm: module.warmArduinoBlocks,
   }));
 const WorkbenchSidebars = lazy(() =>
   import('../electronics/WorkbenchSidebars').then((module) => ({
@@ -265,17 +266,21 @@ export function SchematicEditor({
   // Plain circuits need neither the blocks bundle nor a hidden code editor.
   // Warm the import only for programmable projects. Mount on first open,
   // then preserve the editor state across close/reopen.
-  const hasBoard = controller.document?.components.some((c) => c.componentTypeId === 'arduino-uno');
+  const firstBoard = controller.document?.components.find(
+    (c) => c.componentTypeId === 'arduino-uno' || c.variantId === 'arduino-uno',
+  );
   useEffect(() => {
-    if (!hasBoard || codePanelMounted) return;
-    const warmup = window.setTimeout(() => {
-      void loadArduinoCodePanel().then(
-        () => undefined,
-        () => undefined,
-      );
-    }, 500);
-    return () => window.clearTimeout(warmup);
-  }, [hasBoard, codePanelMounted]);
+    if (!firstBoard || codePanelMounted) return;
+    let active = true;
+    void loadArduinoCodePanel()
+      .then(({ warm }) => (active ? warm(firstBoard.stateProperties) : undefined))
+      .catch(() => {
+        // A speculative import must not prevent a fresh attempt on open.
+      });
+    return () => {
+      active = false;
+    };
+  }, [firstBoard, codePanelMounted]);
 
   function updateCodePanelWidth(width: number): void {
     const next = clampArduinoDrawerWidth(width);

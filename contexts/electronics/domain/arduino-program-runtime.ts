@@ -1,4 +1,29 @@
 import {
+  lexicalValue,
+  prepareExpression,
+  quotedEnd,
+  removeComments,
+  tokenize,
+  type ExpressionSyntax,
+  type PreparedExpression,
+  type Token,
+} from './arduino-expressions.js';
+import {
+  combine,
+  expressionBinding,
+  makeString,
+  mutateString,
+  quotedValue,
+  requireNumber,
+  serialBytes,
+  setText,
+  stringBytes,
+  stringMethod,
+  textValue,
+  validExpressionValue,
+  type ExpressionValue,
+} from './arduino-text.js';
+import {
   stableLoopBudget,
   sameRuntimeEntries,
   stableOwnedLoop,
@@ -52,12 +77,12 @@ import {
 } from './arduino-servo-runtime.js';
 import {
   appendArduinoSerialTx,
+  appendArduinoSerialBytes,
+  parseArduinoSerialStringLiteral,
   arduinoSerialAvailable,
   beginArduinoSerial,
-  formatArduinoSerialNumber,
   initialArduinoSerialState,
   isArduinoSerialState,
-  parseArduinoSerialStringLiteral,
   readArduinoSerial,
   splitArduinoSerialArguments,
   type ArduinoSerialState,
@@ -73,7 +98,6 @@ import {
 } from './arduino-waveform-runtime.js';
 import {
   ArduinoArithmeticError,
-  ARDUINO_NUMERIC_TYPES,
   assignBinding,
   binaryValue,
   bindingFor,
@@ -235,32 +259,6 @@ export interface ArduinoElectricalState {
 }
 export type ArduinoInputReader = (state: ArduinoElectricalState) => ArduinoTerminalVoltages;
 
-interface Token {
-  readonly kind: 'number' | 'identifier' | 'operator' | 'punctuation';
-  readonly value: string;
-}
-
-type ExpressionSyntax =
-  | { readonly kind: 'literal'; readonly value: ArduinoValue }
-  | { readonly kind: 'binding'; readonly name: string }
-  | { readonly kind: 'unary'; readonly operator: string; readonly operand: ExpressionSyntax }
-  | {
-      readonly kind: 'binary';
-      readonly operator: string;
-      readonly left: ExpressionSyntax;
-      readonly right: ExpressionSyntax;
-    }
-  | { readonly kind: 'call'; readonly name: string; readonly args: readonly ExpressionSyntax[] }
-  | {
-      readonly kind: 'conditional';
-      readonly condition: ExpressionSyntax;
-      readonly whenTrue: ExpressionSyntax;
-      readonly whenFalse: ExpressionSyntax;
-    };
-interface PreparedExpression {
-  readonly tokens: readonly Token[];
-  readonly syntax?: ExpressionSyntax;
-}
 interface PreparedStatement {
   readonly compact: string;
   readonly member: boolean;
@@ -276,7 +274,7 @@ interface ArduinoEvaluationEntry {
   readonly start: number;
   readonly end: number;
   readonly next: number;
-  readonly value: ArduinoValue;
+  readonly value: ExpressionValue;
 }
 interface ArduinoPendingEvaluation {
   readonly programFingerprint: string;
@@ -433,7 +431,7 @@ function incrementWaitText(instruction: CompiledInstruction | undefined): string
       : instruction?.kind === 'branch'
         ? instruction.condition
         : '';
-  return /(?:\?|\+\+|--|\brandom(?:Seed)?\s*\()/i.test(text) &&
+  return /(?:\?|\+\+|--|\b(?:random(?:Seed)?|Serial\s*\.\s*read)\s*\()/i.test(text) &&
     /\b(?:pulseIn|readUltrasonicCm)\s*\(/i.test(text)
     ? text
     : undefined;
@@ -506,9 +504,7 @@ function pendingEvaluationIsValid(state: ArduinoRuntimeState): boolean {
             entry.next > index &&
             entry.next <= pending.entries.length &&
             entry.value &&
-            ARDUINO_NUMERIC_TYPES.includes(entry.value.type) &&
-            Number.isFinite(entry.value.value) &&
-            convertValue(entry.value, entry.value.type).value === entry.value.value),
+            validExpressionValue(entry.value)),
       ),
     );
   } catch {
@@ -656,222 +652,6 @@ function consumeStatement(state: RuntimeState): boolean {
   return true;
 }
 
-function removeComments(source: string, offsets?: number[]): string {
-  let output = '';
-  const emit = (text: string, start: number): void => {
-    output += text;
-    for (let offset = 0; offset < text.length; offset += 1) offsets?.push(start + offset);
-  };
-  let quote: '"' | "'" | null = null;
-  let lineComment = false;
-  let blockComment = false;
-  for (let index = 0; index < source.length; index += 1) {
-    const character = source[index] ?? '';
-    const next = source[index + 1] ?? '';
-    if (lineComment) {
-      if (character === '\n') {
-        lineComment = false;
-        emit('\n', index);
-      }
-      continue;
-    }
-    if (blockComment) {
-      emit(character === '\n' ? '\n' : ' ', index);
-      if (character === '*' && next === '/') {
-        blockComment = false;
-        index += 1;
-      }
-      continue;
-    }
-    if (quote) {
-      emit(character, index);
-      if (character === '\\') {
-        emit(next, index + 1);
-        index += 1;
-      } else if (character === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (character === '"' || character === "'") {
-      quote = character;
-      emit(character, index);
-      continue;
-    }
-    if (character === '/' && next === '/') {
-      lineComment = true;
-      index += 1;
-      continue;
-    }
-    if (character === '/' && next === '*') {
-      emit(' ', index);
-      blockComment = true;
-      index += 1;
-      continue;
-    }
-    emit(character, index);
-  }
-  return output;
-}
-
-function tokenize(expression: string): readonly Token[] {
-  const tokens: Token[] = [];
-  for (let index = 0; index < expression.length;) {
-    const character = expression[index] ?? '';
-    if (/\s/.test(character)) {
-      index += 1;
-      continue;
-    }
-    const number =
-      /^(?:0[xX][\da-fA-F]+(?:[uU][lL]?|[lL][uU]?)?|0[bB][01]+(?:[uU][lL]?|[lL][uU]?)?|(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?(?:[uU][lL]?|[lL][uU]?|[fF])?)/.exec(
-        expression.slice(index),
-      );
-    if (number) {
-      tokens.push({ kind: 'number', value: number[0] });
-      index += number[0].length;
-      continue;
-    }
-    const identifier = /^[A-Za-z_][A-Za-z0-9_]*/.exec(expression.slice(index));
-    if (identifier) {
-      tokens.push({ kind: 'identifier', value: identifier[0] });
-      index += identifier[0].length;
-      continue;
-    }
-    const operator = ['++', '--', '&&', '||', '==', '!=', '<=', '>='].find((candidate) =>
-      expression.startsWith(candidate, index),
-    );
-    if (operator) {
-      tokens.push({ kind: 'operator', value: operator });
-      index += operator.length;
-      continue;
-    }
-    if ('+-*/%!<>'.includes(character)) {
-      tokens.push({ kind: 'operator', value: character });
-      index += 1;
-      continue;
-    }
-    if ('(),.?:'.includes(character)) {
-      tokens.push({ kind: 'punctuation', value: character });
-      index += 1;
-      continue;
-    }
-    throw new SyntaxError(`Недопустимый символ «${character}» в выражении.`);
-  }
-  return tokens;
-}
-
-function lexicalValue(token: Token): ArduinoValue | undefined {
-  if (token.kind === 'number') return parseNumericLiteral(token.value);
-  if (token.value === 'true' || token.value === 'false')
-    return numericValue('bool', Number(token.value === 'true'));
-  const constants: Readonly<Record<string, number>> = {
-    HIGH: 1,
-    LOW: 0,
-    INPUT: 0,
-    OUTPUT: 1,
-    INPUT_PULLUP: 2,
-    LED_BUILTIN: 13,
-  };
-  if (Object.hasOwn(constants, token.value)) return numericValue('int', constants[token.value]!);
-  const analog = /^A([0-5])$/.exec(token.value);
-  if (analog) return numericValue('byte', 14 + Number(analog[1]));
-  const digital = /^D(\d{1,2})$/.exec(token.value);
-  return digital ? numericValue('int', Number(digital[1])) : undefined;
-}
-
-// Syntax only: never retain bindings, input samples, current time or evaluated calls.
-// Conditional Arduino macros and member calls keep the original token evaluator,
-// including its repeated reads, suppression and continuation semantics.
-function prepareExpression(tokens: readonly Token[]): PreparedExpression {
-  if (
-    tokens.some(
-      (token, index) =>
-        ['.', '++', '--'].includes(token.value) ||
-        (['min', 'max', 'abs', 'constrain'].includes(token.value) &&
-          tokens[index + 1]?.value === '('),
-    )
-  )
-    return { tokens };
-  const precedence: Readonly<Record<string, number>> = {
-    '||': 1,
-    '&&': 2,
-    '==': 3,
-    '!=': 3,
-    '<': 4,
-    '<=': 4,
-    '>': 4,
-    '>=': 4,
-    '+': 5,
-    '-': 5,
-    '*': 6,
-    '/': 6,
-    '%': 6,
-  };
-  let index = 0;
-  let nodes = 0;
-  const countNode = (): void => {
-    // Long flat expressions use the original iterative parser, not a deep AST.
-    if (++nodes > 256) throw new SyntaxError();
-  };
-  const take = (value: string): boolean => {
-    if (tokens[index]?.value !== value) return false;
-    index++;
-    return true;
-  };
-  const primary = (): ExpressionSyntax => {
-    countNode();
-    const token = tokens[index++];
-    if (!token) throw new SyntaxError();
-    if (['!', '-', '+'].includes(token.value))
-      return { kind: 'unary', operator: token.value, operand: primary() };
-    if (token.value === '(') {
-      const node = conditional();
-      if (!take(')')) throw new SyntaxError();
-      return node;
-    }
-    if (token.kind !== 'number' && token.kind !== 'identifier') throw new SyntaxError();
-    if (token.kind === 'identifier' && take('(')) {
-      const args: ExpressionSyntax[] = [];
-      if (!take(')')) {
-        do {
-          args.push(conditional());
-        } while (take(','));
-        if (!take(')')) throw new SyntaxError();
-      }
-      return { kind: 'call', name: token.value, args };
-    }
-    const value = lexicalValue(token);
-    return value ? { kind: 'literal', value } : { kind: 'binding', name: token.value };
-  };
-  const binary = (minimum: number): ExpressionSyntax => {
-    let left = primary();
-    while (index < tokens.length) {
-      const operator = tokens[index]!.value;
-      const priority = precedence[operator] ?? 0;
-      if (priority < minimum) break;
-      index++;
-      countNode();
-      left = { kind: 'binary', operator, left, right: binary(priority + 1) };
-    }
-    return left;
-  };
-  const conditional = (): ExpressionSyntax => {
-    const condition = binary(1);
-    if (!take('?')) return condition;
-    countNode();
-    const whenTrue = conditional();
-    if (!take(':')) throw new SyntaxError();
-    return { kind: 'conditional', condition, whenTrue, whenFalse: conditional() };
-  };
-  try {
-    const syntax = conditional();
-    return index === tokens.length ? { tokens: [], syntax } : { tokens };
-  } catch {
-    // The original validator alone owns supported syntax and diagnostic priority.
-    return { tokens };
-  }
-}
-
 function digitalTerminalFromPin(pin: number): Terminal | null {
   const rounded = Math.round(pin);
   if (rounded >= 0 && rounded <= 13) return `d${rounded}`;
@@ -927,7 +707,7 @@ class ExpressionParser {
     return Boolean(this.state.validateOnly || this.suppressed);
   }
 
-  parse(): ArduinoValue {
+  parse(): ExpressionValue {
     const value = this.parseConditional();
     if (this.current())
       throw new SyntaxError(
@@ -936,7 +716,7 @@ class ExpressionParser {
     return value;
   }
 
-  validateUnarySpan(start: number, end: number, type: ArduinoNumericType): boolean {
+  validateUnarySpan(start: number, end: number, type: ExpressionValue['type']): boolean {
     this.index = start;
     const value = this.parseUnary();
     return this.index === end && value.type === type;
@@ -953,10 +733,10 @@ class ExpressionParser {
     return token;
   }
 
-  private parseConditional(): ArduinoValue {
+  private parseConditional(): ExpressionValue {
     const condition = this.parseOr();
     if (!this.take('?')) return condition;
-    const selected = condition.value !== 0;
+    const selected = requireNumber(condition).value !== 0;
     if (!selected) this.suppressed++;
     const whenTrue = this.parseConditional();
     if (!selected) this.suppressed--;
@@ -964,71 +744,79 @@ class ExpressionParser {
     if (selected) this.suppressed++;
     const whenFalse = this.parseConditional();
     if (selected) this.suppressed--;
+    if (textValue(whenTrue) || textValue(whenFalse)) {
+      if (!textValue(whenTrue) || !textValue(whenFalse))
+        throw new SyntaxError('Несовместимые типы в условном выражении.');
+      const chosen = selected ? whenTrue : whenFalse;
+      return whenTrue.type === whenFalse.type ? chosen : { type: 'String', value: chosen.value };
+    }
     const type =
       whenTrue.type === whenFalse.type ? whenTrue.type : commonType(whenTrue.type, whenFalse.type);
     return convertValue(selected ? whenTrue : whenFalse, type, this.validateOnly);
   }
 
-  private parseOr(): ArduinoValue {
+  private parseOr(): ExpressionValue {
     let value = this.parseAnd();
     while (this.take('||')) {
-      const skip = value.value !== 0;
+      const skip = requireNumber(value).value !== 0;
       if (skip) this.suppressed++;
       const right = this.parseAnd();
       if (skip) this.suppressed--;
-      value = numericValue('bool', Number(skip || right.value !== 0));
+      const truth = requireNumber(right).value !== 0;
+      value = numericValue('bool', Number(skip || truth));
     }
     return value;
   }
 
-  private parseAnd(): ArduinoValue {
+  private parseAnd(): ExpressionValue {
     let value = this.parseEquality();
     while (this.take('&&')) {
-      const skip = value.value === 0;
+      const skip = requireNumber(value).value === 0;
       if (skip) this.suppressed++;
       const right = this.parseEquality();
       if (skip) this.suppressed--;
-      value = numericValue('bool', Number(!skip && right.value !== 0));
+      const truth = requireNumber(right).value !== 0;
+      value = numericValue('bool', Number(!skip && truth));
     }
     return value;
   }
 
-  private parseEquality(): ArduinoValue {
+  private parseEquality(): ExpressionValue {
     let value = this.parseComparison();
     while (this.current()?.value === '==' || this.current()?.value === '!=') {
       const operator = this.take()?.value;
       const right = this.parseComparison();
-      value = binaryValue(operator!, value, right, this.validateOnly);
+      value = combine(operator!, value, right, this.validateOnly);
     }
     return value;
   }
 
-  private parseComparison(): ArduinoValue {
+  private parseComparison(): ExpressionValue {
     let value = this.parseAdditive();
     while (['<', '<=', '>', '>='].includes(this.current()?.value ?? '')) {
       const operator = this.take()?.value;
       const right = this.parseAdditive();
-      value = binaryValue(operator!, value, right, this.validateOnly);
+      value = combine(operator!, value, right, this.validateOnly);
     }
     return value;
   }
 
-  private parseAdditive(): ArduinoValue {
+  private parseAdditive(): ExpressionValue {
     let value = this.parseMultiplicative();
     while (this.current()?.value === '+' || this.current()?.value === '-') {
       const operator = this.take()?.value;
       const right = this.parseMultiplicative();
-      value = binaryValue(operator!, value, right, this.validateOnly);
+      value = combine(operator!, value, right, this.validateOnly);
     }
     return value;
   }
 
-  private parseMultiplicative(): ArduinoValue {
+  private parseMultiplicative(): ExpressionValue {
     let value = this.parseUnary();
     while (['*', '/', '%'].includes(this.current()?.value ?? '')) {
       const operator = this.take()?.value;
       const right = this.parseUnary();
-      value = binaryValue(operator!, value, right, this.validateOnly);
+      value = combine(operator!, value, right, this.validateOnly);
     }
     return value;
   }
@@ -1064,7 +852,7 @@ class ExpressionParser {
     return prefix ? readBinding(this.state.scopes, name, false) : old;
   }
 
-  private parseUnary(): ArduinoValue {
+  private parseUnary(): ExpressionValue {
     const replay = this.validateOnly ? undefined : this.state.evaluationReplay;
     if (!replay) return this.readUnary();
     if (this.replayStream === undefined) {
@@ -1111,7 +899,15 @@ class ExpressionParser {
     }
   }
 
-  private readUnary(): ArduinoValue {
+  private readUnary(): ExpressionValue {
+    if (
+      this.current()?.value === '(' &&
+      this.tokens[this.index + 1]?.value === 'char' &&
+      this.tokens[this.index + 2]?.value === ')'
+    ) {
+      this.index += 3;
+      return convertValue(requireNumber(this.parseUnary()), 'char', this.validateOnly);
+    }
     if (['++', '--'].includes(this.current()?.value ?? '')) {
       const operator = this.take()!.value;
       const target = this.lvalue();
@@ -1121,7 +917,7 @@ class ExpressionParser {
     }
     if (['!', '-', '+'].includes(this.current()?.value ?? '')) {
       const operator = this.take()!.value;
-      return unaryValue(operator, this.parseUnary(), this.validateOnly);
+      return unaryValue(operator, requireNumber(this.parseUnary()), this.validateOnly);
     }
     const target = this.lvalue();
     if (target && ['++', '--'].includes(this.tokens[target.end]?.value ?? '')) {
@@ -1131,9 +927,34 @@ class ExpressionParser {
     return this.parsePrimary();
   }
 
-  private parsePrimary(): ArduinoValue {
+  private parsePrimary(): ExpressionValue {
+    let value = this.parseAtom();
+    while (textValue(value)) {
+      if (this.take('[')) {
+        const index = this.parseConditional();
+        if (!this.take(']')) throw new SyntaxError('Ожидается ].');
+        return stringMethod(value.value, 'charAt', [index]);
+      }
+      if (!this.take('.')) break;
+      const method = this.take();
+      if (value.type !== 'String' || method?.kind !== 'identifier' || !this.take('('))
+        throw new SyntaxError('Ожидается вызов метода String.');
+      const args: ExpressionValue[] = [];
+      if (this.current()?.value !== ')') {
+        do {
+          args.push(this.parseConditional());
+        } while (this.take(','));
+      }
+      if (!this.take(')')) throw new SyntaxError('Ожидается ).');
+      value = stringMethod(value.value, method.value, args, this.validateOnly);
+    }
+    return value;
+  }
+
+  private parseAtom(): ExpressionValue {
     const token = this.take();
     if (!token) throw new SyntaxError('Ожидается выражение.');
+    if (token.kind === 'quoted') return quotedValue(token.value);
     if (token.kind === 'number') return parseNumericLiteral(token.value);
     if (token.value === '(') {
       const value = this.parseConditional();
@@ -1172,7 +993,7 @@ class ExpressionParser {
     if (this.current()?.value === '(') {
       this.take('(');
       const macro = ['min', 'max', 'abs', 'constrain'].includes(token.value);
-      const argumentsList: ArduinoValue[] = [];
+      const argumentsList: ExpressionValue[] = [];
       const argumentTokens: Array<readonly Token[]> = [];
       if (this.current()?.value !== ')') {
         do {
@@ -1184,10 +1005,18 @@ class ExpressionParser {
         } while (this.take(','));
       }
       if (!this.take(')')) throw new SyntaxError('Ожидается закрывающая скобка вызова.');
-      if (macro) return this.macro(token.value, argumentsList, argumentTokens);
-      return this.call(token.value, argumentsList);
+      if (token.value === 'String') return makeString(argumentsList, this.validateOnly);
+      const numbers = argumentsList.map(requireNumber);
+      if (token.value === 'char') {
+        if (numbers.length !== 1) throw new SyntaxError('char() требует один аргумент.');
+        return convertValue(numbers[0]!, 'char', this.validateOnly);
+      }
+      if (macro) return this.macro(token.value, numbers, argumentTokens);
+      return this.call(token.value, numbers);
     }
-    return lexicalValue(token) ?? readBinding(this.state.scopes, token.value, this.validateOnly);
+    return (
+      lexicalValue(token) ?? expressionBinding(this.state.scopes, token.value, this.validateOnly)
+    );
   }
 
   // Arduino.h defines these as conditional macros, not eager JS functions.
@@ -1209,7 +1038,7 @@ class ExpressionParser {
           : conditionalType(types[0]!.type, types[1]!.type);
     if (this.validateOnly) return zeroValue(type);
     const read = (index: number): ArduinoValue =>
-      new ExpressionParser(tokens[index]!, this.state).parse();
+      requireNumber(new ExpressionParser(tokens[index]!, this.state).parse());
     let value: ArduinoValue;
     if (name === 'abs')
       value = binaryValue('>', read(0), zeroValue()).value ? read(0) : unaryValue('-', read(0));
@@ -1371,6 +1200,10 @@ function evaluate(expression: string, state: RuntimeState): number {
 }
 
 function evaluateValue(expression: string, state: RuntimeState): ArduinoValue {
+  return requireNumber(evaluateAny(expression, state));
+}
+
+function evaluateAny(expression: string, state: RuntimeState): ExpressionValue {
   const prepared = state.expressions?.[expression];
   if (prepared?.syntax && !state.evaluationReplay) return evaluateSyntax(prepared.syntax, state);
   const tokens = prepared?.syntax
@@ -1470,14 +1303,6 @@ function functionBody(source: string, name: 'setup' | 'loop', syntax = source): 
   return null;
 }
 
-function quotedEnd(source: string, start: number): number {
-  for (let index = start + 1; index < source.length; index++) {
-    if (source[index] === '\\') index++;
-    else if (source[index] === source[start]) return index;
-  }
-  return source.length;
-}
-
 function balancedSlice(
   source: string,
   start: number,
@@ -1503,6 +1328,10 @@ function splitArguments(source: string): readonly string[] {
   let depth = 0;
   let start = 0;
   for (let index = 0; index < source.length; index += 1) {
+    if (source[index] === '"' || source[index] === "'") {
+      index = quotedEnd(source, index);
+      continue;
+    }
     if (source[index] === '(') depth += 1;
     if (source[index] === ')') depth -= 1;
     if (source[index] === ',' && depth === 0) {
@@ -1534,19 +1363,24 @@ function executeSerialMemberStatement(statement: string, state: RuntimeState): b
     return true;
   }
 
-  let text = '';
-  if (argumentsList.length === 1) {
-    const literal = parseArduinoSerialStringLiteral(argumentsList[0]!);
-    if (literal !== null) text = literal;
-    else text = formatArduinoSerialNumber(evaluateValue(argumentsList[0]!, state).value);
-  }
-  if (!state.validateOnly)
-    state.serial = appendArduinoSerialTx(
+  const arg = argumentsList[0];
+  // A direct literal is streamed to Serial, without allocating an AVR String.
+  const literal =
+    arg === undefined
+      ? ''
+      : arg.startsWith('"') && quotedEnd(arg, 0) === arg.length - 1
+        ? parseArduinoSerialStringLiteral(arg)
+        : null;
+  const text = literal ?? serialBytes(evaluateAny(arg!, state));
+  if (!state.validateOnly) {
+    const append = literal === null ? appendArduinoSerialBytes : appendArduinoSerialTx;
+    state.serial = append(
       state.serial ?? initialArduinoSerialState(),
       microsecondsFromMilliseconds(state.simulationTimeMs),
       text,
       method === 'println',
     );
+  }
   return true;
 }
 
@@ -1602,7 +1436,11 @@ function executeSimpleStatement(
   if (!compact || !consumeStatement(state)) return;
   if (
     (!prepared || prepared.member) &&
-    (executeSerialMemberStatement(compact, state) || executeServoMemberStatement(compact, state))
+    (executeSerialMemberStatement(compact, state) ||
+      executeServoMemberStatement(compact, state) ||
+      mutateString(compact, state.scopes, Boolean(state.validateOnly), (arg) =>
+        evaluateAny(arg, state),
+      ))
   )
     return;
 
@@ -1616,7 +1454,14 @@ function executeSimpleStatement(
     : /^([A-Za-z_]\w*)\s*(=|\+=|-=|\*=|\/=|%=)\s*([\s\S]+)$/.exec(compact);
   if (assignment) {
     const name = assignment[1]!;
-    bindingFor(state.scopes, name);
+    const binding = bindingFor(state.scopes, name);
+    if (binding.type === 'String') {
+      const check = Boolean(state.validateOnly);
+      const rhs = evaluateAny(assignment[3]!, state);
+      const result = assignment[2] === '=' ? rhs : combine(assignment[2]![0]!, binding, rhs, check);
+      setText(state.scopes, name, result, check);
+      return;
+    }
     const value = evaluateValue(assignment[3]!, state);
     const result =
       assignment[2] === '='
@@ -1752,11 +1597,15 @@ function skipWhitespace(source: string, start: number): number {
   return index;
 }
 
-function splitForHeader(source: string): readonly [string, string, string] {
+function splitForHeader(source: string): readonly [string, string, string] | null {
   const parts: string[] = [];
   let depth = 0;
   let start = 0;
   for (let index = 0; index < source.length; index += 1) {
+    if (source[index] === '"' || source[index] === "'") {
+      index = quotedEnd(source, index);
+      continue;
+    }
     if (source[index] === '(') depth += 1;
     if (source[index] === ')') depth -= 1;
     if (source[index] === ';' && depth === 0) {
@@ -1765,6 +1614,7 @@ function splitForHeader(source: string): readonly [string, string, string] {
     }
   }
   parts.push(source.slice(start).trim());
+  if (parts.length !== 3) return null;
   return [parts[0] ?? '', parts[1] ?? '', parts[2] ?? ''];
 }
 
@@ -1873,12 +1723,12 @@ function controlledStatement(
     return { content: source.slice(start, end), offset: start, end };
   }
   let depth = 0;
-  let quoted = false;
   for (let end = start; end < source.length; end += 1) {
     const character = source[end];
-    if (character === '"' && (source.slice(0, end).match(/\\*$/)?.[0].length ?? 0) % 2 === 0)
-      quoted = !quoted;
-    if (quoted) continue;
+    if (character === '"' || character === "'") {
+      end = quotedEnd(source, end);
+      continue;
+    }
     if (character === '(') depth += 1;
     if (character === ')') depth -= 1;
     if (character === '{' || character === '}' || depth < 0) return null;
@@ -2164,13 +2014,14 @@ function compileStatements(
         error(`Ошибка синтаксиса в ${scope}(): после for ожидается команда или блок.`);
         break;
       }
-      if ((header.content.match(/;/g) ?? []).length !== 2) {
+      const parts = splitForHeader(header.content);
+      if (!parts) {
         error(
           `Ошибка синтаксиса в ${scope}(): заголовок for должен содержать две точки с запятой.`,
         );
         break;
       }
-      const [initialization, condition, increment] = splitForHeader(header.content);
+      const [initialization, condition, increment] = parts;
       instructions.push({ kind: 'enter-scope' });
       if (initialization)
         record(
@@ -2269,7 +2120,7 @@ function compileStatements(
 
 interface GlobalDeclaration {
   readonly name: string;
-  readonly type: ArduinoNumericType;
+  readonly type: ArduinoNumericType | 'String';
   readonly constant: boolean;
   readonly initializer?: string;
   readonly line?: number;
@@ -2277,14 +2128,14 @@ interface GlobalDeclaration {
 
 function parseDeclaration(statement: string): GlobalDeclaration | null {
   const match =
-    /^(const\s+)?(unsigned\s+long|unsigned\s+int|int|long|float|double|bool|boolean|byte)\s+([A-Za-z_]\w*)\s*(?:=\s*([\s\S]+))?$/.exec(
+    /^(const\s+)?(unsigned\s+long|unsigned\s+int|int|long|float|double|bool|boolean|byte|char|String)\s+([A-Za-z_]\w*)\s*(?:=\s*([\s\S]+))?$/.exec(
       statement.trim(),
     );
   if (!match) return null;
   const type = match[2]!.replace(/\s+/g, ' ');
   return {
     name: match[3]!,
-    type: (type === 'boolean' ? 'bool' : type) as ArduinoNumericType,
+    type: (type === 'boolean' ? 'bool' : type) as GlobalDeclaration['type'],
     constant: Boolean(match[1]),
     ...(match[4] ? { initializer: match[4] } : {}),
   };
@@ -2299,13 +2150,18 @@ function declareVariable(
   const scope = state.scopes[state.scopes.length - 1]!;
   if (scope.has(name)) throw new SyntaxError(`Повторное объявление «${name}» в одной области.`);
   if (
-    /^(?:true|false|HIGH|LOW|INPUT|OUTPUT|INPUT_PULLUP|LED_BUILTIN|A[0-5]|int|long|float|double|bool|boolean|byte|const|unsigned|void|if|else|for|while|do|break|continue|switch)$/.test(
+    /^(?:true|false|HIGH|LOW|INPUT|OUTPUT|INPUT_PULLUP|LED_BUILTIN|A[0-5]|int|long|float|double|bool|boolean|byte|char|String|HEX|BIN|DEC|OCT|const|unsigned|void|if|else|for|while|do|break|continue|switch)$/.test(
       name,
     )
   )
     throw new SyntaxError(`Зарезервированное имя «${name}».`);
   if (constant && !initializer)
     throw new SyntaxError(`const «${name}» требует начального значения.`);
+  if (type === 'String') {
+    const value = initializer ? stringBytes(evaluateAny(initializer, state)) : '';
+    scope.set(name, { type, constant, value });
+    return;
+  }
   scope.set(name, { type, constant, value: global ? 0 : null });
   if (initializer) {
     try {
@@ -2642,6 +2498,11 @@ function compileUncachedArduinoProgram(source: string): ArduinoProgramCompilatio
   const locations = new Map<object, { start: number; length: number }>();
   const helpers = parseArduinoVoidFunctions(cleanSource);
   const functionSyntax = maskArduinoFunctionSyntax(cleanSource);
+  // Retain numeric expression compilation in mixed sketches, including GPIO
+  // calculations that share a loop with a String-based command parser.
+  const textNames = new Set(
+    Array.from(functionSyntax.matchAll(/\bString\s+([A-Za-z_]\w*)/g), (match) => match[1]!),
+  );
   messages.push(...helpers.messages);
   const helperNames = new Map(helpers.functions.map((fn) => [fn.name, fn]));
   const structuralError = structuralCompileError(cleanSource);
@@ -2789,7 +2650,10 @@ function compileUncachedArduinoProgram(source: string): ArduinoProgramCompilatio
       statementCount: 0,
       prepareExpression(expression, tokens) {
         if (!Object.hasOwn(expressions, expression))
-          expressions[expression] = prepareExpression(tokens);
+          expressions[expression] =
+            textNames.size && tokens.some((token) => textNames.has(token.value))
+              ? { tokens }
+              : prepareExpression(tokens);
       },
     };
     let position = { start: 0, length: 0 };
@@ -2831,7 +2695,9 @@ function compileUncachedArduinoProgram(source: string): ArduinoProgramCompilatio
               new Map(
                 [...scope].map(([name, binding]) => [
                   name,
-                  { ...binding, value: constantValues.get(binding)?.value ?? null },
+                  binding.type === 'String'
+                    ? binding
+                    : { ...binding, value: constantValues.get(binding)?.value ?? null },
                 ]),
               ),
           ),
@@ -2840,6 +2706,7 @@ function compileUncachedArduinoProgram(source: string): ArduinoProgramCompilatio
       const retainConstant = (declaration: GlobalDeclaration): void => {
         if (
           !hasSwitch ||
+          declaration.type === 'String' ||
           !declaration.constant ||
           !declaration.initializer ||
           ['float', 'double'].includes(declaration.type)

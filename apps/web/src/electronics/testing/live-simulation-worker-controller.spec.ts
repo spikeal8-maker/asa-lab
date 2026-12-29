@@ -1059,6 +1059,87 @@ describe('Arduino wake reservation', () => {
     }
   });
 
+  it('keeps variant-only monitor edits non-structural while the model is being checked', () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const original = withSketch(quietSource);
+    const sketch = (arduinoSerialOpen: boolean) => ({
+      ...original,
+      components: original.components.map((component) =>
+        component.id === 'uno'
+          ? {
+              ...component,
+              componentTypeId: 'legacy-board',
+              variantId: 'arduino-uno',
+              stateProperties: { ...component.stateProperties, arduinoSerialOpen },
+            }
+          : component,
+      ),
+    });
+    try {
+      controller.start('imported', sketch(false), { onResult: vi.fn(), onFailure: vi.fn() });
+      controller.update(sketch(true), 0);
+      expect(executor.generation).toBe(1);
+      expect(executor.preflights).toHaveLength(1);
+    } finally {
+      controller.dispose();
+    }
+  });
+
+  it('keeps the running Uno and its in-flight Serial data across monitor toggles', async () => {
+    const sketch = withSketch(
+      quietSource.replace(
+        'pinMode(13,OUTPUT);',
+        'pinMode(13,OUTPUT);Serial.begin(115200);Serial.println(7);',
+      ),
+    );
+    const monitor = (arduinoSerialOpen: boolean) => ({
+      ...sketch,
+      components: sketch.components.map((component) =>
+        component.id === 'uno'
+          ? { ...component, stateProperties: { ...component.stateProperties, arduinoSerialOpen } }
+          : component,
+      ),
+    });
+    const { controller, executor, complete, setHorizon } = await start(false, sketch, false);
+    try {
+      setHorizon(2_000);
+      controller.sendSerialRx('uno', 'X', 2_000);
+      setHorizon(3_000);
+      controller.update(monitor(true), 3_000);
+      expect(executor.generation).toBe(1);
+      const received = await complete();
+      expect(received.serial).toMatchObject([
+        {
+          componentId: 'uno',
+          begun: true,
+          baudRate: 115200,
+          tx: [{ text: '7\n' }],
+          rxPendingBytes: 1,
+        },
+      ]);
+      const opened = await complete();
+      expect(opened.committedHorizonMicroseconds).toBe(3_000);
+      const closed = monitor(false);
+      setHorizon(4_000);
+      controller.update(closed, 4_000);
+      expect(executor.preflights).toHaveLength(1);
+      const hidden = await complete();
+      expect(hidden.committedHorizonMicroseconds).toBe(4_000);
+      for (const frame of [opened, hidden]) {
+        expect(frame.serial).toEqual(received.serial);
+        expect(frame.state.continuation?.documentDigest).toBe(
+          received.state.continuation!.documentDigest,
+        );
+      }
+      controller.restart(closed);
+      expect(executor.generation).toBe(2);
+      expect(controller.committedHorizonMicroseconds).toBe(0);
+    } finally {
+      controller.dispose();
+    }
+  });
+
   it('timestamps Serial input after the full in-flight horizon of a late Arduino wake', async () => {
     const executor = Object.assign(new FakeExecutor(), { prepareAdvance: () => 'sleep' });
     const { controller, scheduleArduinoWake, complete, setHorizon } = await start(

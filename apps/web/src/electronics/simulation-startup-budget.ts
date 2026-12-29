@@ -33,16 +33,37 @@ export function createSimulationStartup({
   let timer: number | null = null;
   let confirmed = false;
   let painted = false;
-  let deferred = false;
+  let idle: number | null = null;
   const phaseMs = LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS / 1000;
   const show = () => {
     timer = null;
-    deferred = false;
     // Suspense may detach the layout without ending this run.
     if (current() && confirmed) startTransition(showRunning);
   };
+  const afterWarmup = () => {
+    timer = null;
+    if (
+      !painted ||
+      !current() ||
+      typeof window.requestIdleCallback !== 'function' ||
+      typeof window.cancelIdleCallback !== 'function'
+    )
+      return show();
+    // Give the browser a chance to paint the new LED vector before React
+    // renders the toolbar. Continuous animation must not starve the status.
+    const ticket = window.requestIdleCallback(
+      () => {
+        if (idle !== ticket) return;
+        idle = null;
+        show();
+      },
+      { timeout: 2 * phaseMs },
+    );
+    idle = ticket;
+  };
   function cancel() {
-    deferred = false;
+    if (idle !== null) window.cancelIdleCallback(idle);
+    idle = null;
     painted = false;
     if (timer !== null) window.clearTimeout(timer);
     timer = null;
@@ -68,11 +89,7 @@ export function createSimulationStartup({
       }, budgetMs);
     },
     positiveRefresh() {
-      if (painted || !confirmed) return;
-      painted = true;
-      if (!deferred) return;
-      if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(show, 0);
+      if (confirmed) painted = true;
     },
     accept(leds: boolean, warmed: boolean, hasPositiveResult?: () => boolean) {
       if (confirmed) return;
@@ -83,12 +100,12 @@ export function createSimulationStartup({
       // The first lit image is resident. Keep its observation window free
       // of the cold toolbar render, even when React could interrupt it.
       timer = window.setTimeout(() => {
-        // A late first reply can miss the first RAF. Keep the toolbar out
-        // of the next paint, with a bounded fallback even if RAF is suspended.
-        if (!painted && hasPositiveResult?.() && current() && confirmed) {
-          deferred = true;
-          timer = window.setTimeout(show, phaseMs);
-        } else show();
+        // A positive ACK inside RAF can still precede its paint. Keep both
+        // the first mount and its immediate successor clear of toolbar work.
+        // Neither the worker nor the clock waits for this status transition.
+        if (hasPositiveResult?.() && current() && confirmed)
+          timer = window.setTimeout(afterWarmup, phaseMs);
+        else show();
       }, phaseMs);
     },
   };

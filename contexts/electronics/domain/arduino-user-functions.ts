@@ -82,7 +82,7 @@ function parameters(text: string, prototype: boolean): readonly ArduinoFunctionP
   const result: ArduinoFunctionParameter[] = [];
   for (const part of text.split(',')) {
     const match =
-      /^(const\s+)?(unsigned\s+long|unsigned\s+int|int|long|float|double|bool|boolean|byte)(?:\s+([A-Za-z_]\w*))?$/.exec(
+      /^(const\s+)?(unsigned\s+long|unsigned\s+int|int|long|float|double|bool|boolean|byte|char)(?:\s+([A-Za-z_]\w*))?$/.exec(
         part.trim(),
       );
     if (

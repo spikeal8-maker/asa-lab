@@ -284,13 +284,13 @@ const REFERENCE_METADATA = {
   'Serial.print': {
     signature: 'Serial.print(value)',
     category: 'serial',
-    limits: 'value — число или строка в кавычках; история вывода ограничена.',
+    limits: 'Можно вывести число, char, String или текст в кавычках. История вывода ограничена.',
     example: 'Serial.begin(9600);\nSerial.print(42);',
   },
   'Serial.println': {
     signature: 'Serial.println(value)',
     category: 'serial',
-    limits: 'value — число или строка в кавычках; история вывода ограничена.',
+    limits: 'Можно вывести число, char, String или текст в кавычках. История вывода ограничена.',
     example: 'Serial.begin(9600);\nSerial.println(42);',
   },
   'Serial.available': {
@@ -411,14 +411,24 @@ const LANGUAGE_REFERENCE_METADATA = {
       'Целое без знака от 0 до 255. При присваивании целого сохраняются младшие 8 бит: после 255 инкремент даёт 0.',
     example: 'byte brightness = 128;',
   },
-  'type-text': {
-    command: 'String',
-    title: 'Символы и строки',
-    signature: 'char / String',
+  'type-char': {
+    command: 'char',
+    title: 'Один символ',
+    signature: "char marker = 'A';",
     category: 'types',
     limits:
-      'Текст можно написать в редакторе, но электрический runtime пока не исполняет строковые операции.',
-    example: 'String message = "Привет";',
+      'Одинарные кавычки задают один байт. char(65) и (char)65 дают букву A. В выражении marker + 1 используется числовой код символа.',
+    example: "Serial.begin(9600);\nchar marker = 'A';\nSerial.println(marker);",
+  },
+  'type-text': {
+    command: 'String',
+    title: 'Текстовая строка',
+    signature: 'String label = "Pin ";',
+    category: 'types',
+    limits:
+      'String() создаёт пустую строку. String(n, base) принимает основание 2–36, а String(x, digits) для дроби выводит 0–9 знаков. Соединяйте строки через + или +=, сравнивайте через == или !=. Чтение по индексу [i] и charAt(i) возвращает один байт. Доступны substring, startsWith, endsWith, indexOf, equals, equalsIgnoreCase, toInt и toFloat. Вызывайте trim, replace, remove, concat, toUpperCase и toLowerCase отдельными командами. Смена регистра и equalsIgnoreCase учитывают только латинские буквы ASCII.',
+    example:
+      'Serial.begin(9600);\nString label = "Pin ";\nlabel += String(13);\nSerial.println(label);',
   },
   constant: {
     command: 'const',
@@ -564,7 +574,7 @@ export const ARDUINO_REFERENCE_ENTRIES: readonly ArduinoCommandReferenceEntry[] 
 
 export function arduinoSupportStatusLabel(status: ArduinoSupportStatus): string {
   if (status === 'supported') return 'Работает';
-  if (status === 'limited') return 'Особенности симуляции';
+  if (status === 'limited') return 'Работает с ограничениями';
   return 'Не исполняется';
 }
 

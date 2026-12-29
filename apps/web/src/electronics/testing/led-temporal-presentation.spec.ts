@@ -354,6 +354,30 @@ describe('one early elapsed optical phase', () => {
     return presenter;
   }
 
+  it('keeps two shortened 30 ms phases from compressing a full cycle', () => {
+    const presenter = withDarkFrame();
+    const push = (from: number, to: number, level: number) => {
+      const observation = accepted(from, to, [point(from, 80 - level), point(to, level)]);
+      presenter.accept(solved(observation), observation, to);
+    };
+    push(0, 2, 80);
+    const high = presenter.prepareElapsedFrame(9_100)!;
+    expect(presenter.acknowledgeFrame(high, 9_500, true)).toBe(true);
+    expect(presenter.prepareFrame(31_000)).toBeNull();
+    presenter.confirmVisiblePulse(high, 32_000);
+    push(2, 30_004, 0);
+    const low = presenter.prepareElapsedFrame(34_600)!;
+    expect(presenter.acknowledgeFrame(low, 35_000, true)).toBe(true);
+    expect(presenter.prepareFrame(51_500)).toBeNull();
+    presenter.confirmVisiblePulse(low, 52_500);
+    push(30_004, 60_007, 80);
+    expect(presenter.prepareElapsedFrame(63_100)).toBeNull();
+    expect(presenter.prepareFrame(72_700)).toBeNull();
+    expect(presenter.sample().get('led')).toBe(0);
+    expect(drawFrame(presenter, 75_800).get('led')).toBe(80);
+    expect(presenter.arduinoLStates().get('uno')).toBe(true);
+  });
+
   it.each(['between paints', 'at paint'])(
     'does not cut a confirmed long LOW after a delayed commit %s',
     (delivery) => {
@@ -1226,6 +1250,83 @@ describe('one early elapsed optical phase', () => {
     expect(presenter.presentedMicroseconds).toBe(5_001_000);
     expect(presenter.reanchorCount).toBe(0);
   });
+
+  it.each([
+    { paintCost: 3_200, deferred: false },
+    { paintCost: 400, deferred: true },
+  ])(
+    'reserves the observed post-RAF cost of a between-frame HIGH ($paintCost µs)',
+    ({ paintCost, deferred }) => {
+      const presenter = withDarkFrame();
+      const high = accepted(0, 900, [point(0, 0), point(2, 80), point(900, 80)]);
+      presenter.accept(solved(high), high, 9_900);
+      const first = presenter.prepareElapsedFrame(9_900)!;
+      expect(presenter.acknowledgeFrame(first, 22_000, true)).toBe(true);
+      expect(presenter.prepareFrame(30_700)).toBeNull();
+      presenter.confirmVisiblePulse(first, 30_700 + paintCost);
+      // The first reserved refresh has no synchronous mount cost. Ignoring
+      // its actual paint tail can incorrectly spend the next refresh too.
+      const steady = accepted(900, 9_975_500, [point(900, 80), point(9_975_500, 80)]);
+      presenter.accept(solved(steady), steady, 9_977_500);
+      drawFrame(presenter, 9_991_400);
+      const low = accepted(9_975_500, 10_000_300, [
+        point(9_975_500, 80),
+        point(10_000_004, 0),
+        point(10_000_300, 0),
+      ]);
+      presenter.accept(solved(low), low, 10_003_500);
+      expect(presenter.prepareElapsedFrame(10_003_500)).toBeNull();
+      const due = presenter.prepareFrame(10_007_900, 20_000_007);
+      expect(due === null).toBe(deferred);
+      expect(presenter.arduinoLStates().get('uno')).toBe(true);
+      const next = due ?? presenter.prepareFrame(10_024_600)!;
+      expect(next.brightness.get('led')).toBe(0);
+      expect(next.arduinoLStates.get('uno')).toBe(false);
+      expect(presenter.acknowledgeFrame(next, deferred ? 10_025_000 : 10_019_000, true)).toBe(true);
+      expect(presenter.presentedMicroseconds).toBe(10_000_300);
+      expect(presenter.reanchorCount).toBe(0);
+    },
+  );
+
+  it.each([
+    { period: 10_000_000, mount: 9_000, defer: false },
+    { period: 10_000_000, mount: 1_200, defer: true },
+    { period: 100_000, mount: 9_000, defer: true },
+    { period: 50_000, mount: 9_000, defer: true },
+  ])(
+    'budgets a witnessed $mount µs mount after a steady $period µs phase',
+    ({ period, mount, defer }) => {
+      const presenter = withDarkFrame();
+      const push = (from: number, to: number, level: number) => {
+        const observation = accepted(from, to, [point(from, 80 - level), point(to, level)]);
+        presenter.accept(solved(observation), observation, to);
+      };
+      push(0, 2, 80);
+      drawFrame(presenter, 32_000);
+      push(2, period + 4, 0);
+      const raf = period + 23_100;
+      const low = presenter.prepareFrame(raf, undefined, true)!;
+      expect(presenter.acknowledgeFrame(low, raf + mount, true)).toBe(true);
+      presenter.finishOpticalFrame(raf + mount);
+      presenter.confirmVisiblePulse(low, raf + mount + 800);
+      drawFrame(presenter, period + 40_000);
+
+      // The next edge is solved before the first eligible refresh. A second
+      // refresh plus another costly SVG mount can put it two frames behind.
+      const edge = 2 * period + 7;
+      push(period + 4, edge, 80);
+      const due = presenter.prepareFrame(edge + 5_000);
+      expect(due === null).toBe(defer);
+      expect(presenter.presentedMicroseconds).toBe(period + 4);
+      expect(presenter.arduinoLStates().get('uno')).toBe(false);
+      const high = due ?? presenter.prepareFrame(edge + 21_700)!;
+      expect(high.brightness.get('led')).toBe(80);
+      expect(high.arduinoLStates.get('uno')).toBe(true);
+      expect(presenter.acknowledgeFrame(high, edge + (defer ? 21_700 : 5_000) + mount)).toBe(true);
+      expect(presenter.presentedMicroseconds).toBe(edge);
+      expect(presenter.reanchorCount).toBe(0);
+    },
+  );
 
   it('avoids shortening a steady five-second phase by two refreshes after a late commit', () => {
     const presenter = withDarkFrame();

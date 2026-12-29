@@ -26,6 +26,7 @@ export interface ArduinoSourceSupportDiagnostic {
     | 'unknown-call'
     | 'syntax-error'
     | 'unsupported-syntax'
+    | 'bounded-text'
     | 'bounded-control-flow'
     | 'averaged-pwm'
     | 'bounded-timing'
@@ -128,8 +129,11 @@ export const ARDUINO_LANGUAGE_FEATURE_SUPPORT = {
   ),
   'type-bool': SUPPORTED('bool и boolean хранят true/false; числовое преобразование даёт 1/0.'),
   'type-byte': SUPPORTED('byte — 8 бит без знака; присваивание целого выполняется по модулю 256.'),
-  'type-text': UNSUPPORTED(
-    'char, String и строковые операции не исполняются; текст в кавычках разрешён только в Serial.print/println.',
+  'type-char': LIMITED(
+    'На Arduino Uno char хранит один байт со знаком от −128 до 127. Для букв из нескольких байтов используйте String.',
+  ),
+  'type-text': LIMITED(
+    'Строка String в симуляторе вмещает до 1024 байт UTF-8. length() и индексы считают байты, поэтому одна буква может занимать несколько позиций.',
   ),
   constant: SUPPORTED(
     'const требует начального значения и запрещает последующие присваивания и инкремент.',
@@ -185,6 +189,27 @@ const SUPPORTED_CALLS = new Set([
   'micros',
   'pulsein',
   'readultrasoniccm',
+]);
+
+// The compiler checks the receiver type, scope, argument types and whether
+// a mutating call is a standalone statement. Do not enable generic members.
+const STRING_METHODS = new Set([
+  'length',
+  'charAt',
+  'substring',
+  'startsWith',
+  'endsWith',
+  'equals',
+  'equalsIgnoreCase',
+  'indexOf',
+  'toInt',
+  'toFloat',
+  'trim',
+  'toUpperCase',
+  'toLowerCase',
+  'replace',
+  'remove',
+  'concat',
 ]);
 
 const CONTROL_CALLS = new Set(['if', 'while', 'for', 'switch', 'case']);
@@ -327,15 +352,25 @@ export function analyseArduinoSourceSupport(
   }
 
   const memberCallRanges: Array<{ readonly start: number; readonly end: number }> = [];
-  for (const match of clean.matchAll(/\b([A-Za-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\s*\(/g)) {
+  const stringNames = new Set(
+    Array.from(clean.matchAll(/\bString\s+([A-Za-z_]\w*)\b/g), (match) => match[1]!),
+  );
+  for (const match of clean.matchAll(/(\b[A-Za-z_]\w*|\))\s*\.\s*([A-Za-z_]\w*)\s*\(/g)) {
     const start = match.index ?? 0;
     const objectName = match[1]!;
     const method = match[2]!;
-    const command = servoDeclarations.has(objectName)
-      ? `Servo.${method}`
-      : `${objectName}.${method}`;
-    const support = ARDUINO_TEXT_COMMAND_SUPPORT[command as ArduinoTextCommand];
     memberCallRanges.push({ start, end: start + match[0].length });
+    // The closing parenthesis also covers String(n).length() and chained
+    // calls such as word.substring(1).toInt(). Bare functions stay unknown.
+    const stringReceiver = objectName === ')' || stringNames.has(objectName);
+    if (stringReceiver && STRING_METHODS.has(method)) continue;
+    const receiver = stringReceiver
+      ? 'String'
+      : servoDeclarations.has(objectName)
+        ? 'Servo'
+        : objectName;
+    const command = receiver + '.' + method;
+    const support = ARDUINO_TEXT_COMMAND_SUPPORT[command as ArduinoTextCommand];
     if (!support || support.status === 'unsupported') {
       add(
         'member-call',
@@ -358,6 +393,8 @@ export function analyseArduinoSourceSupport(
     );
     if (
       insideMemberCall ||
+      name === 'char' ||
+      name === 'String' ||
       SUPPORTED_CALLS.has(lower) ||
       CONTROL_CALLS.has(lower) ||
       helperNames.has(name)
@@ -383,14 +420,20 @@ export function analyseArduinoSourceSupport(
     );
   }
 
-  for (const match of clean.matchAll(/\b(?:char|String)\b/g)) {
-    add(
-      'unsupported-syntax',
-      'unsupported',
-      match.index ?? 0,
-      match[0].length,
-      `Симулятор пока не исполняет ${match[0]} и строковые операции.`,
-    );
+  // One note per type, even in a sketch with many conversions and methods.
+  for (const [pattern, feature] of [
+    [/\bchar\b/, 'type-char'],
+    [/\bString\b/, 'type-text'],
+  ] as const) {
+    const match = pattern.exec(clean);
+    if (match)
+      add(
+        'bounded-text',
+        'limited',
+        match.index,
+        match[0].length,
+        ARDUINO_LANGUAGE_FEATURE_SUPPORT[feature].summary,
+      );
   }
 
   const limitedPatterns: readonly {
