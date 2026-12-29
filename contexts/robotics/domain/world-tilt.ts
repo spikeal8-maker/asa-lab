@@ -1,4 +1,4 @@
-import type { RoboticsBody, RoboticsBall } from './world-document.js';
+import type { RoboticsBody, RoboticsBall, RoboticsPoint } from './world-document.js';
 import type { SpatialTransform } from './world-physics.js';
 
 type Orientation = Pick<RoboticsBall, 'headingRadians' | 'tiltXRadians' | 'tiltYRadians'>;
@@ -86,7 +86,7 @@ export function bodyTransform(body: Projection, bottom: number): SpatialTransfor
 
 // Exact support function for a box and the 24-sided convex can used
 // by Cannon. Opposite faces and parallel edges share a separating axis.
-function solid(body: RoboticsBody) {
+function solid(body: Projection) {
   const axes = basis(bodyRotation(body)),
     [i, j, k] = axes;
   if (body.kind === 'box')
@@ -119,7 +119,7 @@ function solid(body: RoboticsBody) {
 }
 // The open interval of vertical centre offsets for which two shapes
 // intersect at the given horizontal offset. Endpoints are legal contact.
-function verticalBand(a: RoboticsBody, b: RoboticsBody, dx: number, dy: number) {
+function verticalBand(a: Projection, b: Projection, dx: number, dy: number) {
   const first = solid(a),
     second = solid(b);
   let low = -Infinity,
@@ -141,7 +141,7 @@ function verticalBand(a: RoboticsBody, b: RoboticsBody, dx: number, dy: number) 
   return { low, high };
 }
 export function intersectsBody(
-  a: RoboticsBody,
+  a: Projection & RoboticsPoint,
   b: RoboticsBody | RoboticsBall,
   baseA: number,
   baseB: number,

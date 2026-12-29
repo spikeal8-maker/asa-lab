@@ -1,3 +1,4 @@
+import { fieldInkGeometry, inkRuns } from './studio-field-ink';
 import type { FieldResize } from './studio-field-handles';
 import { studioLineProbe } from './studio-line-probe';
 import { rangeHardware } from './studio-sensors';
@@ -15,6 +16,8 @@ import {
 import * as THREE from 'three';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import {
+  markObstacles,
+  strokeBatches,
   terrainHeight,
   terrainFrame,
   roadFrame,
@@ -139,39 +142,17 @@ function addGroundLines(
   parent.add(new THREE.LineSegments(geometry, material));
 }
 
-function markMesh(points: THREE.Vector2[], width: number): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const triangles: number[] = [];
-  points.forEach((point, index) => {
-    const tangent = points[Math.min(points.length - 1, index + 1)]!.clone()
-      .sub(points[Math.max(0, index - 1)]!)
-      .normalize();
-    const normalX = (-tangent.y * width) / 2;
-    const normalY = (tangent.x * width) / 2;
-    positions.push(
-      point.x + normalX,
-      point.y + normalY,
-      GROUND,
-      point.x - normalX,
-      point.y - normalY,
-      GROUND,
-    );
-    if (index > 0) {
-      const top = index * 2;
-      triangles.push(top - 2, top - 1, top, top - 1, top + 1, top);
-    }
-  });
-  return new THREE.BufferGeometry()
-    .setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-    .setIndex(triangles);
-}
-
-function strokeGeometry(mark: Exclude<RoboticsFloorMark, { kind: 'area' }>): THREE.BufferGeometry {
-  return markMesh(
+function strokeGeometry(
+  mark: Exclude<RoboticsFloorMark, { kind: 'area' }>,
+  walls: readonly RoboticsRectObstacle[] = [],
+  tail: readonly RoboticsPoint[] = [],
+): THREE.BufferGeometry {
+  return fieldInkGeometry(
     mark.kind === 'line'
       ? [
           new THREE.Vector2(mark.start.xMeters, mark.start.yMeters),
           new THREE.Vector2(mark.end.xMeters, mark.end.yMeters),
+          ...tail.map((p) => new THREE.Vector2(p.xMeters, p.yMeters)),
         ]
       : new THREE.QuadraticBezierCurve(
           new THREE.Vector2(mark.start.xMeters, mark.start.yMeters),
@@ -179,6 +160,12 @@ function strokeGeometry(mark: Exclude<RoboticsFloorMark, { kind: 'area' }>): THR
           new THREE.Vector2(mark.end.xMeters, mark.end.yMeters),
         ).getPoints(32),
     mark.widthMeters,
+    GROUND,
+    markObstacles(walls, mark),
+    {
+      round: !mark.tileWidthMeters && !mark.backingMeters && mark.label !== 'Плитка трассы',
+      clipToSurface: !!mark.surfaceId,
+    },
   );
 }
 
@@ -430,23 +417,33 @@ function createCan(
   appearance?: RoboticsObjectAppearance,
 ): THREE.Group {
   const group = new THREE.Group();
-  const tube = Math.min(radius * 0.08, height / 18, 0.003);
-  const lipRadius = radius - tube * 2;
   const shell = appearance
     ? studioSurface(appearance, 2 * Math.PI * radius, height)
     : metal(massKg > 0.2 ? 0xe5b56c : height > 0.15 ? 0x9dbacf : 0x8ec6d0, 0.38, 0.22);
-  const lid = metal(0xc0ccd5, 0.28, 0.5);
-  const recess = metal(0x8294a1, 0.35, 0.35);
+  const aluminium = metal(0xd8e0e5, 0.34, 0.38);
+  // Studio v29 uses a spun shell with a pressed foot and a narrowed neck.
+  // Keep the millimetre details proportional on smaller, user-sized cans.
+  const scale = Math.min(1, height / 0.1, radius / 0.03);
+  const foot = Math.min(0.007, height * 0.08);
+  const neck = Math.min(0.012, height * 0.12);
+  const wire = Math.min(0.0012, radius * 0.04, height * 0.012);
+  const lip = radius * 0.84;
   const profile = [
-    [lipRadius, tube],
-    [radius - tube * 0.3, tube * 2.6],
-    [radius, tube * 3.5],
-    [radius, height - tube * 5],
-    [radius - tube * 0.25, height - tube * 4],
-    [lipRadius, height - tube * 2],
-    [lipRadius, height - tube],
+    [0, 0.001 * scale],
+    [radius * 0.65, 0.001 * scale],
+    [radius * 0.82, 0.0015 * scale],
+    [radius * 0.87, 0.002 * scale],
+    [radius * 0.9, foot * 0.48],
+    [radius * 0.98, foot],
+    [radius, foot * 1.5],
+    [radius, height - neck],
+    [radius * 0.98, height - neck * 0.7],
+    [radius * 0.9, height - 0.005 * scale],
+    [lip, height - 0.003 * scale],
+    [lip, height - 0.002 * scale],
+    [0, height - 0.002 * scale],
   ] as const;
-  addMesh(
+  const body = addMesh(
     group,
     new THREE.LatheGeometry(
       profile.map(([x, y]) => new THREE.Vector2(x, y)),
@@ -454,23 +451,59 @@ function createCan(
     ).rotateX(Math.PI / 2),
     shell,
   );
-  addMesh(group, uprightCylinder(lipRadius, tube), lid, 0, 0, tube);
-  addMesh(group, uprightCylinder(lipRadius, tube * 1.4), lid, 0, 0, height - tube * 1.65);
-  const lip = rim(lipRadius, tube);
-  addMesh(group, lip, lid, 0, 0, height - tube);
-  addMesh(group, lip, lid, 0, 0, tube);
-  addMesh(group, rim(radius * 0.72, tube * 0.34), recess, 0, 0, height - tube * 1.01);
-  const opening = addMesh(
+  body.name = 'can-smooth-shell';
+  body.castShadow = body.receiveShadow = true;
+  for (const [r, z] of [
+    [radius * 0.86, wire],
+    [lip, height - wire],
+  ] as const) {
+    addMesh(group, new THREE.TorusGeometry(r, wire, 8, 48), aluminium, 0, 0, z).name =
+      z < height / 2 ? 'can-bottom-rim' : 'can-top-rim';
+  }
+  addMesh(
     group,
-    uprightCylinder(radius * 0.24, tube * 0.15),
-    recess,
-    -radius * 0.38,
+    uprightCylinder(lip - wire, 0.0007 * scale, 48),
+    aluminium,
     0,
-    height - tube * 0.93,
+    0,
+    height - 0.0022 * scale,
+  ).name = 'can-lid';
+  // The scored opening is closed. Convert Studio's Y-up offsets to field Z-up.
+  const score = addMesh(
+    group,
+    new THREE.TorusGeometry(radius * 0.17, 0.00035 * scale, 5, 28),
+    metal(0x9caeb9, 0.4, 0.35),
+    0,
+    radius * 0.3,
+    height - 0.0018 * scale,
   );
-  opening.scale.y = 1.22;
-  const tab = addMesh(group, rim(radius * 0.26, tube * 0.55), lid, radius * 0.08, 0, height - tube);
-  tab.scale.set(0.76, 1.12, 1);
+  score.scale.set(0.82, 1.3, 1);
+  const tab = addMesh(
+    group,
+    new THREE.TorusGeometry(radius * 0.125, 0.00055 * scale, 6, 24),
+    aluminium,
+    0,
+    -radius * 0.13,
+    height - 0.0011 * scale,
+  );
+  tab.scale.set(0.83, 1.52, 1);
+  tab.name = 'can-pull-tab';
+  addMesh(
+    group,
+    new THREE.BoxGeometry(radius * 0.13, radius * 0.12, 0.0005 * scale),
+    aluminium,
+    0,
+    radius * 0.045,
+    height - 0.00125 * scale,
+  );
+  addMesh(
+    group,
+    uprightCylinder(radius * 0.041, 0.0007 * scale, 14),
+    aluminium,
+    0,
+    radius * 0.055,
+    height - 0.00115 * scale,
+  );
   return group;
 }
 
@@ -691,6 +724,7 @@ function createBall({
 }
 
 export type FieldStroke = {
+  freehand?: boolean;
   points: readonly RoboticsPoint[];
   curve: boolean;
   color: string;
@@ -1274,7 +1308,7 @@ export function createFieldSpatialScene(
     role: string;
   }[] = [];
   const markingObjects: THREE.Object3D[] = [];
-  for (const [index, mark] of field.floorMarks.entries()) {
+  for (const { first: mark, index, tail } of strokeBatches(field.floorMarks)) {
     const material = new THREE.MeshBasicMaterial({
       color: mark.color,
       polygonOffset: true,
@@ -1297,14 +1331,7 @@ export function createFieldSpatialScene(
             mark.yMeters + mark.heightMeters / 2,
             GROUND,
           )
-        : addMesh(scene, strokeGeometry(mark), material);
-    if (mark.kind !== 'area' && field.obstacles.length) {
-      const vertices = item.geometry.getAttribute('position');
-      for (let n = 0; n < vertices.count; n++) {
-        const z = terrainHeight(field.obstacles, vertices.getX(n), vertices.getY(n), Infinity);
-        if (z > 0) vertices.setZ(n, z + GROUND);
-      }
-    }
+        : addMesh(scene, strokeGeometry(mark, field.obstacles, tail), material);
     if (mark.kind === 'area') {
       zones.push(item);
       if (mark.zone) {
@@ -1946,11 +1973,13 @@ export function createFieldSpatialScene(
             spin: [0, 0, 0] as const,
           };
     pose3d(robot, shownChassis, shown.xMeters, shown.yMeters, halfZ);
-    for (const source of field.balls) {
+    for (const [index, source] of field.balls.entries()) {
       const current = balls.get(source.id) ?? source;
       const item = ballMeshes.get(source.id)!;
       const frame = balls.get(source.id)?.spatial;
-      if (edit?.key === 'ball:' + source.id) placePart(item, draft(source, edit));
+      const pushed = edit?.pushed?.balls[index];
+      if (pushed && pushed !== source && pushed.id === source.id) placePart(item, pushed);
+      else if (edit?.key === 'ball:' + source.id) placePart(item, draft(source, edit));
       else if (frame) pose3d(item, frame, current.xMeters, current.yMeters, 0, source.radiusMeters);
       else
         placePart(
@@ -1965,11 +1994,13 @@ export function createFieldSpatialScene(
               },
         );
     }
-    for (const source of field.bodies ?? []) {
+    for (const [index, source] of (field.bodies ?? []).entries()) {
       const current = bodies.get(source.id) ?? source;
       const item = bodyMeshes.get(source.id)!;
       const frame = bodies.get(source.id)?.spatial;
-      if (edit?.key === 'body:' + source.id) placePart(item, draft(source, edit));
+      const pushed = edit?.pushed?.bodies?.[index];
+      if (pushed && pushed !== source && pushed.id === source.id) placePart(item, pushed);
+      else if (edit?.key === 'body:' + source.id) placePart(item, draft(source, edit));
       else if (frame)
         pose3d(item, frame, current.xMeters, current.yMeters, source.heightMeters / 2);
       else
@@ -2236,19 +2267,41 @@ export function createFieldSpatialScene(
     const material = new THREE.MeshBasicMaterial({
       color: stroke.color,
       transparent: true,
-      opacity: 0.86,
+      opacity: stroke.freehand ? 1 : 0.86,
       depthWrite: false,
       depthTest: false,
       clippingPlanes,
       side: THREE.DoubleSide,
     });
-    if (path.length > 1) {
-      const segment = addMesh(pen, markMesh(path, stroke.width), material);
+    const roads = field.obstacles;
+    for (const run of inkRuns(
+      roads,
+      path.map((p) => ({ xMeters: p.x, yMeters: p.y })),
+    )) {
+      const segment = addMesh(
+        pen,
+        fieldInkGeometry(
+          run.points.map((p) => new THREE.Vector2(p.xMeters, p.yMeters)),
+          stroke.width,
+          GROUND,
+          markObstacles(roads, run),
+          { clipToSurface: !!run.surfaceId },
+        ),
+        material,
+      );
       segment.renderOrder = DECORATION_ORDER + 500;
     }
+    if (stroke.freehand && points.length > 1) return;
     const node = new THREE.CircleGeometry(Math.max(0.008, stroke.width / 2), 16);
     for (const pt of points) {
-      const dot = addMesh(pen, node, material, pt.x, pt.y, GROUND * 2);
+      const dot = addMesh(
+        pen,
+        node,
+        material,
+        pt.x,
+        pt.y,
+        GROUND * 2 + terrainHeight(roads, pt.x, pt.y, Infinity),
+      );
       dot.renderOrder = DECORATION_ORDER + 501;
     }
   }
@@ -2582,7 +2635,8 @@ export function createCatalogViewport(
   item: (typeof FIELD_CATALOG)[number],
   thumbnail = false,
 ) {
-  const renderer = studioRenderer(canvas, { alpha: true, lowPower: thumbnail });
+  // Studio v29 uses depth-buffer miniatures so a long catalogue cannot evict field WebGL.
+  const renderer = studioRenderer(canvas, { alpha: true, software: thumbnail });
   const stage = new THREE.Scene();
   const origin = { xMeters: 0, yMeters: 0 };
   const subject =
@@ -2626,7 +2680,7 @@ export function createCatalogViewport(
     if (!width || !height || contextLost(renderer)) return;
     const ratio = THREE.MathUtils.clamp(
       window.devicePixelRatio || 1,
-      renderer instanceof StudioCpuRenderer ? 1 : 1.5,
+      thumbnail ? 2 : renderer instanceof StudioCpuRenderer ? 1 : 1.5,
       2,
     );
     if (width !== lastW || height !== lastH || pixels !== ratio) {
@@ -2661,7 +2715,10 @@ export function createCatalogViewport(
   return {
     turn(seconds: number) {
       spin += Math.min(0.1, seconds) * 0.8;
-      pivot.rotation.set(item.kind === 'can' ? Math.sin(spin * 0.7) * 0.16 : 0, 0, spin, 'XZY');
+      // Convert Studio's XYZ rotation from Y-up to Z-up (X, Z, -Y).
+      if (item.kind === 'can')
+        pivot.rotation.set(spin * (0.45 / 0.8), -Math.sin(spin * 0.65) * 0.18, spin, 'XZY');
+      else pivot.rotation.z = spin;
       draw();
     },
     orbit(dx: number, dy: number) {

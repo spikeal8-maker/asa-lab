@@ -13,6 +13,7 @@ import {
   rectangleBoundaryGap,
   rectangleGap,
   robotRectangle,
+  robotEnvelope,
   wallRectangle,
   validateRoboticsWorldGeometry,
   type Rectangle,
@@ -88,12 +89,14 @@ export function validateRoboticsWorldV3Geometry(
       return 'Цветная зона выходит за границы поля.';
   }
   const spatial = world.physicsProfile === 'rigid-body-3d-v1';
+  const chassis =
+    spatial && placement === 'active' ? robotEnvelope(world, world.initialPose) : null;
   const occupied: (Shape & {
     bottom?: number;
     top?: number;
     item?: RoboticsBody | RoboticsBall;
   })[] = [
-    ...(placement === 'active'
+    ...(placement === 'active' && !spatial
       ? [{ kind: 'rect' as const, rectangle: robotRectangle(world, world.initialPose) }]
       : []),
     ...(spatial ? [] : obstacleFootprints(world.field.obstacles)).map((wall) => ({
@@ -125,6 +128,7 @@ export function validateRoboticsWorldV3Geometry(
     const bottom = spatialBottom(world, body),
       top = bottom + 2 * half.z;
     if (
+      (chassis && intersectsBody(chassis.body, body, chassis.bottom, bottom)) ||
       (spatial && intersectsTerrain(world.field.obstacles, body, bottom)) ||
       occupied.some((other) => {
         if (spatial && other.item && (tilted(body) || ('kind' in other.item && tilted(other.item))))

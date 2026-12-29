@@ -1559,3 +1559,56 @@ it('uses the Studio card framing without changing the ball size or creating pick
     spy.mockRestore();
   }
 });
+
+it('previews robot contact in the field and retains pushed props when backing away, until cancel', () => {
+  const original = createRoboticsWorldV3Document('practice');
+  const start = { xMeters: 0.2, yMeters: 1.2 };
+  const ball = createRoboticsBall('rolling', { ...start, xMeters: 0.47 });
+  const can = buildCatalogBody(
+    'can',
+    'tin',
+    { ...start, xMeters: 0.65 },
+    FIELD_CATALOG.find((item) => item.id === 'can-330-full'),
+  );
+  const world = {
+    ...original,
+    initialPose: { ...start, headingRadians: 0 },
+    field: { ...original.field, obstacles: [], bodies: [can], balls: [ball], floorMarks: [] },
+  };
+  const image = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const view = createFieldSpatialScene(world, () => {});
+  try {
+    const drag = { world, key: 'robot' as const, start };
+    const contact = moveFieldObject(drag, { ...start, xMeters: 0.65 }, false);
+    const back = moveFieldObject({ ...drag, next: contact.world }, start, false);
+    const tin = view.scene.getObjectByName('body:tin')!;
+    const rolling = view.scene.getObjectByName('ball:rolling')!;
+    for (const name of [
+      'can-smooth-shell',
+      'can-top-rim',
+      'can-bottom-rim',
+      'can-lid',
+      'can-pull-tab',
+    ])
+      expect(tin.getObjectByName(name)).toBeInstanceOf(Mesh);
+    for (const { world: draft, dxMeters, dyMeters } of [contact, back]) {
+      view.applySnapshot(undefined, undefined, true, 'robot', {
+        key: 'robot',
+        dxMeters,
+        dyMeters,
+        pushed: draft.field,
+      });
+      expect(rolling.position.x).toBeGreaterThan(ball.xMeters);
+      expect(tin.position.x).toBeGreaterThan(can.xMeters);
+      expect(rolling.position.x).toBeCloseTo(contact.world.field.balls[0]!.xMeters);
+      expect(tin.position.x).toBeCloseTo(contact.world.field.bodies![0]!.xMeters);
+    }
+    expect(back.world.initialPose).toEqual(world.initialPose);
+    view.applySnapshot(undefined, undefined, true, null);
+    expect(rolling.position.x).toBeCloseTo(ball.xMeters);
+    expect(tin.position.x).toBeCloseTo(can.xMeters);
+  } finally {
+    view.dispose();
+    image.mockRestore();
+  }
+});

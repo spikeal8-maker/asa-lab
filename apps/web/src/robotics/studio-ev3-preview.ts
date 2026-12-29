@@ -1,4 +1,10 @@
-import { courseCoordinates, isCourseMark } from '@asa-lab/robotics/world-document';
+import {
+  courseCoordinates,
+  isCourseMark,
+  markObstacles,
+  roadSurface,
+  terrainHeight,
+} from '@asa-lab/robotics/world-document';
 import type {
   RoboticsFloorMark,
   RoboticsPoint,
@@ -139,7 +145,10 @@ export function imageFloorColor(field: RoboticsWorldDocument['field'], point: Ro
   return color;
 }
 
-export function sampleEv3Floor(field: RoboticsWorldDocument['field'], point: RoboticsPoint) {
+export function sampleEv3Floor(
+  field: RoboticsWorldDocument['field'],
+  point: RoboticsPoint & { readonly zMeters?: number },
+) {
   if (
     point.xMeters < 0 ||
     point.xMeters > field.widthMeters ||
@@ -153,7 +162,16 @@ export function sampleEv3Floor(field: RoboticsWorldDocument['field'], point: Rob
     return { kind: 'outside' } as const;
   for (let index = field.floorMarks.length - 1; index >= 0; index--) {
     const mark = field.floorMarks[index]!;
-    if (covers(mark, point)) return { kind: 'mark', color: mark.color, mark } as const;
+    if (covers(mark, point)) {
+      if (mark.surfaceId !== undefined) {
+        // The probe may be under a bridge. A plan-view sample sees the top deck.
+        const { xMeters: x, yMeters: y } = point;
+        const z = point.zMeters ?? terrainHeight(field.obstacles, x, y, Infinity);
+        const support = roadSurface(markObstacles(field.obstacles, mark), x, y, Infinity);
+        if (support.surfaceId !== mark.surfaceId || Math.abs(z - support.height) > 0.001) continue;
+      }
+      return { kind: 'mark', color: mark.color, mark } as const;
+    }
     if (mark.backingMeters && mark.groupPivot) {
       const dx = point.xMeters - mark.groupPivot.xMeters,
         dy = point.yMeters - mark.groupPivot.yMeters;
