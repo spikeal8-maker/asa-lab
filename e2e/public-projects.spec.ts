@@ -44,7 +44,15 @@ test('only the publication owner can resolve its private editor', async ({ page,
   const target = `/api/public-projects/${published.publicationId}/editor`;
   const owner = await page.request.get(target);
   expect(owner.status()).toBe(200);
-  expect(await owner.json()).toEqual({ editor: { projectId, moduleKey: 'electronics' } });
+  expect(await owner.json()).toEqual({
+    editor: {
+      projectId,
+      moduleKey: 'electronics',
+      sourceStatus: 'active',
+      moderationVersion: 0,
+      canEdit: true,
+    },
+  });
   expect(owner.headers()['cache-control']).toContain('no-store');
   const other = await browser.newContext({ baseURL: origin(page) });
   try {
@@ -55,6 +63,24 @@ test('only the publication owner can resolve its private editor', async ({ page,
     const foreign = await stranger.request.get(new URL(target, page.url()).toString());
     expect(foreign.status()).toBe(200);
     expect(await foreign.json()).toEqual({ editor: null });
+    const change = await other.request.put(
+      new URL(`/api/public-projects/${published.publicationId}/card`, page.url()).toString(),
+      {
+        headers: { origin: origin(stranger) },
+        data: {
+          expectedRevisionId: published.revisionId,
+          expectedModerationVersion: 0,
+          title: 'Попытка чужой правки',
+          description: null,
+          tags: [],
+          license: 'reserved',
+        },
+      },
+    );
+    expect(change.status()).toBe(404);
+    expect((await publication(page, published.publicationId)).revisionId).toBe(
+      published.revisionId,
+    );
   } finally {
     await other.close();
   }
