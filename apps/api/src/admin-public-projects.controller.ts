@@ -11,6 +11,7 @@ import {
   NotFoundException,
   Param,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -23,6 +24,7 @@ import type { ActiveContextUseCase } from '@asa-lab/identity';
 import type { AdminControlPlaneService } from './admin-control-plane.service.js';
 import { SESSION_COOKIE, TOKENS } from './tokens.js';
 import { STUDENT_SESSION_COOKIE } from './seat-context.js';
+import { EDIT_PUBLICATION_CARD, publicationCardInput } from './publication-card-input.js';
 import { checkBodyShape } from './validation.js';
 import { PublicScratchPlayerService } from './public-scratch-player.js';
 import { noteAuthoritativeMutationSession } from './mutation-session-proof.js';
@@ -86,7 +88,7 @@ export class AdminPublicProjectsController {
       if (code === '42501') throw new ForbiddenException();
       if (code === '22023' || code === '22P02') throw new BadRequestException();
       if (code === 'P5P04') throw new NotFoundException();
-      if (code === 'P5M09') throw new ConflictException();
+      if (code === 'P5M09' || code === '40001') throw new ConflictException();
       throw failure;
     }
   }
@@ -200,13 +202,76 @@ export class AdminPublicProjectsController {
     @Req() request: FastifyRequest,
     @Query('offset') offset?: string,
     @Query('limit') limit?: string,
+    @Query('q') query?: string,
+    @Query('filter') filter?: string,
   ) {
     const actor = await this.actor(request);
+    if (
+      (query !== undefined && (typeof query !== 'string' || query.length > 120)) ||
+      (filter !== undefined && !['all', 'visible', 'hidden', 'removed'].includes(filter))
+    )
+      throw new BadRequestException();
+    const page = [actor, integer(offset, 0, 0, 1000000), integer(limit, 25, 1, 50)];
+    const filtered = query !== undefined || filter !== undefined;
     const result = await this.query<{ result: unknown }>(
-      'SELECT public.admin_publications_with_reactions($1,$2,$3) AS result',
-      [actor, integer(offset, 0, 0, 1000000), integer(limit, 25, 1, 50)],
+      filtered
+        ? 'SELECT public.admin_publications_filtered($1,$2,$3,$4,$5) AS result'
+        : 'SELECT public.admin_publications_with_reactions($1,$2,$3) AS result',
+      filtered ? [...page, query?.trim() ?? '', filter ?? 'all'] : page,
     );
-    return result.rows[0].result;
+    const publications = result.rows[0]?.result;
+    if (!publications) throw new NotFoundException();
+    return publications;
+  }
+
+  @Put(':publicationId/card')
+  @Header('Cache-Control', 'private, no-store')
+  async card(
+    @Req() request: FastifyRequest,
+    @Param('publicationId') publicationId: string,
+    @Body() body: unknown,
+  ) {
+    const actor = await this.actor(request);
+    noteAuthoritativeMutationSession(request, 'account', request.cookies[SESSION_COOKIE]);
+    uuid(publicationId);
+    const input = publicationCardInput(body, request.id, 'admin');
+    const result = await this.query<{ result: { revisionId: string } | null }>(
+      EDIT_PUBLICATION_CARD,
+      [
+        actor,
+        publicationId,
+        input.revision,
+        input.version,
+        JSON.stringify(input.metadata),
+        true,
+        input.reason,
+        request.id,
+      ],
+    );
+    const card = result.rows[0]?.result;
+    if (!card) throw new NotFoundException();
+    return card;
+  }
+
+  @Post(':publicationId/remove')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async remove(
+    @Req() request: FastifyRequest,
+    @Param('publicationId') publicationId: string,
+    @Body() body: unknown,
+  ) {
+    const actor = await this.actor(request);
+    noteAuthoritativeMutationSession(request, 'account', request.cookies[SESSION_COOKIE]);
+    uuid(publicationId);
+    const input = publicationCardInput(body, request.id, 'remove');
+    const result = await this.query<{ result: unknown }>(
+      'SELECT public.admin_publication_remove($1,$2,$3,$4,$5,$6) AS result',
+      [actor, publicationId, input.revision, input.version, input.reason, request.id],
+    );
+    const removed = result.rows[0]?.result;
+    if (!removed) throw new NotFoundException();
+    return removed;
   }
 
   @Post(':publicationId/reactions')

@@ -7,6 +7,8 @@ import {
   ProjectPublicationController,
   PublicProjectsController,
 } from './public-projects.controller.js';
+import { hashSessionToken } from '@asa-lab/identity';
+import type { SeatContextUseCase } from './seat-context.js';
 import { SESSION_COOKIE } from './tokens.js';
 import { createApiModuleRegistry } from './module-registry.js';
 import { STUDENT_SESSION_COOKIE } from './seat-context.js';
@@ -48,7 +50,7 @@ const ownerStatus = {
 };
 
 function request(cookies: Record<string, string> = {}): FastifyRequest {
-  return { cookies } as unknown as FastifyRequest;
+  return { cookies, id: 'request-1' } as unknown as FastifyRequest;
 }
 
 function setup(rows: unknown[] = [], signedIn = true, copyDocuments: unknown[] = []) {
@@ -448,7 +450,13 @@ describe('owner-only publication editor target', () => {
     expect(s.query).not.toHaveBeenCalled();
   });
   it('returns only the protected owner resolver result with the server principal', async () => {
-    const editor = { projectId: PROJECT, moduleKey: 'electronics' };
+    const editor = {
+      projectId: PROJECT,
+      moduleKey: 'electronics',
+      canEdit: true,
+      moderationVersion: 3,
+      sourceStatus: 'trashed',
+    };
     const s = setup([{ editor }]);
     expect(await s.publicApi.editor(request({ [SESSION_COOKIE]: 'token' }), PUBLICATION)).toEqual({
       editor,
@@ -463,5 +471,165 @@ describe('owner-only publication editor target', () => {
     expect(await s.publicApi.editor(request({ [SESSION_COOKIE]: 'token' }), PUBLICATION)).toEqual({
       editor: null,
     });
+  });
+});
+
+describe('publication management by the publishing principal', () => {
+  const account = request({ [SESSION_COOKIE]: 'account-session' });
+  const metadata = { title: 'Переход', description: null, tags: ['город'], license: 'reserved' };
+  const card = { ...metadata, expectedRevisionId: REVISION, expectedModerationVersion: 2 };
+
+  it('lists only the authenticated principal with bounded private pagination', async () => {
+    const page = {
+      items: [{ publicationId: PUBLICATION, sourceStatus: 'trashed' }],
+      hasMore: false,
+    };
+    const s = setup([{ result: page }]);
+    expect(await s.publicApi.mine(account)).toEqual(page);
+    expect(s.query).toHaveBeenCalledWith(
+      expect.stringContaining('public.project_publication_mine('),
+      [PRINCIPAL, 0, 25],
+    );
+    await s.publicApi.mine(account, '27', '15');
+    expect(s.query).toHaveBeenLastCalledWith(expect.any(String), [PRINCIPAL, 27, 15]);
+    await expect(s.publicApi.mine(account, '-1', '50')).rejects.toMatchObject({ status: 400 });
+    await expect(s.publicApi.mine(account, '0', '51')).rejects.toMatchObject({ status: 400 });
+    expect(s.query).toHaveBeenCalledTimes(2);
+  });
+
+  it('never sends caller-supplied privileges and edits metadata against both version checks', async () => {
+    const s = setup([{ result: { revisionId: PROJECT } }]);
+    expect(
+      await s.publicApi.card(account, PUBLICATION, {
+        ...card,
+        title: ' Переход ',
+        tags: ['Город', 'город'],
+      }),
+    ).toEqual({ revisionId: PROJECT });
+    expect(s.query).toHaveBeenCalledWith(
+      expect.stringContaining('public.project_publication_card_edit('),
+      [PRINCIPAL, PUBLICATION, REVISION, 2, JSON.stringify(metadata), false, null, 'request-1'],
+    );
+    await expect(
+      setup([{ result: null }]).publicApi.card(account, PUBLICATION, card),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it.each([
+    { actor: PRINCIPAL },
+    { admin: true },
+    { reason: 'try' },
+    { expectedRevisionId: null },
+    { expectedModerationVersion: 1.2 },
+    { expectedModerationVersion: -1 },
+    { title: ' ' },
+    { tags: ['  '] },
+    { license: 'unknown' },
+    { description: 'x'.repeat(2001) },
+  ])('rejects invalid metadata or forged context %j', async (change) => {
+    const s = setup();
+    await expect(
+      s.publicApi.card(account, PUBLICATION, { ...card, ...change }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      s.publicApi.card(account, PUBLICATION, {
+        expectedRevisionId: REVISION,
+        expectedModerationVersion: 0,
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(s.query).not.toHaveBeenCalled();
+  });
+
+  it('blocks anonymous and expired Seat sessions without account fallback', async () => {
+    const s = setup([], false);
+    await expect(s.publicApi.mine(request())).rejects.toMatchObject({ status: 401 });
+    await expect(s.publicApi.card(account, PUBLICATION, card)).rejects.toMatchObject({
+      status: 401,
+    });
+    const both = request({ [STUDENT_SESSION_COOKIE]: 'expired', [SESSION_COOKIE]: 'account' });
+    s.resolve.mockClear();
+    await expect(s.publicApi.mine(both)).rejects.toMatchObject({ status: 401 });
+    await expect(s.publicApi.card(both, PUBLICATION, card)).rejects.toMatchObject({ status: 403 });
+    expect(s.resolve).not.toHaveBeenCalled();
+    expect(s.query).not.toHaveBeenCalled();
+  });
+
+  it('supports create-only null, checked republish and revoke without passing revision metadata', async () => {
+    const s = setup([{ result: ownerStatus }]);
+    for (const revision of [null, REVISION]) {
+      await s.owner.publish(account, PROJECT, { ...metadata, expectedRevisionId: revision });
+      expect(s.query).toHaveBeenLastCalledWith(
+        expect.stringContaining('public.project_publication_publish_checked('),
+        [PRINCIPAL, PROJECT, JSON.stringify(metadata), revision, null],
+      );
+    }
+    await expect(
+      s.owner.publish(account, PROJECT, { expectedRevisionId: 'bad' }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(s.owner.revoke(account, PROJECT, '')).rejects.toMatchObject({ status: 400 });
+    expect(s.query).toHaveBeenCalledTimes(2);
+    s.query.mockResolvedValueOnce({ rows: [{ ok: true }] });
+    await s.owner.revoke(account, PROJECT, REVISION);
+    expect(s.query).toHaveBeenNthCalledWith(
+      3,
+      expect.stringContaining('public.project_publication_revoke_checked('),
+      [PRINCIPAL, PROJECT, REVISION, null],
+    );
+    await expect(s.owner.revoke(account, PROJECT, REVISION)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('uses the selected Seat principal for mine and preserves the Seat hash for approval and revocation', async () => {
+    const s = setup([{ result: ownerStatus }]);
+    const pool = { query: s.query } as unknown as pg.Pool;
+    const context = { resolve: s.resolve } as unknown as ActiveContextUseCase;
+    const seats = {
+      resolveExisting: vi.fn(async () => ({ principalId: REVISION })),
+    } as unknown as SeatContextUseCase;
+    const mine = new PublicProjectsController(pool, context, createApiModuleRegistry(), seats);
+    const owner = new ProjectPublicationController(context, pool, seats);
+    const req = request({ [STUDENT_SESSION_COOKIE]: 'seat-token', [SESSION_COOKIE]: 'account' });
+    const hash = hashSessionToken('seat-token');
+    await mine.mine(req);
+    expect(s.query).toHaveBeenCalledWith(expect.any(String), [REVISION, 0, 25]);
+    await expect(mine.card(req, PUBLICATION, card)).rejects.toMatchObject({ status: 403 });
+    expect(await owner.publish(req, PROJECT, { expectedRevisionId: null })).toMatchObject({
+      requiresApproval: true,
+    });
+    expect(s.query).toHaveBeenLastCalledWith(expect.stringContaining('publish_checked('), [
+      REVISION,
+      PROJECT,
+      '{}',
+      null,
+      hash,
+    ]);
+    s.query.mockResolvedValueOnce({ rows: [{ ok: true }] });
+    await owner.revoke(req, PROJECT, REVISION);
+    expect(s.query).toHaveBeenNthCalledWith(3, expect.stringContaining('revoke_checked('), [
+      REVISION,
+      PROJECT,
+      REVISION,
+      hash,
+    ]);
+    expect(s.resolve).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['40001', 409],
+    ['42501', 403],
+    ['22023', 400],
+  ] as const)('maps %s without leaking database messages', async (code, status) => {
+    const s = setup();
+    s.query.mockRejectedValue({ code, message: 'private sql' });
+    for (const command of [
+      () => s.publicApi.card(account, PUBLICATION, card),
+      () => s.publicApi.mine(account),
+      () => s.owner.revoke(account, PROJECT, REVISION),
+      () => s.owner.publish(account, PROJECT, { expectedRevisionId: REVISION }),
+    ]) {
+      await expect(command()).rejects.toMatchObject({
+        status,
+        response: { error: { message: expect.not.stringContaining('private sql') } },
+      });
+    }
   });
 });

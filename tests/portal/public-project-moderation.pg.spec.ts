@@ -228,6 +228,7 @@ describe('publication moderation with real runtime privileges and sessions', () 
     ).toMatchObject({
       title: 'Retained legacy project',
       schemaVersion: 1,
+      canEdit: false,
       moderationSupported: false,
       editorialEligible: false,
       featured: false,
@@ -264,6 +265,23 @@ describe('publication moderation with real runtime privileges and sessions', () 
     await expect(
       transition(platform.principalId, source.publicationId, true),
     ).rejects.toMatchObject({ code: 'P5P04' });
+    await expect(
+      runtime.query('SELECT admin_publication_remove($1,$2,$3,0,$4,$5)', [
+        platform.principalId,
+        source.publicationId,
+        legacyRevision,
+        'Unsupported historical revision',
+        randomUUID(),
+      ]),
+    ).rejects.toMatchObject({ code: 'P5P04' });
+    expect(
+      (
+        await admin.query(
+          'SELECT state,current_revision_id FROM project_publication_state WHERE id=$1',
+          [source.publicationId],
+        )
+      ).rows[0],
+    ).toEqual({ state: 'public', current_revision_id: legacyRevision });
     expect(
       (await runtime.query('SELECT * FROM public_project_image($1,NULL)', [source.publicationId]))
         .rows,

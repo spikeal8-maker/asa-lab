@@ -530,7 +530,7 @@ describe('authorized own progress on real application-role PostgreSQL', () => {
     await expect(read(owner)).rejects.toMatchObject({ code: 'P6S01' });
   });
 
-  it('counts unique confirmed works across modules and revisions and keeps hidden/withdrawn/trashed history', async () => {
+  it('keeps a published work active in trash and counts hidden or withdrawn work only in history', async () => {
     const owner = await identity(),
       reader = await identity();
     const first = await source(owner),
@@ -548,9 +548,10 @@ describe('authorized own progress on real application-role PostgreSQL', () => {
     expect((await read(owner)).metrics).toMatchObject({
       everPublishedWorks: { value: 2 },
       currentLikes: { value: 1 },
-      activePublicWorks: { value: 1 },
+      activePublicWorks: { value: 2 },
     });
     await admin.query("UPDATE projects SET status='active' WHERE id=$1", [first.projectId]);
+    expect((await read(owner)).metrics.activePublicWorks.value).toBe(2);
     await admin.query(
       "INSERT INTO project_publication_moderation(publication_id,hidden,reason,actor_principal_id) VALUES($1,true,'Isolated moderation proof',$2)",
       [first.publication.publicationId, owner.principal],
@@ -567,7 +568,10 @@ describe('authorized own progress on real application-role PostgreSQL', () => {
       owner.principal,
       first.projectId,
     ]);
-    expect((await read(owner)).metrics.everPublishedWorks.value).toBe(2);
+    expect((await read(owner)).metrics).toMatchObject({
+      everPublishedWorks: { value: 2 },
+      activePublicWorks: { value: 1 },
+    });
     first.publication = await first.publish();
     await like(first, reader, false);
     expect((await read(owner)).metrics).toMatchObject({

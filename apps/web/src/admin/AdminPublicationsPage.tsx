@@ -1,3 +1,7 @@
+import { api, type Project } from '../api';
+import { ProjectProperties } from '../components/ProjectProperties';
+import { PublicationCardEditor, PublicationDialog } from '../projects-public/PublicationCardEditor';
+import type { PublicationCard } from '../projects-public/api';
 import { PublicationCommentModeration } from './PublicationCommentModeration';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { call } from './admin-api';
@@ -11,7 +15,10 @@ const StudentPublicationReviewQueue = lazy(() =>
   })),
 );
 
-interface Publication {
+interface Publication extends PublicationCard {
+  readonly removed?: boolean;
+  readonly canEdit?: boolean;
+  readonly revisionNo?: number;
   readonly schemaVersion?: number;
   readonly moderationSupported?: boolean;
   readonly publicationId: string;
@@ -37,6 +44,7 @@ interface Publication {
 }
 
 interface ModerationResult {
+  readonly removed?: boolean;
   readonly publicationId: string;
   readonly hidden: boolean;
   readonly moderationVersion: number;
@@ -68,6 +76,138 @@ function Preview({ publication }: { readonly publication: Publication }): JSX.El
   );
 }
 
+function PublishPersonalProject({
+  onClose,
+  onUpdated,
+}: {
+  readonly onClose: () => void;
+  readonly onUpdated: () => void;
+}): JSX.Element {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<readonly Project[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [chosen, setChosen] = useState<Project | null>(null);
+  const [search, setSearch] = useState('');
+  const sequence = useRef(0);
+
+  const lookup = useCallback(async (text: string, after?: string) => {
+    const current = ++sequence.current;
+    setLoading(true);
+    setError(false);
+    try {
+      const result = await api.listProjects({
+        scope: 'personal',
+        kind: 'personal',
+        status: 'active',
+        limit: 20,
+        ...(after ? { cursor: after } : {}),
+        ...(text ? { search: text } : {}),
+      });
+      if (current !== sequence.current) return;
+      if (!result.ok) {
+        setError(true);
+        return;
+      }
+      const rows = result.data.items.filter(
+        (p) =>
+          !p.privateClassroomCopy && !p.isLearningWork && !p.learningWork && p.status === 'active',
+      );
+      setResults((previous) =>
+        after ? [...previous, ...rows.filter((p) => !previous.some((r) => r.id === p.id))] : rows,
+      );
+      setCursor(result.data.nextCursor ?? null);
+      setSearch(text);
+    } catch {
+      if (current === sequence.current) setError(true);
+    } finally {
+      if (current === sequence.current) setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    void lookup('');
+    return () => {
+      sequence.current++;
+    };
+  }, [lookup]);
+  if (chosen)
+    return (
+      <ProjectProperties
+        project={chosen}
+        initialSection="publication"
+        onClose={onUpdated}
+        onSaved={onUpdated}
+      />
+    );
+  return (
+    <PublicationDialog title="Добавить публикацию" busy={false} onClose={onClose}>
+      <p>
+        Выберите свою работу. В следующем окне можно проверить обложку и описание перед публикацией
+        от вашего имени.
+      </p>
+      <form
+        className="admin-project-search"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void lookup(query.trim());
+        }}
+      >
+        <input
+          type="search"
+          aria-label="Найти личный проект"
+          placeholder="Название проекта"
+          maxLength={255}
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+        />
+        <button type="submit" className="btn-secondary" disabled={loading}>
+          Найти
+        </button>
+      </form>
+      {loading ? <p role="status">Загружаем проекты…</p> : null}
+      {error ? <p role="alert">Не удалось загрузить список. Повторите поиск.</p> : null}
+      {!loading && !error && !cursor && !results.length ? (
+        <p role="status">
+          {search ? 'По этому запросу ничего не найдено.' : 'Нет личных проектов для публикации.'}
+        </p>
+      ) : null}
+      <ul className="admin-publication-picker">
+        {results.map((p) => (
+          <li key={p.id}>
+            <button type="button" disabled={loading || error} onClick={() => setChosen(p)}>
+              <span>{p.title}</span>
+              <small>{moduleLabel(p.moduleKey)}</small>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {cursor ? (
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={loading}
+          onClick={() => void lookup(search, cursor)}
+        >
+          Ещё проекты
+        </button>
+      ) : null}
+      <a href="/#/projects">Открыть «Мои проекты»</a>
+    </PublicationDialog>
+  );
+}
+
+const moduleLabel = (key: string): string =>
+  (
+    ({
+      electronics: 'Электроника',
+      'three-d': '3D-модели',
+      blocks: 'Scratch',
+      robotics: 'Робототехника',
+      cad: 'Черчение',
+    }) as Record<string, string>
+  )[key] ?? key;
+
 export function AdminPublicationsPage({
   onAccessDenied,
 }: {
@@ -80,6 +220,13 @@ export function AdminPublicationsPage({
   const [error, setError] = useState<string | null>(null);
   const [denied, setDenied] = useState(false);
   const [selected, setSelected] = useState<Publication | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Publication | null>(null);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
+  const currentSearch = useRef({ q: '', filter: 'all' });
+  const applied = currentSearch.current;
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
@@ -94,6 +241,8 @@ export function AdminPublicationsPage({
       if (status === 401 || status === 403) {
         blocked.current = true;
         setDenied(true);
+        setAdding(false);
+        setEditing(null);
         setSelected(null);
         setItems([]);
         setError('Административный доступ утрачен. Войдите заново и проверьте права.');
@@ -108,14 +257,14 @@ export function AdminPublicationsPage({
   );
 
   const load = useCallback(
-    async (offset = 0): Promise<void> => {
+    async (offset = 0, search = currentSearch.current): Promise<void> => {
       if (busy.current || blocked.current) return;
       busy.current = true;
       const current = ++version.current;
       setLoading(true);
       setError(null);
       const result = await call<{ items: Publication[]; nextOffset: number | null }>(
-        `${BASE}?offset=${offset}&limit=25`,
+        `${BASE}?offset=${offset}&limit=25${search.q || search.filter !== 'all' ? `&${new URLSearchParams(search)}` : ''}`,
       );
       if (current !== version.current) return;
       busy.current = false;
@@ -124,6 +273,7 @@ export function AdminPublicationsPage({
         fail(result.status);
         return;
       }
+      currentSearch.current = search;
       setItems((previous) =>
         offset === 0
           ? result.data.items
@@ -170,12 +320,14 @@ export function AdminPublicationsPage({
     setError(null);
     const current = version.current;
     const result = await call<ModerationResult>(
-      `${endpoint(selected.publicationId)}/${selected.hidden ? 'restore' : 'hide'}`,
+      `${endpoint(selected.publicationId)}/${removing ? 'remove' : selected.hidden ? 'restore' : 'hide'}`,
       {
         method: 'POST',
         body: JSON.stringify({
           reason: text,
-          expectedVersion: selected.moderationVersion,
+          ...(removing
+            ? { expectedModerationVersion: selected.moderationVersion }
+            : { expectedVersion: selected.moderationVersion }),
           expectedRevisionId: selected.revisionId,
         }),
       },
@@ -195,7 +347,9 @@ export function AdminPublicationsPage({
     }
     if (
       result.data.publicationId !== selected.publicationId ||
-      result.data.hidden === selected.hidden ||
+      (removing
+        ? !result.data.hidden || !result.data.removed
+        : result.data.hidden === selected.hidden) ||
       result.data.moderationVersion !== selected.moderationVersion + 1
     ) {
       setError('Сервер не подтвердил новое состояние. Обновите список.');
@@ -212,7 +366,7 @@ export function AdminPublicationsPage({
     // Restoring moderation does not guarantee policy eligibility: an archived
     // Project or suspended author still remains unreadable. Reload the secured
     // server projection before offering any editorial actions or public links.
-    if (selected.hidden) await load();
+    if (selected.hidden || removing || currentSearch.current.filter !== 'all') await load();
   };
 
   const toggleFeatured = async (item: Publication): Promise<void> => {
@@ -357,21 +511,108 @@ export function AdminPublicationsPage({
       <div className="admin-section-heading">
         <div>
           <h2 id="admin-publications-title">Публикации</h2>
-          <p>Модерация публичных проектов</p>
+          <p>Проекты сообщества</p>
         </div>
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={loading || saving || denied || selected !== null}
-          onClick={() => void load()}
-        >
-          Обновить
-        </button>
+        <div className="admin-publication-tools">
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={loading || saving || denied}
+            onClick={() => setAdding(true)}
+          >
+            Добавить публикацию
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={loading || saving || denied || selected !== null}
+            onClick={() => void load()}
+          >
+            Обновить
+          </button>
+        </div>
       </div>
       {!denied ? (
         <Suspense fallback={null}>
           <StudentPublicationReviewQueue scope={null} />
         </Suspense>
+      ) : null}
+      {!denied ? (
+        <form
+          role="search"
+          aria-label="Поиск публикаций"
+          className="admin-project-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void load(0, { q: query.trim(), filter });
+          }}
+        >
+          <input
+            type="search"
+            aria-label="Название, автор или ID публикации"
+            placeholder="Название, автор или ID"
+            maxLength={120}
+            value={query}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+          />
+          <select
+            aria-label="Статус публикации"
+            value={filter}
+            disabled={loading || saving}
+            onChange={(event) => {
+              const next = event.currentTarget.value;
+              setFilter(next);
+              void load(0, { q: query.trim(), filter: next });
+            }}
+          >
+            <option value="all">Все публикации</option>
+            <option value="visible">В каталоге</option>
+            <option value="hidden">Скрытые</option>
+            <option value="removed">Удалённые</option>
+          </select>
+          <button type="submit" className="btn-secondary" disabled={loading || saving}>
+            Найти
+          </button>
+          {query || filter !== 'all' || applied.q || applied.filter !== 'all' ? (
+            <button
+              className="btn-secondary"
+              type="button"
+              disabled={loading || saving}
+              onClick={() => {
+                setQuery('');
+                setFilter('all');
+                void load(0, { q: '', filter: 'all' });
+              }}
+            >
+              Сбросить
+            </button>
+          ) : null}
+        </form>
+      ) : null}
+      {adding && !denied ? (
+        <PublishPersonalProject
+          onClose={() => setAdding(false)}
+          onUpdated={() => {
+            setAdding(false);
+            void load();
+          }}
+        />
+      ) : null}
+      {editing && !denied ? (
+        <PublicationCardEditor
+          item={editing}
+          admin
+          onAccessDenied={fail}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            void load();
+          }}
+          onReload={() => {
+            setEditing(null);
+            void load();
+          }}
+        />
       ) : null}
       {error && !selected ? (
         <p role="alert" className="admin-inline-error">
@@ -379,26 +620,40 @@ export function AdminPublicationsPage({
         </p>
       ) : null}
       {loading ? <p role="status">Загружаем публикации…</p> : null}
-      {!loading && !error && items.length === 0 ? <p role="status">Публикаций пока нет.</p> : null}
+      {!loading && !error && items.length === 0 ? (
+        <p role="status">
+          {applied.q || applied.filter !== 'all'
+            ? 'Публикаций с такими условиями нет.'
+            : 'Публикаций пока нет.'}
+        </p>
+      ) : null}
       <ul className="admin-publications-list">
         {items.map((item) => (
           <li key={item.publicationId} className="admin-publication-row">
             <Preview key={item.revisionId} publication={item} />
             <div className="admin-publication-details">
               <h3>{item.title}</h3>
+              {item.description ? (
+                <p className="admin-publication-summary">{item.description}</p>
+              ) : null}
               <p>
-                {item.authorLabel || 'Автор не указан'} · {item.moduleKey}
+                {item.authorLabel || 'Автор не указан'} · {moduleLabel(item.moduleKey)}
+                {item.revisionNo ? ` · Редакция ${item.revisionNo}` : ''}
               </p>
               <p>
                 <time dateTime={item.publishedAt}>{dateTime(item.publishedAt)}</time>
               </p>
               <p>
                 <strong>
-                  {item.hidden
-                    ? 'Скрыта модератором'
-                    : item.state === 'public'
-                      ? 'Опубликована'
-                      : item.state}
+                  {item.removed
+                    ? 'Удалена из каталога'
+                    : item.hidden
+                      ? 'Скрыта модератором'
+                      : item.state === 'public'
+                        ? item.editorialEligible
+                          ? 'Опубликована'
+                          : 'Нет в каталоге'
+                        : 'Снята с публикации'}
                 </strong>
               </p>
               {item.pinned && item.editorialEligible && !item.hidden ? (
@@ -426,6 +681,35 @@ export function AdminPublicationsPage({
               ) : null}
             </div>
             <div className="admin-publication-actions">
+              {item.canEdit && item.state === 'public' && !item.removed ? (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={loading || saving || denied}
+                  onClick={() => {
+                    setError(null);
+                    setEditing(item);
+                  }}
+                >
+                  Изменить карточку
+                </button>
+              ) : null}
+              {item.state === 'public' && item.moderationSupported !== false ? (
+                <button
+                  type="button"
+                  className="btn-secondary admin-publication-remove"
+                  disabled={loading || saving || denied}
+                  onClick={(event) => {
+                    trigger.current = event.currentTarget;
+                    setRemoving(true);
+                    setReason('');
+                    setError(null);
+                    setSelected(item);
+                  }}
+                >
+                  Удалить публикацию
+                </button>
+              ) : null}
               {typeof item.reactionsEnabled === 'boolean' &&
               typeof item.reactionsVersion === 'number' &&
               typeof item.likeCount === 'number' ? (
@@ -468,13 +752,18 @@ export function AdminPublicationsPage({
                   className="btn-secondary"
                   disabled={loading || saving || denied}
                   onClick={(event) => {
+                    setRemoving(false);
                     trigger.current = event.currentTarget;
                     setReason('');
                     setError(null);
                     setSelected(item);
                   }}
                 >
-                  {item.hidden ? 'Восстановить' : 'Скрыть'}
+                  {item.removed
+                    ? 'Разрешить повторную публикацию'
+                    : item.hidden
+                      ? 'Восстановить'
+                      : 'Скрыть'}
                 </button>
               ) : null}
             </div>
@@ -511,14 +800,22 @@ export function AdminPublicationsPage({
         >
           <form onSubmit={(event) => void submit(event)}>
             <h3 id="publication-confirm-title">
-              {selected.hidden ? 'Восстановить публикацию?' : 'Скрыть публикацию?'}
+              {removing
+                ? 'Удалить публикацию?'
+                : selected.removed
+                  ? 'Разрешить повторную публикацию?'
+                  : selected.hidden
+                    ? 'Восстановить публикацию?'
+                    : 'Скрыть публикацию?'}
             </h3>
             <p>{selected.title}</p>
             <p id="publication-confirm-note">
               Рабочий проект не удаляется.{' '}
-              {selected.hidden
-                ? 'Восстановление снимает ограничение модерации, но не публикует отозванный проект заново.'
-                : 'Публикация станет недоступна в публичном доступе.'}
+              {removing
+                ? 'Публичная ссылка перестанет работать. Чтобы вернуть проект в каталог, администратор должен снять блокировку, а автор — опубликовать его заново.'
+                : selected.hidden
+                  ? 'Восстановление снимает ограничение модерации, но не публикует отозванный проект заново.'
+                  : 'Публикация станет недоступна в публичном доступе.'}
             </p>
             <label htmlFor="publication-reason">Причина (обязательно, до 500 символов)</label>
             <textarea
@@ -551,9 +848,13 @@ export function AdminPublicationsPage({
               >
                 {saving
                   ? 'Сохраняем…'
-                  : selected.hidden
-                    ? 'Подтвердить восстановление'
-                    : 'Подтвердить скрытие'}
+                  : removing
+                    ? 'Подтвердить удаление'
+                    : selected.removed
+                      ? 'Снять блокировку'
+                      : selected.hidden
+                        ? 'Подтвердить восстановление'
+                        : 'Подтвердить скрытие'}
               </button>
             </div>
           </form>

@@ -91,6 +91,10 @@ async function publish() {
   await act(async () =>
     host.querySelector<HTMLButtonElement>('[data-testid="publication-publish"]')!.click(),
   );
+  expect(publicProjectsApi.publish).not.toHaveBeenCalled();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="publication-update-confirm"]')!.click(),
+  );
 }
 
 it('submits the saved revision and publishes only after the approved request is refreshed', async () => {
@@ -212,7 +216,7 @@ it('retains Seat approval after consent and revocation and describes the past re
   expect(directPublish()).toBeNull();
   await click('[data-testid="publication-revoke"]');
   await click('[data-testid="publication-revoke-confirm"]');
-  expect(publicProjectsApi.revoke).toHaveBeenCalledExactlyOnceWith(projectId);
+  expect(publicProjectsApi.revoke).toHaveBeenCalledExactlyOnceWith(projectId, revisionId);
   expect(host.textContent).toContain('Снято с публикации');
   expect(host.textContent).toContain('Эта версия ранее была опубликована.');
   expect(host.textContent).not.toContain('Одобренная версия опубликована.');
@@ -243,6 +247,60 @@ it.each([
   expect(publicProjectsApi.publish).not.toHaveBeenCalled();
 });
 
+it.each([false, true])(
+  'shows the removal decision instead of publishing tools, including approval flows (%s)',
+  async (seat) => {
+    const previous = status();
+    vi.mocked(publicProjectsApi.status).mockResolvedValue(
+      response({
+        ...previous,
+        publication: { ...previous.publication!, state: 'revoked', publicPath: null },
+        canPublish: false,
+        reasonCode: 'publication_removed',
+        moderationReason: 'Есть личные данные',
+        ...(seat ? { requiresApproval: true as const } : {}),
+      }),
+    );
+    await render('electronics');
+    expect(host.querySelector('[data-testid="publication-status"]')?.textContent).toContain(
+      'Администратор удалил публикацию',
+    );
+    expect(
+      host.querySelector('[data-testid="publication-moderation-reason"]')?.textContent,
+    ).toContain('Есть личные данные');
+    expect(host.textContent).toContain('Только администратор может разрешить повторную публикацию');
+    expect(host.textContent).not.toContain('Администратор скрыл публикацию');
+    expect(
+      host.querySelector(
+        '[data-testid="publication-publish"],[data-testid="publication-revoke"],input,a',
+      ),
+    ).toBeNull();
+    expect([...host.querySelectorAll('button')].map((button) => button.textContent)).toEqual([
+      'Проверить состояние',
+    ]);
+    expect(publicProjectsApi.publish).not.toHaveBeenCalled();
+  },
+);
+it('keeps corrections available while moderation only hides the listing', async () => {
+  const current = status();
+  vi.mocked(publicProjectsApi.status).mockResolvedValue(
+    response({
+      ...current,
+      publication: { ...current.publication!, publicPath: null },
+      moderationReason: 'Проверьте описание',
+    }),
+  );
+  await render('electronics');
+  expect(
+    host.querySelector('[data-testid="publication-moderation-reason"]')?.textContent,
+  ).toContain('Администратор скрыл публикацию');
+  expect(host.textContent).not.toContain('Администратор удалил публикацию');
+  expect(
+    host.querySelector<HTMLButtonElement>('[data-testid="publication-publish"]')?.disabled,
+  ).toBe(false);
+  expect(host.querySelector('[data-testid="publication-open"]')).toBeNull();
+});
+
 it('requires explicit removal, restores focus on cancel and never claims a still-live listing was removed', async () => {
   const remove = vi.spyOn(publicProjectsApi, 'revoke').mockResolvedValue(response(status()));
   await render('three-d');
@@ -261,7 +319,7 @@ it('requires explicit removal, restores focus on cancel and never claims a still
   await act(async () =>
     host.querySelector<HTMLButtonElement>('[data-testid="publication-revoke-confirm"]')!.click(),
   );
-  expect(remove).toHaveBeenCalledExactlyOnceWith(projectId);
+  expect(remove).toHaveBeenCalledExactlyOnceWith(projectId, revisionId);
   expect(host.querySelector('[role=alert]')?.textContent).toContain('не подтверждено');
   expect(host.querySelector('.notice-success')).toBeNull();
 });
@@ -299,7 +357,11 @@ it('keeps publication separate from saving properties and explains the actual 3D
   expect(publicProjectsApi.publish).not.toHaveBeenCalled();
   expect(onSaved).not.toHaveBeenCalled();
   await publish();
-  expect(publicProjectsApi.publish).toHaveBeenCalledExactlyOnceWith(projectId, metadata);
+  expect(publicProjectsApi.publish).toHaveBeenCalledExactlyOnceWith(
+    projectId,
+    metadata,
+    revisionId,
+  );
 });
 
 it('edits the published article while keeping the saved project as the source for explicit update', async () => {
@@ -334,10 +396,14 @@ it('edits the published article while keeping the saved project as the source fo
   expect(host.querySelector('.project-publish-cover')?.getAttribute('src')).toContain('rev=9');
   expect(publicProjectsApi.publish).not.toHaveBeenCalled();
   await publish();
-  expect(publicProjectsApi.publish).toHaveBeenCalledExactlyOnceWith(projectId, {
-    ...metadata,
-    description: published.description,
-  });
+  expect(publicProjectsApi.publish).toHaveBeenCalledExactlyOnceWith(
+    projectId,
+    {
+      ...metadata,
+      description: published.description,
+    },
+    revisionId,
+  );
 });
 it('blocks an edit opened from an obsolete publication revision', async () => {
   const project = {
@@ -430,7 +496,7 @@ it('receives Robotics identity through ProjectProperties and describes only the 
   expect(help).not.toMatch(/Arduino|просмотра и запуска/);
   expect(host.querySelector('.publication-panel input[type="checkbox"]')).toBeNull();
   await publish();
-  expect(publicProjectsApi.publish).toHaveBeenCalledWith(projectId, metadata);
+  expect(publicProjectsApi.publish).toHaveBeenCalledWith(projectId, metadata, revisionId);
   expect(publicProjectsApi.setAcquisition).not.toHaveBeenCalled();
 });
 
@@ -457,7 +523,11 @@ it('waits for confirmed false consent before publishing Robotics when the stored
     if (!settle) throw Error('consent request missing');
     settle(response({ ...status(), acquisition: { allowed: false, version: 8 } }));
   });
-  expect(publicProjectsApi.publish).toHaveBeenCalledExactlyOnceWith(projectId, metadata);
+  expect(publicProjectsApi.publish).toHaveBeenCalledExactlyOnceWith(
+    projectId,
+    metadata,
+    revisionId,
+  );
   expect(vi.mocked(publicProjectsApi.setAcquisition).mock.invocationCallOrder[0]).toBeLessThan(
     vi.mocked(publicProjectsApi.publish).mock.invocationCallOrder[0]!,
   );
@@ -492,7 +562,11 @@ it.each(['electronics', undefined])(
     );
     expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
     await publish();
-    expect(publicProjectsApi.publish).toHaveBeenCalledExactlyOnceWith(projectId, metadata);
+    expect(publicProjectsApi.publish).toHaveBeenCalledExactlyOnceWith(
+      projectId,
+      metadata,
+      revisionId,
+    );
     expect(publicProjectsApi.setAcquisition).not.toHaveBeenCalled();
   },
 );
@@ -513,4 +587,45 @@ it('keeps an explicit supported-module consent request with its exact version an
     revisionId,
   );
   expect(publicProjectsApi.publish).not.toHaveBeenCalled();
+});
+
+it('publishes the withdrawn work as a fresh listing without reusing the withdrawn pointer', async () => {
+  const prior = status();
+  vi.mocked(publicProjectsApi.status).mockResolvedValue(
+    response({
+      ...prior,
+      publication: { ...prior.publication!, state: 'revoked', publicPath: null },
+    }),
+  );
+  await render('electronics');
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="publication-publish"]')!.click(),
+  );
+  expect(publicProjectsApi.publish).toHaveBeenCalledExactlyOnceWith(projectId, metadata, null);
+  expect(host.querySelector('[data-testid="publication-update-confirm"]')).toBeNull();
+});
+
+it('marks a new publication as create only when no revision is known', async () => {
+  vi.mocked(publicProjectsApi.status).mockResolvedValue(
+    response({ ...status(), publication: null }),
+  );
+  await render('electronics');
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="publication-publish"]')!.click(),
+  );
+  expect(publicProjectsApi.publish).toHaveBeenCalledExactlyOnceWith(projectId, metadata, null);
+  expect(host.querySelector('[data-testid="publication-update-confirm"]')).toBeNull();
+});
+it('cancels replacement before it can touch the saved project or its consent', async () => {
+  vi.mocked(publicProjectsApi.status).mockResolvedValue(response(status(true)));
+  await render('robotics');
+  const trigger = host.querySelector<HTMLButtonElement>('[data-testid="publication-publish"]')!;
+  await act(async () => trigger.click());
+  expect(host.textContent).toContain('Заменить опубликованную работу?');
+  const cancel = host.querySelector<HTMLButtonElement>('.publication-revoke-prompt button')!;
+  expect(document.activeElement).toBe(cancel);
+  await act(async () => cancel.click());
+  expect(document.activeElement).toBe(trigger);
+  expect(publicProjectsApi.publish).not.toHaveBeenCalled();
+  expect(publicProjectsApi.setAcquisition).not.toHaveBeenCalled();
 });

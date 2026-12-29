@@ -10,6 +10,7 @@ import {
 import { publicationHref } from './presentation';
 import { SharePublicationLink } from './SharePublicationLink';
 import './public-projects.css';
+import './publication-controls.css';
 
 const StudentPublicationAuthor = lazy(() =>
   import('./StudentPublicationAuthor').then((module) => ({
@@ -43,7 +44,9 @@ export function PublicationPanel({
   const [busy, setBusy] = useState<'publish' | 'revoke' | 'consent' | 'description' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [confirmation, setConfirmation] = useState<'publish' | 'revoke' | null>(null);
+  const confirmRevoke = confirmation === 'revoke';
+  const confirmUpdate = confirmation === 'publish';
   const [copiedDescription, setCopiedDescription] = useState<{
     revision: string;
     before: string;
@@ -52,22 +55,23 @@ export function PublicationPanel({
   const request = useRef(0);
   const inFlight = useRef(false);
   const revokeTrigger = useRef<HTMLButtonElement>(null);
-  const cancelRevoke = useRef<HTMLButtonElement>(null);
-  const returnToRevoke = useRef(false);
+  const publishTrigger = useRef<HTMLButtonElement>(null);
+  const cancelAction = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (confirmRevoke) cancelRevoke.current?.focus();
-    else if (returnToRevoke.current) {
-      returnToRevoke.current = false;
-      revokeTrigger.current?.focus();
+    if (confirmation) cancelAction.current?.focus();
+    else {
+      restoreFocus.current?.focus();
+      restoreFocus.current = null;
     }
-  }, [confirmRevoke]);
+  }, [confirmation]);
   const time = useSchoolTime();
   const reload = useCallback(async () => {
     const current = ++request.current;
     setLoading(true);
     setError(null);
     setNotice(null);
-    setConfirmRevoke(false);
+    setConfirmation(null);
     const result = await publicProjectsApi.status(projectId);
     if (current !== request.current) return;
     setLoading(false);
@@ -83,6 +87,7 @@ export function PublicationPanel({
     }
     if (
       editingRevisionId &&
+      result.data.reasonCode !== 'publication_removed' &&
       (result.data.publication?.revisionId !== editingRevisionId ||
         !result.data.publication.publicPath)
     ) {
@@ -116,6 +121,7 @@ export function PublicationPanel({
         (!status?.canPublish ||
           status.reasonCode !== null ||
           status.requiresApproval ||
+          (status.publication?.state === 'public' && !confirmUpdate) ||
           confirmRevoke)) ||
       (operation === 'revoke' && (!confirmRevoke || status?.publication?.state !== 'public'))
     )
@@ -124,6 +130,8 @@ export function PublicationPanel({
       setError('Введите название проекта перед публикацией.');
       return;
     }
+    const revision = status?.publication?.revisionId ?? null;
+    if (operation === 'revoke' && !revision) return;
     const current = ++request.current;
     inFlight.current = true;
     setBusy(operation);
@@ -134,7 +142,6 @@ export function PublicationPanel({
       // Robotics publishes only its view. A previous generic consent must not
       // survive an update merely because its checkbox is now hidden.
       if (operation === 'publish' && moduleKey === 'robotics' && status?.acquisition?.allowed) {
-        const revision = status.publication?.revisionId;
         if (!revision) {
           setError('Не удалось проверить разрешение получения. Проверьте состояние публикации.');
           return;
@@ -166,8 +173,12 @@ export function PublicationPanel({
       }
       const result =
         operation === 'publish'
-          ? await publicProjectsApi.publish(projectId, metadata)
-          : await publicProjectsApi.revoke(projectId);
+          ? await publicProjectsApi.publish(
+              projectId,
+              metadata,
+              status?.publication?.state === 'public' ? revision : null,
+            )
+          : await publicProjectsApi.revoke(projectId, revision!);
       if (current !== request.current) return;
       if (!result.ok) {
         setError(
@@ -193,7 +204,7 @@ export function PublicationPanel({
         return;
       }
       applyMutationStatus(result.data);
-      setConfirmRevoke(false);
+      setConfirmation(null);
       setNotice(
         operation === 'publish'
           ? result.data.publication?.publicPath
@@ -311,6 +322,36 @@ export function PublicationPanel({
       }
     }
   }
+  if (!loading && status?.reasonCode === 'publication_removed') {
+    return (
+      <section
+        className="publication-panel"
+        aria-labelledby="publication-panel-title"
+        data-testid="publication-panel"
+      >
+        <h3 id="publication-panel-title">В разделе «Проекты»</h3>
+        <p className="publication-status" data-testid="publication-status" role="status">
+          Администратор удалил публикацию.
+        </p>
+        {status.moderationReason && (
+          <p className="publication-permission" data-testid="publication-moderation-reason">
+            Причина удаления — {status.moderationReason}
+          </p>
+        )}
+        <p className="publication-permission" data-testid="publication-permission">
+          Работа остаётся в личных проектах. Только администратор может разрешить повторную
+          публикацию.
+        </p>
+        <button
+          type="button"
+          className="btn-secondary publication-retry"
+          onClick={() => void reload()}
+        >
+          Проверить состояние
+        </button>
+      </section>
+    );
+  }
   const reason =
     status?.reasonCode === 'preview_required'
       ? 'Для публикации нужно актуальное изображение. Откройте проект в редакторе, дождитесь сохранения и проверьте состояние снова.'
@@ -363,11 +404,11 @@ export function PublicationPanel({
           {publicAccess && publication ? (
             <p className="publication-published-at">{time.dateTime(publication.publishedAt)}</p>
           ) : null}
-          <div hidden={confirmRevoke}>
+          <div hidden={confirmation !== null}>
             <p className="publication-help">
               {live
-                ? 'Обновление заменит и описание, и сам проект в каталоге. В него попадёт последняя сохранённая версия из редактора.'
-                : 'В каталог попадут сохранённая версия и данные из формы. Правки появятся после обновления публикации.'}{' '}
+                ? 'Здесь можно заменить всю работу последней сохранённой версией. Чтобы исправить только текст, откройте «Мои публикации» и выберите «Изменить карточку».'
+                : 'В каталог попадут сохранённая версия и данные из формы. Публикация останется доступна, даже если вы перенесёте личный проект в корзину.'}{' '}
               {moduleKey === 'robotics'
                 ? 'В публичном просмотре будут доступны сохранённое поле и конструкция робота.'
                 : moduleKey === 'cad'
@@ -468,7 +509,9 @@ export function PublicationPanel({
                     status.reasonCode !== null ||
                     !metadata.title.trim()
                   }
-                  onClick={() => void change('publish')}
+                  ref={publishTrigger}
+                  aria-expanded={live ? confirmUpdate : undefined}
+                  onClick={() => (live ? setConfirmation('publish') : void change('publish'))}
                 >
                   {busy === 'publish'
                     ? 'Публикуем…'
@@ -494,7 +537,7 @@ export function PublicationPanel({
                   ref={revokeTrigger}
                   aria-expanded={confirmRevoke}
                   disabled={blocked}
-                  onClick={() => setConfirmRevoke(true)}
+                  onClick={() => setConfirmation('revoke')}
                 >
                   Удалить публикацию из каталога
                 </button>
@@ -508,6 +551,43 @@ export function PublicationPanel({
             ) : null}
           </div>
         </>
+      ) : null}
+      {confirmUpdate && publication ? (
+        <div
+          className="publication-revoke-prompt"
+          role="group"
+          aria-label="Замена версии в каталоге"
+        >
+          <strong>Заменить опубликованную работу?</strong>
+          <p>
+            Вместо версии {publication.versionNo} в каталоге будет последняя сохранённая версия
+            личного проекта. Название, описание, теги и лицензия будут взяты из этой формы. Ссылка
+            сохранится.
+          </p>
+          <div className="publication-panel-actions">
+            <button
+              type="button"
+              className="btn-secondary"
+              ref={cancelAction}
+              disabled={blocked}
+              onClick={() => {
+                restoreFocus.current = publishTrigger.current;
+                setConfirmation(null);
+              }}
+            >
+              Отмена
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              data-testid="publication-update-confirm"
+              disabled={blocked || !metadata.title.trim()}
+              onClick={() => void change('publish')}
+            >
+              {busy === 'publish' ? 'Обновляем…' : 'Заменить работу в каталоге'}
+            </button>
+          </div>
+        </div>
       ) : null}
       {confirmRevoke ? (
         <div
@@ -524,11 +604,11 @@ export function PublicationPanel({
             <button
               type="button"
               className="btn-secondary"
-              ref={cancelRevoke}
+              ref={cancelAction}
               disabled={blocked}
               onClick={() => {
-                returnToRevoke.current = true;
-                setConfirmRevoke(false);
+                restoreFocus.current = revokeTrigger.current;
+                setConfirmation(null);
               }}
             >
               Оставить публикацию

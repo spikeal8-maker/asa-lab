@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { MyPublications } from './MyPublications';
 import { PortalLink } from '../components/PortalLink';
 import type { PublicProjectListView } from '../creator-portal/navigation';
 import { publicProjectsApi, type PublicProject } from './api';
@@ -117,6 +118,7 @@ export function PublicProjectsPage({
         <div className="public-projects-intro">
           <div className="public-projects-title-row">
             <h1>Идеи, схемы и программы сообщества ASA Lab</h1>
+            {onMyProjects && <MyPublications onUpdated={() => void reload()} />}
             {onMyProjects ? (
               <PortalLink
                 className="public-projects-personal"
