@@ -758,6 +758,7 @@ export function RobotFieldEditor({
   state,
   distance,
   running,
+  playing = false,
   showGrid,
   onShowGridChange,
   onCommit,
@@ -801,6 +802,7 @@ export function RobotFieldEditor({
   state: RoboticsWorldState;
   distance: RoboticsDistanceMeasurement;
   running: boolean;
+  playing?: boolean;
   showGrid: boolean;
   onShowGridChange: (show: boolean) => void;
   onCommit: (world: RoboticsWorldDocument) => boolean;
@@ -1110,9 +1112,13 @@ export function RobotFieldEditor({
       : state.pose,
     initialMagnification: topMagnification,
   });
-  const projection = cameraControl.camera
-    ? { camera: cameraControl.camera, viewport: cameraControl.viewport }
-    : undefined;
+  const projection = useMemo(
+    () =>
+      cameraControl.camera
+        ? { camera: cameraControl.camera, viewport: cameraControl.viewport }
+        : undefined,
+    [cameraControl.camera, cameraControl.viewport],
+  );
   const fitScale = fitFieldCamera(fieldBounds, cameraControl.viewport).pixelsPerMeter;
   const zoom =
     fieldView === 'top'
@@ -2712,22 +2718,28 @@ export function RobotFieldEditor({
   );
   const scene = renderDraft ?? (topView ? ghost?.world : undefined) ?? world;
   const previewState = renderDraft ? createRoboticsWorldState(renderDraft) : state;
-  const previewDistance =
-    renderDraft && guides.range !== 'off'
-      ? studioRangeReading(
-          studioAssembly,
-          measureRoboticsDistance(
-            renderDraft,
-            renderDraft.initialPose,
-            previewState.balls,
-            previewState.bodies,
-            rangeMount(studioAssembly, fittedDrive(studioAssembly, renderDraft.robot)),
-            previewState.chassis,
-            circuitPing === undefined,
-          ),
-          circuitPing,
-        )
-      : distance;
+  // Match the visible chassis between hardware packets. Program input and
+  // the measured value in the instrument panel stay on the confirmed sample.
+  const displayRange = useMemo(() => {
+    if (guides.range === 'off') return undefined;
+    const scene = renderDraft ?? world;
+    const mount = rangeMount(studioAssembly, fittedDrive(studioAssembly, scene.robot));
+    return (frame: RoboticsWorldState) =>
+      studioRangeReading(
+        studioAssembly,
+        measureRoboticsDistance(
+          scene,
+          frame.pose,
+          frame.balls,
+          frame.bodies,
+          mount,
+          frame.chassis,
+          circuitPing === undefined,
+        ),
+        circuitPing,
+      );
+  }, [guides.range, renderDraft, world, studioAssembly, circuitPing]);
+  const previewDistance = renderDraft && displayRange ? displayRange(previewState) : distance;
   const primaryInstalled =
     !studioAssembly ||
     studioAssembly.selected === 'ev3' ||
@@ -3725,7 +3737,9 @@ export function RobotFieldEditor({
                           ? topMove
                           : null
                     }
-                    topProjection={projection}
+                    playing={playing && running}
+                    displayRange={displayRange}
+                    topProjection={topView ? projection : undefined}
                     placementPreview={placementPreview}
                     onReady={handleSpatialReady}
                     onControls={registerSpatialControls}
@@ -3770,14 +3784,18 @@ export function RobotFieldEditor({
                               const current = spatialDrag.current;
                               spatialDrag.current = null;
                               setDraft(null);
+                              // As in the top view, the final ray may land outside the
+                              // board. Keep the last valid push, never a stale scene.
                               if (
-                                result &&
                                 current &&
-                                (result.dxMeters !== 0 ||
-                                  result.dyMeters !== 0 ||
-                                  !!result.yaw ||
-                                  (current.key === 'robot' &&
-                                    current.next.field !== current.world.field))
+                                current.world === latestWorldRef.current &&
+                                !latestRunningRef.current &&
+                                (current.key === 'robot'
+                                  ? current.next !== current.world
+                                  : result &&
+                                    (result.dxMeters !== 0 ||
+                                      result.dyMeters !== 0 ||
+                                      !!result.yaw))
                               ) {
                                 if (commit(current.next) && studioCatalog)
                                   presentSelection(current.key);

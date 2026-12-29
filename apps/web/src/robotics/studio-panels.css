@@ -1650,8 +1650,7 @@
   .studio-v29[data-studio='true'] [data-mobile-dock] .robotics-field-palette-card {
     gap: 1px;
   }
-  .studio-v29[data-studio='true'] [data-mobile-dock] .studio-field-atlas,
-  .studio-v29[data-studio='true'] [data-mobile-dock] .robotics-field-palette-art .studio-item-spin {
+  .studio-v29[data-studio='true'] [data-mobile-dock] .studio-field-atlas {
     width: min(100%, 90px);
   }
 }

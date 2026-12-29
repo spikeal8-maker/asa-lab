@@ -1,4 +1,13 @@
-import { Plane, Quaternion, Raycaster, Vector2, Vector3, type Camera, type Object3D } from 'three';
+import {
+  PerspectiveCamera,
+  Plane,
+  Quaternion,
+  Raycaster,
+  Vector2,
+  Vector3,
+  type Camera,
+  type Object3D,
+} from 'three';
 import {
   bodyRotation,
   terrainPivot,
@@ -277,33 +286,37 @@ export function resizeFromCorner(
   };
 }
 
-export function cornerPositions(frame: HandleFrame, size: Size, touch: boolean) {
-  const { root, width, height, camera } = frame;
-  const project = (point: Vector3) =>
-    new Vector2(((1 + point.x) * width) / 2, ((1 - point.y) * height) / 2);
-  const origin = project(root.position.clone().project(camera));
-  const placed: Vector2[] = [];
-  const radius = touch ? 22 : 15;
+// Studio v29 sizes its world-space markers for a nominal five-pixel radius.
+// Use the active camera projection, including the orthographic views in Lab.
+export function gripRadius({ camera, height }: HandleFrame, center: Vector3) {
+  const distance = camera instanceof PerspectiveCamera ? camera.position.distanceTo(center) : 1;
+  const unit = (2 * distance) / (camera.projectionMatrix.elements[5] * Math.max(height, 100));
+  return Math.max(0.0025, Math.min(0.018, 5 * unit));
+}
+
+function projectGrip({ camera, width, height }: HandleFrame, position: Vector3, radius: number) {
+  const p = position.applyMatrix4(camera.matrixWorldInverse);
+  const depth = camera instanceof PerspectiveCamera ? -p.z : 1;
+  p.applyMatrix4(camera.projectionMatrix);
+  if (!(depth > 0 && Math.abs(p.z) <= 1)) return null;
+  const point = new Vector2(((1 + p.x) * width) / 2, ((1 - p.y) * height) / 2);
+  const diameter = (1.2 * radius * camera.projectionMatrix.elements[5] * height) / depth;
+  return { point, diameter };
+}
+
+export function cornerPositions(frame: HandleFrame, size: Size) {
+  const { root } = frame;
+  const radius = gripRadius(frame, root.position);
+  const origin = projectGrip(frame, root.position.clone(), radius);
   return imageGrips.map((grip) => {
     const vertex = new Vector3((grip.x * size[0]) / 2, (grip.y * size[1]) / 2, 0)
       .multiply(root.scale)
       .applyQuaternion(root.quaternion)
-      .add(root.position)
-      .project(camera);
-    if (Math.abs(vertex.z) > 1) return null;
-    const point = project(vertex),
-      direction = point.clone().sub(origin).normalize();
-    if (!direction.lengthSq()) return null;
-    for (
-      let i = 0;
-      i < 6 &&
-      (point.distanceTo(origin) < 1.55 * radius ||
-        placed.some((p) => p.distanceTo(point) < radius * 2));
-      i++
-    )
-      point.addScaledVector(direction, radius);
-    placed.push(point);
-    return { point, cursor: direction.x * direction.y > 0 ? 'nwse-resize' : 'nesw-resize' };
+      .add(root.position);
+    const pos = projectGrip(frame, vertex, radius);
+    if (!origin || !pos) return null;
+    const direction = pos.point.clone().sub(origin.point);
+    return { ...pos, cursor: direction.x * direction.y > 0 ? 'nwse-resize' : 'nesw-resize' };
   });
 }
 export function gripCenter(root: Object3D, size: Size) {
@@ -312,35 +325,23 @@ export function gripCenter(root: Object3D, size: Size) {
     .add(root.position);
 }
 
-export function gripPositions(frame: HandleFrame, size: Size, touch: boolean) {
-  const { camera, root, width, height } = frame;
+export function gripPositions(frame: HandleFrame, size: Size) {
+  const { root } = frame;
   const center = gripCenter(root, size);
-  const project = (point: Vector3) => {
-    const p = point.project(camera);
-    return new Vector2(((p.x + 1) * width) / 2, ((1 - p.y) * height) / 2);
-  };
-  const origin = project(center.clone());
-  const placed: Vector2[] = [];
-  const radius = touch ? 22 : 15;
+  const radius = gripRadius(frame, center);
+  const origin = projectGrip(frame, center.clone(), radius);
   return fieldGrips.map((grip) => {
     const normal = gripAxis(grip, root.quaternion);
     const half = (root.scale.getComponent(grip.axis) * size[grip.axis]) / 2;
-    const face = center.clone().addScaledVector(normal, half);
-    if (Math.abs(face.clone().project(camera).z) > 1) return null;
-    const offset = project(face).sub(origin);
-    const extent = offset.length();
-    // An end-on axis has no usable drag direction, e.g. height from above.
-    if (!(extent > 0.5)) return null;
-    const direction = offset.normalize();
-    let distance = Math.max(extent + 10, radius * 1.65);
-    const point = origin.clone().addScaledVector(direction, distance);
-    for (let n = 0; n < 6 && placed.some((p) => p.distanceTo(point) < 2 * radius); n++) {
-      distance += radius;
-      point.copy(origin).addScaledVector(direction, distance);
-    }
-    placed.push(point);
+    const marker = center.clone().addScaledVector(normal, half + radius * 1.7);
+    const pos = projectGrip(frame, marker, radius);
+    if (!origin || !pos) return null;
+    const direction = pos.point.clone().sub(origin.point);
+    // End-on faces have no useful screen drag direction, e.g. height from above.
+    if (!(direction.lengthSq() > 0.25)) return null;
+    direction.normalize();
     return {
-      point,
+      ...pos,
       cursor:
         Math.abs(direction.x) > 0.88
           ? 'ew-resize'
@@ -351,6 +352,60 @@ export function gripPositions(frame: HandleFrame, size: Size, touch: boolean) {
               : 'nesw-resize',
     };
   });
+}
+
+// Split overlapping hit areas at their perpendicular bisectors. Each pointer
+// selects the nearest marker, without moving its dot or covering the object
+// centre. The coordinates are relative to the centre of a 44px touch target.
+export function gripHitArea(point: Vector2, neighbours: readonly Vector2[]) {
+  const r = 22;
+  let polygon = [new Vector2(-r, -r), new Vector2(r, -r), new Vector2(r, r), new Vector2(-r, r)];
+  for (const other of neighbours) {
+    const delta = other.clone().sub(point);
+    const limit = delta.lengthSq() / 2;
+    if (limit === 0 || limit >= r * (Math.abs(delta.x) + Math.abs(delta.y))) continue;
+    const clipped: Vector2[] = [];
+    polygon.forEach((a, i) => {
+      const b = polygon[(i + 1) % polygon.length];
+      const da = a.dot(delta) - limit,
+        db = b.dot(delta) - limit;
+      if (da <= 0) clipped.push(a);
+      if (da <= 0 !== db <= 0) clipped.push(a.clone().lerp(b, da / (da - db)));
+    });
+    polygon = clipped;
+  }
+  return (
+    'polygon(' +
+    polygon
+      .map(({ x, y }) => 'calc(50% + ' + x.toFixed(2) + 'px) calc(50% + ' + y.toFixed(2) + 'px)')
+      .join(',') +
+    ')'
+  );
+}
+
+// The widened paths can overlap on touch screens. Compare the actual projected
+// segments instead of letting the last SVG path take all three axes.
+export function nearestRing(point: Vector2, paths: readonly (Vector2 | null)[][]) {
+  let nearest = -1;
+  let distance = Infinity;
+  const edge = new Vector2(),
+    local = new Vector2();
+  paths.forEach((path, index) => {
+    for (let n = 1; n < path.length; ++n) {
+      const a = path[n - 1],
+        b = path[n];
+      if (!a || !b) continue;
+      edge.subVectors(b, a);
+      local.subVectors(point, a);
+      const t = Math.min(1, Math.max(0, local.dot(edge) / (edge.lengthSq() || 1)));
+      const d = local.addScaledVector(edge, -t).lengthSq();
+      if (d < distance) {
+        nearest = index;
+        distance = d;
+      }
+    }
+  });
+  return nearest;
 }
 
 // Keep the current corner while there is space. This matters when an orbit

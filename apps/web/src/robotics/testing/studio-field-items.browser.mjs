@@ -328,17 +328,40 @@ export async function checkFieldItems(p) {
           await click(card.locator('.studio-place-object'));
           await controls('Убрать с поля').waitFor();
           await click(p.getByRole('button', { name: 'Повернуть предмет', exact: true }).first());
-          const ring = area.locator('button[data-turn-axis="X"]');
-          await ring.waitFor();
-          for (const direction of ['X', 'Y', 'Z'])
-            await fit(
-              area.locator('button[data-turn-axis="' + direction + '"]'),
-              width,
-              height,
-              'turn ' + direction,
+          const turn = area.locator('.studio-turn-rings');
+          await turn.waitFor();
+          for (const axis of ['X', 'Y', 'Z']) {
+            const key = turn.getByRole('button', { name: 'Поворот вокруг оси ' + axis });
+            await key.focus();
+            await fit(key, width, height, 'turn ' + axis);
+          }
+          // Pick a real point on the red arc away from both crossings. Its
+          // transparent touch stroke may overlap the other two on a phone.
+          const start = await turn.locator('svg').evaluate((svg) => {
+            const rect = svg.getBoundingClientRect();
+            const arcs = [...svg.querySelectorAll('g > path:first-child')].map((path) =>
+              Array.from({ length: 64 }, (_, n) =>
+                path.getPointAtLength((path.getTotalLength() * n) / 64),
+              ),
             );
-          const b = await ring.boundingBox();
-          const start = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+            const [red, green, blue] = arcs;
+            let best = -1;
+            let result;
+            for (const pt of red) {
+              const x = rect.x + pt.x,
+                y = rect.y + pt.y;
+              if (!svg.contains(document.elementFromPoint(x, y))) continue;
+              const distance = Math.min(
+                ...[...green, ...blue].map((p) => Math.hypot(pt.x - p.x, pt.y - p.y)),
+              );
+              if (distance > best) {
+                best = distance;
+                result = { x, y };
+              }
+            }
+            return result;
+          });
+          assert.ok(start, 'red rotation arc is unreachable');
           if (phone)
             await cdp.send('Input.dispatchTouchEvent', {
               type: 'touchStart',
@@ -348,6 +371,7 @@ export async function checkFieldItems(p) {
             await p.mouse.move(start.x, start.y);
             await p.mouse.down();
           }
+          assert.equal(await turn.getAttribute('data-dragging'), 'X');
           for (const d of [10, 25, 40, 52]) {
             const point = { x: start.x + 0.6 * d, y: start.y + d };
             if (phone)

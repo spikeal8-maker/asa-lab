@@ -5,6 +5,7 @@ import { rangeHardware } from './studio-sensors';
 import { rearLineCount, rangeSockets, socketReading } from '@asa-lab/robotics/document';
 import type { RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
 import { ballChannel, studioSurface, tennisNap } from './studio-surfaces';
+import { addModelEdges, updateModelEdges } from './assets/studio-constructor/native.js';
 import { studioRenderer, StudioCpuRenderer, contextLost } from './studio-3d-renderer';
 import {
   attachStudioRobotModel,
@@ -1095,7 +1096,9 @@ export function createFieldSpatialScene(
     sun.position.set(3, -3, 5);
     const fill = new THREE.DirectionalLight(0xd4e0f3, 0.75);
     fill.position.set(-3, 3, 2);
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x8c98ad, 1.9), sun, fill);
+    const sky = new THREE.HemisphereLight(0xffffff, 0x8c98ad, 1.9);
+    sky.position.copy(BODY_Z);
+    scene.add(sky, sun, fill);
   } else {
     const sun = new THREE.DirectionalLight(0xffffff, 2);
     sun.position.set(width * 0.15, -height, Math.max(width, height) * 1.5);
@@ -1686,61 +1689,48 @@ export function createFieldSpatialScene(
   (outline.material as THREE.LineBasicMaterial).transparent = true;
   const footprint = new THREE.Group();
   footprint.name = 'selection-footprint';
-  const tint = new THREE.MeshBasicMaterial({
-    color: 0x335cff,
-    transparent: true,
-    opacity: 0.14,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const disk = addMesh(footprint, new THREE.CircleGeometry(1, 64), tint);
-  const square = addMesh(footprint, new THREE.PlaneGeometry(2, 2), tint);
+  // Studio v29 uses a thin contour at the actual contact boundary. Explicitly
+  // repeat the first point so the software renderer closes the same loop.
   const border = new THREE.LineBasicMaterial({
-    color: 0x335cff,
+    color: 0x4f68df,
     transparent: true,
-    opacity: 0.94,
+    opacity: 0.9,
     depthWrite: false,
+    toneMapped: false,
   });
-  for (const shape of [disk, square]) {
-    shape.renderOrder = 8;
-    shape.raycast = () => {};
-    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(shape.geometry), border);
-    edge.renderOrder = 9;
-    edge.raycast = () => {};
-    shape.add(edge);
-  }
-  const ring = addMesh(
-    disk,
-    new THREE.RingGeometry(0.96, 1, 64),
-    new THREE.MeshBasicMaterial({
-      color: 0x395bea,
-      transparent: true,
-      opacity: 0.92,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
+  const disk = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints(
+      Array.from(
+        { length: 65 },
+        (_, i) => new THREE.Vector3(Math.cos((i * Math.PI) / 32), Math.sin((i * Math.PI) / 32), 0),
+      ),
+    ),
+    border,
   );
-  ring.renderOrder = 10;
-  ring.raycast = () => {};
+  const square = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints(
+      [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+        [-1, -1],
+      ].map(([x, y]) => new THREE.Vector3(x, y, 0)),
+    ),
+    border,
+  );
   // A tilted box projects to a hexagon in general. A tipped cylinder is
-  // bounded by the two projected end caps. Use the actual simulated pose,
-  // including when the solver has knocked an initially upright object over.
-  const projected = new THREE.Group();
-  projected.name = 'tilted-contact';
-  const vertices = new THREE.BufferAttribute(new Float32Array(2 * 32 * 3), 3);
-  const surface = new THREE.BufferGeometry().setAttribute('position', vertices);
+  // bounded by the two projected end caps. Keep one extra closing vertex.
+  const vertices = new THREE.BufferAttribute(new Float32Array((2 * 32 + 1) * 3), 3);
   const perimeter = new THREE.BufferGeometry().setAttribute('position', vertices);
-  const indices: number[] = [];
-  for (let i = 1; i < 63; i++) indices.push(0, i, i + 1);
-  surface.setIndex(indices);
-  const patch = addMesh(projected, surface, tint);
-  const hullBorder = new THREE.LineLoop(perimeter, border);
-  patch.renderOrder = 8;
-  hullBorder.renderOrder = 9;
-  patch.raycast = hullBorder.raycast = () => {};
-  patch.frustumCulled = hullBorder.frustumCulled = false;
-  projected.add(hullBorder);
-  footprint.add(projected);
+  const projected = new THREE.Line(perimeter, border);
+  projected.name = 'tilted-contact';
+  projected.frustumCulled = false;
+  for (const shape of [disk, square, projected]) {
+    shape.renderOrder = 20;
+    shape.raycast = () => {};
+    footprint.add(shape);
+  }
   function slopedProfile(
     q: THREE.Quaternion,
     sx: number,
@@ -1787,7 +1777,6 @@ export function createFieldSpatialScene(
     wall?: RoboticsRectObstacle,
     ballRadius = 0,
   ) {
-    const gap = Math.min(0.012, Math.max(0.004, Math.min(sx, sy) * 0.2));
     const q = root.quaternion;
     const sloped = !!(body || wall) && Math.abs(q.x) + Math.abs(q.y) > 1e-5;
     projected.visible = sloped;
@@ -1797,7 +1786,7 @@ export function createFieldSpatialScene(
       footprint.position.copy(root.position);
       footprint.position.z = Math.max(0, root.position.z - ballRadius) + GROUND * 1.75;
       footprint.rotation.z = ballRadius ? 0 : root.rotation.z;
-      footprint.scale.set(sx + gap, sy + gap, 1);
+      footprint.scale.set(sx, sy, 1);
       return;
     }
     const h = body?.heightMeters ?? wall?.verticalHeightMeters ?? 0.1;
@@ -1808,19 +1797,10 @@ export function createFieldSpatialScene(
       profile = key;
       const { outline, minZ } = slopedProfile(q, sx, sy, h, body?.kind === 'can', wall);
       bottom = minZ;
-      const center = new THREE.Vector3(0, 0, h / 2).applyQuaternion(q);
-      const expansion = 1 + gap / Math.min(sx, sy);
-      outline.forEach((v, i) =>
-        vertices.setXYZ(
-          i,
-          center.x + (v.x - center.x) * expansion,
-          center.y + (v.y - center.y) * expansion,
-          0,
-        ),
-      );
+      outline.forEach((v, i) => vertices.setXYZ(i, v.x, v.y, 0));
+      vertices.copyAt(outline.length, vertices, 0);
       vertices.needsUpdate = true;
-      surface.setDrawRange(0, 3 * (outline.length - 2));
-      perimeter.setDrawRange(0, outline.length);
+      perimeter.setDrawRange(0, outline.length + 1);
     }
     footprint.position.copy(root.position);
     footprint.position.z = Math.max(0, root.position.z + bottom) + GROUND * 1.75;
@@ -2222,6 +2202,8 @@ export function createFieldSpatialScene(
     }
   }
 
+  const indices: number[] = [];
+  for (let i = 1; i < 63; i++) indices.push(0, i, i + 1);
   let placementShape: {
     identity: string;
     root: THREE.Group;
@@ -2626,8 +2608,59 @@ export function catalogViewRadius(id: string, radius: number, thumbnail: boolean
           : 0.91 + 0.09 * THREE.MathUtils.clamp((r - 0.11) / 0.011, 0, 1);
     return Math.max(0.024, (radius * 0.72) / scale) * 1.06;
   }
-  return Math.max(/^foam-(20|30|50)$/.test(id) ? 0.044 : 0.002, radius) * 1.15;
+  const framing = item?.studio ? 1.06 : 1.15;
+  return Math.max(/^foam-(20|30|50)$/.test(id) ? 0.044 : 0.002, radius) * framing;
 }
+// The catalogue keeps independent stills, but never allocates a WebGL context
+// per card. Copy the completed frame immediately, before the next card renders.
+function openThumbnailSurface() {
+  const renderer = studioRenderer(document.createElement('canvas'), {
+    alpha: true,
+    lowPower: true,
+  });
+  const listeners = new Set<() => void>();
+  const restored = () => listeners.forEach((draw) => draw());
+  renderer.domElement.addEventListener('webglcontextrestored', restored);
+  return { renderer, listeners, restored };
+}
+let thumbnailSurface: ReturnType<typeof openThumbnailSurface> | undefined;
+function catalogRenderer(canvas: HTMLCanvasElement, thumbnail: boolean, redraw: () => void) {
+  const context = thumbnail ? canvas.getContext('2d') : null;
+  const shared = context ? (thumbnailSurface ??= openThumbnailSurface()) : null;
+  const renderer = shared?.renderer ?? studioRenderer(canvas, { alpha: true });
+  shared?.listeners.add(redraw);
+  if (!(renderer instanceof StudioCpuRenderer)) {
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1;
+  }
+  canvas.dataset.studioRenderer = renderer instanceof StudioCpuRenderer ? 'cpu' : 'webgl';
+  return {
+    renderer,
+    copy() {
+      if (!context) return;
+      const frame = renderer.domElement;
+      if (canvas.width !== frame.width) canvas.width = frame.width;
+      if (canvas.height !== frame.height) canvas.height = frame.height;
+      context.globalCompositeOperation = 'copy';
+      context.drawImage(frame, 0, 0);
+    },
+    release() {
+      if (shared) {
+        shared.listeners.delete(redraw);
+        if (shared.listeners.size) return;
+        renderer.domElement.removeEventListener('webglcontextrestored', shared.restored);
+        thumbnailSurface = undefined;
+      }
+      renderer.dispose();
+      queueMicrotask(() => {
+        if ((shared || !canvas.isConnected) && !(renderer instanceof StudioCpuRenderer))
+          renderer.forceContextLoss();
+      });
+    },
+  };
+}
+
 /** Use the same meshes, finish and proportions as the field, including the
  * labelled football panels and aluminium rims. Only one preview is live. */
 export function createCatalogViewport(
@@ -2635,8 +2668,6 @@ export function createCatalogViewport(
   item: (typeof FIELD_CATALOG)[number],
   thumbnail = false,
 ) {
-  // Studio v29 uses depth-buffer miniatures so a long catalogue cannot evict field WebGL.
-  const renderer = studioRenderer(canvas, { alpha: true, software: thumbnail });
   const stage = new THREE.Scene();
   const origin = { xMeters: 0, yMeters: 0 };
   const subject =
@@ -2651,7 +2682,9 @@ export function createCatalogViewport(
     item.headingRadians ?? 0,
     'ZYX',
   );
-  accentEdges(subject);
+  // The Studio silhouette follows the moving shell, even on the rounded rim.
+  if (item.kind === 'can') addModelEdges(subject, { opacity: 0.68, threshold: 26 });
+  else accentEdges(subject);
   const bounds = new THREE.Box3().setFromObject(subject);
   const target = bounds.getCenter(new THREE.Vector3());
   const size = bounds.getSize(new THREE.Vector3());
@@ -2661,34 +2694,37 @@ export function createCatalogViewport(
   const pivot = new THREE.Group();
   subject.position.sub(target);
   pivot.add(subject);
-  const sun = new THREE.DirectionalLight(0xfffaf3, 2.15);
+  const sky = new THREE.HemisphereLight(0xffffff, 0xbac4d2, 2);
+  sky.position.copy(BODY_Z);
+  const sun = new THREE.DirectionalLight(0xfffaf3, 2.5);
   sun.position.set(2, -2, 3);
-  const fill = new THREE.DirectionalLight(0xe3ebf7, 0.9);
+  const fill = new THREE.DirectionalLight(0xe3ebf7, 1);
   fill.position.set(-2, 2, 1);
-  stage.add(new THREE.HemisphereLight(0xffffff, 0xbac4d2, 2), sun, fill, pivot);
+  stage.add(sky, sun, fill, pivot);
   const camera = new THREE.PerspectiveCamera(32, 1, 0.0001, 20);
   camera.up.set(0, 0, 1);
   let azimuth = Math.atan2(1.25, 1.4);
   let elevation = Math.atan2(0.9, Math.hypot(1.25, 1.4));
   let spin = 0;
-  let pixels = 0,
-    lastW = 0,
-    lastH = 0;
+  const output = catalogRenderer(canvas, thumbnail, draw);
+  const { renderer } = output;
   function draw() {
     const width = canvas.clientWidth,
       height = canvas.clientHeight;
     if (!width || !height || contextLost(renderer)) return;
-    const ratio = THREE.MathUtils.clamp(
-      window.devicePixelRatio || 1,
-      thumbnail ? 2 : renderer instanceof StudioCpuRenderer ? 1 : 1.5,
-      2,
-    );
-    if (width !== lastW || height !== lastH || pixels !== ratio) {
+    // Keep fine rims and pull tabs smooth on both normal and high-DPI screens.
+    const ratio = thumbnail
+      ? Math.min(3, Math.sqrt(140000 / (width * height)))
+      : THREE.MathUtils.clamp(window.devicePixelRatio || 1, 1.5, 2);
+    // Other thumbnails can change the shared backing store between turns.
+    const size = renderer.domElement;
+    if (
+      !size ||
+      size.width !== Math.floor(width * ratio) ||
+      size.height !== Math.floor(height * ratio)
+    ) {
       renderer.setPixelRatio(ratio);
       renderer.setSize(width, height, false);
-      lastW = width;
-      lastH = height;
-      pixels = ratio;
     }
     camera.aspect = width / height;
     const half = THREE.MathUtils.degToRad(camera.fov / 2);
@@ -2705,13 +2741,27 @@ export function createCatalogViewport(
       .multiplyScalar(distance);
     camera.lookAt(0, 0, 0);
     camera.updateProjectionMatrix();
+    if (item.kind === 'can') updateModelEdges(subject, camera);
     renderer.render(stage, camera);
+    output.copy();
     canvas.dataset.angle = (azimuth + spin).toFixed(3);
   }
-  const resize = new ResizeObserver(draw);
-  resize.observe(canvas);
-  canvas.addEventListener('webglcontextrestored', draw);
-  draw();
+  let resize: ResizeObserver | undefined;
+  function dispose() {
+    resize?.disconnect();
+    canvas.removeEventListener('webglcontextrestored', draw);
+    disposeSpatialResources(subject);
+    output.release();
+  }
+  try {
+    resize = new ResizeObserver(draw);
+    resize.observe(canvas);
+    canvas.addEventListener('webglcontextrestored', draw);
+    draw();
+  } catch (error) {
+    dispose();
+    throw error;
+  }
   return {
     turn(seconds: number) {
       spin += Math.min(0.1, seconds) * 0.8;
@@ -2726,15 +2776,6 @@ export function createCatalogViewport(
       elevation = THREE.MathUtils.clamp(elevation + dy * 0.018, -1.53, 1.53);
       draw();
     },
-    dispose() {
-      resize.disconnect();
-      canvas.removeEventListener('webglcontextrestored', draw);
-      disposeSpatialResources(subject);
-      renderer.dispose();
-      queueMicrotask(() => {
-        if (!canvas.isConnected && !(renderer instanceof StudioCpuRenderer))
-          renderer.forceContextLoss();
-      });
-    },
+    dispose,
   };
 }

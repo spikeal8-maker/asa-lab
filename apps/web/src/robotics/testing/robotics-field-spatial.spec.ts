@@ -6,6 +6,7 @@ import {
   Box3,
   Mesh,
   MeshStandardMaterial,
+  LineSegments,
   OrthographicCamera,
   PerspectiveCamera,
   Raycaster,
@@ -28,6 +29,7 @@ import { moveFieldObject } from '../RobotFieldEditor';
 import { fieldWorldToScreen } from '../field-camera';
 import {
   catalogViewRadius,
+  createCatalogViewport,
   defaultFieldGuides,
   createFieldSpatialScene,
   createRobotSpatialScene,
@@ -474,7 +476,7 @@ it('previews all scene roots from exact base transforms without rebuilding or mu
   }
 });
 
-it('owns an object pointer before real OrbitControls, commits once, cancels stale/invalid edits and hands two touches to camera', () => {
+it('owns an object pointer before real OrbitControls, retains the last valid robot pose, cancels stale edits and hands two touches to camera', () => {
   const canvas = document.createElement('canvas');
   document.body.append(canvas);
   Object.defineProperties(canvas, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
@@ -496,6 +498,7 @@ it('owns an object pointer before real OrbitControls, commits once, cancels stal
   let source: unknown = world;
   let enabled = true;
   let hit = true;
+  let robotHit = true;
   let valid = true;
   let start = { xMeters: 0, yMeters: 0 };
   const commits = vi.fn();
@@ -517,7 +520,10 @@ it('owns an object pointer before real OrbitControls, commits once, cancels stal
   };
   const gestures = bindSpatialFieldGestures(canvas, {
     current: () => ({ world: source, enabled, edit, controls }),
-    hit: () => (hit ? { key: 'robot', point: new Vector3(0, 0, 0.04) } : undefined),
+    hit: () =>
+      hit
+        ? { key: robotHit ? 'robot' : 'ball:rolling', point: new Vector3(0, 0, 0.04) }
+        : undefined,
     project: (x, y) => (valid ? { xMeters: x / 100, yMeters: y / 100 } : null),
     preview,
     select,
@@ -562,6 +568,7 @@ it('owns an object pointer before real OrbitControls, commits once, cancels stal
     expect(select).toHaveBeenCalledWith('robot');
     for (const reason of ['invalid', 'stale', 'disabled', 'cancel', 'lost', 'blur', 'escape']) {
       valid = true;
+      robotHit = reason !== 'invalid';
       source = world;
       enabled = true;
       pointer('pointerdown', 100, 100);
@@ -604,6 +611,27 @@ it('owns an object pointer before real OrbitControls, commits once, cancels stal
     pointer('pointerup', 180, 120);
     expect(camera.position.toArray()).not.toEqual(emptyCamera);
     expect(commits).toHaveBeenCalledTimes(1);
+    // A captured mouse or finger crossing the viewport must not restore the
+    // old scene in the middle of a push. Explicit cancellation still wins.
+    hit = true;
+    for (const touch of [false, true]) {
+      commits.mockClear();
+      valid = true;
+      pointer('pointerdown', 100, 100, 1, touch);
+      pointer('pointermove', 127, 113, 1, touch);
+      const accepted = preview.mock.calls.at(-1);
+      valid = false;
+      pointer('pointermove', 850, 650, 1, touch);
+      expect(gestures.owns()).toBe(true);
+      expect(preview.mock.calls.at(-1)).toBe(accepted);
+      pointer('pointerup', 850, 650, 1, touch);
+      expect(commits).toHaveBeenCalledTimes(1);
+      expect(commits.mock.calls[0]![0]).toEqual(
+        moveFieldObject({ world, key: 'robot', start }, { xMeters: 1.27, yMeters: 1.13 }, true)
+          .world,
+      );
+      expect(gestures.owns()).toBe(false);
+    }
   } finally {
     gestures.dispose();
     controls.dispose();
@@ -1501,6 +1529,59 @@ it('snaps only within the configured Studio capture radius, in world metres', ()
   expect(moveFieldObject(drag, point, true)).toMatchObject({ dxMeters: 0.3, dyMeters: 0.3 });
 });
 
+it.each([
+  ['can-330-empty', 0.0663, 0.1152],
+  ['can-330-full', 0.0663, 0.1152],
+  ['can-500-empty', 0.0662, 0.168],
+  ['can-500-full', 0.0662, 0.168],
+] as const)('shows the Studio paint, silhouette and framing of %s', (id, diameter, height) => {
+  const item = FIELD_CATALOG.find((candidate) => candidate.id === id)!;
+  const canvas = document.createElement('canvas');
+  Object.defineProperties(canvas, { clientWidth: { value: 120 }, clientHeight: { value: 96 } });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  rendererFailure.render.mockReset();
+  let view: ReturnType<typeof createCatalogViewport> | undefined;
+  try {
+    view = createCatalogViewport(canvas, item);
+    const [stage, camera] = rendererFailure.render.mock.calls.at(-1)! as [
+      import('three').Scene,
+      PerspectiveCamera,
+    ];
+    const shell = stage.getObjectByName('can-smooth-shell') as Mesh;
+    const paint = shell.material as MeshStandardMaterial;
+    expect(paint).toMatchObject({ roughness: 0.43, metalness: 0.18, bumpScale: 0.000025 });
+    expect(paint.map).toBe(paint.bumpMap);
+    expect(paint.map?.name).toBe('field-can-painted');
+    const size = new Box3().setFromObject(shell.parent!).getSize(new Vector3());
+    expect(size.x).toBeCloseTo(diameter, 7);
+    expect(size.z).toBeCloseTo(height, 7);
+    const radius = Math.hypot(diameter, diameter, height) / 2;
+    expect(catalogViewRadius(id, radius, true)).toBeCloseTo(radius * 1.06, 8);
+    expect(camera.position.length()).toBeCloseTo(
+      (radius * 1.15) / Math.sin((16 * Math.PI) / 180),
+      7,
+    );
+    expect(stage.getObjectByProperty('type', 'HemisphereLight')?.position.toArray()).toEqual([
+      0, 0, 1,
+    ]);
+    const edge = shell.getObjectByName('model-feature-edges') as LineSegments;
+    expect(edge.geometry.drawRange.count).toBeGreaterThan(0);
+    expect(new Raycaster().intersectObject(edge)).toHaveLength(0);
+    const initial = edge.geometry.getAttribute('position').array.slice();
+    view.turn(0.1);
+    expect(edge.geometry.getAttribute('position').array).not.toEqual(initial);
+  } finally {
+    view?.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('uses the Studio card framing without changing the ball size or creating pickable seams', () => {
   const ball = buildCatalogBall(
     'football',
@@ -1517,7 +1598,7 @@ it('uses the Studio card framing without changing the ball size or creating pick
   expect(catalogViewRadius('ball-football-5', extent, true)).toBeCloseTo(
     ((extent * 0.72) / 0.91) * 1.06,
   );
-  expect(catalogViewRadius('foam-20', 0.017, true)).toBeCloseTo(0.044 * 1.15);
+  expect(catalogViewRadius('foam-20', 0.017, true)).toBeCloseTo(0.044 * 1.06);
   const original = createRoboticsWorldV3Document('practice');
   const context = {
     fillText: vi.fn(),

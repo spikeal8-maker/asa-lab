@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest';
-import { Mesh, PerspectiveCamera, OrthographicCamera, Vector2, Vector3 } from 'three';
+import { Line, Mesh, PerspectiveCamera, OrthographicCamera, Vector2, Vector3 } from 'three';
 import {
   createRoboticsWorldV3Document,
   type RoboticsWorldDocument,
@@ -20,7 +20,10 @@ import {
   fieldPivot,
   fieldCardCorner,
   fieldGrips,
+  cornerPositions,
   gripAxis,
+  gripHitArea,
+  nearestRing,
   gripCenter,
   gripPositions,
   resizeFromFace,
@@ -302,8 +305,12 @@ it('previews tilted faces on their support plane, restoring original mesh, footp
     view.applySnapshot(undefined, undefined, false, key);
     const profile = footprint.getObjectByName('tilted-contact')!;
     expect(profile.visible).toBe(true);
-    const hull = (profile.children[0] as Mesh).geometry;
-    expect(hull.drawRange.count).toBe(12); // four triangles in the hexagon
+    expect(profile).toBeInstanceOf(Line);
+    const hull = (profile as Line).geometry;
+    expect(hull.drawRange.count).toBe(7); // six vertices plus the closing point
+    expect(Array.from(hull.getAttribute('position').array).slice(18, 21)).toEqual(
+      Array.from(hull.getAttribute('position').array).slice(0, 3),
+    );
     const originalHull = Array.from(hull.getAttribute('position').array).slice(0, 18);
     const highlighted = first.material;
     expect(highlighted).not.toBe(original);
@@ -353,7 +360,7 @@ it('does not expose size controls on protected or factory-sized items', () => {
   expect(fieldResizeTarget(world, 'robot')).toBeUndefined();
 });
 
-it('projects separate touch targets and measures local axis travel in top and orbit cameras', () => {
+it('projects local face markers and measures axis travel in top and orbit cameras', () => {
   const world = specimen(0.6);
   const target = fieldResizeTarget(world, 'body:item')!;
   const rect = { left: 34, top: 69, width: 390, height: 480 };
@@ -369,12 +376,23 @@ it('projects separate touch targets and measures local axis travel in top and or
       camera.position.set(top ? 1 : 3, top ? 1 : -2, 3);
       camera.lookAt(center);
       camera.updateMatrixWorld();
-      const positions = gripPositions({ camera, root, ...rect }, target.size, true);
+      const positions = gripPositions({ camera, root, ...rect }, target.size);
       const points = positions.flatMap((p) => (p ? [p.point] : []));
       expect(points).toHaveLength(top ? 4 : 5);
-      points.forEach((point, i) =>
-        points.slice(i + 1).forEach((p) => expect(p.distanceTo(point)).toBeGreaterThanOrEqual(44)),
-      );
+      const metersPerPixel = top
+        ? 2 / rect.height
+        : (2 * Math.tan((38 * Math.PI) / 360) * camera.position.distanceTo(center)) / rect.height;
+      const radius = Math.max(0.0025, Math.min(0.018, metersPerPixel * 5));
+      fieldGrips.forEach((grip, i) => {
+        if (top && grip.axis === 2) return;
+        const axis = gripAxis(grip, root.quaternion);
+        const p = center
+          .clone()
+          .addScaledVector(axis, target.size[grip.axis] / 2 + radius * 1.7)
+          .project(camera);
+        expect(positions[i]!.point.x).toBeCloseTo(((1 + p.x) * rect.width) / 2, 8);
+        expect(positions[i]!.point.y).toBeCloseTo(((1 - p.y) * rect.height) / 2, 8);
+      });
       for (const grip of fieldGrips) {
         const normal = gripAxis(grip, root.quaternion);
         const point = center.clone().addScaledVector(normal, 0.13).project(camera);
@@ -392,6 +410,51 @@ it('projects separate touch targets and measures local axis travel in top and or
     }
   });
   expect(fieldCardCorner(320, 409, 306, 154, [new Vector2(181, 151)])).toBe('se');
+});
+
+it('keeps the same face and image anchors through a complete camera orbit', () => {
+  const world = specimen(0.4, 0.18);
+  const { size } = fieldResizeTarget(world, 'body:item')!;
+  withScene(world, (view) => {
+    view.applySnapshot(undefined, undefined, true, 'body:item');
+    const root = view.selectionRoot('body:item')!;
+    const center = gripCenter(root, size);
+    const camera = new PerspectiveCamera(38, 390 / 480, 0.01, 100);
+    const frame = { camera, root, width: 390, height: 480 };
+    let previous: Vector2[] = [];
+    for (let n = 0; n <= 360; n++) {
+      const t = (n * Math.PI) / 180;
+      camera.position.set(1.6 * Math.cos(t), 1.6 * Math.sin(t), 1.1).add(center);
+      camera.up.set(0, 0, 1);
+      camera.lookAt(center);
+      camera.updateMatrixWorld();
+      const markers = [...gripPositions(frame, size), ...cornerPositions(frame, size)].map(
+        (pos) => pos!.point,
+      );
+      const corner = new Vector3(-size[0] / 2, size[1] / 2, 0)
+        .applyQuaternion(root.quaternion)
+        .add(root.position)
+        .project(camera);
+      expect(markers[5].x).toBeCloseTo(((1 + corner.x) * frame.width) / 2, 8);
+      expect(markers[5].y).toBeCloseTo(((1 - corner.y) * frame.height) / 2, 8);
+      previous.forEach((point, i) => expect(point.distanceTo(markers[i])).toBeLessThan(1));
+      previous = markers;
+    }
+  });
+});
+
+it('splits overlapping touch areas and chooses the closest arc independent of paint order', () => {
+  const origin = new Vector2(30, 30);
+  const area = gripHitArea(origin, [origin, new Vector2(40, 30), new Vector2(30, 22)]);
+  expect(area).toContain('calc(50% + 5.00px) calc(50% + -4.00px)');
+  const paths = [
+    [new Vector2(30, 10), new Vector2(30, 50)],
+    [new Vector2(10, 30), new Vector2(50, 30)],
+    [new Vector2(10, 10), new Vector2(50, 50)],
+  ];
+  expect(nearestRing(new Vector2(31, 35), paths)).toBe(0);
+  expect(nearestRing(new Vector2(35, 31), paths)).toBe(1);
+  expect(nearestRing(new Vector2(35, 35), paths)).toBe(2);
 });
 
 it('eases the pivot monotonically without undoing concurrent rotations, zoom or a moving robot', () => {

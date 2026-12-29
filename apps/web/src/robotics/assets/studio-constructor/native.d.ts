@@ -100,7 +100,10 @@ export function createRobotModel(
     assembly: boolean,
   ): void;
 };
-export function addModelEdges(group: Group): void;
+export function addModelEdges(
+  group: Group,
+  options?: { opacity?: number; threshold?: number },
+): void;
 export function updateModelEdges(group: Group, camera: Camera): void;
 
 export function buildComponentModel(part: Part): Group;
