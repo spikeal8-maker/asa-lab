@@ -18,7 +18,7 @@ import type {
 } from '@asa-lab/electronics/engine';
 import { reportClientDiagnostic } from '../client-diagnostics';
 import { useCanvasAnnotations } from './use-canvas-annotations';
-import { SimulationPacing, armHostWake } from './simulation-pacing';
+import { ArduinoHostWake, SimulationPacing } from './simulation-pacing';
 import {
   annotationOnlyDocumentChange,
   createAnnotationRuntimeDocumentSelector,
@@ -733,6 +733,8 @@ export function useElectronicsWorkbenchHost(
       null;
     let nativePreparationSequence = 0;
     let nativePreparationSource = nativePreparationSourceRef.current;
+    const hostWake = new ArduinoHostWake();
+    let initialReceipt: number | null = null;
     let hostTransitionPending = false;
     let paceTransition = 0;
     const settlePause = () => {
@@ -1006,15 +1008,18 @@ export function useElectronicsWorkbenchHost(
         }
       }
     };
+    const readLayoutClock = () => Math.round(window.performance.now() * 1000);
     const presentLeds = () => {
       if (!currentSession()) return;
       animationFrame = window.requestAnimationFrame(presentLeds);
       if (!session?.active) return;
       try {
+        hostWake.dispatchDue();
         const wallMicroseconds = Math.round(window.performance.now() * 1000);
         const frame = ledPresentation.prepareFrame(
           wallMicroseconds,
           controller?.confirmedIdleUntilMicroseconds,
+          true,
         );
         observeReanchor();
         if (!frame && ledPresentation.displayedFrame === null) {
@@ -1082,10 +1087,17 @@ export function useElectronicsWorkbenchHost(
         // Optical commit never flushes a queued whole-Workbench metric update.
         if (currentSession() && nativePreparationSource === nativePreparationSourceRef.current) {
           setCommittedHorizonMicroseconds(latestCommittedHorizon);
+          hostWake.dispatchDue();
           nativeOpticalPresentation.witnessAfterAnimationFrame(
             publishElapsedFrame,
             () => elapsedWaitingForWitness,
+            (visible) => ledPresentation.confirmVisiblePulse(visible, readLayoutClock()),
           );
+          ledPresentation.finishOpticalFrame(
+            Math.round(window.performance.now() * 1000),
+            readLayoutClock,
+          );
+          if (displayed && displayed.frame.atMicroseconds > 0) startup.positiveRefresh();
         }
       }
     };
@@ -1150,7 +1162,7 @@ export function useElectronicsWorkbenchHost(
         },
         allowIdlePollCoalescing: () => opticsIdle && !!ledPresentation.displayedFrame,
         scheduleArduinoWake: (due, dispatch) =>
-          armHostWake(
+          hostWake.arm(
             currentSession() &&
               session?.active &&
               !normalHostClockRef.current &&
@@ -1166,6 +1178,7 @@ export function useElectronicsWorkbenchHost(
           // A real Reset starts a new generation and receives a new budget.
           // The first generation keeps the deadline armed before module import.
           if (startup.confirmed) startup.arm();
+          initialReceipt = null;
           simulationStartedAtRef.current = null;
           normalHostClockRef.current = false;
           lastCircuitMessage = null;
@@ -1209,11 +1222,15 @@ export function useElectronicsWorkbenchHost(
             () => ++nativePreparationSequence,
           );
         },
+        // Include Serial projection and Worker preparation in elapsed time, not preflight.
+        onInitialReceipt: () => {
+          initialReceipt = window.performance.now();
+        },
         onInitialReady: (hostOffsetMicroseconds) => {
           if (!currentSession() || simulationStartedAtRef.current !== null) return;
           simulationHostOffsetMicrosecondsRef.current = hostOffsetMicroseconds;
           requestedHorizonMicrosecondsRef.current = hostOffsetMicroseconds;
-          simulationStartedAtRef.current = window.performance.now();
+          simulationStartedAtRef.current = initialReceipt ?? window.performance.now();
           if (simulationPacing.explicit)
             simulationPacing.reanchor(0, Math.round(simulationStartedAtRef.current * 1000));
         },
@@ -1229,7 +1246,7 @@ export function useElectronicsWorkbenchHost(
               ledPresentation.accept(
                 nextResult,
                 ledTemporal,
-                Math.round(window.performance.now() * 1000),
+                Math.round((initialReceipt ?? window.performance.now()) * 1000),
               ).size === 0;
           } else {
             opticsIdle = false;
@@ -1260,6 +1277,7 @@ export function useElectronicsWorkbenchHost(
             ledPresentation.acceptSnapshot(nextResult, latestCommittedHorizon);
           }
           observeReanchor();
+          initialReceipt = null;
           const message = circuitStateMessage(nextResult, lastCircuitMessage);
           if (message !== lastCircuitMessage) {
             lastCircuitMessage = message;
@@ -1269,6 +1287,7 @@ export function useElectronicsWorkbenchHost(
             startup.accept(
               !!ledTemporal?.components.length && !simulationPacing.explicit,
               !!nativeOpticalPresentation.getSnapshot().preparation?.assets.size,
+              () => latestCommittedHorizon > 0,
             );
           if (ledTemporal && opticsIdle) queueMicrotask(publishElapsedFrame);
           queueNativePreparation();

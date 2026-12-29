@@ -1,3 +1,77 @@
+import type {
+  ElectronicsArduinoIndicatorSample,
+  ElectronicsLedTemporalSample,
+} from '@asa-lab/electronics/engine';
+
+// Optical averaging is separate from the complete-observation producer cadence.
+// A 20 ms held phase is visible at 60 Hz; genuinely sub-frame cycles retain
+// their integrated brightness from actual complete electrical history.
+export const FAST_PHASE_MICROSECONDS = 16_667;
+export const ARDUINO_INDICATOR_ON_VOLTS = 2.5;
+
+export type HeldPresentationSample =
+  ElectronicsLedTemporalSample | ElectronicsArduinoIndicatorSample;
+
+export interface HeldHistory<T extends HeldPresentationSample> {
+  readonly samples: readonly T[];
+  readonly completeSince: number;
+}
+
+export function heldValue(sample: HeldPresentationSample): number {
+  return 'voltage' in sample ? sample.voltage : sample.brightness;
+}
+
+function opticalLevel(sample: HeldPresentationSample): number {
+  return 'voltage' in sample
+    ? Number(sample.voltage >= ARDUINO_INDICATOR_ON_VOLTS)
+    : Math.round(sample.brightness);
+}
+
+// Both external LEDs and the board indicator can be the only output
+// that changed twice between two display opportunities.
+export function earliestHeldChange(
+  samples: readonly HeldPresentationSample[],
+  shown: number,
+  cursor: number,
+  target: number,
+  earliest: number,
+): number {
+  let phase = samples[0]!;
+  let level = opticalLevel(phase);
+  for (const sample of samples) {
+    if (sample.atMicroseconds > target) break;
+    const next = opticalLevel(sample);
+    if (next > 0 === level > 0) continue;
+    const start = phase.atMicroseconds;
+    if (
+      start > cursor &&
+      start < earliest &&
+      sample.atMicroseconds - start >= FAST_PHASE_MICROSECONDS &&
+      level !== shown
+    )
+      return start;
+    phase = sample;
+    level = next;
+  }
+  return earliest;
+}
+
+export function holdsVisibleValue(
+  { samples, completeSince }: HeldHistory<HeldPresentationSample>,
+  start: number,
+  end: number,
+): boolean {
+  if (completeSince > start || samples.at(-1)!.atMicroseconds < end) return false;
+  let initial: number | undefined;
+  for (const sample of samples) {
+    if (sample.atMicroseconds >= end) break;
+    const value = opticalLevel(sample);
+    if (sample.atMicroseconds <= start) initial = value;
+    else if (value !== initial) return false;
+  }
+  return initial !== undefined;
+}
+
 /** A between-frame commit still needs the upcoming refresh. Count the
  * previous reserved slot just once. Sparse callbacks cannot establish a
  * complete phase, and a cold start also needs a recently observed refresh. */
@@ -35,6 +109,95 @@ export interface OpticalPulse {
   visible: number;
   duration: number;
   skew: number;
+  readonly rawSkew?: number;
+  paintTail?: number;
+}
+
+// For pulses just above one refresh, a delayed receipt can repeatedly
+// give the extra frame to the same level. Compare actual display times
+// with the solved edge times. Never count an out-of-RAF commit as visible
+// before its reserved refresh.
+export function sampleShortPulse(
+  indicator: HeldHistory<ElectronicsArduinoIndicatorSample>,
+  leds: Iterable<HeldHistory<ElectronicsLedTemporalSample>>,
+  last: OpticalPulse | null,
+  cursor: number,
+  wall: number,
+  phaseLimit: number,
+): OpticalPulse | null {
+  const { samples } = indicator;
+  let i = samples.length - 1;
+  while (i >= 0 && samples[i]!.atMicroseconds > cursor) i--;
+  if (i < 0) return null;
+  const high = samples[i]!.voltage >= ARDUINO_INDICATOR_ON_VOLTS;
+  while (i > 0 && samples[i - 1]!.voltage >= ARDUINO_INDICATOR_ON_VOLTS === high) i--;
+  const edge = samples[i]!.atMicroseconds;
+  if (!i || edge <= indicator.completeSince) return null;
+  const start = { edge, wall, high, skew: 0, visible: 0, duration: 0 };
+  if (!last || last.high === high) return start;
+  const duration = edge - last.edge;
+  const visible = wall - last.wall;
+  if (
+    duration < FAST_PHASE_MICROSECONDS ||
+    duration >= 2 * FAST_PHASE_MICROSECONDS ||
+    visible <= 0 ||
+    visible > 2 * phaseLimit ||
+    !holdsVisibleValue(indicator, last.edge, edge)
+  )
+    return start;
+  for (const history of leds)
+    if (
+      !holdsVisibleValue(history, last.edge, edge) ||
+      (cursor > edge && !holdsVisibleValue(history, edge, cursor))
+    )
+      return start;
+  const skew = last.skew + (last.high ? 1 : -1) * (visible - duration);
+  return {
+    edge,
+    wall,
+    high,
+    visible,
+    duration,
+    rawSkew: skew,
+    skew: Math.max(-2 * FAST_PHASE_MICROSECONDS, Math.min(2 * FAST_PHASE_MICROSECONDS, skew)),
+  };
+}
+
+// A commit between frames and a synchronous one have different mount
+// times. Compare both levels at the same verified post-render boundary.
+export function confirmPulse(pulse: OpticalPulse, wall: number): void {
+  if (pulse.paintTail !== undefined) return;
+  const tail = wall - pulse.wall;
+  if (!(tail >= 0 && tail < FAST_PHASE_MICROSECONDS)) return;
+  pulse.paintTail = tail;
+  pulse.wall = wall;
+  if (!pulse.duration) return;
+  pulse.visible += tail;
+  // A paint can bring the provisional error back inside the two-frame cap.
+  const skew = (pulse.rawSkew ?? pulse.skew) + (pulse.high ? -tail : tail);
+  pulse.skew = Math.max(-2 * FAST_PHASE_MICROSECONDS, Math.min(2 * FAST_PHASE_MICROSECONDS, skew));
+}
+
+/** Measure the complete synchronous mount. HIGH and LOW can have different SVG costs. */
+export class PulseLayout {
+  last = 0;
+  private high: number | null = null;
+  private low: number | null = null;
+
+  estimate(high: boolean) {
+    return (high ? this.high : this.low) ?? this.last;
+  }
+
+  record(pulse: OpticalPulse | null, cost: number, frame: number) {
+    if (!pulse?.duration) this.high = this.low = null;
+    // Never use a pending asset or a paused tab as a mount estimate.
+    if (!pulse || !(cost >= 0 && cost < frame)) return;
+    this.last = cost;
+    const previous = pulse.high ? this.high : this.low;
+    const estimate = previous === null ? cost : (previous + 2 * cost) / 3;
+    if (pulse.high) this.high = estimate;
+    else this.low = estimate;
+  }
 }
 
 /** Defer at most one refresh, only when it fits inside the phase deadline. */

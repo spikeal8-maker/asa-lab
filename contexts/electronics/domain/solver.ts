@@ -3293,18 +3293,22 @@ function solveElectricalStep(
     );
   const controllerState = controllerObservation(arduinoSnapshots, simulationTimeMs);
   const arduinoBranches = earlyBranches ?? branchesForSnapshots(arduinoSnapshots);
-  const hcSr04Branches = document.components.flatMap((component) => {
-    if (!isHcSr04(component) || failedComponentIds.has(component.id)) return [];
-    const state = options.hcSr04RuntimeStateById?.get(component.id);
-    const branch = state ? hcSr04ElectricalBranch(state) : null;
-    return branch ? [{ component, ...branch }] : [];
-  });
-  const pingUltrasonicBranches = document.components.flatMap((component) => {
-    if (!isPingUltrasonic(component) || failedComponentIds.has(component.id)) return [];
-    const state = options.pingUltrasonicRuntimeStateById?.get(component.id);
-    const branch = state ? pingUltrasonicElectricalBranch(state) : null;
-    return branch ? [{ component, ...branch }] : [];
-  });
+  const hcSr04Branches = options.hcSr04RuntimeStateById?.size
+    ? document.components.flatMap((component) => {
+        if (!isHcSr04(component) || failedComponentIds.has(component.id)) return [];
+        const state = options.hcSr04RuntimeStateById?.get(component.id);
+        const branch = state ? hcSr04ElectricalBranch(state) : null;
+        return branch ? [{ component, ...branch }] : [];
+      })
+    : [];
+  const pingUltrasonicBranches = options.pingUltrasonicRuntimeStateById?.size
+    ? document.components.flatMap((component) => {
+        if (!isPingUltrasonic(component) || failedComponentIds.has(component.id)) return [];
+        const state = options.pingUltrasonicRuntimeStateById?.get(component.id);
+        const branch = state ? pingUltrasonicElectricalBranch(state) : null;
+        return branch ? [{ component, ...branch }] : [];
+      })
+    : [];
   const ultrasonicBranches = [...hcSr04Branches, ...pingUltrasonicBranches];
   const ultrasonicBranchByComponent = new Map(
     ultrasonicBranches.map((branch) => [branch.component.id, branch]),
@@ -3477,47 +3481,44 @@ function solveElectricalStep(
   // used to be enough for harmless floating-point residue to reject the whole
   // simulation. Wires and breadboard groups are already collapsed by the
   // netlist; component terminals join those nets into independent islands.
-  const islandParent = Array.from({ length: netlist.nodeCount }, (_, node) => node);
+  const islandParent = new Array<number>(netlist.nodeCount);
+  for (let i = 0; i < netlist.nodeCount; i++) islandParent[i] = i;
   const findIsland = (node: number): number => {
-    let root = node;
-    while (islandParent[root] !== root) root = islandParent[root] as number;
     let current = node;
     while (islandParent[current] !== current) {
-      const next = islandParent[current] as number;
-      islandParent[current] = root;
-      current = next;
+      const parent = islandParent[current]!;
+      islandParent[current] = islandParent[parent]!;
+      current = islandParent[current]!;
     }
-    return root;
+    return current;
   };
   const joinIsland = (left: number, right: number): void => {
     const leftRoot = findIsland(left);
     const rightRoot = findIsland(right);
     if (leftRoot !== rightRoot) islandParent[rightRoot] = leftRoot;
   };
-  for (const component of document.components.filter(
-    (candidate) => isSimulated(candidate) && !failedComponentIds.has(candidate.id),
-  )) {
-    const nodes = terminalsForComponent(component)
-      // An exposed high-impedance GPIO has neither an external connection
-      // nor an internal driver. Keep its observation node, but leave it in
-      // its own zero-current island instead of adding an equation for GMIN.
-      .filter((terminal) => {
-        if (!isArduinoUno(component) || !/^(?:a[0-5]|d(?:[0-9]|1[0-3]))$/.test(terminal))
-          return true;
-        const node = netlist.nodeOf.get(terminalKey(component.id, terminal));
-        return (
-          node === undefined ||
-          netlist.terminalsByNode.get(node)?.length !== 1 ||
-          arduinoBranches.some(
-            (branch) => branch.component.id === component.id && branch.terminal === terminal,
-          )
-        );
-      })
-      .map((terminal) => netlist.nodeOf.get(terminalKey(component.id, terminal)))
-      .filter((node): node is number => node !== undefined);
-    const first = nodes[0];
-    if (first === undefined) continue;
-    for (const node of nodes.slice(1)) joinIsland(first, node);
+  for (const component of document.components) {
+    if (!isSimulated(component) || failedComponentIds.has(component.id)) continue;
+    const uno = isArduinoUno(component);
+    const pins = preparation?.terminalNodes.get(component.id);
+    let first: number | undefined;
+    for (const terminal of terminalsForComponent(component)) {
+      const node = pins?.get(terminal) ?? netlist.nodeOf.get(terminalKey(component.id, terminal));
+      if (node === undefined) continue;
+      // Preserve the observation node of an exposed high-impedance GPIO
+      // in its own zero-current island, without adding an equation for GMIN.
+      if (
+        uno &&
+        /^(?:a[0-5]|d(?:[0-9]|1[0-3]))$/.test(terminal) &&
+        netlist.terminalsByNode.get(node)?.length === 1 &&
+        !arduinoBranches.some(
+          (branch) => branch.component.id === component.id && branch.terminal === terminal,
+        )
+      )
+        continue;
+      if (first === undefined) first = node;
+      else joinIsland(first, node);
+    }
   }
   const physicalNodeIndex = (component: SchematicComponent, terminal: Terminal): number =>
     (preparation
@@ -4592,7 +4593,9 @@ function solveElectricalStep(
       const terminalVoltages: Partial<Record<Terminal, number>> = {};
       let terminalIndex = 0;
       for (const terminal of terminals) {
-        const node = routed?.nodes[terminalIndex++];
+        const node = routed
+          ? routed.nodes[terminalIndex++]
+          : physicalNodeIndex(component, terminal);
         if (
           l298n &&
           ((l298n.channelA === 'unknown' && (terminal === 'OUT1' || terminal === 'OUT2')) ||
@@ -4600,11 +4603,7 @@ function solveElectricalStep(
           !l298nConnectedTerminals?.get(component.id)?.has(terminal)
         )
           continue;
-        terminalVoltages[terminal] = routed
-          ? node === undefined
-            ? 0
-            : nodes[node]!.voltage
-          : round(physicalVoltageAt(component, terminal));
+        terminalVoltages[terminal] = node === undefined ? 0 : nodes[node]!.voltage;
       }
       if (failedComponentIds.has(component.id)) {
         const voltages = Object.values(terminalVoltages);

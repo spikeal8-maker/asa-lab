@@ -210,6 +210,7 @@ export class NativeOpticalPresentation {
   witnessAfterAnimationFrame(
     retryDeferred?: () => void,
     isWaitingForWitness?: () => boolean,
+    onVisible?: (frame: LedPresentationFrame) => void,
   ): void {
     this.cancelPendingWitness();
     if (this.hasRenderWitness()) return;
@@ -226,6 +227,7 @@ export class NativeOpticalPresentation {
     this.scheduleRenderTask(() => {
       if (window.document.visibilityState !== 'visible' || !this.mountedVector(previous)) return;
       this.witnessedObservation = previous;
+      onVisible?.(previous.frame);
       if (retryDeferred && isWaitingForWitness?.()) {
         // Tasks already queued by this frame can still observe the prior SVG.
         // Retry the already accepted data in a separate task for the next slot.

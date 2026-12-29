@@ -32,7 +32,18 @@ export function createSimulationStartup({
   const budgetMs = electronicsColdStartBudgetMs(profile);
   let timer: number | null = null;
   let confirmed = false;
+  let painted = false;
+  let deferred = false;
+  const phaseMs = LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS / 1000;
+  const show = () => {
+    timer = null;
+    deferred = false;
+    // Suspense may detach the layout without ending this run.
+    if (current() && confirmed) startTransition(showRunning);
+  };
   function cancel() {
+    deferred = false;
+    painted = false;
     if (timer !== null) window.clearTimeout(timer);
     timer = null;
   }
@@ -56,7 +67,14 @@ export function createSimulationStartup({
         );
       }, budgetMs);
     },
-    accept(leds: boolean, warmed: boolean) {
+    positiveRefresh() {
+      if (painted || !confirmed) return;
+      painted = true;
+      if (!deferred) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(show, 0);
+    },
+    accept(leds: boolean, warmed: boolean, hasPositiveResult?: () => boolean) {
       if (confirmed) return;
       confirmed = true;
       cancel();
@@ -65,10 +83,13 @@ export function createSimulationStartup({
       // The first lit image is resident. Keep its observation window free
       // of the cold toolbar render, even when React could interrupt it.
       timer = window.setTimeout(() => {
-        timer = null;
-        // Suspense may detach the layout without ending this run.
-        if (current() && confirmed) startTransition(showRunning);
-      }, LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS / 1000);
+        // A late first reply can miss the first RAF. Keep the toolbar out
+        // of the next paint, with a bounded fallback even if RAF is suspended.
+        if (!painted && hasPositiveResult?.() && current() && confirmed) {
+          deferred = true;
+          timer = window.setTimeout(show, phaseMs);
+        } else show();
+      }, phaseMs);
     },
   };
 }

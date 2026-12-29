@@ -5,19 +5,44 @@ export const SIMULATION_RATES = [
 ] as const;
 export type SimulationPacePhase = 'running' | 'pausing' | 'paused';
 
-/** Arms an elapsed-time callback only for a wake reachable by the default classroom clock. */
-export function armHostWake(
-  startedAt: number | null,
-  due: number,
-  presented: number,
-  dispatch: () => void,
-): (() => void) | null {
-  if (startedAt === null || due > presented + ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS)
-    return null;
-  const delay = startedAt + due / 1000 - window.performance.now();
-  if (delay <= 0) return null;
-  const timeout = window.setTimeout(dispatch, Math.ceil(delay));
-  return () => window.clearTimeout(timeout);
+/** One deadline per editor session. Timers may run behind an entire React
+ * commit, so the real refresh can service a due wake before painting. */
+export class ArduinoHostWake {
+  private pending: { deadline: number; fire: () => void } | null = null;
+
+  dispatchDue(): void {
+    const wake = this.pending;
+    if (wake && window.performance.now() >= wake.deadline) wake.fire();
+  }
+
+  arm(startedAt: number | null, due: number, presented: number, dispatch: () => void) {
+    if (
+      startedAt === null ||
+      due > presented + ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS ||
+      this.pending
+    )
+      return null;
+    const deadline = startedAt + due / 1000;
+    const remaining = deadline - window.performance.now();
+    const cancel = () => {
+      if (this.pending !== wake) return;
+      this.pending = null;
+      window.clearTimeout(timer);
+    };
+    const wake = {
+      deadline,
+      fire: () => {
+        if (this.pending !== wake) return;
+        cancel();
+        dispatch();
+      },
+    };
+    // A deadline may have passed since admission. Still give the controller
+    // an asynchronous turn to register ownership and read actual host demand.
+    const timer = window.setTimeout(wake.fire, Math.max(0, Math.ceil(remaining)));
+    this.pending = wake;
+    return cancel;
+  }
 }
 
 /** Session-only host adapter. It never changes a document or canonical continuation. */

@@ -174,10 +174,16 @@ describe('mounted vector render witness', () => {
       const { value, active } = mounted();
       port.setObservation(value, true);
       port.commit(value);
-      port.witnessAfterAnimationFrame();
+      const visible = vi.fn();
+      port.witnessAfterAnimationFrame(undefined, undefined, visible);
+      expect(visible).not.toHaveBeenCalled();
       expect(port.hasRenderWitness()).toBe(false);
       vi.advanceTimersByTime(0);
       expect(port.hasRenderWitness()).toBe(true);
+      expect(visible).toHaveBeenCalledExactlyOnceWith(value.frame);
+      port.witnessAfterAnimationFrame(undefined, undefined, visible);
+      vi.advanceTimersByTime(0);
+      expect(visible).toHaveBeenCalledTimes(1);
       port.setObservation({ ...value, frame: { ...value.frame, atMicroseconds: 2000 } });
       expect(port.hasRenderWitness()).toBe(true);
       active.mockReturnValue(false);
@@ -197,8 +203,9 @@ describe('mounted vector render witness', () => {
         const { value } = mounted();
         port.setObservation(value, true);
         port.commit(value);
-        port.witnessAfterAnimationFrame();
-        port.witnessAfterAnimationFrame();
+        const visible = vi.fn();
+        port.witnessAfterAnimationFrame(undefined, undefined, visible);
+        port.witnessAfterAnimationFrame(undefined, undefined, visible);
         expect(vi.getTimerCount()).toBe(1);
         if (change === 'hidden') visibility.mockReturnValue('hidden');
         if (change === 'replacement') {
@@ -210,6 +217,7 @@ describe('mounted vector render witness', () => {
         if (change === 'stop') port.setObservation(null);
         vi.advanceTimersByTime(0);
         visibility.mockReturnValue('visible');
+        expect(visible).not.toHaveBeenCalled();
         expect(port.hasRenderWitness()).toBe(false);
         expect(vi.getTimerCount()).toBe(0);
       } finally {

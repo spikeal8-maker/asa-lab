@@ -37,15 +37,17 @@ class UnionFind {
   private readonly parent = new Map<string, string>();
 
   find(key: string): string {
-    const seen = this.parent.get(key);
-    if (seen === undefined) {
-      this.parent.set(key, key);
-      return key;
+    // Roots, including isolated terminals, need no entry. Halve long paths
+    // iteratively so imported chains cannot exhaust the call stack.
+    let current = key;
+    for (;;) {
+      const parent = this.parent.get(current);
+      if (parent === undefined) return current;
+      const next = this.parent.get(parent);
+      if (next === undefined) return parent;
+      this.parent.set(current, next);
+      current = next;
     }
-    if (seen === key) return key;
-    const root = this.find(seen);
-    this.parent.set(key, root);
-    return root;
   }
 
   union(left: string, right: string): void {
@@ -62,9 +64,7 @@ export function buildNetlist(document: ElectronicsDocument): Netlist {
   for (const component of document.components) {
     const terminals = terminalsForComponent(component);
     for (const terminal of terminals) {
-      const key = terminalKey(component.id, terminal);
-      keys.push(key);
-      union.find(key);
+      keys.push(terminalKey(component.id, terminal));
     }
     for (const [left, right] of component.internalConnections ?? []) {
       union.union(terminalKey(component.id, left), terminalKey(component.id, right));
