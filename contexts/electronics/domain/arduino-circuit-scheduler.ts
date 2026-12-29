@@ -47,13 +47,7 @@ import {
 import { arduinoSnapshotFromState, arduinoSourceFor, isArduinoUno } from './arduino-model.js';
 import type { ElectronicsDocument, SchematicComponent, Terminal } from './document.js';
 import { simulationInputDigest } from './simulation-input-digest.js';
-import { buildNetlist } from './netlist.js';
-import { l298nControlNetIndices } from './models/l298n-input-network.js';
-import {
-  nextL298nExternalSquareEdgeMicroseconds,
-  prepareL298nExternalSquareWaves,
-  nextL298nPwmEdgeMicroseconds,
-} from './models/l298n-pwm-model.js';
+import { createArduinoWaveformSchedule } from './models/l298n-pwm-model.js';
 import { advanceThermalState, thermalProfileFor } from './models/thermal-transient-model.js';
 import { electricalModelFor } from './model-registry.js';
 import {
@@ -845,10 +839,7 @@ function* iterateArduinoCircuitClock(
         ? 'rc-inputs-v2'
         : 'dc-inputs-v1';
   const hasPhysics = profile !== 'dc-inputs-v1';
-  const hasL298n = document.components.some(
-    (component) => component.componentTypeId === 'l298n-motor-driver',
-  );
-  const hasTimeDependentObservation = document.components.some(
+  const hasTimedPeripheral = document.components.some(
     (component) =>
       component.componentTypeId === 'signal-generator' ||
       component.componentTypeId === 'l298n-motor-driver' ||
@@ -1267,12 +1258,22 @@ function* iterateArduinoCircuitClock(
   const standalone = ownedPreparation?.standalone === true;
   // Lamp resistance changes after thermal integration. Keep the new operating
   // point and its independent quality check even with no inputs or controller.
+  const { usesPwm, usesInterrupts, trackSquareWave, nextToneTime, nextPwmTime } =
+    createArduinoWaveformSchedule(
+      document,
+      executionSources,
+      states,
+      runnableBoards,
+      () => activeDocument,
+      () => reachedMicroseconds,
+    );
+  const hasTimeDependentObservation = hasTimedPeripheral || usesPwm;
   const fixedLoad = standalone && !document.components.some((c) => c.kind === 'lamp');
   // Only the private scan can return the same node array on a second
   // solve. It belongs to exactly one solved GPIO and transistor state. Reuse
   // its KCL and power check, never the clock or heat values.
   const scanQuality =
-    ownedPreparation && !standalone && usesPassiveScan(document)
+    ownedPreparation && !standalone && !usesPwm && usesPassiveScan(document)
       ? (ownedPreparation.scanQuality ??= new WeakMap<
           SolveResult['nodes'],
           ReturnType<typeof verifyCircuitQuality>
@@ -1433,7 +1434,8 @@ function* iterateArduinoCircuitClock(
   const advancePhysics = (time: number) => {
     // Previous GPIO/PWM is held over this interval. The subsequent zero-time
     // sample observes the new timer level at the same causal boundary.
-    const heldPwmTime = hasL298n ? (physicalState?.simulationTimeMs ?? 0) : undefined;
+    const heldPwmTime =
+      usesPwm || trackSquareWave ? (physicalState?.simulationTimeMs ?? 0) : undefined;
     return withQuality(
       solveRcCircuitWithHeldArduino(
         activeDocument,
@@ -1458,7 +1460,9 @@ function* iterateArduinoCircuitClock(
     if (!winding || !shaft || shaft.measuredAtMicroseconds !== winding.atMicroseconds)
       throw new Error('TT shaft and electrical state are not at the same time.');
     const heldPwmTime =
-      hasL298n && time > winding.atMicroseconds ? winding.atMicroseconds / 1000 : undefined;
+      (usesPwm || trackSquareWave) && time > winding.atMicroseconds
+        ? winding.atMicroseconds / 1000
+        : undefined;
     const solved = solveRcCircuitWithHeldArduinoAndExternalShaft(
       {
         winding,
@@ -1647,31 +1651,6 @@ function* iterateArduinoCircuitClock(
       ),
       Number.POSITIVE_INFINITY,
     );
-  const nextToneTime = (): number =>
-    Math.min(
-      ...runnableBoards.flatMap((board) => [
-        arduinoServoNextDueMicroseconds(states.get(board.id)?.servo),
-        ...Object.values(states.get(board.id)?.tones ?? {}).flatMap((tone) =>
-          tone && isArduinoTimedWaveformState(tone)
-            ? [arduinoWaveformNextDueMicroseconds(tone)]
-            : [],
-        ),
-      ]),
-      Number.POSITIVE_INFINITY,
-    );
-  const nextPwmTime = (): number => {
-    if (!hasL298n) return Number.POSITIVE_INFINITY;
-    // L298N is outside private runtime admission. Rebuild only wire connectivity,
-    // once per event selection, before callbacks can change the borrowed document.
-    const pwmNodes = buildNetlist(activeDocument).nodeOf;
-    const pwmControlNodes = l298nControlNetIndices(activeDocument, pwmNodes);
-    const externalPwmWaves = prepareL298nExternalSquareWaves(activeDocument, pwmNodes).waves;
-    const time = Math.max(0, reachedMicroseconds);
-    return Math.min(
-      nextL298nPwmEdgeMicroseconds(activeDocument, pwmNodes, pwmControlNodes, states, time),
-      nextL298nExternalSquareEdgeMicroseconds(externalPwmWaves, time),
-    );
-  };
   const nextPhysicsTime = (): number =>
     hasPhysics
       ? (Math.floor(
@@ -1747,6 +1726,7 @@ function* iterateArduinoCircuitClock(
     const quality = ownership?.quality;
     if (
       !quality ||
+      usesPwm ||
       !solveCheckpoint ||
       !ownership?.runtime ||
       !eventPhysics ||
@@ -1920,6 +1900,8 @@ function* iterateArduinoCircuitClock(
         time === nextPhysicsTime() &&
         failureTime > time &&
         !runtime.pulseWait &&
+        !runtime.interrupts &&
+        time !== pwmTime &&
         !runtime.ultrasonicAdapter &&
         !runtime.servo &&
         Object.keys(runtime.tones).length === 0 &&
@@ -1980,7 +1962,7 @@ function* iterateArduinoCircuitClock(
       cachedFrameTime = -1;
       clockEvents %= budget;
     }
-    const pwmDue = hasL298n && pwmTime === time;
+    const pwmDue = pwmTime === time;
     if (pwmDue) cachedFrame = undefined;
     if (suspendedClock) {
       // A due operation may leave other work scheduled at the very same timestamp.
@@ -2019,12 +2001,14 @@ function* iterateArduinoCircuitClock(
     const onlyBoard = runnableBoards[0];
     const currentRuntime = onlyBoard ? states.get(onlyBoard.id) : undefined;
     const electricalBarrier = Math.min(
+      pwmTime,
       nextPhysicsTime(),
       failureTime,
       inputs[nextInputIndex]?.atMicroseconds ?? Number.POSITIVE_INFINITY,
     );
     if (
       onlyBoard &&
+      !usesInterrupts &&
       currentRuntime?.servo &&
       profile === 'dc-inputs-v1' &&
       servoComponents.length &&
@@ -2053,6 +2037,7 @@ function* iterateArduinoCircuitClock(
     }
     if (
       eventPhysics &&
+      !usesInterrupts &&
       onlyBoard &&
       nextToneTime() === Number.POSITIVE_INFINITY &&
       !currentRuntime?.pulseWait &&
@@ -2166,6 +2151,7 @@ function* iterateArduinoCircuitClock(
         // integrating. Reuse the checked pre-instruction voltages, never a
         // previous tone edge or a frame after a GPIO/input change.
         if (
+          !pwmDue &&
           ownedPreparation?.piezo &&
           time < targetMicroseconds &&
           physicalState.thermal.every((t) => t.failureMode !== 'open')
@@ -2200,6 +2186,8 @@ function* iterateArduinoCircuitClock(
           !pendingProgramLoads.has(board.id) &&
           runtime !== undefined &&
           !runtime.pulseWait &&
+          !runtime.interrupts &&
+          !pwmDue &&
           !runtime.ultrasonicAdapter &&
           !runtime.servo &&
           Object.keys(runtime.tones).length === 0
@@ -2218,11 +2206,16 @@ function* iterateArduinoCircuitClock(
       const input = inputs[nextInputIndex++]!;
       if (input.property === 'serialRx') {
         const state = states.get(input.componentId);
-        if (state?.serial?.begun)
+        if (state?.serial?.begun) {
+          const serial = enqueueArduinoSerialRx(state.serial, time, input.value as string);
           states.set(input.componentId, {
             ...state,
-            serial: enqueueArduinoSerialRx(state.serial, time, input.value as string),
+            serial,
+            ...(state.serial.wait && serial.rx?.length
+              ? { resumeAtMs: Math.min(state.resumeAtMs, time / 1000) }
+              : {}),
           });
+        }
         continue;
       }
       activeDocument = applyInput(activeDocument, input);
@@ -2274,11 +2267,12 @@ function* iterateArduinoCircuitClock(
       }
     }
     const updates: [string, ArduinoRuntimeState, string][] = [];
-    let electricalStateChanged = false;
+    let electricalStateChanged = pwmDue;
     for (const board of runnableBoards) {
       const state = states.get(board.id);
       const pulseInputSample =
-        Boolean(state?.pulseWait) && (inputChanged || physicsDue || sensorOutputChanged || pwmDue);
+        Boolean(state?.pulseWait || state?.interrupts?.external.length) &&
+        (inputChanged || physicsDue || sensorOutputChanged || pwmDue);
       const toneBarrierDue =
         arduinoServoNextDueMicroseconds(state?.servo) === time ||
         Object.values(state?.tones ?? {}).some(
@@ -2375,7 +2369,10 @@ function* iterateArduinoCircuitClock(
       cachedFrame = undefined;
     }
     if (electricalStateChanged) {
-      const pulseWaiters = runnableBoards.filter((board) => states.get(board.id)?.pulseWait);
+      const pulseWaiters = runnableBoards.filter((board) => {
+        const runtime = states.get(board.id);
+        return runtime?.pulseWait || runtime?.interrupts?.external.length;
+      });
       if (
         pulseWaiters.length > 0 ||
         hcSr04Components.length > 0 ||
@@ -2457,12 +2454,14 @@ function* iterateArduinoCircuitClock(
         loadedSources.set(board.id, null);
         continue;
       }
-      // No instruction is due in this idle interval; only align the observed horizon.
+      // A display horizon is not a D2/D3 or pulseIn sample.
       const advanced = advanceClockedArduinoRuntime(
         executionSource,
         {},
         targetMicroseconds / 1000,
         states.get(board.id),
+        undefined,
+        { alignIdleClock: true },
       );
       if (advanced.executionStatus !== 'ready' || advanced.events.length > 0)
         return fault('clock_alignment_failed', 'Платы не достигли общего горизонта.');

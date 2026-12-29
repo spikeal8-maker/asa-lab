@@ -27,11 +27,9 @@ export interface ArduinoSourceSupportDiagnostic {
     | 'syntax-error'
     | 'unsupported-syntax'
     | 'bounded-text'
-    | 'bounded-control-flow'
-    | 'averaged-pwm'
+    | 'pwm-pins'
     | 'bounded-timing'
-    | 'runtime-clock'
-    | 'increment';
+    | 'runtime-clock';
   readonly status: Exclude<ArduinoSupportStatus, 'supported'>;
   readonly line: number;
   readonly column: number;
@@ -41,13 +39,15 @@ export interface ArduinoSourceSupportDiagnostic {
 }
 
 export const ARDUINO_TEXT_COMMAND_SUPPORT = {
-  setup: LIMITED('Выполняет команды один раз после Reset.'),
-  loop: LIMITED('Повторяет команды после setup().'),
+  setup: SUPPORTED('Выполняет команды один раз после Reset.'),
+  loop: SUPPORTED('Повторяет команды после setup().'),
   pinMode: SUPPORTED('Поддерживаются INPUT, INPUT_PULLUP и OUTPUT на D0–D13 и A0–A5.'),
   digitalWrite: SUPPORTED('Устанавливает цифровой уровень на D0–D13 и A0–A5.'),
   digitalRead: SUPPORTED('Считывает электрический уровень с D0–D13 и A0–A5.'),
   analogRead: SUPPORTED('Считывает A0–A5 как значение 0–1023.'),
-  analogWrite: LIMITED('ШИМ представлен средним постоянным напряжением.'),
+  analogWrite: LIMITED(
+    'ШИМ выдаёт импульсы 0 и 5 В на D3, D5, D6, D9, D10 и D11. На остальных цифровых выводах порог равен 128.',
+  ),
   delay: SUPPORTED('Задержка управляет виртуальным временем симуляции.'),
   delayMicroseconds: SUPPORTED('Задержка управляет виртуальным временем симуляции.'),
   tone: LIMITED('Создаёт сигнал 0/5 В заданной частоты; такты таймера AVR не воспроизводятся.'),
@@ -73,10 +73,42 @@ export const ARDUINO_TEXT_COMMAND_SUPPORT = {
   random: SUPPORTED('AVR 1.8.6: повторяемая последовательность; max исключён.'),
   randomSeed: SUPPORTED('Начальное состояние random; ноль сохраняет последовательность.'),
   'Serial.begin': LIMITED('Задаёт скорость порта; побитовый сигнал UART не воспроизводится.'),
-  'Serial.print': LIMITED('Выводит число или текст в монитор порта.'),
-  'Serial.println': LIMITED('Выводит значение с переводом строки.'),
-  'Serial.available': LIMITED('Возвращает число входящих байтов.'),
-  'Serial.read': LIMITED('Читает первый входящий байт или −1, если очередь пуста.'),
+  'Serial.print': LIMITED(
+    'Выводит текст или число. Для целых доступны DEC, BIN, OCT, HEX, для дробей от 0 до 9 знаков.',
+  ),
+  'Serial.println': LIMITED(
+    'Выводит значение с переводом строки. Монитор хранит 256 последних записей.',
+  ),
+  'Serial.available': LIMITED('Возвращает число доступных байтов. Входной буфер вмещает 256 байт.'),
+  'Serial.read': LIMITED(
+    'Удаляет один байт из очереди или возвращает −1. Символ UTF-8 может занять несколько байтов.',
+  ),
+  'Serial.end': SUPPORTED('Закрывает порт и очищает очередь приёма.'),
+  'Serial.peek': SUPPORTED('Показывает первый байт без удаления или −1 для пустого буфера.'),
+  'Serial.write': LIMITED('Передаёт один байт или строку и возвращает число байтов.'),
+  'Serial.setTimeout': SUPPORTED('Меняет время ожидания очередного байта в миллисекундах.'),
+  'Serial.readString': LIMITED('Читает до таймаута. Строка вмещает до 1024 байт.'),
+  'Serial.readStringUntil': LIMITED(
+    'Читает до байта-разделителя или таймаута. Удаляет разделитель из очереди.',
+  ),
+  'Serial.parseInt': LIMITED('Читает целое до первого разделителя. Доступен вызов без аргументов.'),
+  'Serial.parseFloat': LIMITED('Читает число с десятичной точкой. Доступен вызов без аргументов.'),
+  digitalPinToInterrupt: SUPPORTED('На Uno D2 даёт 0, D3 даёт 1, другие выводы дают −1.'),
+  attachInterrupt: LIMITED(
+    'Для D2 и D3 поддержаны LOW, CHANGE, RISING и FALLING. Обработчик void без параметров выполняется без вложенных прерываний.',
+  ),
+  detachInterrupt: SUPPORTED('Отключает обработчик выбранного внешнего прерывания.'),
+  interrupts: SUPPORTED('Разрешает выполнение обработчиков прерываний.'),
+  noInterrupts: SUPPORTED('Приостанавливает обработчики до interrupts().'),
+  'TimerOne.h': LIMITED('Подключает модель периодического таймера Timer1 без регистров AVR.'),
+  'Timer1.initialize': LIMITED('Устанавливает период в микросекундах модельного времени.'),
+  'Timer1.attachInterrupt': LIMITED('Вызывает функцию void без параметров каждый период таймера.'),
+  'Timer1.detachInterrupt': LIMITED('Снимает обработчик периодического таймера.'),
+  'Timer1.start': LIMITED('Запускает новый период таймера.'),
+  'Timer1.stop': LIMITED('Останавливает периодический таймер.'),
+  RISING: SUPPORTED('Переход с LOW на HIGH.'),
+  FALLING: SUPPORTED('Переход с HIGH на LOW.'),
+  CHANGE: SUPPORTED('Любое изменение уровня.'),
   HIGH: SUPPORTED('Высокий логический уровень поддерживается.'),
   LOW: SUPPORTED('Низкий логический уровень поддерживается.'),
   INPUT: SUPPORTED('Режим цифрового входа поддерживается.'),
@@ -114,6 +146,10 @@ export function serialDefinitionsAreOriginal(): boolean {
  * product truth as the bounded program runtime.
  */
 export const ARDUINO_LANGUAGE_FEATURE_SUPPORT = {
+  array: LIMITED(
+    'Одномерные и двумерные числовые массивы до 2048 элементов. Выход за границы останавливает программу.',
+  ),
+  volatile: SUPPORTED('Обработчики и основная программа читают общее значение переменной.'),
   comment: SUPPORTED('Однострочные и блочные комментарии игнорируются при расчёте.'),
   statement: SUPPORTED(
     'Простые команды с точкой с запятой и тела поддерживаемых функций и условий исполняются.',
@@ -124,12 +160,12 @@ export const ARDUINO_LANGUAGE_FEATURE_SUPPORT = {
   'type-long': SUPPORTED(
     'long — 32 бита; unsigned long — 32 бита с переходом через ноль при переполнении.',
   ),
-  'type-float': LIMITED(
+  'type-float': SUPPORTED(
     'float и double округляются до 32 бит как у Uno; нечисловые и бесконечные результаты останавливают расчёт.',
   ),
   'type-bool': SUPPORTED('bool и boolean хранят true/false; числовое преобразование даёт 1/0.'),
   'type-byte': SUPPORTED('byte — 8 бит без знака; присваивание целого выполняется по модулю 256.'),
-  'type-char': LIMITED(
+  'type-char': SUPPORTED(
     'На Arduino Uno char хранит один байт со знаком от −128 до 127. Для букв из нескольких байтов используйте String.',
   ),
   'type-text': LIMITED(
@@ -138,15 +174,15 @@ export const ARDUINO_LANGUAGE_FEATURE_SUPPORT = {
   constant: SUPPORTED(
     'const требует начального значения и запрещает последующие присваивания и инкремент.',
   ),
-  assignment: LIMITED(
+  assignment: SUPPORTED(
     'Значения переменных сохраняются через паузы; локальные переменные доступны внутри своего блока. Сложные типы не поддерживаются.',
   ),
   if: SUPPORTED('Условие вычисляется, и исполняется подходящая ветвь.'),
   'if-else': SUPPORTED('Исполняется ровно одна ветвь if/else.'),
-  for: LIMITED('Повторяет тело for с проверкой условия и изменением счётчика.'),
-  while: LIMITED('Повторяет тело while, пока условие истинно.'),
+  for: SUPPORTED('Повторяет тело for с проверкой условия и изменением счётчика.'),
+  while: SUPPORTED('Повторяет тело while, пока условие истинно.'),
   switch: LIMITED('Целочисленные switch/case/default; объявления ветвей — в блоках.'),
-  'do-while': LIMITED('Выполняет тело do/while, затем проверяет условие повторения.'),
+  'do-while': SUPPORTED('Выполняет тело do/while, затем проверяет условие повторения.'),
   comparison: SUPPORTED('Поддерживаются <, <=, > и >=.'),
   equality: SUPPORTED('Поддерживаются == и !=.'),
   'logical-and': SUPPORTED('Логическое И &&: правая часть не вычисляется при ложной левой.'),
@@ -169,6 +205,11 @@ export function arduinoTextCommandSupport(command: string): ArduinoBlockSupport 
 const SUPPORTED_CALLS = new Set([
   'random',
   'randomseed',
+  'digitalpintointerrupt',
+  'attachinterrupt',
+  'detachinterrupt',
+  'interrupts',
+  'nointerrupts',
   'setup',
   'loop',
   'pinmode',
@@ -217,8 +258,6 @@ const CONTROL_CALLS = new Set(['if', 'while', 'for', 'switch', 'case']);
 const UNSUPPORTED_CALL_MESSAGES = new Map<string, string>([
   ['shiftin', 'shiftIn() ещё не исполняется.'],
   ['shiftout', 'shiftOut() ещё не исполняется.'],
-  ['attachinterrupt', 'Прерывания ещё не моделируются.'],
-  ['detachinterrupt', 'Прерывания ещё не моделируются.'],
 ]);
 
 function maskCommentsAndStrings(source: string): string {
@@ -332,13 +371,14 @@ export function analyseArduinoSourceSupport(
 
   for (const match of clean.matchAll(/^\s*#\s*(?:include|define|if|ifdef|ifndef|pragma)\b.*$/gim)) {
     const start = match.index ?? 0;
-    if (/^\s*#\s*include\s*<Servo\.h>\s*$/.test(match[0])) {
+    const include = /^\s*#\s*include\s*<(Servo|TimerOne)\.h>\s*$/.exec(match[0]);
+    if (include) {
       add(
         'bounded-timing',
         'limited',
         start,
         Math.max(1, match[0].trim().length),
-        ARDUINO_TEXT_COMMAND_SUPPORT['Servo.h'].summary,
+        ARDUINO_TEXT_COMMAND_SUPPORT[include[1] === 'Servo' ? 'Servo.h' : 'TimerOne.h'].summary,
       );
       continue;
     }
@@ -347,7 +387,7 @@ export function analyseArduinoSourceSupport(
       'unsupported',
       start,
       Math.max(1, match[0].trim().length),
-      'Разрешён только #include <Servo.h>; остальные директивы блокируют запуск.',
+      'Доступны #include <Servo.h> и #include <TimerOne.h>. Остальные директивы блокируют запуск.',
     );
   }
 
@@ -421,10 +461,7 @@ export function analyseArduinoSourceSupport(
   }
 
   // One note per type, even in a sketch with many conversions and methods.
-  for (const [pattern, feature] of [
-    [/\bchar\b/, 'type-char'],
-    [/\bString\b/, 'type-text'],
-  ] as const) {
+  for (const [pattern, feature] of [[/\bString\b/, 'type-text']] as const) {
     const match = pattern.exec(clean);
     if (match)
       add(
@@ -442,14 +479,10 @@ export function analyseArduinoSourceSupport(
     readonly message: string;
   }[] = [
     {
-      expression: /\b(?:for|while)\s*\(/gi,
-      code: 'bounded-control-flow',
-      message: 'Повторяет команды, пока условие истинно.',
-    },
-    {
       expression: /\banalogWrite\s*\(/gi,
-      code: 'averaged-pwm',
-      message: 'ШИМ представлен средним постоянным напряжением.',
+      code: 'pwm-pins',
+      message:
+        'ШИМ выдаёт импульсы 0 и 5 В на D3, D5, D6, D9, D10 и D11. На остальных цифровых выводах порог равен 128.',
     },
     {
       expression: /\b(?:tone|noTone)\s*\(/gi,
@@ -472,11 +505,6 @@ export function analyseArduinoSourceSupport(
       expression: /\b(?:millis|micros)\s*\(/gi,
       code: 'runtime-clock',
       message: 'millis() возвращает миллисекунды, micros() — микросекунды времени симуляции.',
-    },
-    {
-      expression: /(?:\+\+|--)/g,
-      code: 'increment',
-      message: '++ увеличивает переменную на 1, -- уменьшает; const и bool изменять нельзя.',
     },
   ];
   for (const pattern of limitedPatterns) {

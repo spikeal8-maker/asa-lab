@@ -443,7 +443,7 @@ describe('L298N input references on real netlists', () => {
 
 describe('L298N Arduino current projection without connected controls', () => {
   it.each(['no L298N', 'rail-wired L298N'] as const)(
-    'preserves ordinary branch current for %s at both PWM phases',
+    'samples each PWM phase for %s independently of a driver connection',
     (configuration) => {
       const board = uno();
       const fixture = circuit(
@@ -486,16 +486,21 @@ describe('L298N Arduino current projection without connected controls', () => {
       const sample = createL298nArduinoCurrentSampler(document, nodeOf);
       for (const simulationTimeMs of [0, 1.5]) {
         const options = { simulationTimeMs };
-        // I = (Vpin - Vground - 2 V) / 10 ohm, independent of PWM phase.
-        expect(sample('uno', { d3: 4.75, 'power-gnd-1': 0.25 }, branch, options)).toBe(0.25);
-        expect(sample('uno', { d3: 4.75 }, branch, options)).toBe(0.275);
-        expect(sample('uno', { 'power-gnd-1': 0.25 }, branch, options)).toBe(-0.225);
-        expect(sample('uno', {}, branch, options)).toBe(-0.2);
+        // A mean duty of 2 V selects a real 5 V or 0 V branch at each sample.
+        const high = simulationTimeMs === 0;
+        expect(sample('uno', { d3: 4.75, 'power-gnd-1': 0.25 }, branch, options)).toBe(
+          high ? -0.05 : 0.45,
+        );
+        expect(sample('uno', { d3: 4.75 }, branch, options)).toBe(high ? -0.025 : 0.475);
+        expect(sample('uno', { 'power-gnd-1': 0.25 }, branch, options)).toBe(
+          high ? -0.525 : -0.025,
+        );
+        expect(sample('uno', {}, branch, options)).toBe(high ? -0.5 : 0);
       }
     },
   );
 
-  it('rechecks current component presence when recreating a sampler for caller-owned arrays', () => {
+  it('keeps the same 0/5 V waveform as a driver is plugged in and removed', () => {
     const board = uno();
     const components: SchematicComponent[] = [board];
     const connections: SchematicConnection[] = [];
@@ -506,7 +511,7 @@ describe('L298N Arduino current projection without connected controls', () => {
     )!;
     const voltages = { d3: 4.75, 'power-gnd-1': 0.25 };
     const before = createL298nArduinoCurrentSampler(document, buildNetlist(document).nodeOf);
-    expect(before('uno', voltages, branch, { simulationTimeMs: 0 })).toBe(0.25);
+    expect(before('uno', voltages, branch, { simulationTimeMs: 0 })).toBe(-0.05);
 
     components.push(driver);
     connections.push(
@@ -527,8 +532,8 @@ describe('L298N Arduino current projection without connected controls', () => {
     const removed = createL298nArduinoCurrentSampler(document, buildNetlist(document).nodeOf);
     expect(document.components).toBe(components);
     expect(document.connections).toBe(connections);
-    expect(removed('uno', voltages, branch, { simulationTimeMs: 0 })).toBe(0.25);
-    expect(removed('uno', voltages, branch, { simulationTimeMs: 1.5 })).toBe(0.25);
+    expect(removed('uno', voltages, branch, { simulationTimeMs: 0 })).toBe(-0.05);
+    expect(removed('uno', voltages, branch, { simulationTimeMs: 1.5 })).toBe(0.45);
   });
 });
 
