@@ -215,13 +215,20 @@ describe('One program clock and motor model per Studio run', () => {
   it('preserves imported C++ setup, comments, strings and qualified calls', () => {
     const output: string[] = [];
     const code =
-      'void setup(){ /* start }\n */ motors . wheels(40,40); wait(0.2); show("/* x */"); }';
+      'void setup(){ Serial.begin(19200); /* start }\n */ motors . wheels(40,40); wait(0.2); show("/* x */"); }';
     const p = project('user', { active: true, mode: 'cpp', source: '', cppSource: code });
     const result = createMechanicalSession(p, undefined, (v) => output.push(v))(500_000);
     expect(result.finished).toBe(false);
     expect(forwardCm(result)).toBeGreaterThan(5);
     expect(output).toEqual(['/* x */']);
     expect(() => parseStudioText('drive(10);\n/* unfinished', true)).toThrow(/Строка 2/);
+  });
+  it('accepts positive unsigned serial rates only in imported C++ programs', () => {
+    for (const rate of ['1', '9600', '115200', '4294967295'])
+      expect(() => parseStudioText('Serial.begin(' + rate + ');', true)).not.toThrow();
+    for (const rate of ['0', '-1', '1.5', '4294967296', '"9600"', 'n'])
+      expect(() => parseStudioText('Serial.begin(' + rate + ');', true)).toThrow();
+    expect(() => parseStudioText('Serial.begin(9600)', false)).toThrow();
   });
   it('runs the longest guest track with a sonar without changing saved workspace limits', () => {
     const route = prepareTrack(['drive(4)\n'.repeat(30), 20, 0, 1, 1, 1, '', 45, 5]);

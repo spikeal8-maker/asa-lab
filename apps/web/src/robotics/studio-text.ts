@@ -992,10 +992,16 @@ export function parseStudioProgram(source: string, cpp: boolean) {
           );
           break;
         }
-        case 'Serial.begin':
+        case 'Serial.begin': {
           n(1);
-          if (!cpp || choice(0) !== '9600') fail(line);
+          // Match the imported Arduino unsigned-long argument. The Studio
+          // program monitor has no hardware baud clock to configure.
+          const baud = arg(0);
+          const rate = baud.type === 'asa_number' ? Number(baud.fields?.VALUE) : NaN;
+          if (!cpp || !Number.isSafeInteger(rate) || rate < 1 || rate > 0xffffffff)
+            fail(line, 'Скорость порта должна быть целым числом от 1 до 4294967295.');
           break;
+        }
         case 'print':
         case 'Serial.println':
         case 'Serial.print': {
