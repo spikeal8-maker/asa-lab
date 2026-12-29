@@ -113,6 +113,37 @@ describe('One program clock and motor model per Studio run', () => {
     expect(hasLessonBlocks(workspace)).toBe(false);
     expect(run(p)).toEqual(reference);
   });
+  it('checks the direction selector separately from signed wheel powers', () => {
+    const workspace = parseStudioText('drive(40)\nwait(1)\nstop()', false);
+    const speed = workspace.blocks.blocks[0]!.inputs!.DO!.block!.inputs!.SPEED!.block!.fields!;
+    const p = project('user', { active: true, mode: 'blocks', workspace, source: '' });
+    for (const invalid of [-1, 101]) {
+      speed.VALUE = invalid;
+      expect(() => createMechanicalSession(p)).toThrow(/от 0 до 100/);
+    }
+    speed.VALUE = 42;
+    expect(forwardCm(run(p))).toBeGreaterThan(10);
+    expect(() => createMechanicalSession(fromText('wheels(-101, 100)'))).toThrow(/от -100 до 100/);
+    for (const cpp of [false, true]) {
+      for (const command of ['drive(-42)', 'drive(1, -42)', 'spin(-42)', 'wheels(-42, 42)']) {
+        const text = command + (cpp ? ';' : '');
+        const graph = parseStudioText(text, cpp);
+        expect(generateStudioSimple(graph, cpp).trim()).toBe(text);
+        const first = createMechanicalSession(
+          project('user', {
+            active: true,
+            mode: cpp ? 'cpp' : 'python',
+            source: text,
+            cppSource: text,
+          }),
+        )(0);
+        expect(first.state.leftRpm).toBe(-84);
+        expect(first.state.rightRpm).toBe(
+          command === 'drive(-42)' ? -84 : command.startsWith('drive') ? 0 : 84,
+        );
+      }
+    }
+  });
   it('keeps Arduino independent and never executes a stale stack after a text error', () => {
     const workspace = exampleWorkspace(forward, 'user');
     for (const mode of ['python', 'cpp'] as const)

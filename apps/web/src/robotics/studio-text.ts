@@ -849,17 +849,22 @@ export function parseStudioProgram(source: string, cpp: boolean) {
         case 'spin': {
           const both = args.length === 1;
           n(name === 'spin' || both ? 1 : 2);
-          const speed = arg(both ? 0 : 1);
-          // Signed power is evaluated once, including expressions and sensor readings.
-          if (name === 'spin') add(block('robot_turn', { SPEED: speed }, { DIRECTION: 'RIGHT' }));
+          // Blocks with an explicit direction take a magnitude. Preserve the
+          // signed short notation and evaluate a dynamic expression only once.
+          const input = arg(both ? 0 : 1);
+          const reverse = input.type === 'asa_number' && Number(input.fields?.VALUE) < 0;
+          const speed = reverse ? literal(-Number(input.fields?.VALUE)) : input;
+          const direction = reverse ? 'BACKWARD' : 'FORWARD';
+          if (name === 'spin')
+            add(block('robot_turn', { SPEED: speed }, { DIRECTION: reverse ? 'LEFT' : 'RIGHT' }));
           else
             add(
               both
-                ? block('robot_motors', { SPEED: speed }, { DIRECTION: 'FORWARD' })
+                ? block('robot_motors', { SPEED: speed }, { DIRECTION: direction })
                 : block(
                     'robot_motor',
                     { SPEED: speed },
-                    { DIRECTION: 'FORWARD', MOTOR: motor(choice(0)) },
+                    { DIRECTION: direction, MOTOR: motor(choice(0)) },
                   ),
             );
           break;

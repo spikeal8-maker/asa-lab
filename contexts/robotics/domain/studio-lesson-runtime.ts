@@ -659,9 +659,12 @@ function checkProgram(first?: Block, inside = false, inSwitch = false) {
       node.type === 'robot_motor' ||
       node.type === 'robot_turn'
     ) {
-      for (const key of node.type === 'robot_wheels' ? ['LEFT', 'RIGHT'] : ['SPEED']) {
-        if (Math.abs(literal(key) ?? 0) > 100)
-          throw Error('Задайте мощность мотора от −100 до 100 %.');
+      const wheels = node.type === 'robot_wheels';
+      const min = wheels ? -100 : 0;
+      for (const key of wheels ? ['LEFT', 'RIGHT'] : ['SPEED']) {
+        const power = literal(key) ?? 0;
+        if (power < min || power > 100)
+          throw Error('Задайте мощность мотора от ' + min + ' до 100 %.');
       }
     }
     const loop = [
