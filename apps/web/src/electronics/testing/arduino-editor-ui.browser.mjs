@@ -299,16 +299,28 @@ try {
       await search.fill('random');
       assert.equal(await ref.locator('article.support-supported').count(), 2);
       assert.match(await ref.innerText(), /randomSeed/);
-      for (const [query, signature] of [
-        ['char', 'char marker'],
-        ['String', 'String label'],
+      for (const [query, signature, status] of [
+        ['char', 'char marker', 'supported'],
+        ['String', 'String label', 'limited'],
+        ['Timer1.initialize', 'Timer1.initialize([microseconds])', 'limited'],
+        ['Serial.readStringUntil', 'Serial.readStringUntil(delimiter)', 'limited'],
+        ['digitalPinToInterrupt', 'digitalPinToInterrupt(pin)', 'supported'],
+        ['analogWrite', 'analogWrite(pin, value)', 'limited'],
       ]) {
         await search.fill(query);
-        const row = ref.locator('article.support-limited').filter({ hasText: signature });
-        assert.equal(
-          await row.locator('.arduino-command-status').innerText(),
-          'Работает с ограничениями',
-        );
+        const row = ref.locator('article.support-' + status).filter({ hasText: signature });
+        assert.equal(await row.count(), 1);
+        const badge = row.locator('.arduino-command-status');
+        if (status === 'supported') assert.equal(await badge.count(), 0);
+        else assert.equal(await badge.innerText(), 'Работает с ограничениями');
+        await row.locator('.arduino-command-expand').click();
+        const details = row.locator('.arduino-command-reference-details');
+        assert.ok((await details.locator('pre').innerText()).trim().length > 0);
+        if (query === 'analogWrite') {
+          assert.match(await details.innerText(), /импульс/i);
+          assert.doesNotMatch(await details.innerText(), /средн[а-я]+ напряжен/i);
+        }
+        await row.locator('.arduino-command-expand').click();
       }
       await search.fill('Servo');
       assert.equal(

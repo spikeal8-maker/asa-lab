@@ -18,6 +18,8 @@ components:
     - contexts/electronics/domain/arduino-random.ts
     - contexts/electronics/domain/arduino-model.ts
     tests:
+    - contexts/electronics/testing/arduino-array-runtime.spec.ts
+    - contexts/electronics/testing/arduino-interrupts.spec.ts
     - contexts/electronics/testing/arduino-correctness.spec.ts
     - contexts/electronics/testing/arduino-text.spec.ts
     - contexts/electronics/testing/arduino-user-functions.spec.ts
@@ -51,6 +53,7 @@ components:
     - contexts/electronics/testing/arduino-circuit-scheduler.spec.ts
     - contexts/electronics/testing/arduino-execution-clock.spec.ts
     - contexts/electronics/testing/arduino-rc-clock.spec.ts
+    - contexts/electronics/testing/arduino-pwm-waves.spec.ts
     dependencies:
     - electronics.arduino.runtime
     - electronics.clock.canonical
@@ -68,6 +71,7 @@ components:
     tests:
     - contexts/electronics/testing/arduino-capabilities.spec.ts
     - apps/web/src/electronics/testing/arduino-code-contract.spec.ts
+    - apps/web/src/electronics/testing/arduino-command-reference.spec.ts
     dependencies:
     - electronics.arduino.runtime
     symbols:
@@ -150,8 +154,10 @@ components:
     - bounded buffer semantics
     contracts:
     - docs/product/electronics/ASA_ELECTRONICS_OPTIMIZATION_PLAN_V2.md#9-e-opt-6--sensors-and-peripherals
-    sources: []
-    tests: []
+    sources:
+    - contexts/electronics/domain/arduino-serial-runtime.ts
+    tests:
+    - contexts/electronics/testing/arduino-serial-extended.spec.ts
   electronics.peripheral.i2c:
     ownership: asa
     risk: high

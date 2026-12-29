@@ -76,6 +76,37 @@ export function serialBytes(value: ExpressionValue): string {
   if (textValue(value)) return value.value;
   return value.type === 'char' ? byte(value.value) : formatArduinoSerialNumber(value.value);
 }
+export function formattedSerialBytes(
+  value: ExpressionValue,
+  format: ArduinoValue,
+  check: boolean,
+): string {
+  const numeric = requireNumber(value);
+  if (check) return '';
+  const digits = convertValue(format, 'int').value;
+  if (numeric.type === 'float' || numeric.type === 'double') {
+    if (digits < 0 || digits > 9)
+      throw new ArduinoArithmeticError('Точность Serial должна быть от 0 до 9.');
+    return numeric.value.toFixed(digits);
+  }
+  if (![2, 8, 10, 16].includes(digits))
+    throw new ArduinoArithmeticError('Используйте формат BIN, OCT, DEC или HEX.');
+  // AVR Print promotes int to long before printing a non-decimal base.
+  const n = digits === 10 ? numeric.value : convertValue(numeric, 'unsigned long').value;
+  return n.toString(digits).toUpperCase();
+}
+
+export function serialReadResult(method: string, bytes: string): ExpressionValue {
+  if (method === 'parseInt') {
+    const n = Number.parseInt(bytes, 10) || 0;
+    if (n < -2147483648 || n > 2147483647)
+      throw new ArduinoArithmeticError('Результат Serial.parseInt() вне диапазона long.');
+    return numericValue('long', n);
+  }
+  if (method === 'parseFloat') return numericValue('float', Number.parseFloat(bytes) || 0);
+  return bounded(bytes);
+}
+
 function arity(args: readonly ExpressionValue[], min: number, max = min): void {
   if (args.length < min || args.length > max)
     throw new SyntaxError('Неверное число аргументов String.');

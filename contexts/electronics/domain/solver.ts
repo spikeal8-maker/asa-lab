@@ -53,13 +53,12 @@ import {
   createL298nInputDriveResolver,
   createL298nLogicSourceResolver,
   l298nArduinoSetupHighImpedance,
-  l298nControlNetIndices,
 } from './models/l298n-input-network.js';
 import {
   l298nExternalTimeMicroseconds,
   nextL298nExternalSquareEdgeMicroseconds,
   prepareL298nExternalSquareWaves,
-  sampleL298nArduinoPwmVoltage,
+  sampleArduinoPwmVoltage,
   sampleL298nExternalSquareVoltage,
   type L298nExternalSquareWaves,
 } from './models/l298n-pwm-model.js';
@@ -1885,8 +1884,7 @@ function solveCircuitBase(
   const preparation = options.preparation?.(document);
   const l298nExternalSquareWaves =
     preparation?.l298nExternalSquareWaves ??
-    (document.components.some(isL298n) &&
-    document.components.some((component) => component.componentTypeId === 'signal-generator')
+    (document.components.some((component) => component.componentTypeId === 'signal-generator')
       ? prepareL298nExternalSquareWaves(document, buildNetlist(document).nodeOf)
       : undefined);
   // The canonical scheduler already brackets each physical interval. The
@@ -3080,16 +3078,15 @@ function solveElectricalStep(
     }
   }
   const simulationTimeMs = options.simulationTimeMs ?? 0;
-  // The Uno runtime records analogWrite as a duty-proportional target voltage.
-  // Only L298N logic/enable nets need actual 0/5 V switching: sample the
-  // physical PWM phase using the existing canonical simulation timestamp.
-  // Other Arduino consumers retain their established behavior.
+  // Duty is retained in the runtime. Every load sees the same instantaneous
+  // level, including the solver's held sample during an integration interval.
   const hasL298n = document.components.some(isL298n);
-  const l298nInputNodes = hasL298n ? l298nControlNetIndices(document, netlist.nodeOf) : undefined;
   const externalWaves =
     options.l298nExternalSquareWaves ??
     preparation?.l298nExternalSquareWaves ??
-    (hasL298n ? prepareL298nExternalSquareWaves(document, netlist.nodeOf) : undefined);
+    (hasL298n || document.components.some((c) => c.componentTypeId === 'signal-generator')
+      ? prepareL298nExternalSquareWaves(document, netlist.nodeOf)
+      : undefined);
   const branchesForSnapshots = (snapshots: ReadonlyMap<string, ArduinoRuntimeSnapshot>) =>
     document.components.flatMap((component) =>
       failedComponentIds.has(component.id)
@@ -3102,18 +3099,13 @@ function solveElectricalStep(
               snapshot,
               simulationTimeMs,
             );
-            if (!l298nInputNodes || l298nInputNodes.size === 0)
-              return branches.map((branch) => ({ component, ...branch }));
             return branches.map((branch) => {
-              const node = netlist.nodeOf.get(terminalKey(component.id, branch.terminal));
               return {
                 component,
                 ...branch,
-                ...(!branch.id.startsWith('servo-') &&
-                node !== undefined &&
-                l298nInputNodes.has(node)
+                ...(!branch.id.startsWith('servo-')
                   ? {
-                      targetVoltage: sampleL298nArduinoPwmVoltage(
+                      targetVoltage: sampleArduinoPwmVoltage(
                         branch.terminal,
                         branch.targetVoltage,
                         options.l298nPwmSampleTimeMs ?? simulationTimeMs,

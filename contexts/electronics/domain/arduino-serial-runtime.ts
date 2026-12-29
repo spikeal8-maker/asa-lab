@@ -1,3 +1,37 @@
+import { ArduinoArithmeticError, STRING_BYTE_LIMIT, isByteString } from './arduino-values.js';
+
+export const SERIAL_READ_METHODS = [
+  'readString',
+  'readStringUntil',
+  'parseInt',
+  'parseFloat',
+] as const;
+export type SerialReadMethod = (typeof SERIAL_READ_METHODS)[number];
+interface SerialReadWait {
+  readonly method: SerialReadMethod;
+  readonly bytes: string;
+  readonly stopByte?: number | undefined;
+  readonly deadlineMicroseconds: number;
+}
+
+function validWait(wait: SerialReadWait): boolean {
+  return (
+    !!wait &&
+    SERIAL_READ_METHODS.includes(wait.method) &&
+    Number.isSafeInteger(wait.deadlineMicroseconds) &&
+    wait.deadlineMicroseconds >= 0 &&
+    isByteString(wait.bytes) &&
+    (wait.method === 'readStringUntil'
+      ? Number.isInteger(wait.stopByte) &&
+        wait.stopByte! >= 0 &&
+        wait.stopByte! <= 255 &&
+        !wait.bytes.includes(String.fromCharCode(wait.stopByte!))
+      : wait.stopByte === undefined) &&
+    (wait.method !== 'parseInt' || /^-?\d*$/.test(wait.bytes)) &&
+    (wait.method !== 'parseFloat' || /^-?\d*\.?\d*$/.test(wait.bytes))
+  );
+}
+
 export const ARDUINO_SERIAL_TX_HISTORY_LIMIT = 256 as const;
 export const ARDUINO_SERIAL_TX_TEXT_LIMIT = 1024 as const;
 export const ARDUINO_SERIAL_RX_BUFFER_LIMIT = 256 as const;
@@ -19,6 +53,8 @@ interface ArduinoSerialRxEntry {
 export interface ArduinoSerialState {
   readonly version: 1;
   readonly begun: boolean;
+  readonly timeoutMs?: number | undefined;
+  readonly wait?: SerialReadWait | undefined;
   readonly baudRate?: number | undefined;
   readonly nextTxSequence: number;
   /** Incomplete UTF-8 suffix from one or more byte-sized Serial.print calls. */
@@ -37,6 +73,11 @@ export function isArduinoSerialState(value: unknown): value is ArduinoSerialStat
   const state = value as Partial<ArduinoSerialState>;
   if (
     state.version !== 1 ||
+    (state.timeoutMs !== undefined &&
+      (!Number.isSafeInteger(state.timeoutMs) ||
+        state.timeoutMs < 0 ||
+        state.timeoutMs > 0xffffffff)) ||
+    (state.wait !== undefined && !validWait(state.wait)) ||
     (state.txPrefix !== undefined &&
       (typeof state.txPrefix !== 'string' ||
         !/^(?:[\xc2-\xdf]|[\xe0-\xef][\x80-\xbf]?|[\xf0-\xf4][\x80-\xbf]{0,2})$/.test(
@@ -213,18 +254,86 @@ export function enqueueArduinoSerialRx(
   return { ...state, nextRxSequence, rx };
 }
 
-export function arduinoSerialAvailable(state: ArduinoSerialState | undefined): number {
-  return state?.begun ? (state.rx?.length ?? 0) : 0;
+/** Arduino Stream renews its timeout per byte. A blocked read yields the
+ * interpreter until the next RX event or its virtual deadline. No host timer. */
+export function advanceArduinoSerialRead(
+  state: ArduinoSerialState,
+  method: SerialReadMethod,
+  stopByte: number | undefined,
+  now: number,
+  ceiling: number,
+): { state: ArduinoSerialState; bytes: string; wakeAt?: number } {
+  const wait = state.wait;
+  if (wait && (wait.method !== method || wait.stopByte !== stopByte))
+    throw new SyntaxError('Изменились параметры ожидающего чтения Serial.');
+  const timeout = (state.timeoutMs ?? 1000) * 1000;
+  let deadline = wait?.deadlineMicroseconds ?? Math.min(ceiling, now + timeout);
+  const number = method === 'parseInt' || method === 'parseFloat';
+  const rx = state.rx ?? [];
+  let bytes = wait?.bytes ?? '';
+  let used = 0;
+  let complete = false;
+  while (state.begun && used < rx.length) {
+    const entry = rx[used]!;
+    if (entry.atMicroseconds > now || entry.atMicroseconds > deadline) break;
+    const c = String.fromCharCode(entry.byte);
+    if (number) {
+      const digit = entry.byte >= 48 && entry.byte <= 57;
+      const sign = !bytes && c === '-';
+      const dot = method === 'parseFloat' && c === '.' && !bytes.includes('.');
+      if (!digit && !sign && !dot) {
+        if (bytes) {
+          complete = true;
+          break; // Leave the first separator for peek/read.
+        }
+        used++;
+        deadline = Math.min(ceiling, now + timeout);
+        continue;
+      }
+    }
+    used++;
+    if (entry.byte === stopByte) {
+      complete = true;
+      break;
+    }
+    if (bytes.length >= STRING_BYTE_LIMIT)
+      throw new ArduinoArithmeticError('Превышен лимит чтения Serial.');
+    bytes += c;
+    deadline = Math.min(ceiling, now + timeout);
+  }
+  const next = { ...state, rx: rx.slice(used), wait: undefined };
+  if (complete || now >= deadline) return { state: next, bytes };
+  const wakeAt = Math.min(
+    deadline,
+    state.begun ? (rx[used]?.atMicroseconds ?? deadline) : deadline,
+  );
+  return {
+    state: { ...next, wait: { method, bytes, stopByte, deadlineMicroseconds: deadline } },
+    bytes,
+    wakeAt,
+  };
 }
 
-export function readArduinoSerial(state: ArduinoSerialState | undefined): {
+export function arduinoSerialAvailable(
+  state: ArduinoSerialState | undefined,
+  atMicroseconds = Infinity,
+): number {
+  if (!state?.begun || !state.rx) return 0;
+  const future = state.rx.findIndex((entry) => entry.atMicroseconds > atMicroseconds);
+  return future < 0 ? state.rx.length : future;
+}
+
+export function readArduinoSerial(
+  state: ArduinoSerialState | undefined,
+  atMicroseconds = Infinity,
+): {
   readonly state: ArduinoSerialState | undefined;
   readonly value: number;
 } {
   if (!state?.begun) return { state, value: -1 };
   if (!isArduinoSerialState(state)) throw new TypeError('Invalid Arduino Serial state.');
   const rx = state.rx ?? [];
-  if (rx.length === 0) return { state, value: -1 };
+  if (!rx.length || rx[0]!.atMicroseconds > atMicroseconds) return { state, value: -1 };
   return { state: { ...state, rx: rx.slice(1) }, value: rx[0]!.byte };
 }
 

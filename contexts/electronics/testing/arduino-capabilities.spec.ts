@@ -12,7 +12,7 @@ describe('Arduino capability contract', () => {
   it('isolates diagnostics between repeated solves and rechecks edited source', () => {
     const source = 'void setup(){} void loop(){ analogWrite(3, 128); }';
     const first = analyseArduinoSourceSupport(source);
-    expect(first[0]?.code).toBe('averaged-pwm');
+    expect(first[0]?.code).toBe('pwm-pins');
     const next = analyseArduinoSourceSupport(source);
     expect(next).toEqual(first);
     expect(next).not.toBe(first);
@@ -30,9 +30,9 @@ describe('Arduino capability contract', () => {
     expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT.if.status).toBe('supported');
     expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT.comparison.status).toBe('supported');
     expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT['logical-or'].status).toBe('supported');
-    expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT.for.status).toBe('limited');
+    expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT.for.status).toBe('supported');
     expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT['type-int'].status).toBe('supported');
-    expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT['type-char'].status).toBe('limited');
+    expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT['type-char'].status).toBe('supported');
     expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT['type-text'].status).toBe('limited');
     expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT.switch.status).toBe('limited');
   });
@@ -129,6 +129,27 @@ describe('Arduino capability contract', () => {
     );
   });
 
+  it('accepts timer, array and interrupt syntax but rejects unknown library members', () => {
+    const source = `#include <TimerOne.h>
+    volatile int count = 0;
+    byte pins[] = {2,3};
+    void tick(){count++;}
+    void setup(){Timer1.initialize(500);Timer1.attachInterrupt(tick);
+      attachInterrupt(digitalPinToInterrupt(pins[0]), tick, RISING);}
+    void loop(){delay(100);}`;
+    expect(analyseArduinoSourceSupport(source).filter((d) => d.status === 'unsupported')).toEqual(
+      [],
+    );
+    expect(
+      arduinoSourceHasUnsupportedFeatures(source.replace('Timer1.initialize', 'Timer1.unknown')),
+    ).toBe(true);
+    expect(
+      analyseArduinoSourceSupport(
+        'void setup(){char c=65; for(int i=0;i<2;i++) c++;}void loop(){}',
+      ),
+    ).toEqual([]);
+  });
+
   it('accepts the supported digital and analog input slice', () => {
     const diagnostics = analyseArduinoSourceSupport(`
       void setup() { pinMode(13, OUTPUT); }
@@ -141,7 +162,7 @@ describe('Arduino capability contract', () => {
 
     expect(diagnostics.some((entry) => entry.status === 'unsupported')).toBe(false);
     expect(diagnostics).toContainEqual(
-      expect.objectContaining({ code: 'averaged-pwm', status: 'limited' }),
+      expect.objectContaining({ code: 'pwm-pins', status: 'limited' }),
     );
   });
 
@@ -236,7 +257,6 @@ void loop(){foo.write(90);}`);
     expect(diagnostics.filter((entry) => entry.status === 'unsupported')).toEqual([]);
     expect(diagnostics.filter((entry) => entry.code === 'bounded-text')).toMatchObject([
       { line: 2, status: 'limited', message: expect.stringContaining('1024') },
-      { line: 3, status: 'limited', message: expect.stringContaining('−128') },
     ]);
   });
 

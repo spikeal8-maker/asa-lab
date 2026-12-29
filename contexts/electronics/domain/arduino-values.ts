@@ -10,6 +10,12 @@ export interface ArduinoValue {
   readonly value: number;
 }
 export const STRING_BYTE_LIMIT = 1024;
+// Bound both allocation and imported continuations before materializing any cells.
+export const ARRAY_CELL_LIMIT = 2048;
+export interface ArduinoArray {
+  readonly dimensions: readonly number[];
+  readonly values: readonly (number | null)[];
+}
 export function isByteString(value: unknown): value is string {
   return (
     typeof value === 'string' && value.length <= STRING_BYTE_LIMIT && !/[\u0100-\uffff]/.test(value)
@@ -25,6 +31,7 @@ export type ArduinoBinding =
       readonly type: ArduinoNumericType;
       readonly constant: boolean;
       readonly value: number | null;
+      readonly array?: ArduinoArray;
     };
 export type ArduinoScope = Map<string, ArduinoBinding>;
 export type ArduinoScopeSnapshot = Readonly<Record<string, ArduinoBinding>>;
@@ -250,13 +257,44 @@ export function bindingFor(scopes: readonly ArduinoScope[], name: string): Ardui
   throw new SyntaxError(`Переменная «${name}» не объявлена в этой области.`);
 }
 
+function arrayOffset(
+  name: string,
+  array: ArduinoArray | undefined,
+  indices: readonly ArduinoValue[] | undefined,
+  check: boolean,
+): number {
+  if (!array || !indices || indices.length !== array.dimensions.length)
+    throw new SyntaxError(`Неверное число индексов для «${name}».`);
+  let offset = 0;
+  for (let i = 0; i < indices.length; i++) {
+    const index = indices[i]!;
+    const size = array.dimensions[i]!;
+    if (floating(index.type)) throw new SyntaxError('Индекс массива должен быть целым числом.');
+    if (!check && (index.value < 0 || index.value >= size))
+      throw new ArduinoArithmeticError(
+        `Индекс ${index.value} вне границ массива «${name}» (0…${size - 1}).`,
+      );
+    offset = offset * size + index.value;
+  }
+  return offset;
+}
+
 export function readBinding(
   scopes: readonly ArduinoScope[],
   name: string,
   validateOnly: boolean,
+  indices?: readonly ArduinoValue[],
 ): ArduinoValue {
   const binding = bindingFor(scopes, name);
   if (binding.type === 'String') throw new SyntaxError('Ожидалось число вместо String.');
+  if (binding.array || indices) {
+    const offset = arrayOffset(name, binding.array, indices, validateOnly);
+    if (validateOnly) return zeroValue(binding.type);
+    const value = binding.array!.values[offset];
+    if (value == null)
+      throw new ArduinoArithmeticError(`Элемент массива «${name}» прочитан до присваивания.`);
+    return numericValue(binding.type, value);
+  }
   if (validateOnly) return zeroValue(binding.type);
   if (binding.value === null)
     throw new ArduinoArithmeticError(`Переменная «${name}» прочитана до присваивания.`);
@@ -268,11 +306,21 @@ export function assignBinding(
   name: string,
   value: ArduinoValue,
   validateOnly: boolean,
+  indices?: readonly ArduinoValue[],
 ): void {
   const binding = bindingFor(scopes, name);
   if (binding.type === 'String') throw new SyntaxError('Нельзя записать число в String.');
   if (binding.constant) throw new SyntaxError(`Нельзя изменять const «${name}».`);
   const scope = [...scopes].reverse().find((entry) => entry.has(name))!;
+  if (binding.array || indices) {
+    const offset = arrayOffset(name, binding.array, indices, validateOnly);
+    if (validateOnly) return;
+    // A published continuation and suspended callers may retain the prior binding.
+    const values = binding.array!.values.slice();
+    values[offset] = convertValue(value, binding.type).value;
+    scope.set(name, { ...binding, array: { dimensions: binding.array!.dimensions, values } });
+    return;
+  }
   scope.set(name, { ...binding, value: convertValue(value, binding.type, validateOnly).value });
 }
 
@@ -291,6 +339,24 @@ export function scopeNumbers(scopes: readonly ArduinoScope[]): Readonly<Record<s
   );
 }
 
+function validArray(array: ArduinoArray, type: ArduinoNumericType, constant: boolean): boolean {
+  if (!array || !Array.isArray(array.dimensions) || !Array.isArray(array.values)) return false;
+  const { dimensions, values } = array;
+  if (dimensions.length !== 1 && dimensions.length !== 2) return false;
+  let size = 1;
+  for (const n of dimensions) {
+    if (!Number.isSafeInteger(n) || n < 1 || n > ARRAY_CELL_LIMIT) return false;
+    size *= n;
+  }
+  if (size > ARRAY_CELL_LIMIT || values.length !== size) return false;
+  for (const value of values) {
+    if (value === null && !constant) continue;
+    if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+    if (convertValue(numericValue(type, value), type).value !== value) return false;
+  }
+  return true;
+}
+
 export function validScopes(value: unknown): value is readonly ArduinoScopeSnapshot[] {
   return (
     Array.isArray(value) &&
@@ -304,12 +370,15 @@ export function validScopes(value: unknown): value is readonly ArduinoScopeSnaps
         Object.entries(scope).every(([name, binding]) => {
           if (!/^[A-Za-z_]\w*$/.test(name) || !binding || typeof binding !== 'object') return false;
           const b = binding as ArduinoBinding;
-          if (b.type === 'String') return typeof b.constant === 'boolean' && isByteString(b.value);
+          if (b.type === 'String')
+            return !('array' in b) && typeof b.constant === 'boolean' && isByteString(b.value);
           if (!ARDUINO_NUMERIC_TYPES.includes(b.type) || typeof b.constant !== 'boolean')
             return false;
-          if (b.value === null) return !b.constant;
-          if (!Number.isFinite(b.value)) return false;
           try {
+            if (b.array !== undefined)
+              return b.value === null && validArray(b.array, b.type, b.constant);
+            if (b.value === null) return !b.constant;
+            if (!Number.isFinite(b.value)) return false;
             return convertValue(numericValue(b.type, b.value), b.type).value === b.value;
           } catch {
             return false;
