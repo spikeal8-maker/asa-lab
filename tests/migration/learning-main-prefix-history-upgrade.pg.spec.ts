@@ -842,7 +842,7 @@ const upgradeArtifacts = [
   [
     '0393',
     '0393_admin_publication_cleanup.sql',
-    '23b23de7c8461667ca2cd7a301983fc0ae8fd5f6182aedc1807f3e108c0a8cf9',
+    '268dde3d046487caedfef6d73d10ca590ab3dbcee5dd7db4d8adba36dc7a63d9',
   ],
 ] as const;
 
