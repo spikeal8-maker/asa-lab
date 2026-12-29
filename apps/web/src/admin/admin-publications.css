@@ -276,3 +276,100 @@
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+.admin-publication-tools,
+.admin-project-search {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.admin-project-search {
+  margin: 1rem 0;
+}
+.admin-project-search :is(input, select) {
+  font: inherit;
+  background: var(--surface, #fff);
+  color: inherit;
+  border: 1px solid var(--border-color, #b8cadb);
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.8rem;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+.admin-project-search input {
+  flex: 1 1 16rem;
+}
+.admin-publication-picker {
+  padding: 0;
+  margin: 0 0 1rem;
+  list-style: none;
+  display: grid;
+  gap: 0.5rem;
+}
+.admin-publication-picker button {
+  text-align: left;
+  border-radius: 0.55rem;
+  border: 1px solid #d5e3eb;
+  background: white;
+  padding: 0.8rem;
+  width: 100%;
+  color: #173c59;
+  font: inherit;
+  display: grid;
+  gap: 0.25rem;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.admin-publication-picker button:hover {
+  background: #f1f7fc;
+  border-color: #2c71a5;
+}
+.admin-publication-picker small {
+  color: #465f72;
+}
+.admin-publications-list .admin-publication-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.85rem 1rem;
+}
+.admin-publication-row > :not(.admin-publication-preview, .admin-publication-details) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.admin-publications .admin-publication-remove {
+  color: #9c2a2a;
+  border-color: #e2b9bc;
+}
+.admin-publication-row .admin-publication-actions > button,
+.admin-publication-tools button {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.admin-publication-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: #40586f;
+}
+@media (max-width: 700px) {
+  .admin-publications .admin-section-heading {
+    display: grid;
+    gap: 0.6rem;
+  }
+  .admin-project-search select {
+    flex: 1 1 10rem;
+  }
+  .admin-publication-row .admin-publication-actions > button {
+    flex: 1 1 9rem;
+  }
+  .admin-publications-list .admin-publication-row {
+    gap: 0.65rem;
+  }
+}

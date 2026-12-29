@@ -2,6 +2,8 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api, type Project } from '../../api';
+import * as projectTransport from '../../api-call';
 import { AdminPublicationsPage } from '../AdminPublicationsPage';
 import { call, type AdminScope } from '../admin-api';
 import {
@@ -107,7 +109,7 @@ async function enterReason(value = 'Проверенная причина') {
 }
 function submit() {
   host
-    .querySelector('form')!
+    .querySelector('dialog form')!
     .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 }
 
@@ -574,5 +576,391 @@ describe('authoritative reaction list refresh', () => {
     expect(reactionInput().value).toBe('');
     await typeReactionReason('Retry after authoritative refresh');
     expect(button('Отключить реакции').disabled).toBe(false);
+  });
+});
+
+describe('managing project publications from the platform desk', () => {
+  const base = '/api/admin/v1/publications';
+  const page = base + '?offset=0&limit=25';
+  const current = {
+    ...publication,
+    canEdit: true,
+    description: 'Сигналы светофора',
+    tags: ['свет'],
+    license: 'reserved',
+    revisionNo: 3,
+    moderationVersion: 5,
+  };
+  const removed = {
+    ...current,
+    hidden: true,
+    removed: true,
+    state: 'revoked',
+    canEdit: false,
+    moderationVersion: 6,
+    reason: 'Личные данные',
+    editorialEligible: false,
+  };
+  const project: Project = {
+    id: 'my-project',
+    scope: 'personal',
+    classroomId: null,
+    moduleKey: 'electronics',
+    status: 'active',
+    title: 'Моя схема',
+    snapshotRevision: 1,
+    preview: null,
+    copiedFrom: null,
+    createdAt: publication.publishedAt,
+    updatedAt: publication.publishedAt,
+  };
+  function ok<T>(data: T) {
+    return { ok: true as const, status: 200, data };
+  }
+  function failed(status: number) {
+    return {
+      ok: false as const,
+      status,
+      error: { code: 'unavailable', message: 'private detail' },
+    };
+  }
+  function respond(items: unknown[], nextOffset: number | null = null) {
+    vi.mocked(call).mockResolvedValueOnce(ok({ items, nextOffset }));
+  }
+  async function show(item = current) {
+    respond([item]);
+    await act(async () =>
+      root.render(createElement(AdminPublicationsPage, { onAccessDenied: denied })),
+    );
+  }
+  async function type(selector: string, value: string) {
+    const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+    const proto =
+      field instanceof HTMLInputElement
+        ? HTMLInputElement.prototype
+        : HTMLTextAreaElement.prototype;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  function portalButton(label: string) {
+    return [
+      ...document.querySelectorAll<HTMLButtonElement>('dialog.publication-dialog button'),
+    ].find((entry) => entry.textContent === label)!;
+  }
+  async function filterBy(value: string) {
+    const field = host.querySelector<HTMLSelectElement>('[aria-label="Статус публикации"]')!;
+    await act(async () => {
+      field.value = value;
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+
+  it('searches by the submitted term, paginates the applied filter, and resets both fields', async () => {
+    await show();
+    const search = 'form[role="search"] input';
+    const term = 'Иван + LED & 2';
+    await type(search, ' ' + term + ' ');
+    expect(call).toHaveBeenCalledTimes(1);
+    respond([current]);
+    await click('Найти');
+    expect(call).toHaveBeenLastCalledWith(
+      page + '&' + new URLSearchParams({ q: term, filter: 'all' }),
+    );
+    respond([], null);
+    await filterBy('hidden');
+    expect(call).toHaveBeenLastCalledWith(
+      page + '&' + new URLSearchParams({ q: term, filter: 'hidden' }),
+    );
+    expect(host.textContent).toContain('Публикаций с такими условиями нет');
+    expect(host.textContent).not.toContain(current.title);
+    respond([removed], 25);
+    await filterBy('removed');
+    await type(search, 'Не применено');
+    respond([{ ...removed, publicationId: 'other-id', title: 'Другая запись' }]);
+    await click('Показать ещё');
+    expect(call).toHaveBeenLastCalledWith(
+      base + '?offset=25&limit=25&' + new URLSearchParams({ q: term, filter: 'removed' }),
+    );
+    expect(host.querySelectorAll('.admin-publication-row')).toHaveLength(2);
+    respond([current]);
+    await click('Сбросить');
+    expect(call).toHaveBeenLastCalledWith(page);
+    expect(host.querySelector<HTMLInputElement>(search)?.value).toBe('');
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="Статус публикации"]')?.value).toBe(
+      'all',
+    );
+    expect(host.querySelectorAll('.admin-publication-row')).toHaveLength(1);
+  });
+
+  it('edits a hidden card through the admin endpoint only, with reason and fixed author license', async () => {
+    const article = { ...current, hidden: true, editorialEligible: false };
+    await show(article);
+    const transport = vi
+      .spyOn(projectTransport, 'call')
+      .mockResolvedValueOnce(ok({ revisionId: 'revision-2' }));
+    await click('Изменить карточку');
+    const form = 'dialog.publication-dialog form';
+    expect(document.querySelector<HTMLSelectElement>(form + ' select')?.disabled).toBe(true);
+    await type(form + ' input[required]', ' Отредактировано ');
+    expect(portalButton('Сохранить карточку').disabled).toBe(true);
+    await type(form + ' textarea[maxlength="500"]', ' Опечатка ');
+    expect(portalButton('Сохранить карточку').disabled).toBe(false);
+    respond([{ ...article, revisionId: 'revision-2', revisionNo: 4, title: 'Отредактировано' }]);
+    await act(async () => portalButton('Сохранить карточку').click());
+    expect(transport).toHaveBeenCalledExactlyOnceWith(base + '/publication-1/card', {
+      method: 'PUT',
+      body: JSON.stringify({
+        title: 'Отредактировано',
+        description: current.description,
+        tags: current.tags,
+        license: current.license,
+        expectedRevisionId: current.revisionId,
+        expectedModerationVersion: 5,
+        reason: 'Опечатка',
+      }),
+    });
+    expect(document.querySelector(form)).toBeNull();
+    expect(call).toHaveBeenLastCalledWith(page);
+    expect(host.textContent).toContain('Отредактировано');
+    expect(host.textContent).toContain('Редакция 4');
+    expect(host.textContent).toContain('Скрыта модератором');
+    expect(host.querySelector('.admin-publication-row a')).toBeNull();
+  });
+
+  it('keeps unsaved text on a stale card and only loads the replacement on explicit reload', async () => {
+    await show();
+    const transport = vi.spyOn(projectTransport, 'call').mockResolvedValueOnce(failed(409));
+    await click('Изменить карточку');
+    const selector = 'dialog.publication-dialog input[required]';
+    await type(selector, 'Моя правка');
+    await type('dialog.publication-dialog textarea[maxlength="500"]', 'Опечатка');
+    await act(async () => portalButton('Сохранить карточку').click());
+    expect(document.querySelector<HTMLInputElement>(selector)?.value).toBe('Моя правка');
+    expect(document.querySelector('dialog [role="alert"]')?.textContent).toContain(
+      'Публикация изменилась',
+    );
+    expect(portalButton('Сохранить карточку').disabled).toBe(true);
+    expect(call).toHaveBeenCalledTimes(1);
+    respond([{ ...current, revisionId: 'revision-2', title: 'Версия автора' }]);
+    await act(async () => portalButton('Обновить без сохранения').click());
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain('Версия автора');
+    expect(document.querySelector(selector)).toBeNull();
+  });
+
+  it('removes just the publication and allows the author to republish without restoring public access', async () => {
+    await show();
+    await click('Удалить публикацию');
+    expect(host.querySelector('dialog')?.textContent).toContain('Рабочий проект не удаляется');
+    expect(button('Подтвердить удаление').disabled).toBe(true);
+    await enterReason('  ');
+    await act(async () => submit());
+    expect(call).toHaveBeenCalledTimes(1);
+    await enterReason(' Личные данные ');
+    vi.mocked(call).mockResolvedValueOnce(
+      ok({
+        publicationId: current.publicationId,
+        hidden: true,
+        removed: true,
+        state: 'revoked',
+        moderationVersion: 6,
+        reason: 'Личные данные',
+        moderatedAt: current.publishedAt,
+      }),
+    );
+    respond([removed]);
+    await click('Подтвердить удаление');
+    expect(call).toHaveBeenNthCalledWith(2, base + '/publication-1/remove', {
+      method: 'POST',
+      body: JSON.stringify({
+        reason: 'Личные данные',
+        expectedModerationVersion: 5,
+        expectedRevisionId: current.revisionId,
+      }),
+    });
+    expect(call).toHaveBeenNthCalledWith(3, page);
+    expect(host.textContent).toContain('Удалена из каталога');
+    expect(host.textContent).toContain('Личные данные');
+    for (const action of [
+      'Изменить карточку',
+      'Удалить публикацию',
+      'Восстановить',
+      'Закрепить',
+      'Выбор редакции',
+    ]) {
+      expect(button(action)).toBeUndefined();
+    }
+    await click('Разрешить повторную публикацию');
+    expect(button('Снять блокировку').disabled).toBe(true);
+    await enterReason('Причина устранена');
+    vi.mocked(call).mockResolvedValueOnce(
+      ok({
+        publicationId: current.publicationId,
+        hidden: false,
+        moderationVersion: 7,
+        reason: null,
+        moderatedAt: current.publishedAt,
+      }),
+    );
+    respond([]);
+    await click('Снять блокировку');
+    expect(call).toHaveBeenNthCalledWith(4, base + '/publication-1/restore', {
+      method: 'POST',
+      body: JSON.stringify({
+        reason: 'Причина устранена',
+        expectedVersion: 6,
+        expectedRevisionId: current.revisionId,
+      }),
+    });
+    expect(call).toHaveBeenNthCalledWith(5, page);
+    expect(call).toHaveBeenCalledTimes(5);
+    expect(host.querySelector('.admin-publication-row')).toBeNull();
+    expect(host.textContent).toContain('Публикаций пока нет');
+  });
+
+  it.each([409, 503, 200])(
+    'does not present a failed or unconfirmed removal as success (%i)',
+    async (status) => {
+      await show();
+      await click('Удалить публикацию');
+      await enterReason('Личные данные');
+      vi.mocked(call).mockResolvedValueOnce(
+        status === 200 ? ok({ ...removed, removed: false }) : failed(status),
+      );
+      await click('Подтвердить удаление');
+      expect(host.querySelector('dialog [role="alert"]')).not.toBeNull();
+      expect(host.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe(
+        'Личные данные',
+      );
+      expect(host.textContent).not.toContain('private detail');
+      expect(host.textContent).not.toContain('Удалена из каталога');
+      expect(host.querySelector('.admin-publication-row a')).not.toBeNull();
+      expect(call).toHaveBeenCalledTimes(2);
+      await click('Отмена');
+      expect(host.querySelector('dialog')).toBeNull();
+    },
+  );
+
+  it('discards the moderation view when removal is denied', async () => {
+    await show();
+    await click('Удалить публикацию');
+    await enterReason();
+    vi.mocked(call).mockResolvedValueOnce(failed(403));
+    await click('Подтвердить удаление');
+    expect(denied).toHaveBeenCalledOnce();
+    expect(host.querySelector('dialog')).toBeNull();
+    expect(host.textContent).not.toContain(current.title);
+    expect(button('Добавить публикацию').disabled).toBe(true);
+  });
+
+  it('picks an eligible personal project and explicitly publishes its version under the admin’s own identity', async () => {
+    await mount();
+    const list = vi
+      .spyOn(api, 'listProjects')
+      .mockResolvedValueOnce(
+        ok<{ items: Project[]; nextCursor: string }>({
+          items: [
+            { ...project, id: 'school', title: 'Ученическая работа', isLearningWork: true },
+            { ...project, id: 'private', title: 'Копия учителя', privateClassroomCopy: true },
+            { ...project, id: 'old', title: 'В архиве', status: 'archived' },
+          ],
+          nextCursor: 'page-2',
+        }),
+      )
+      .mockResolvedValueOnce(ok({ items: [project], nextCursor: null }));
+    const path = '/api/projects/my-project/publication';
+    const transport = vi
+      .spyOn(projectTransport, 'call')
+      .mockResolvedValueOnce(ok({ publication: null, canPublish: true, reasonCode: null }))
+      .mockResolvedValueOnce(
+        ok({
+          publication: { ...current, publicPath: '#/public-projects/publication-1', versionNo: 1 },
+          canPublish: true,
+          reasonCode: null,
+        }),
+      );
+    await click('Добавить публикацию');
+    expect(list).toHaveBeenCalledWith({
+      scope: 'personal',
+      kind: 'personal',
+      status: 'active',
+      limit: 20,
+    });
+    expect(document.querySelectorAll('.admin-publication-picker button')).toHaveLength(0);
+    expect(document.querySelector('dialog.publication-dialog')?.textContent).not.toContain(
+      'Копия учителя',
+    );
+    await act(async () => portalButton('Ещё проекты').click());
+    expect(list).toHaveBeenLastCalledWith({
+      scope: 'personal',
+      kind: 'personal',
+      status: 'active',
+      limit: 20,
+      cursor: 'page-2',
+    });
+    const choose = document.querySelector<HTMLButtonElement>('.admin-publication-picker button')!;
+    expect(choose.textContent).toContain(project.title);
+    expect(transport).not.toHaveBeenCalled();
+    await act(async () => choose.click());
+    expect(transport).toHaveBeenCalledExactlyOnceWith(path, { cache: 'no-store' });
+    expect(host.querySelector('#project-properties-title')?.textContent).toBe('Публикация проекта');
+    expect(button('Сохранить свойства')).toBeUndefined();
+    await type('#properties-title', 'Публичная схема');
+    await click('Опубликовать');
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(transport).toHaveBeenLastCalledWith(path, {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Публичная схема',
+        description: null,
+        tags: [],
+        license: 'reserved',
+        expectedRevisionId: null,
+      }),
+    });
+    expect(host.querySelector('[data-testid="publication-open"]')).not.toBeNull();
+    respond([{ ...current, title: 'Публичная схема' }]);
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.project-properties-close')!.click(),
+    );
+    expect(host.querySelector('.project-publish-sheet')).toBeNull();
+    expect(host.querySelector('.admin-publication-row h3')?.textContent).toBe('Публичная схема');
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it('retains the personal search on failure, prevents stale selection, and allows retry', async () => {
+    await mount();
+    const list = vi
+      .spyOn(api, 'listProjects')
+      .mockResolvedValueOnce(ok({ items: [project], nextCursor: null }))
+      .mockResolvedValueOnce(failed(503))
+      .mockResolvedValueOnce(ok({ items: [], nextCursor: null }));
+    await click('Добавить публикацию');
+    const selector = 'input[aria-label="Найти личный проект"]';
+    await type(selector, ' Другая работа ');
+    await act(async () => portalButton('Найти').click());
+    expect(document.querySelector('dialog [role="alert"]')?.textContent).toContain(
+      'Повторите поиск',
+    );
+    expect(document.querySelector<HTMLInputElement>(selector)?.value).toBe(' Другая работа ');
+    expect(
+      document.querySelector<HTMLButtonElement>('.admin-publication-picker button')?.disabled,
+    ).toBe(true);
+    await act(async () => portalButton('Найти').click());
+    expect(list).toHaveBeenLastCalledWith({
+      scope: 'personal',
+      kind: 'personal',
+      status: 'active',
+      limit: 20,
+      search: 'Другая работа',
+    });
+    expect(document.querySelector('dialog [role="alert"]')).toBeNull();
+    expect(document.querySelector('dialog [role="status"]')?.textContent).toContain(
+      'ничего не найдено',
+    );
+    expect(document.querySelector('.admin-publication-picker button')).toBeNull();
+    expect(call).toHaveBeenCalledTimes(1);
   });
 });
