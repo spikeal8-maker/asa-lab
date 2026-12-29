@@ -114,10 +114,10 @@ export const publicProjectsApi = {
       `/api/public-projects/mine?offset=${offset}&limit=25`,
       { cache: 'no-store', signal },
     ),
-  updateCard: (card: PublicationCard, adminReason?: string) => {
+  updateCard: (card: PublicationCard, actor: 'owner' | 'admin') => {
     const { publicationId, revisionId, moderationVersion, title, description, tags, license } =
       card;
-    const base = adminReason === undefined ? '/api/public-projects' : '/api/admin/v1/publications';
+    const base = actor === 'admin' ? '/api/admin/v1/publications' : '/api/public-projects';
     return call<{ revisionId: string }>(`${base}/${encodeURIComponent(publicationId)}/card`, {
       method: 'PUT',
       body: JSON.stringify({
@@ -127,7 +127,6 @@ export const publicProjectsApi = {
         license,
         expectedRevisionId: revisionId,
         expectedModerationVersion: moderationVersion,
-        ...(adminReason !== undefined ? { reason: adminReason } : {}),
       }),
     });
   },

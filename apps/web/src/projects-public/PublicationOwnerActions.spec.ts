@@ -7,6 +7,7 @@ import { PublicationCardEditor } from './PublicationCardEditor';
 import { PublicationOwnerActions } from './PublicationOwnerActions';
 import { publicProjectsApi, type PublicProject, type MyPublication } from './api';
 import { api, type Project } from '../api';
+import * as apiCall from '../api-call';
 vi.mock('../components/ProjectProperties', () => ({
   ProjectProperties: ({
     project,
@@ -225,8 +226,34 @@ it.each(['archived', 'trashed', 'active'])(
         revisionId: 'accepted',
         moderationVersion: 3,
       },
-      undefined,
+      'owner',
     );
+  },
+);
+it.each([
+  ['owner', '/api/public-projects/published/card'],
+  ['admin', '/api/admin/v1/publications/published/card'],
+] as const)(
+  'uses the %s endpoint and sends only publishable card fields and concurrency checks',
+  async (actor, path) => {
+    const request = vi.spyOn(apiCall, 'call').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { revisionId: 'new-revision' },
+    });
+    const moderated = { ...mine, reason: 'visible to owner only' };
+    await publicProjectsApi.updateCard(moderated, actor);
+    expect(request).toHaveBeenCalledExactlyOnceWith(path, {
+      method: 'PUT',
+      body: JSON.stringify({
+        title: mine.title,
+        description: mine.description,
+        tags: mine.tags,
+        license: mine.license,
+        expectedRevisionId: mine.revisionId,
+        expectedModerationVersion: mine.moderationVersion,
+      }),
+    });
   },
 );
 it('does not open a direct card editor for a Seat', async () => {
@@ -240,7 +267,7 @@ it('does not open a direct card editor for a Seat', async () => {
   expect(host.textContent).not.toContain('Обновить из личного проекта');
   expect(host.textContent).toContain('Снять с публикации');
 });
-it('keeps form text after a conflict and requires an administrator reason without granting license access', async () => {
+it('lets an admin edit the card directly, protects the license and keeps form text on conflict', async () => {
   const write = vi.spyOn(publicProjectsApi, 'updateCard').mockResolvedValue({
     ok: false,
     status: 409,
@@ -262,12 +289,12 @@ it('keeps form text after a conflict and requires an administrator reason withou
   const dialog = document.querySelector('dialog')!;
   expect(dialog.querySelector('select')?.disabled).toBe(true);
   await setValue(dialog.querySelector('input')!, 'Заголовок');
-  expect(findButton('Сохранить карточку').disabled).toBe(true);
-  await setValue(dialog.querySelectorAll('textarea')[1]!, '  Исправлена опечатка ');
+  expect(findButton('Сохранить карточку').disabled).toBe(false);
+  expect(dialog.textContent).not.toContain('Причина изменения');
   await click(findButton('Сохранить карточку'));
   expect(write).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ title: 'Заголовок', license: 'reserved' }),
-    'Исправлена опечатка',
+    'admin',
   );
   expect(dialog.querySelector('input')!.value).toBe('Заголовок');
   expect(dialog.querySelector('[role=alert]')?.textContent).toContain('Публикация изменилась');

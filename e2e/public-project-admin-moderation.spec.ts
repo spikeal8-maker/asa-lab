@@ -227,6 +227,27 @@ for (const width of [1440, 1024, 390, 320]) {
         .getByRole('listitem')
         .filter({ has: moderator.getByRole('heading', { name: title, exact: true }) });
       await expect(row).toBeVisible();
+      await expect(
+        moderator.locator('.publication-acquisition-settings,.student-publication-queue'),
+      ).toHaveCount(0);
+      await expect(row.getByRole('button', { name: 'Закрепить', exact: true })).toHaveCount(0);
+      await expect(row.getByRole('button', { name: 'Изменить карточку' })).toBeVisible();
+      const bounds = await row.evaluate((element) => {
+        const buttons = Array.from(
+          element.querySelectorAll('.admin-publication-actions > button'),
+          (b) => b.getBoundingClientRect(),
+        );
+        const title = element.querySelector('.admin-publication-details')!.getBoundingClientRect();
+        return buttons.every(
+          (b) =>
+            b.left >= title.right &&
+            Math.abs(b.top - buttons[0]!.top) < 1 &&
+            b.right <= innerWidth &&
+            b.top < title.bottom &&
+            b.bottom > title.top,
+        );
+      });
+      expect(bounds).toBe(true);
       const preview = row.getByRole('img', { name: `Превью: ${title}`, exact: true });
       await expect(preview).toBeVisible();
       // Controls must not squeeze publication information into a one-letter
@@ -264,38 +285,29 @@ for (const width of [1440, 1024, 390, 320]) {
         ).rows;
       expect(await audit()).toEqual([]);
       const reasons = [
-        'Вредоносная публикация: проверка безопасности',
-        'Проверка завершена: восстановление',
+        'Публикация скрыта администратором',
+        'Публикация восстановлена администратором',
       ];
       let hideAudit: Awaited<ReturnType<typeof audit>> = [];
       for (const [index, action] of ['hide', 'restore'].entries()) {
         const hiding = action === 'hide';
-        await row
-          .getByRole('button', { name: hiding ? 'Скрыть' : 'Восстановить', exact: true })
-          .click();
-        const dialog = moderator.getByRole('dialog');
-        await expect(dialog).toBeVisible();
-        const confirm = dialog.getByRole('button', {
-          name: hiding ? 'Подтвердить скрытие' : 'Подтвердить восстановление',
-          exact: true,
-        });
-        await expect(confirm).toBeDisabled();
-        await dialog.getByLabel('Причина (обязательно, до 500 символов)').fill(reasons[index]);
         const responsePromise = moderator.waitForResponse(
           (response) =>
             response.request().method() === 'POST' &&
             new URL(response.url()).pathname === `${BASE}/${publicationId}/${action}`,
         );
-        await confirm.click();
+        await row
+          .getByRole('button', { name: hiding ? 'Скрыть' : 'Восстановить', exact: true })
+          .click();
+        await expect(moderator.getByRole('dialog')).toHaveCount(0);
         const response = await responsePromise;
         expect(response.status()).toBe(200);
         expect(response.request().postDataJSON()).toEqual({
-          reason: reasons[index],
           expectedVersion: index,
           expectedRevisionId: revisionId,
         });
         expect(await response.json()).toMatchObject({ publicationId, hidden: hiding });
-        await expect(dialog).not.toBeVisible();
+        await expect(row.locator('textarea')).toHaveCount(0);
         await expect(
           row.getByRole('button', { name: hiding ? 'Восстановить' : 'Скрыть', exact: true }),
         ).toBeVisible();
@@ -370,6 +382,7 @@ for (const width of [1440, 1024, 390, 320]) {
           response.request().method() === 'POST' &&
           new URL(response.url()).pathname === `${BASE}/${publicationId}/featured`,
       );
+      await row.getByRole('button', { name: 'Ещё действия', exact: true }).click();
       await row.getByRole('button', { name: 'Выбор редакции', exact: true }).click();
       const feature = await featureResponse;
       expect(feature.status()).toBe(200);
@@ -530,9 +543,7 @@ for (const width of [1440, 1024, 390, 320]) {
       const saveCard = async (page: Page, name: string) => {
         const editor = page.getByRole('dialog', { name: 'Изменить карточку публикации' });
         await editor.getByLabel('Название', { exact: true }).fill(name);
-        if (page === moderator) {
-          await editor.getByLabel('Причина изменения').fill('Исправление опечатки');
-        }
+        await expect(editor.getByLabel('Причина изменения')).toHaveCount(0);
         await expect(editor).toBeVisible();
         const bounds = await editor.boundingBox();
         expect(bounds!.x).toBeGreaterThanOrEqual(0);
@@ -583,11 +594,11 @@ for (const width of [1440, 1024, 390, 320]) {
         has: moderator.getByRole('heading', { name: authorTitle, exact: true }),
       });
       await updatedRow.getByRole('button', { name: 'Удалить публикацию', exact: true }).click();
-      const removal = moderator.getByRole('dialog', { name: 'Удалить публикацию?' });
-      const confirmRemoval = removal.getByRole('button', { name: 'Подтвердить удаление' });
-      await expect(confirmRemoval).toBeDisabled();
-      await removal.getByLabel('Причина (обязательно, до 500 символов)').fill('Нарушение правил');
-      await confirmRemoval.click();
+      await expect(moderator.getByRole('dialog')).toHaveCount(0);
+      await expect(updatedRow.locator('textarea')).toHaveCount(0);
+      await updatedRow.getByRole('button', { name: 'Подтвердить удаление' }).click();
+      await expect(updatedRow).toHaveCount(0);
+      await search.getByLabel('Статус публикации').selectOption('removed');
       await expect(
         updatedRow.getByRole('button', { name: 'Разрешить повторную публикацию' }),
       ).toBeVisible();
@@ -595,7 +606,7 @@ for (const width of [1440, 1024, 390, 320]) {
       expect(await (await author.request.get(privatePath + '/publication')).json()).toMatchObject({
         canPublish: false,
         reasonCode: 'publication_removed',
-        moderationReason: 'Нарушение правил',
+        moderationReason: 'Публикация удалена администратором',
       });
       expect(await frozen()).toEqual(versionsBefore);
 

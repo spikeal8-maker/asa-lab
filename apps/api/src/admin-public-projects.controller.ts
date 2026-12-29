@@ -24,7 +24,11 @@ import type { ActiveContextUseCase } from '@asa-lab/identity';
 import type { AdminControlPlaneService } from './admin-control-plane.service.js';
 import { SESSION_COOKIE, TOKENS } from './tokens.js';
 import { STUDENT_SESSION_COOKIE } from './seat-context.js';
-import { EDIT_PUBLICATION_CARD, publicationCardInput } from './publication-card-input.js';
+import {
+  EDIT_PUBLICATION_CARD,
+  publicationAuditReason,
+  publicationCardInput,
+} from './publication-card-input.js';
 import { checkBodyShape } from './validation.js';
 import { PublicScratchPlayerService } from './public-scratch-player.js';
 import { noteAuthoritativeMutationSession } from './mutation-session-proof.js';
@@ -174,9 +178,6 @@ export class AdminPublicProjectsController {
       !Number.isInteger(shape.body['expectedVersion']) ||
       Number(shape.body['expectedVersion']) < 0 ||
       Number(shape.body['expectedVersion']) > 2147483646 ||
-      typeof shape.body['reason'] !== 'string' ||
-      !shape.body['reason'].trim() ||
-      shape.body['reason'].trim().length > 500 ||
       typeof request.id !== 'string' ||
       !request.id.trim() ||
       request.id.length > 128
@@ -189,7 +190,12 @@ export class AdminPublicProjectsController {
           actor,
           shape.body['enabled'],
           shape.body['expectedVersion'],
-          shape.body['reason'].trim(),
+          publicationAuditReason(
+            shape.body['reason'],
+            shape.body['enabled']
+              ? 'Получение публичных проектов разрешено'
+              : 'Получение публичных проектов запрещено',
+          ),
           request.id,
         ],
       )
@@ -208,7 +214,8 @@ export class AdminPublicProjectsController {
     const actor = await this.actor(request);
     if (
       (query !== undefined && (typeof query !== 'string' || query.length > 120)) ||
-      (filter !== undefined && !['all', 'visible', 'hidden', 'removed'].includes(filter))
+      (filter !== undefined &&
+        !['all', 'visible', 'hidden', 'unavailable', 'removed'].includes(filter))
     )
       throw new BadRequestException();
     const page = [actor, integer(offset, 0, 0, 1000000), integer(limit, 25, 1, 50)];
@@ -293,9 +300,6 @@ export class AdminPublicProjectsController {
     const { enabled, reason, expectedVersion, expectedRevisionId } = shape.body;
     if (
       typeof enabled !== 'boolean' ||
-      typeof reason !== 'string' ||
-      !reason.trim() ||
-      reason.trim().length > 500 ||
       typeof expectedVersion !== 'number' ||
       !Number.isInteger(expectedVersion) ||
       expectedVersion < 0 ||
@@ -316,7 +320,7 @@ export class AdminPublicProjectsController {
         enabled,
         expectedVersion,
         expectedRevisionId,
-        reason.trim(),
+        publicationAuditReason(reason, enabled ? 'Реакции разрешены' : 'Реакции запрещены'),
         request.id,
       ],
     );
@@ -355,10 +359,10 @@ export class AdminPublicProjectsController {
     uuid(publicationId);
     const shape = checkBodyShape(body, ['reason', 'expectedVersion', 'expectedRevisionId']);
     if (!shape.ok) throw new BadRequestException();
-    const reason = shape.body['reason'];
-    if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500) {
-      throw new BadRequestException();
-    }
+    const reason = publicationAuditReason(
+      shape.body['reason'],
+      hidden ? 'Публикация скрыта администратором' : 'Публикация восстановлена администратором',
+    );
     const expectedVersion = shape.body['expectedVersion'];
     if (
       typeof expectedVersion !== 'number' ||
@@ -376,15 +380,7 @@ export class AdminPublicProjectsController {
     }
     const result = await this.query<{ result: unknown }>(
       'SELECT public.admin_publication_transition($1,$2,$3,$4,$5,$6,$7) AS result',
-      [
-        actor,
-        publicationId,
-        hidden,
-        reason.trim(),
-        request.id,
-        expectedVersion,
-        expectedRevisionId,
-      ],
+      [actor, publicationId, hidden, reason, request.id, expectedVersion, expectedRevisionId],
     );
     return result.rows[0].result;
   }
