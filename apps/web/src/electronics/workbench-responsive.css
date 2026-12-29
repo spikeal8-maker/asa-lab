@@ -101,6 +101,11 @@
   .workbench-shell .arduino-code-body {
     min-height: 0;
   }
+  /* Keep the flyout, category buttons and zoom controls behind the mobile
+     command reference without disabling the rest of the workspace. */
+  .workbench-shell .arduino-code-body.commands-open .arduino-block-editor {
+    isolation: isolate;
+  }
 }
 .workbench-main:has(.workbench-alternate-view) > .workbench-inspector,
 .workbench-main:has(.workbench-alternate-view) > .workbench-library {

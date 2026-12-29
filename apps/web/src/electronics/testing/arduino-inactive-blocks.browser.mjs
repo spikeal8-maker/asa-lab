@@ -1,5 +1,5 @@
 // Actual React ScratchWorkspace + native Blockly. In-memory fixture, no server/DB.
-/* global window, console */
+/* global window, console, document */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
@@ -23,7 +23,7 @@ const result = await build({
     contents: `import React from 'react'; import {createRoot} from 'react-dom/client';
       import * as S from 'scratch-blocks'; import * as A from './src/electronics/arduino-blocks';
       import {activeArduinoGraph} from './src/electronics/arduino-pin-inputs';
-      import {ScratchWorkspace} from './src/electronics/ArduinoCodePanel';
+      import {ScratchWorkspace} from './src/electronics/ArduinoBlocksEditor';
       import {ElectronicsSimulationWorkerClient} from './src/electronics/simulation-worker-client';
       import {resetElectronicsTimedState} from '@asa-lab/electronics/engine';
       window.rootlessProof=async()=>{
@@ -196,14 +196,22 @@ try {
     // Pointer input goes through the real Blockly gesture/drag pipeline.
     const drag = async (id, dx, dy, touch = false) => {
       const point = await page.evaluate((id) => {
-        const b = window.fixture.S.common.getMainWorkspace().getBlockById(id);
+        const w = window.fixture.S.common.getMainWorkspace();
+        const b = w.getBlockById(id);
         const r = b.getSvgRoot().querySelector('.blocklyPath').getBoundingClientRect();
+        // Auto-fit after reopening a wide program can shrink a repeat header
+        // below ten CSS pixels. Aim at the header, never at its nested child.
+        const x = r.x + Math.min(25, r.width / 2);
+        const y = r.y + Math.min(10, w.scale * 20);
+        const target = document.elementFromPoint(x, y)?.closest('.blocklyDraggable[data-id]');
         return {
-          x: r.x + Math.min(25, r.width / 2),
-          y: r.y + 10,
+          x,
+          y,
+          targetId: target?.getAttribute('data-id'),
           fill: b.getSvgRoot().querySelector('.blocklyPath').getAttribute('fill'),
         };
       }, id);
+      assert.equal(point.targetId, id, 'drag starts on the requested block');
       if (touch) {
         await cdp.send('Input.dispatchTouchEvent', {
           type: 'touchStart',
@@ -425,6 +433,7 @@ try {
     );
     const rootlessSource = await page.evaluate(() => window.latest.source);
     const rootlessDrag = await drag('repeat', 25, 25, true);
+    assert.equal(rootlessDrag.dragging, true);
     assert.equal(rootlessDrag.opacity, '');
     assert.equal(await page.evaluate(() => window.latest.source), rootlessSource);
     if (width === 1440) {

@@ -1,5 +1,5 @@
 // Real React ScratchWorkspace component in Chromium, without a server or DB.
-/* global window, document, console, innerWidth, getComputedStyle */
+/* global window, document, console, innerWidth, getComputedStyle, KeyboardEvent */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
@@ -16,9 +16,10 @@ const result = await build({
     contents: `
     import React from 'react'; import {createRoot} from 'react-dom/client';
     import * as S from 'scratch-blocks'; import * as A from './src/electronics/arduino-blocks';
-    import {ScratchWorkspace,ArduinoCodePanel} from './src/electronics/ArduinoCodePanel';
+    import {ArduinoCodePanel} from './src/electronics/ArduinoCodePanel';
+    import {ScratchWorkspace} from './src/electronics/ArduinoBlocksEditor';
     const initial = JSON.stringify({variables:Array.from({length:12},(_,i)=>({id:'v'+i,name:'переменная '+i,type:S.SCALAR_VARIABLE_TYPE})),blocks:{blocks:[{type:'asa_loop',id:'loop'}]}});
-    window.fixture={S,A,workspace:initial,mountPanel:(mode='text')=>{const board={id:'uno',kind:'visual',componentTypeId:'arduino-uno',stateProperties:{arduinoCodeMode:mode,arduinoWorkspace:initial,arduinoSource:['void setup(){}','void loop(){','  // iii WWW 123','}'].join(String.fromCharCode(10))}};const c={document:{components:[board]},selection:null,simulationRunning:false,arduinoSerialByBoard:{},updateArduinoProgram:(id,properties)=>{window.saved=properties},setNotice:()=>{},sendArduinoSerialRx:()=>{}};createRoot(document.getElementById('app')).render(<ArduinoCodePanel controller={c} open drawerWidth={700} onDrawerWidthChange={()=>{}} mobileHeightPercent={80} onMobileHeightChange={()=>{}} onClose={()=>{}}/>);},mount:(scale,width)=>{
+    window.fixture={S,A,workspace:initial,mountPanel:(mode='text')=>{const board={id:'uno',kind:'visual',componentTypeId:'arduino-uno',stateProperties:{arduinoCodeMode:mode,arduinoWorkspace:initial,arduinoSource:['void setup(){}','void loop(){','  // iii WWW 123','}'].join(String.fromCharCode(10))}};const c={document:{components:[board]},selection:null,simulationRunning:false,arduinoSerialByBoard:{},updateArduinoProgram:(id,properties)=>{window.saved=properties},setNotice:()=>{},sendArduinoSerialRx:()=>{}};createRoot(document.getElementById('app')).render(<ArduinoCodePanel controller={c} open collapsiblePalette drawerWidth={700} onDrawerWidthChange={()=>{}} mobileHeightPercent={80} onMobileHeightChange={()=>{}} onClose={()=>{}}/>);},mount:(scale,width)=>{
       const root=createRoot(document.getElementById('app'));
       function Demo(){const programWorkspaceRef=React.useRef(null);const [category,setCategory]=React.useState('data');return <div className="arduino-block-editor" style={{height:600,'--arduino-flyout-width':width+'px'}}>
         <ScratchWorkspace initialWorkspace={initial} inputPins={[]} programWorkspaceRef={programWorkspaceRef} category={category} flyoutWidth={width} paletteScale={scale} onChange={(state,source)=>{window.latest={state,source}}}/>
@@ -38,6 +39,11 @@ const result = await build({
     {
       name: 'local-vendor-assets',
       setup(builder) {
+        // Match Vite's exact source mapping. A prior dist build can still
+        // describe the previous set of supported types and commands.
+        builder.onResolve({ filter: /^@asa-lab\/electronics$/ }, () => ({
+          path: resolve('contexts/electronics/index.ts'),
+        }));
         builder.onResolve({ filter: /\?url$/ }, (args) => ({
           path: resolve(args.resolveDir, args.path.replace(/\?url$/, '')),
           namespace: 'asset',
@@ -55,6 +61,18 @@ const result = await build({
   ],
 });
 const css = await readFile('apps/web/src/electronics/workbench.css', 'utf8');
+// The standalone panel relies on the same host class, CSS variables and
+// responsive rules as the workbench. Without them its editor can collapse
+// to zero height on a phone even though computed font metrics still match.
+const panelMarkup =
+  '<meta name="viewport" content="width=device-width,initial-scale=1"><div id="app" class="workbench-shell code-open"></div>';
+const panelCss =
+  css +
+  '\n' +
+  (await readFile('apps/web/src/electronics/workbench-mobile-properties.css', 'utf8')) +
+  '\n' +
+  (await readFile('apps/web/src/electronics/workbench-responsive.css', 'utf8')) +
+  '\nbody{margin:0}#app{position:relative;--wb-code-height:80%;--arduino-code-panel-width:700px}';
 const output = resolve('test-results/arduino-editor-ui');
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ headless: true });
@@ -98,20 +116,43 @@ try {
         return route.fulfill(
           asset ?? {
             contentType: 'text/html',
-            body: '<meta name="viewport" content="width=device-width,initial-scale=1"><div id="app"></div>',
+            body: panelMarkup,
           },
         );
       });
       await page.goto('https://asa-fixture.invalid/');
-      await page.addStyleTag({
-        content:
-          css +
-          '\n#app{position:relative;height:900px;--wb-code-height:80%;--arduino-code-panel-width:700px}',
-      });
+      await page.addStyleTag({ content: panelCss });
       await page.addScriptTag({ content: result.outputFiles[0].text });
       await page.evaluate(() => window.fixture.mountPanel());
       const editor = page.getByRole('textbox', { name: 'Код Arduino C++' });
       const original = await editor.inputValue();
+      for (const attribute of ['autocorrect', 'autocapitalize', 'autocomplete'])
+        assert.equal(await editor.getAttribute(attribute), 'off');
+      await editor.fill('dela');
+      await editor.press('End');
+      await page.getByRole('listbox', { name: 'Подсказки Arduino' }).waitFor();
+      for (const ime of [
+        { isComposing: true, keyCode: 13 },
+        { isComposing: false, keyCode: 229 },
+      ]) {
+        const accepted = await editor.evaluate((field, flags) => {
+          const key = new KeyboardEvent('keydown', {
+            bubbles: true,
+            cancelable: true,
+            key: 'Enter',
+            code: 'Enter',
+            ...flags,
+          });
+          return field.dispatchEvent(key);
+        }, ime);
+        assert.equal(accepted, true, 'IME confirmation must reach the keyboard');
+        assert.equal(await editor.inputValue(), 'dela');
+        assert.equal(await page.evaluate(() => window.saved.arduinoSource), 'dela');
+      }
+      await editor.press('Enter');
+      assert.equal(await editor.inputValue(), 'delay(1000);\n');
+      assert.equal(await page.evaluate(() => window.saved.arduinoSource), 'delay(1000);\n');
+      await editor.fill(original);
       await page.locator('.arduino-commands-button').click();
       const ref = page.getByRole('complementary', { name: 'Справочник команд Arduino' });
       const libraries = ref.locator('summary').filter({ hasText: /^Библиотеки$/ });
@@ -193,7 +234,19 @@ try {
       await search.fill('no-such-command');
       assert.match(await ref.innerText(), /Ничего не найдено/);
       await search.fill('random');
-      assert.match(await ref.innerText(), /Не исполняется/);
+      assert.equal(await ref.locator('article.support-supported').count(), 2);
+      assert.match(await ref.innerText(), /randomSeed/);
+      for (const [query, signature] of [
+        ['char', 'char marker'],
+        ['String', 'String label'],
+      ]) {
+        await search.fill(query);
+        const row = ref.locator('article.support-limited').filter({ hasText: signature });
+        assert.equal(
+          await row.locator('.arduino-command-status').innerText(),
+          'Работает с ограничениями',
+        );
+      }
       await search.fill('Servo');
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
@@ -208,18 +261,25 @@ try {
         route.fulfill(
           assets.get(route.request().url()) ?? {
             contentType: 'text/html',
-            body: '<div id="app"></div>',
+            body: panelMarkup,
           },
         ),
       );
       await mixed.goto('https://asa-fixture.invalid/');
-      await mixed.addStyleTag({
-        content:
-          css +
-          '\n#app{position:relative;height:900px;--wb-code-height:80%;--arduino-code-panel-width:700px}',
-      });
+      await mixed.addStyleTag({ content: panelCss });
       await mixed.addScriptTag({ content: result.outputFiles[0].text });
       await mixed.evaluate(() => window.fixture.mountPanel('blocks-text'));
+      // A clipped SVG path can retain non-zero bounds. Check what actually
+      // receives the tap just below the categories before and after hiding.
+      const workspace = mixed.getByTestId('arduino-block-workspace');
+      await workspace.locator('.blocklySvg').first().waitFor({ state: 'attached' });
+      const hitsPalette = () =>
+        workspace.evaluate((host) => {
+          const { left, top } = host.getBoundingClientRect();
+          const target = document.elementFromPoint(left + 24, top + 120);
+          return Boolean(target?.closest('.blocklyFlyout, .blocklyFlyoutBackground'));
+        });
+      assert.equal(await hitsPalette(), true);
       await mixed.locator('.arduino-commands-button').click();
       await mixed.getByRole('searchbox', { name: 'Поиск команды Arduino' }).fill('Servo');
       const readonly = mixed.getByRole('textbox', { name: 'Сгенерированный код Arduino' });
@@ -229,8 +289,14 @@ try {
       assert.equal(await commands.count(), 5);
       for (const button of await commands.all())
         assert.equal(await button.getAttribute('draggable'), 'false');
-      await commands.first().click();
+      // A real tap must reach the reference even above the open palette.
+      if (width < 500) await commands.first().tap();
+      else await commands.first().click();
       assert.equal(await readonly.inputValue(), before);
+      await mixed.getByRole('button', { name: 'Закрыть справочник команд' }).click();
+      await mixed.getByRole('button', { name: 'Скрыть палитру' }).click();
+      await mixed.locator('.arduino-block-categories').waitFor({ state: 'hidden' });
+      assert.equal(await hitsPalette(), false);
       await context.close();
     }
     await writeFile(resolve(output, 'commands-receipts.json'), JSON.stringify(receipts, null, 2));
@@ -745,11 +811,11 @@ try {
     await panel.route('**/*', (r) =>
       r.fulfill({
         contentType: 'text/html',
-        body: '<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}</style><div id="app"></div>',
+        body: panelMarkup,
       }),
     );
     await panel.goto('https://asa-fixture.invalid/');
-    await panel.addStyleTag({ content: css });
+    await panel.addStyleTag({ content: panelCss });
     await panel.addScriptTag({ content: result.outputFiles[0].text });
     await panel.evaluate(() => window.fixture.mountPanel());
     await panel.locator('textarea').waitFor();
@@ -763,6 +829,7 @@ try {
           font: s.font,
           lineHeight: s.lineHeight,
           paddingTop: s.paddingTop,
+          height: r.height,
           left: r.left,
           width: r.width,
         };
@@ -776,6 +843,11 @@ try {
         monoWidths: ['iiii', 'WWWW', '1234'].map((t) => canvas.measureText(t).width),
       };
     });
+    const lines = (await panel.locator('textarea').inputValue()).split('\n').length;
+    assert.ok(
+      typography.styles[0].height >= lines * parseFloat(typography.styles[0].lineHeight),
+      'the text area must fit the example on screen at ' + width + '/' + zoom,
+    );
     assert.equal(typography.styles[0].font, typography.styles[1].font);
     assert.equal(typography.styles[0].font, typography.styles[2].font);
     assert.equal(typography.styles[0].left, typography.styles[1].left);

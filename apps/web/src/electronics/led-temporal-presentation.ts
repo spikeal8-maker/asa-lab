@@ -943,6 +943,11 @@ export class LedTemporalPresentation {
     // the next slot fits within one refresh of the intended duration.
     const first = this.opticalTransitions === 1;
     const mounted = first ? elapsed : sinceCommit;
+    // An inter-frame ACK reserves the next refresh without a synchronous
+    // mount there. Its measured post-RAF paint still uses part of that slot.
+    // Charge it once, separately from any synchronous layout in this phase.
+    const firstCost =
+      (this.i === this.elapsedAckSlot ? 0 : this.layout.last) + (this.pulse?.paintTail ?? 0);
     if (
       path === 'raf' &&
       established &&
@@ -953,7 +958,7 @@ export class LedTemporalPresentation {
       // A late first refresh leaves less than a full interval for mounting
       // the next SVG. Split only the remaining budget between the two slots.
       wall - transitionWall <
-        (first ? (FAST_PHASE_MICROSECONDS - this.layout.last) / 2 : FAST_PHASE_MICROSECONDS / 3)
+        (first ? (FAST_PHASE_MICROSECONDS - firstCost) / 2 : FAST_PHASE_MICROSECONDS / 3)
     )
       return true;
     if (path === 'raf' && first) return false;

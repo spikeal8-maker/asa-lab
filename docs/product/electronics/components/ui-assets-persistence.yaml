@@ -10,6 +10,7 @@ components:
     - docs/product/electronics/README.md#15-arduino-и-программирование
     sources:
     - apps/web/src/electronics/ArduinoCodePanel.tsx
+    - apps/web/src/electronics/ArduinoBlocksEditor.tsx
     - apps/web/src/electronics/arduino-blocks.ts
     - apps/web/src/electronics/arduino-block-schema.ts
     - apps/web/src/electronics/arduino-block-definitions.ts

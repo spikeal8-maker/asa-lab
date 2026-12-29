@@ -1,7 +1,7 @@
 /* @vitest-environment jsdom */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { act, createElement } from 'react';
+import { act, createElement, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { api, type Project, type SchematicDocument } from '../../api';
@@ -19,6 +19,7 @@ import { registerArduinoBlocks, generateArduinoCode } from '../arduino-blocks';
 const injected = vi.hoisted(() => ({
   workspace: null as unknown,
   mounts: 0,
+  refreshes: 0,
   savedGeometry: false,
 }));
 // Production emits these pinned media as files; Vitest otherwise inlines SVG.
@@ -45,7 +46,9 @@ vi.mock('scratch-blocks', async (original) => {
       Object.assign(workspace, {
         scale: injected.savedGeometry ? 0.72 : 1,
         getFlyout: () => null,
-        updateToolbox: () => undefined,
+        updateToolbox: () => {
+          injected.refreshes += 1;
+        },
         registerButtonCallback: () => undefined,
       });
       injected.workspace = workspace;
@@ -119,6 +122,7 @@ let root: Root | null = null;
 let current: ReturnType<typeof useElectronicsWorkbench> | null = null;
 let stored: Map<string, SchematicDocument>;
 let exposeProgramHandle = false;
+let beforeWorkspaceReady: (() => void) | undefined;
 const programHandle: { current: ArduinoCodePanelHandle | null } = { current: null };
 
 function controller() {
@@ -136,6 +140,10 @@ function Probe({
   collapsiblePalette?: boolean;
 }) {
   current = useElectronicsWorkbench(projectId, userId);
+  const ready = current.status === 'ready';
+  useLayoutEffect(() => {
+    if (ready) beforeWorkspaceReady?.();
+  }, [ready]);
   return current.status === 'ready'
     ? createElement(ArduinoCodePanel, {
         controller: current,
@@ -156,6 +164,7 @@ async function mount(projectId: string) {
   root = createRoot(host);
   await act(async () => root!.render(createElement(Probe, { projectId })));
   expect(controller().status).toBe('ready');
+  await act(async () => vi.dynamicImportSettled());
 }
 
 async function prepare(document?: SchematicDocument) {
@@ -244,12 +253,41 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   injected.workspace = null;
   injected.mounts = 0;
+  injected.refreshes = 0;
   injected.savedGeometry = false;
   exposeProgramHandle = false;
+  beforeWorkspaceReady = undefined;
   programHandle.current = null;
 });
 
 describe('latest visible Arduino text is canonical before save or departure', () => {
+  it('edits a legacy sketch immediately and changes only the Serial flag when toggled', async () => {
+    const original = source('legacy');
+    const legacy = normalizeLoadedDocument({
+      ...fixtureDocument,
+      components: [{ ...board('uno-a'), stateProperties: { arduinoSource: original } }],
+    });
+    await prepare(legacy);
+    const toggle = host!.querySelector<HTMLButtonElement>('.arduino-serial-title')!;
+    const saved = () => stored.get('first')!.components[0]!.stateProperties;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    act(() => toggle.click());
+    await act(async () => controller().saveNow());
+    expect(saved()).toEqual({ arduinoSource: original, arduinoSerialOpen: true });
+    const edited = source('updated after Serial opened');
+    act(() => input(edited));
+    expect(host!.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe(edited);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => controller().saveNow());
+    const afterEdit = saved();
+    expect(afterEdit).toMatchObject({ arduinoSource: edited, arduinoSerialOpen: true });
+    act(() => toggle.click());
+    await act(async () => controller().saveNow());
+    expect(saved()).toEqual({ ...afterEdit, arduinoSerialOpen: false });
+    expect(injected.mounts).toBe(0);
+    expect(Date.now()).toBe(0);
+  });
+
   it('writes the complete latest document locally and saves immediately with no input HTTP', async () => {
     const save = await prepare();
     act(() => controller().selectComponent('resistor', false));
@@ -416,6 +454,63 @@ function stubSvgSurface() {
 }
 
 describe('per-board Arduino input settings', () => {
+  it.each([false, true])(
+    'replays a pending reveal once for its original board only (switch=%s)',
+    async (switchBeforePaint) => {
+      stubSvgSurface();
+      const frames = new Map<number, FrameRequestCallback>();
+      let ticket = 0;
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+        frames.set(++ticket, callback);
+        return ticket;
+      });
+      vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+      const first = blockSettingsDocument().components[0]!;
+      const doc = normalizeLoadedDocument({
+        ...fixtureDocument,
+        components: [first, { ...board('uno-b'), stateProperties: { ...first.stateProperties } }],
+      });
+      exposeProgramHandle = true;
+      beforeWorkspaceReady = () => {
+        expect(injected.mounts).toBe(0);
+        programHandle.current!.revealProgramStart();
+        programHandle.current!.revealProgramStart();
+      };
+      await prepare(doc);
+      if (switchBeforePaint) act(() => switchBoard('uno-b'));
+      const scroll = vi.fn();
+      const visible = document.createElement('div');
+      Object.defineProperties(visible, {
+        clientWidth: { value: 700 },
+        clientHeight: { value: 500 },
+      });
+      const workspace = Object.assign(injected.workspace as S.Workspace, {
+        rendered: true,
+        getInjectionDiv: () => visible,
+        scroll,
+      });
+      try {
+        expect(scroll).not.toHaveBeenCalled();
+        act(() => {
+          for (const frame of [...frames.values()]) frame(0);
+        });
+        expect(scroll).toHaveBeenCalledTimes(switchBeforePaint ? 0 : 1);
+      } finally {
+        workspace.rendered = false;
+      }
+    },
+  );
+
+  it('builds the palette once after loading blocks and refreshes it on category change', async () => {
+    stubSvgSurface();
+    await prepare(blockSettingsDocument());
+    expect(injected.mounts).toBe(1);
+    expect(injected.refreshes).toBe(1);
+    act(() => clickButton('Управление'));
+    expect(injected.refreshes).toBe(2);
+    expect(injected.mounts).toBe(1);
+  });
+
   it('preserves saved block coordinates inside the desktop flyout boundary through Apply and Save', async () => {
     stubSvgSurface();
     injected.savedGeometry = true;
@@ -799,7 +894,8 @@ describe('optional enclosing-host flush and explicit legacy mode replacement', (
     expect(injected.mounts).toBe(0);
     expect(controller().document!.components[0]!.stateProperties!.arduinoSource).toBe(original);
     act(() => clickButton('Блоки'));
-    act(() => clickButton('Продолжить'));
+    await act(async () => vi.dynamicImportSettled());
+    await act(async () => clickButton('Продолжить'));
     expect(injected.mounts).toBe(1);
     expect(controller().document!.components[0]!.stateProperties!.arduinoCodeMode).toBe('blocks');
     expect(controller().document!.components[0]!.stateProperties!.arduinoSource).not.toBe(original);

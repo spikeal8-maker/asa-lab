@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ARDUINO_BLOCK_SUPPORT, ARDUINO_TEXT_COMMAND_SUPPORT } from '@asa-lab/electronics';
 import { ARDUINO_COMPLETIONS } from '../arduino-source-language';
 import webViteConfig from '../../../vite.config';
@@ -18,7 +18,9 @@ const blocksSource = [
 const blockUiSource = ['arduino-block-ui.ts', 'arduino-block-appearance.ts']
   .map((file) => readFileSync(resolve(electronicsRoot, file), 'utf8'))
   .join('\n');
-const panelSource = readFileSync(resolve(electronicsRoot, 'ArduinoCodePanel.tsx'), 'utf8');
+const panelShell = readFileSync(resolve(electronicsRoot, 'ArduinoCodePanel.tsx'), 'utf8');
+const blockEditor = readFileSync(resolve(electronicsRoot, 'ArduinoBlocksEditor.tsx'), 'utf8');
+const panelSource = [panelShell, blockEditor].join('\n');
 const serialMonitorSource = readFileSync(
   resolve(electronicsRoot, 'ArduinoSerialMonitor.tsx'),
   'utf8',
@@ -45,6 +47,28 @@ const editorSource = readFileSync(
 const css = readFileSync(resolve(electronicsRoot, 'workbench.css'), 'utf8');
 
 describe('Arduino programming room contract', () => {
+  it('warms blocks only for block programs and shares the import across both block modes', async () => {
+    const load = vi.fn(() => ({}));
+    vi.doMock('../ArduinoBlocksEditor', load);
+    vi.doMock('scratch-blocks', () => {
+      throw new Error('Text editor imported Scratch');
+    });
+    try {
+      const { warmArduinoBlocks } = await import('../ArduinoCodePanel');
+      await warmArduinoBlocks({ arduinoSource: 'void setup(){}' });
+      await warmArduinoBlocks({ arduinoCodeMode: 'text', arduinoWorkspace: '{}' });
+      expect(load).not.toHaveBeenCalled();
+      await Promise.all([
+        warmArduinoBlocks(undefined),
+        warmArduinoBlocks({ arduinoCodeMode: 'blocks-text' }),
+      ]);
+      expect(load).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doUnmock('../ArduinoBlocksEditor');
+      vi.doUnmock('scratch-blocks');
+    }
+  });
+
   it('keeps shared static block metadata outside the executable solver chunk', () => {
     if (typeof webViteConfig !== 'function') throw new Error('Expected the canonical Vite config');
     const config = webViteConfig({ command: 'build', mode: 'production' });
@@ -169,7 +193,8 @@ describe('Arduino programming room contract', () => {
     expect(panelSource).toContain('ARDUINO_PALETTE_VISUAL_BASELINE = 1.25');
     expect(panelSource).toContain('arduino-palette-scale-v2');
     expect(panelSource).toContain("getFlyoutScale'");
-    expect(editorSource).toContain('loadArduinoCodePanel().then');
+    expect(editorSource).toMatch(/loadArduinoCodePanel\(\)\s*\.then/);
+    expect(editorSource).toContain('if (!firstBoard || codePanelMounted) return;');
     expect(editorSource).toContain('codePanelMounted ?');
     expect(css).toContain('.arduino-code-panel.closed');
     expect(css).toContain('.arduino-palette-scale');

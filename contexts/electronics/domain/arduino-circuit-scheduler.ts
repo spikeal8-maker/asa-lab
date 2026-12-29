@@ -65,6 +65,7 @@ import {
   compileQualityTopology,
   transientNumbers,
   verifyCircuitQuality,
+  createPrivatePassiveScanVerifier,
   verifyPassiveScanCurrents,
   createArduinoQualityTraversal,
   createArduinoCheckpointQuality,
@@ -410,10 +411,14 @@ interface ClockObservers {
   readonly invalidateRawDisplayState?: () => void;
   rawDisplayInitialObserved?: boolean;
 }
+interface PrivateScanBank extends ScanBank {
+  readonly verifyCurrents: typeof verifyPassiveScanCurrents;
+}
+
 interface ClockPreparation {
   readonly standalone: boolean;
   readonly piezo: boolean;
-  bank?: ScanBank | undefined;
+  bank?: PrivateScanBank | undefined;
   readonly sourceSupport: Map<string, ReturnType<typeof analyseArduinoSourceSupport>>;
   activeDocument?: ElectronicsDocument;
   appliedInputs?: number;
@@ -460,15 +465,14 @@ function matchesOwnedRuntime(
     : arduinoRuntimeStateMatchesProgram(source, state);
 }
 
-// A single verified layout per live Worker owner (or in-process document).
-// There is no global cache of projects, controller state or mutable results.
+// One verified layout per live worker or in-process document. No global project cache.
 const scanLayouts = new WeakMap<
   object,
   {
     document: ElectronicsDocument;
     compiled: ReturnType<typeof compileCircuit>;
     digest: string;
-    bank: ScanBank;
+    bank: PrivateScanBank;
   }
 >();
 
@@ -506,7 +510,10 @@ export function createOwnedArduinoCircuitClockRequest(
       const digest = simulationInputDigest(document, 0);
       validatedDigest = check() || canRetainScan() ? digest : undefined;
       if (canRetainScan()) {
-        const bank: ScanBank = { points: new Map() };
+        const bank: PrivateScanBank = {
+          points: new Map(),
+          verifyCurrents: createPrivatePassiveScanVerifier(),
+        };
         scanLayout = { document: structuredClone(document), compiled, digest, bank };
         scanLayouts.set(owner, scanLayout);
       }
@@ -555,7 +562,7 @@ function createArduinoCircuitClockRequest(
   observeSevenSegmentTemporal = false,
   electricalTemplateOwner?: ArduinoElectricalTemplateOwner,
   sleepingPrefix?: ArduinoSleepingPhysicsPrefix,
-  bank?: ScanBank,
+  bank?: PrivateScanBank,
   scanCircuit?: ReturnType<typeof compileCircuit>,
 ) {
   let collector =
@@ -1361,6 +1368,7 @@ function* iterateArduinoCircuitClock(
     passiveReader && ownedPreparation?.bank && boards.length === 1
       ? createScanInstructionStepper()
       : advanceClockedArduinoRuntime;
+  const verifyScan = ownedPreparation?.bank?.verifyCurrents ?? verifyPassiveScanCurrents;
   const passiveSample = (time: number) => {
     if (!passiveReader || !scanQuality || !physicalState || solveDocument !== activeDocument)
       return undefined;
@@ -1373,7 +1381,7 @@ function* iterateArduinoCircuitClock(
       (components, runtime) =>
         !!qualityCircuit &&
         !!physicalState &&
-        verifyPassiveScanCurrents(
+        verifyScan(
           activeDocument,
           qualityCircuit,
           {

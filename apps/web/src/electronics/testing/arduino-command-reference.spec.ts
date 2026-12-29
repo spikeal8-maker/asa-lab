@@ -3,8 +3,10 @@ import {
   ARDUINO_LANGUAGE_FEATURE_SUPPORT,
   ARDUINO_TEXT_COMMAND_SUPPORT,
   type ArduinoTextCommand,
+  analyseArduinoSourceSupport,
   parseElectronicsDocument,
 } from '@asa-lab/electronics';
+import { arduinoCompletionsAt } from '../arduino-source-language';
 import { advanceElectronicsToHorizon } from '@asa-lab/electronics/engine';
 import {
   ARDUINO_COMMAND_REFERENCE,
@@ -42,7 +44,8 @@ describe('Arduino command reference', () => {
       ['logical-and', 'supported'],
       ['type-int', 'supported'],
       ['for', 'limited'],
-      ['type-text', 'unsupported'],
+      ['type-char', 'limited'],
+      ['type-text', 'limited'],
       ['switch', 'limited'],
     ]) {
       expect(
@@ -66,7 +69,7 @@ describe('Arduino command reference', () => {
 
   it('uses plain-language status labels', () => {
     expect(arduinoSupportStatusLabel('supported')).toBe('Работает');
-    expect(arduinoSupportStatusLabel('limited')).toBe('Особенности симуляции');
+    expect(arduinoSupportStatusLabel('limited')).toBe('Работает с ограничениями');
     expect(arduinoSupportStatusLabel('unsupported')).toBe('Не исполняется');
   });
 
@@ -83,7 +86,21 @@ describe('Arduino command reference', () => {
     }
   });
 
-  it.each(ARDUINO_REFERENCE_ENTRIES.filter((entry) => entry.status !== 'unsupported'))(
+  it.each(['char', 'String'])(
+    'offers %s as a distinct bounded type in the reference and completions',
+    (label) => {
+      const entry = filterArduinoCommandReference(label, 'types').find(
+        (item) => item.command === label,
+      );
+      expect(entry?.status).toBe('limited');
+      expect(entry?.summary).toContain(label === 'char' ? '−128' : '1024');
+      expect(arduinoCompletionsAt(label.slice(0, 3), 3)?.items).toContainEqual(
+        expect.objectContaining({ label, support: 'limited', insertText: label }),
+      );
+    },
+  );
+
+  it.each(ARDUINO_REFERENCE_ENTRIES)(
     'executes example $id in its documented declaration/setup context',
     (entry) => {
       const globals =
@@ -95,6 +112,11 @@ describe('Arduino command reference', () => {
           : entry.command === 'loop'
             ? `void setup(){pinMode(13,OUTPUT);}\n${entry.example}`
             : `${entry.command === 'Servo.h' ? entry.example + '\n' : entry.command.startsWith('Servo') ? servo : ''}${globals}\nvoid setup(){\n${entry.command.startsWith('Servo.') && entry.command !== 'Servo.attach' ? 'servo.attach(9);' : ''}\n${entry.command === 'Servo.h' ? '' : entry.example}\n}\nvoid loop(){delay(10);}`;
+      expect(entry.status).not.toBe('unsupported');
+      expect(
+        analyseArduinoSourceSupport(source).filter((d) => d.status === 'unsupported'),
+        source,
+      ).toEqual([]);
       const parsed = parseElectronicsDocument({
         schemaVersion: 2,
         connections: [],
@@ -125,6 +147,10 @@ describe('Arduino command reference', () => {
       }
       if (entry.command === 'Servo.detach')
         expect(runtime.servo?.objects.servo.attached).toBe(false);
+      if (entry.command === 'char' || entry.command === 'String')
+        expect(runtime.serial?.tx.map((event: { text: string }) => event.text)).toEqual([
+          entry.command === 'char' ? 'A\n' : 'Pin 13\n',
+        ]);
       if (entry.command === 'Serial.print')
         expect(runtime.serial?.tx.map((event: { text: string }) => event.text)).toEqual(['42']);
       if (entry.command === 'Serial.println')

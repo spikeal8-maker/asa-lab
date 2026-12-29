@@ -1227,6 +1227,43 @@ describe('one early elapsed optical phase', () => {
     expect(presenter.reanchorCount).toBe(0);
   });
 
+  it.each([
+    { paintCost: 3_200, deferred: false },
+    { paintCost: 400, deferred: true },
+  ])(
+    'reserves the observed post-RAF cost of a between-frame HIGH ($paintCost µs)',
+    ({ paintCost, deferred }) => {
+      const presenter = withDarkFrame();
+      const high = accepted(0, 900, [point(0, 0), point(2, 80), point(900, 80)]);
+      presenter.accept(solved(high), high, 9_900);
+      const first = presenter.prepareElapsedFrame(9_900)!;
+      expect(presenter.acknowledgeFrame(first, 22_000, true)).toBe(true);
+      expect(presenter.prepareFrame(30_700)).toBeNull();
+      presenter.confirmVisiblePulse(first, 30_700 + paintCost);
+      // The first reserved refresh has no synchronous mount cost. Ignoring
+      // its actual paint tail can incorrectly spend the next refresh too.
+      const steady = accepted(900, 9_975_500, [point(900, 80), point(9_975_500, 80)]);
+      presenter.accept(solved(steady), steady, 9_977_500);
+      drawFrame(presenter, 9_991_400);
+      const low = accepted(9_975_500, 10_000_300, [
+        point(9_975_500, 80),
+        point(10_000_004, 0),
+        point(10_000_300, 0),
+      ]);
+      presenter.accept(solved(low), low, 10_003_500);
+      expect(presenter.prepareElapsedFrame(10_003_500)).toBeNull();
+      const due = presenter.prepareFrame(10_007_900, 20_000_007);
+      expect(due === null).toBe(deferred);
+      expect(presenter.arduinoLStates().get('uno')).toBe(true);
+      const next = due ?? presenter.prepareFrame(10_024_600)!;
+      expect(next.brightness.get('led')).toBe(0);
+      expect(next.arduinoLStates.get('uno')).toBe(false);
+      expect(presenter.acknowledgeFrame(next, deferred ? 10_025_000 : 10_019_000, true)).toBe(true);
+      expect(presenter.presentedMicroseconds).toBe(10_000_300);
+      expect(presenter.reanchorCount).toBe(0);
+    },
+  );
+
   it('avoids shortening a steady five-second phase by two refreshes after a late commit', () => {
     const presenter = withDarkFrame();
     const change = (from: number, at: number, level: number) => {

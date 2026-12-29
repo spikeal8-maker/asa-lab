@@ -10,6 +10,8 @@ components:
     - docs/product/electronics/ASA_ELECTRONICS_OPTIMIZATION_PLAN_V2.md#8-e-opt-5--arduino-runtime-hardening
     sources:
     - contexts/electronics/domain/arduino-program-runtime.ts
+    - contexts/electronics/domain/arduino-text.ts
+    - contexts/electronics/domain/arduino-expressions.ts
     - contexts/electronics/domain/arduino-user-functions.ts
     - contexts/electronics/domain/arduino-switch-syntax.ts
     - contexts/electronics/domain/arduino-values.ts
@@ -17,6 +19,7 @@ components:
     - contexts/electronics/domain/arduino-model.ts
     tests:
     - contexts/electronics/testing/arduino-correctness.spec.ts
+    - contexts/electronics/testing/arduino-text.spec.ts
     - contexts/electronics/testing/arduino-user-functions.spec.ts
     - contexts/electronics/testing/arduino-switch.spec.ts
     - contexts/electronics/testing/fixtures/arduino-switch-display.ts

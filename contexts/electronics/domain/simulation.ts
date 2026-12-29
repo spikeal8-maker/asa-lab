@@ -428,9 +428,7 @@ export function verifyComponentCurrents(
 
 type ScanWiring = Pick<NonNullable<ScanBank['wiring']>, 'topology' | 'terminalNodes'>;
 
-/** The passive scanner recombines private, already solved rows. Validate each
- * row in place without flattening all its numbers into another large array.
- * Keep the public projection (including Array species) and all balance checks. */
+/** Borrowed observations are always checked in full, even if a caller edits a row in place. */
 export function verifyPassiveScanCurrents(
   document: ElectronicsDocument,
   compiled: NumericalCircuitTopology,
@@ -438,13 +436,47 @@ export function verifyPassiveScanCurrents(
   options: SimulationOptions,
   wiring?: ScanWiring,
 ): SimulationQuality {
+  return verifyScanReading(document, compiled, result, options, wiring);
+}
+
+/** Only for the private structured clones from createScanProjection. Each layout
+ * owns its verifier. No solved frame, controller state or KCL result is cached. */
+export function createPrivatePassiveScanVerifier(): typeof verifyPassiveScanCurrents {
+  const checked = new WeakMap<ComponentResult, number>();
+  return (document, compiled, result, options, wiring) =>
+    verifyScanReading(document, compiled, result, options, wiring, checked);
+}
+
+function verifyScanReading(
+  document: ElectronicsDocument,
+  compiled: NumericalCircuitTopology,
+  result: ComponentReading,
+  options: SimulationOptions,
+  wiring?: ScanWiring,
+  checked?: WeakMap<ComponentResult, number>,
+): SimulationQuality {
   let finite = stateNumbers(result).every(Number.isFinite);
   let maxCurrent = 0;
   for (const row of result.components) {
-    if (finite) finite = numericComponentRow(row).every(Number.isFinite);
-    if (row.terminalCurrents)
-      for (const value of Object.values(row.terminalCurrents))
-        maxCurrent = Math.max(maxCurrent, Math.abs(value ?? 0));
+    let peak = checked?.get(row);
+    if (peak === undefined) {
+      if (finite) finite = numericComponentRow(row).every(Number.isFinite);
+      peak = 0;
+      if (row.terminalCurrents)
+        for (const value of Object.values(row.terminalCurrents))
+          peak = Math.max(peak, Math.abs(value ?? 0));
+      if (checked && finite) {
+        // The wiper and Uno pin readings get new rows. Unchanged rows may be
+        // shared across digits. Lock every numeric record before retaining proof.
+        Object.freeze(row.terminalVoltages);
+        Object.freeze(row.terminalCurrents);
+        Object.freeze(row.branchCurrents);
+        Object.freeze(row.branchBrightness);
+        Object.freeze(row);
+        checked.set(row, peak);
+      }
+    }
+    maxCurrent = Math.max(maxCurrent, peak);
   }
   // A wiper edit can reuse pin indices, but only within this exact private netlist.
   const pins = wiring?.topology === compiled.netlist ? wiring.terminalNodes : undefined;

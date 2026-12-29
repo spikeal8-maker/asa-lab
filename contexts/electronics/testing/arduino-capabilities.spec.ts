@@ -32,7 +32,8 @@ describe('Arduino capability contract', () => {
     expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT['logical-or'].status).toBe('supported');
     expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT.for.status).toBe('limited');
     expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT['type-int'].status).toBe('supported');
-    expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT['type-text'].status).toBe('unsupported');
+    expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT['type-char'].status).toBe('limited');
+    expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT['type-text'].status).toBe('limited');
     expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT.switch.status).toBe('limited');
   });
 
@@ -212,17 +213,53 @@ void loop(){foo.write(90);}`);
     );
   });
 
-  it('fails closed for unsupported text types', () => {
+  it('recognises char casts and bounded String expressions, including chained calls', () => {
     const diagnostics = analyseArduinoSourceSupport(`
-      String message = "ready";
+      String message = "  go ";
       char marker = 'A';
       void loop() {
-        if (digitalRead(2)) { digitalWrite(13, HIGH); }
-        else if (digitalRead(3)) { digitalWrite(13, LOW); }
+        message.trim();
+        message.toUpperCase();
+        message += char(66);
+        message.concat((char)67);
+        message.replace("GO", "D");
+        message.toLowerCase();
+        message.remove(1);
+        String digits = String(13);
+        int pin = digits.substring(0).toInt();
+        float value = String(1.25, 2).toFloat();
+        bool check = message[0] == message.charAt(0) && message.length() == 1;
+        if (message.startsWith("d") && message.endsWith("d") && message.indexOf(marker) < 0 &&
+          message.equals("d") && message.equalsIgnoreCase("D")) { digitalWrite(pin, HIGH); }
       }
     `);
+    expect(diagnostics.filter((entry) => entry.status === 'unsupported')).toEqual([]);
+    expect(diagnostics.filter((entry) => entry.code === 'bounded-text')).toMatchObject([
+      { line: 2, status: 'limited', message: expect.stringContaining('1024') },
+      { line: 3, status: 'limited', message: expect.stringContaining('−128') },
+    ]);
+  });
 
-    expect(diagnostics.filter((entry) => entry.code === 'unsupported-syntax')).toHaveLength(2);
-    expect(diagnostics.every((entry) => entry.status === 'unsupported')).toBe(true);
+  it.each([
+    ['String s; s.unsupported();', 'member-call'],
+    ['String s; s.Length();', 'member-call'],
+    ['int n=1; int x=n.length();', 'member-call'],
+    ['int n=String(13).mystery();', 'member-call'],
+    ['int n=length();', 'unknown-call'],
+    ['String s; int n=s.substring();', 'syntax-error'],
+    ["char c='Я';", 'syntax-error'],
+  ])('blocks invalid text or receiver in %s', (body, code) => {
+    const diagnostics = analyseArduinoSourceSupport('void loop(){' + body + '}');
+    expect(diagnostics).toContainEqual(expect.objectContaining({ code, status: 'unsupported' }));
+  });
+
+  it('ignores declarations and calls inside quoted text and comments', () => {
+    const diagnostics = analyseArduinoSourceSupport(`
+      // String fake; fake.mystery();
+      void setup(){ Serial.begin(9600); Serial.println("char String(1).bad()"); }
+    `);
+    expect(
+      diagnostics.some((entry) => entry.status === 'unsupported' || entry.code === 'bounded-text'),
+    ).toBe(false);
   });
 });
