@@ -38,11 +38,63 @@ import {
   upgradeRoboticsProjectToV3,
   type RoboticsProject,
 } from './robotics-project';
+import { resetLayout, type FieldChange } from './studio-field-reset';
 import { projectDrive, worldForDrivePack } from './studio-dynamics';
 import type { RoboticsWorldDocument } from './world';
 import { isRoboticsWorldV3, parseRoboticsWorldDocument } from './world';
 
 const HISTORY_LIMIT = 80;
+type FieldRevision = { project: RoboticsProject; displaced: RoboticsWorldDocument | null };
+
+function fieldProjectFor(project: RoboticsProject, displaced: RoboticsWorldDocument | null) {
+  if (!displaced) return project;
+  if (project.studioDrive?.active) return { ...project, world: displaced };
+  const sensor = project.circuit.components.find(
+    (part) => part.id === displaced.bindings.distanceSensorId,
+  );
+  // A stopped Arduino circuit may be incomplete while its sensor is replaced.
+  // Normal binding validation still blocks a run until the circuit is repaired.
+  if (
+    sensor?.componentTypeId !== 'ultrasonic-hc-sr04' &&
+    sensor?.componentTypeId !== 'ultrasonic-sensor'
+  )
+    return { ...project, world: displaced };
+  return withRoboticsWorld(project, displaced);
+}
+
+// A code or wiring edit starts from the displayed circuit. Do not copy
+// temporary range readings back into the saved starting circuit.
+function authoredCircuit(
+  base: RoboticsProject,
+  live: RoboticsProject,
+  input: SchematicDocument,
+): SchematicDocument {
+  if (base.circuit === live.circuit) return input;
+  const id = base.world.bindings.distanceSensorId;
+  const original = base.circuit.components.find((part) => part.id === id);
+  const measured = live.circuit.components.find((part) => part.id === id);
+  if (!original || !measured?.stateProperties) return input;
+  const readings = measured.stateProperties;
+  const baseline = original.stateProperties;
+  return {
+    ...input,
+    components: input.components.map((part) => {
+      if (part.id !== id || part.componentTypeId !== original.componentTypeId) return part;
+      const stateProperties = { ...part.stateProperties };
+      for (const key of ['distanceMeters', 'echoAvailable'] as const) {
+        if (stateProperties[key] !== readings[key]) continue;
+        if (baseline && key in baseline) Object.assign(stateProperties, { [key]: baseline[key] });
+        else Reflect.deleteProperty(stateProperties, key);
+      }
+      if (!baseline && !Object.keys(stateProperties).length) {
+        const restored = { ...part };
+        delete restored.stateProperties;
+        return restored;
+      }
+      return { ...part, stateProperties };
+    }),
+  };
+}
 // PostgreSQL JSONB may return object keys in a different order. Only comparisons
 // use canonical keys; the attempted API payload stays byte-for-byte retryable.
 const bytes = (value: unknown): string =>
@@ -81,7 +133,15 @@ export function useRoboticsSource(
 ) {
   const [robotProject, setRobotProject] = useState(() => cloneJson(initialProject));
   const sourceRef = useRef(robotProject);
-  const historyRef = useRef({ entries: [robotProject], cursor: 0 });
+  // The field and both engines see temporary contacts. All persistence
+  // adapters, drafts and project previews see only the authored project.
+  const [fieldProject, setFieldProject] = useState(robotProject);
+  const fieldRef = useRef(fieldProject);
+  const getFieldProject = useCallback(() => fieldRef.current, []);
+  const historyRef = useRef<{ entries: FieldRevision[]; cursor: number }>({
+    entries: [{ project: robotProject, displaced: null }],
+    cursor: 0,
+  });
   const [notice, setNotice] = useState<string | null>(null);
   const [simulationRunning, setSimulationRunning] = useState(false);
   const runningRef = useRef(false);
@@ -115,18 +175,61 @@ export function useRoboticsSource(
     programRevisionRef.current += 1;
     setProgramRevision(programRevisionRef.current);
   }, []);
-  const publish = useCallback((next: RoboticsProject, record = true): void => {
-    if (bytes(next) === bytes(sourceRef.current)) return;
-    sourceRef.current = next;
-    if (record) {
-      const history = historyRef.current;
-      const entries = [...history.entries.slice(0, history.cursor + 1), cloneJson(next)].slice(
-        -HISTORY_LIMIT,
-      );
-      historyRef.current = { entries, cursor: entries.length - 1 };
+  const publish = useCallback(
+    (
+      next: RoboticsProject,
+      record = true,
+      displaced: RoboticsWorldDocument | null = next.world === sourceRef.current.world &&
+      fieldRef.current !== sourceRef.current
+        ? fieldRef.current.world
+        : null,
+    ): void => {
+      const changed = bytes(next) !== bytes(sourceRef.current);
+      const authored = changed ? next : sourceRef.current;
+      const overlay =
+        displaced && displaced !== authored.world && bytes(displaced) !== bytes(authored.world)
+          ? displaced
+          : null;
+      if (!changed && bytes(overlay ?? authored.world) === bytes(fieldRef.current.world)) return;
+      const visible = fieldProjectFor(authored, overlay);
+      if (record) {
+        const history = historyRef.current;
+        const project = changed ? cloneJson(authored) : history.entries[history.cursor]!.project;
+        const entries = [
+          ...history.entries.slice(0, history.cursor + 1),
+          { project, displaced: overlay },
+        ].slice(-HISTORY_LIMIT);
+        historyRef.current = { entries, cursor: entries.length - 1 };
+      }
+      sourceRef.current = authored;
+      fieldRef.current = visible;
+      setFieldProject(visible);
+      if (changed) {
+        optionsRef.current.onChange?.(authored);
+        setRobotProject(authored);
+      }
+    },
+    [],
+  );
+  const restoreField = useCallback((displaced?: RoboticsWorldDocument) => {
+    const visible = fieldProjectFor(sourceRef.current, displaced ?? null);
+    // Drop contact-only undo steps and stale redo positions after a full
+    // reset. Never undo manual placements, program edits or assembly changes.
+    const history = historyRef.current;
+    if (!displaced) {
+      const entries: FieldRevision[] = [];
+      let cursor = 0;
+      history.entries.forEach(({ project }, i) => {
+        if (entries.at(-1)?.project !== project) entries.push({ project, displaced: null });
+        if (i === history.cursor) cursor = entries.length - 1;
+      });
+      historyRef.current = { entries, cursor };
+    } else {
+      history.entries[history.cursor]!.displaced = displaced;
     }
-    optionsRef.current.onChange?.(next);
-    setRobotProject(next);
+
+    fieldRef.current = visible;
+    setFieldProject(visible);
   }, []);
   const getCurrentProject = useCallback(() => sourceRef.current, []);
   // The worker and workbench must see the same circuit object for a given authored
@@ -147,8 +250,8 @@ export function useRoboticsSource(
     }
     return cached;
   }, []);
-  const prepared = prepare(robotProject);
-  const getCurrentDocument = useCallback(() => prepare(sourceRef.current).circuit, [prepare]);
+  const prepared = prepare(fieldProject);
+  const getCurrentDocument = useCallback(() => prepare(fieldRef.current).circuit, [prepare]);
   const setStudioAssembly = useCallback(
     (value: StudioAssemblyDocument): boolean => {
       if (runningRef.current || mechanicalLock.current) return false;
@@ -238,7 +341,8 @@ export function useRoboticsSource(
       const circuit = next.simulation.running
         ? { ...next, simulation: { ...next.simulation, running: false } }
         : next;
-      publish({ ...sourceRef.current, circuit });
+      const base = sourceRef.current;
+      publish({ ...base, circuit: authoredCircuit(base, fieldRef.current, circuit) });
       if (message) setNotice(message);
     },
     [publish],
@@ -263,13 +367,16 @@ export function useRoboticsSource(
     [flushProgram, publish, replaceProgram],
   );
   const setWorld = useCallback(
-    (world: RoboticsWorldDocument): boolean => {
+    (input: RoboticsWorldDocument, change: FieldChange = 'edit'): boolean => {
       if (runningRef.current || mechanicalLock.current) {
         setNotice('Остановите моделирование, чтобы изменить поле.');
         return false;
       }
       try {
         const authored = sourceRef.current;
+        const live = parseRoboticsWorldDocument(input);
+        if (!live.ok) throw new Error(live.message);
+        const world = resetLayout(authored.world, fieldRef.current.world, live.world, change);
         if (worldForDrivePack(world, authored.studioAssembly) !== world)
           throw Error(
             'Для нескольких ведущих осей нужна динамика 3D. Сначала выберите одну ось в разделе «Робот».',
@@ -277,13 +384,15 @@ export function useRoboticsSource(
         if (authored.studioDrive?.active) {
           // Studio derives its preview from the published world. Incomplete builds
           // and mechanical models can edit the field without an Arduino sensor.
-          const parsed = parseRoboticsWorldDocument(world);
-          if (!parsed.ok) throw new Error(parsed.message);
-          if ((authored.schemaVersion === 3) !== isRoboticsWorldV3(parsed.world))
+          if ((authored.schemaVersion === 3) !== isRoboticsWorldV3(world))
             throw new Error('Версия поля не совпадает с версией проекта.');
-          publish({ ...authored, world: parsed.world });
+          publish({ ...authored, world }, true, live.world);
         } else {
-          publish(withRoboticsWorld(authored, world));
+          publish(
+            world === authored.world ? authored : withRoboticsWorld(authored, world),
+            true,
+            live.world,
+          );
         }
         return true;
       } catch (reason) {
@@ -302,10 +411,15 @@ export function useRoboticsSource(
     flushProgram();
     try {
       const history = historyRef.current;
-      const entries = history.entries.map(upgradeRoboticsProjectToV3);
-      const next = upgradeRoboticsProjectToV3(sourceRef.current);
+      const entries = history.entries.map(({ project, displaced }) => ({
+        project: upgradeRoboticsProjectToV3(project),
+        displaced: displaced
+          ? upgradeRoboticsProjectToV3({ ...project, world: displaced }).world
+          : null,
+      }));
+      const next = entries[history.cursor]!.project;
       historyRef.current = { entries, cursor: history.cursor };
-      publish(next, false);
+      publish(next, false, entries[history.cursor]!.displaced);
       setNotice('Расширенное поле включено. Выбран учебный режим; динамика доступна в настройках.');
       return true;
     } catch (reason) {
@@ -321,13 +435,16 @@ export function useRoboticsSource(
       optionsRef.current.beforeHistoryChange?.();
       flushProgram();
       const history = historyRef.current;
-      const target = history.entries[history.cursor + direction];
+      const revision = history.entries[history.cursor + direction];
+      if (!revision) return false;
+      const target = revision.project;
       const current = sourceRef.current;
-      if (!target || (allow && !allow(current.circuit, target.circuit))) return false;
+      if (allow && !allow(current.circuit, target.circuit)) return false;
       if (
         (runningRef.current || mechanicalLock.current) &&
         (!allow ||
           JSON.stringify(current.world) !== JSON.stringify(target.world) ||
+          bytes(fieldRef.current.world) !== bytes(revision.displaced ?? target.world) ||
           bytes(current.studioAssembly) !== bytes(target.studioAssembly) ||
           JSON.stringify(current.studioDrive) !== JSON.stringify(target.studioDrive))
       )
@@ -340,6 +457,7 @@ export function useRoboticsSource(
             circuit: retainAnnotationVersion(current.circuit, cloneJson(target.circuit)),
           },
           false,
+          revision.displaced,
         ),
       );
       setNotice(direction < 0 ? 'Изменение отменено.' : 'Изменение повторено.');
@@ -362,8 +480,13 @@ export function useRoboticsSource(
       replaceProgram(() => {
         sourceRef.current = cloneJson(project);
         setRobotProject(sourceRef.current);
+        fieldRef.current = sourceRef.current;
+        setFieldProject(sourceRef.current);
       });
-      historyRef.current = { entries: [sourceRef.current], cursor: 0 };
+      historyRef.current = {
+        entries: [{ project: sourceRef.current, displaced: null }],
+        cursor: 0,
+      };
       setOpenRevision((value) => value + 1);
     },
     [replaceProgram],
@@ -381,10 +504,10 @@ export function useRoboticsSource(
       return;
     }
     flushProgram();
-    const effective = prepare(sourceRef.current);
+    const effective = prepare(fieldRef.current);
     const error =
       effective.error ??
-      validateRoboticsBindings({ ...sourceRef.current, circuit: effective.circuit });
+      validateRoboticsBindings({ ...fieldRef.current, circuit: effective.circuit });
     if (error) {
       setNotice(error);
       return;
@@ -413,6 +536,9 @@ export function useRoboticsSource(
   }, []);
   return {
     robotProject,
+    fieldProject,
+    getFieldProject,
+    restoreField,
     getCurrentProject,
     getCurrentDocument,
     loadStudioTask,
@@ -421,7 +547,7 @@ export function useRoboticsSource(
     lockAssembly,
     setStudioDrive,
     studioDriveError: prepared.error,
-    getCurrentStudioDriveError: () => prepare(sourceRef.current).error,
+    getCurrentStudioDriveError: () => prepare(fieldRef.current).error,
     enableExtendedField,
     publish,
     replaceDocument,
@@ -458,7 +584,10 @@ export interface RoboticsProjectController {
   readonly loadStudioTask: (
     make: (project: RoboticsProject) => ReturnType<typeof parseRoboticsProject>,
   ) => boolean;
-  readonly setWorld: (world: RoboticsWorldDocument) => boolean;
+  readonly fieldProject: RoboticsProject;
+  readonly getFieldProject: () => RoboticsProject;
+  readonly restoreField: (displaced?: RoboticsWorldDocument) => void;
+  readonly setWorld: (world: RoboticsWorldDocument, change?: FieldChange) => boolean;
   readonly lockAssembly: (active: boolean) => void;
   readonly setStudioAssembly: (value: StudioAssemblyDocument) => boolean;
   readonly setStudioDrive: (program: StudioDriveProgram) => boolean;

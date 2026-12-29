@@ -7,6 +7,8 @@ import {
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
+import { sweepEditorRobot } from '@asa-lab/robotics/world-authoring';
+import { createRoboticsBall } from '@asa-lab/robotics/world-document';
 import { api, type ApiResult, type Project, type ProjectDraft } from '../../api';
 import * as diagnostics from '../../client-diagnostics';
 import {
@@ -143,6 +145,62 @@ afterEach(() => {
 });
 
 describe('account robotics whole-document project host', () => {
+  it('keeps robot contacts out of recovery and minute autosave, then accepts a direct placement', async () => {
+    mount();
+    const before = host.getCurrentProject();
+    const ball = createRoboticsBall('test-ball', { xMeters: 1, yMeters: 1 });
+    const layout = {
+      ...before.world,
+      initialPose: { xMeters: 0.5, yMeters: 1, headingRadians: 0 },
+      field: {
+        ...before.world.field,
+        widthMeters: 4,
+        heightMeters: 3,
+        obstacles: [],
+        floorMarks: [],
+        balls: [ball],
+        bodies: [],
+      },
+    };
+    act(() => {
+      expect(host.setWorld(layout, 'replace')).toBe(true);
+      const next = sweepEditorRobot(host.getFieldProject().world, {
+        ...layout.initialPose,
+        xMeters: 1.55,
+      });
+      expect(next.field.balls[0]!.xMeters).toBeGreaterThan(1.55);
+      expect(host.setWorld(next, 'robot')).toBe(true);
+    });
+    const saved = host.getCurrentProject();
+    expect(saved.world.field.balls[0]!.xMeters).toBe(1);
+    expect(saved.world.initialPose.xMeters).toBeCloseTo(1.55);
+    expect(readLocalProjectDraft(localStorage, id, 'robotics', owner, 'account')?.document).toEqual(
+      saved,
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(saves).toHaveBeenCalledTimes(1);
+    expect(saves.mock.calls[0]![1]).toEqual(saved);
+    const visible = host.getFieldProject().world;
+    const displaced = visible.field.balls[0]!;
+    expect(displaced.xMeters).toBeGreaterThan(1.55);
+    act(() => {
+      expect(
+        host.setWorld({
+          ...visible,
+          field: { ...visible.field, balls: [{ ...displaced, yMeters: 1.7 }] },
+        }),
+      ).toBe(true);
+      host.restoreField();
+    });
+    expect(host.getCurrentProject().world.field.balls[0]).toMatchObject({
+      xMeters: displaced.xMeters,
+      yMeters: 1.7,
+    });
+    expect(host.fieldProject.world).toEqual(host.getCurrentProject().world);
+    await act(async () => vi.advanceTimersByTimeAsync(60000));
+    expect(saves.mock.calls[1]![1]).toEqual(host.getCurrentProject());
+  });
+
   it('rejects oversize C++ and Python buffers before recording or saving the authored program', () => {
     mount();
     const before = host.getCurrentProject();
