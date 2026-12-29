@@ -38,7 +38,10 @@ describe('ROBOTICS-FIELD-DOCK-001 source invariants', () => {
 
   it('retains the existing camera and document commit mechanisms', () => {
     expect(editor).toContain('const cameraControl = useFieldCamera(');
-    expect(editor).toContain('if (!onCommit(parsed.world))');
+    expect(editor).toContain('if (!onCommit(parsed.world, change))');
+    expect(editor).toContain("current.key === 'robot' ? 'robot' : 'edit'");
+    expect(editor).toContain("commit(next, 'replace')");
+    expect(editor).toContain('exportRoboticsField(savedWorld ?? world)');
     expect(editor).toContain('onClick={onUndo}');
   });
 });

@@ -873,12 +873,7 @@ export function RoboticsWorkspace({
     controller.simulationPacing.read,
     controller.simulationPacing.read,
   );
-  const sourceWorld = local.robotProject.world;
-  const restart = useRef<{ base: RoboticsProject['world']; world: RoboticsProject['world'] }>();
-  function startProject(project: RoboticsProject) {
-    const start = restart.current;
-    return start && start.base === project.world ? { ...project, world: start.world } : project;
-  }
+  const sourceWorld = local.fieldProject.world;
   const [servoDraft, previewServo] = useState<number>();
   useEffect(
     () => previewServo(undefined),
@@ -990,7 +985,7 @@ export function RoboticsWorkspace({
   const previousDynamics = useRef(dynamics);
 
   const resetWorld = useCallback(() => {
-    const current = startProject(local.getCurrentProject());
+    const current = local.getFieldProject();
     // In TT projects the board still supplies the wheel setpoints. Only the
     // mechanical contact model changes, not the board or the Arduino program.
     const build = projectDrive(current);
@@ -1008,10 +1003,9 @@ export function RoboticsWorkspace({
     setWorldState(next);
     setHaltReason(null);
     setLastCommand(null);
-  }, [local.getCurrentProject]);
+  }, [local.getFieldProject]);
 
   useLayoutEffect(() => {
-    if (previousWorld.current !== sourceWorld) restart.current = undefined;
     if (
       (controller.simulationRunning && !previousRun.current) ||
       (!controller.simulationRunning &&
@@ -1252,16 +1246,16 @@ export function RoboticsWorkspace({
   const displayedProject = useMemo(
     () =>
       simple && local.host.document
-        ? { ...local.robotProject, circuit: local.host.document }
-        : local.robotProject,
-    [simple, local.robotProject, local.host.document],
+        ? { ...local.fieldProject, circuit: local.host.document }
+        : local.fieldProject,
+    [simple, local.fieldProject, local.host.document],
   );
   const mechanicalRun = useMechanicalPlayback(
     controller.simulationPacing,
     local.lockAssembly,
     setWorldState,
     halt,
-    local.robotProject,
+    local.fieldProject,
   );
   const shownAssembly =
     mechanicalRun.pose ??
@@ -1309,8 +1303,7 @@ export function RoboticsWorkspace({
         try {
           resetWorld();
           controller.setNotice(null);
-          const current = local.getCurrentProject();
-          mechanicalRun.start(startProject(current), selectedRateRef.current, true, current);
+          mechanicalRun.start(local.getFieldProject(), selectedRateRef.current, true);
         } catch (error) {
           controller.setNotice(
             error instanceof Error ? error.message : 'Не удалось запустить толкатель.',
@@ -1322,12 +1315,12 @@ export function RoboticsWorkspace({
     if (!running) {
       flushProgram();
       controller.cancelFamilyPlacement();
-      const project = local.getCurrentProject();
+      const project = local.getFieldProject();
       if (isMechanical(project)) {
         try {
           resetWorld();
           controller.setNotice(null);
-          mechanicalRun.start(startProject(project), selectedRateRef.current, false, project);
+          mechanicalRun.start(project, selectedRateRef.current);
         } catch (reason) {
           controller.setNotice(reason instanceof Error ? reason.message : 'Выберите программу.');
         }
@@ -1361,18 +1354,25 @@ export function RoboticsWorkspace({
     } else controller.setSimulationRate(rate);
   }
   function returnToStart() {
-    const candidate = restartRoboticsCourse(sourceWorld, worldState);
+    const candidate = restartRoboticsCourse(local.robotProject.world, worldState);
     if (!candidate.ok) {
       controller.setNotice('Нельзя вернуть робота на старт. ' + candidate.message);
       return;
     }
-    restart.current = { base: sourceWorld, world: candidate.world };
+    try {
+      local.restoreField(candidate.world);
+    } catch (reason) {
+      controller.setNotice(
+        reason instanceof Error ? reason.message : 'Нельзя вернуть робота на старт.',
+      );
+      return;
+    }
     mechanicalRun.reset();
     controller.resetSimulation();
     resetWorld();
   }
   function reset() {
-    restart.current = undefined;
+    local.restoreField();
     mechanicalRun.reset();
     controller.resetSimulation();
     resetWorld();
@@ -2011,7 +2011,7 @@ export function RoboticsWorkspace({
           type="button"
           className="robotics-button robotics-reset-button"
           aria-label="Сбросить"
-          title="Сбросить"
+          title="Вернуть робота и предметы на исходные места и обнулить время"
           onClick={reset}
         >
           <SmallIcon name="reset" />
@@ -2288,6 +2288,7 @@ export function RoboticsWorkspace({
             sourceSchemaVersion={local.robotProject.schemaVersion}
             onUpgradeField={local.enableExtendedField}
             world={sourceWorld}
+            savedWorld={local.robotProject.world}
             state={worldState}
             distance={distance}
             running={running}

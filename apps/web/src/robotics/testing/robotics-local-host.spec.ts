@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SchematicDocument } from '../../api';
 import { configureProductionLibrary } from '../../electronics/production-manifest-adapter';
 import { createDefaultRoboticsProject } from '../robotics-project';
+import { sweepEditorRobot } from '@asa-lab/robotics/world-authoring';
+import { createRoboticsBall, createRoboticsBody } from '@asa-lab/robotics/world-document';
 import { bareChassis } from '../studio-garage';
 import { createRoboticsWorldV3Document, createRoboticsWorldDocument } from '../world';
 import { ROBOTICS_LOCAL_PROJECT_KEY, useLocalRoboticsProject } from '../use-local-robotics-project';
@@ -134,6 +136,155 @@ describe('robotics local project host', () => {
       expect(local.getCurrentProject().circuit).toEqual(authoredCircuit);
     },
   );
+
+  it.each(['user', 'round', 'ev3'] as const)(
+    'restores authored positions across pushes, edits, history, save and reopen for %s',
+    async (selected) => {
+      mount();
+      act(() => {
+        expect(local.setStudioDrive({ active: true, source: 'motors.stop()' })).toBe(true);
+        expect(local.setStudioAssembly({ version: 1, selected, arms: {} })).toBe(true);
+      });
+      const project = local.getCurrentProject();
+      const scene = {
+        ...project.world,
+        initialPose: { xMeters: 0.5, yMeters: 1, headingRadians: 0 },
+        field: {
+          ...project.world.field,
+          widthMeters: 3,
+          heightMeters: 2,
+          obstacles: [],
+          floorMarks: [],
+          balls: [createRoboticsBall('ball', { xMeters: 1, yMeters: 1 })],
+          bodies: [createRoboticsBody('box', 'cube', { xMeters: 1.55, yMeters: 1 })],
+        },
+      };
+      act(() => {
+        expect(local.setWorld(scene, 'replace')).toBe(true);
+      });
+      await act(async () => local.host.saveNow());
+      const base = local.getCurrentProject();
+      const moved = sweepEditorRobot(base.world, { ...base.world.initialPose, xMeters: 1 });
+      expect(moved.field.balls[0]!.xMeters).toBeGreaterThan(1.05);
+      act(() => {
+        expect(local.setWorld(moved, 'robot')).toBe(true);
+      });
+      // The robot is on the original spot of the ball. A reset needs the
+      // last valid start, and a contact alone must never dirty the project.
+      expect(local.getCurrentProject()).toBe(base);
+      expect(local.hasUnsavedChanges()).toBe(false);
+      expect(local.fieldProject.world.initialPose.xMeters).toBe(1);
+      expect(local.fieldProject.world.field.balls[0]!.xMeters).toBeGreaterThan(1);
+      act(() => {
+        expect(local.host.undo()).toBe(true);
+      });
+      expect(local.fieldProject.world).toEqual(base.world);
+      act(() => {
+        expect(local.host.redo()).toBe(true);
+      });
+      const shown = local.fieldProject.world;
+      expect(shown.field.balls[0]!.xMeters).toBeGreaterThan(1);
+      const edited = {
+        ...shown,
+        field: {
+          ...shown.field,
+          balls: [
+            { ...shown.field.balls[0]!, label: 'Новый мяч' },
+            createRoboticsBall('added', { xMeters: 2, yMeters: 0.5 }),
+          ],
+          bodies: shown.field.bodies!.map((body) => ({ ...body, yMeters: 1.5 })),
+        },
+      };
+      act(() => {
+        expect(local.setWorld(edited)).toBe(true);
+      });
+      const expected = local.getCurrentProject();
+      expect(expected.world.field.balls[0]).toMatchObject({ label: 'Новый мяч', xMeters: 1 });
+      expect(expected.world.field.balls[1]?.id).toBe('added');
+      expect(expected.world.field.bodies![0]!.yMeters).toBe(1.5);
+      expect(local.fieldProject.world.field.balls[0]!.xMeters).toBeGreaterThan(1);
+      act(() => {
+        expect(local.setStudioDrive({ active: true, source: 'motors.stop()\n' })).toBe(true);
+      });
+      await act(async () => local.host.saveNow());
+      expect(local.fieldProject.world.field.balls[0]!.xMeters).toBeGreaterThan(1);
+      const saved = JSON.parse(localStorage.getItem(ROBOTICS_LOCAL_PROJECT_KEY)!);
+      expect(saved.world.field.balls[0].xMeters).toBe(1);
+      act(() => {
+        local.restoreField();
+      });
+      expect(local.fieldProject.world).toEqual(expected.world);
+      expect(local.hasUnsavedChanges()).toBe(false);
+      act(() => {
+        expect(local.host.undo()).toBe(true);
+      });
+      expect(local.fieldProject.world).toEqual(expected.world);
+      act(() => {
+        expect(local.host.undo()).toBe(true);
+      });
+      expect(local.fieldProject.world).toEqual(base.world);
+      act(() => {
+        expect(local.openSavedProject()).toBe(true);
+      });
+      expect(local.fieldProject.world).toEqual(expected.world);
+      expect(local.fieldProject).toBe(local.robotProject);
+    },
+  );
+
+  it('keeps temporary sonar readings out of Arduino code edits and tolerates sensor replacement', async () => {
+    mount();
+    const world = local.getCurrentProject().world;
+    const scene = {
+      ...world,
+      initialPose: { xMeters: 0.5, yMeters: 1, headingRadians: 0 },
+      field: {
+        ...world.field,
+        widthMeters: 3,
+        heightMeters: 2,
+        obstacles: [],
+        floorMarks: [],
+        balls: [],
+        bodies: [createRoboticsBody('box', 'cube', { xMeters: 1, yMeters: 1 })],
+      },
+    };
+    act(() => {
+      expect(local.setWorld(scene, 'replace')).toBe(true);
+    });
+    const start = local.getCurrentProject();
+    const id = start.world.bindings.distanceSensorId;
+    const sensor = (document: SchematicDocument) =>
+      document.components.find((part) => part.id === id)?.stateProperties;
+    const moved = sweepEditorRobot(start.world, { ...scene.initialPose, xMeters: 1 });
+    act(() => {
+      expect(local.setWorld(moved, 'robot')).toBe(true);
+    });
+    const temporary = sensor(currentDocument());
+    expect(temporary).not.toEqual(sensor(start.circuit));
+    act(() =>
+      local.host.commitDocument(editProgram(currentDocument(), 'void setup() {}\nvoid loop() {}')),
+    );
+    expect(sensor(local.getCurrentProject().circuit)).toEqual(sensor(start.circuit));
+    expect(sensor(currentDocument())).toEqual(temporary);
+    const showing = currentDocument();
+    act(() =>
+      local.host.commitDocument({
+        ...showing,
+        components: showing.components.filter((c) => c.id !== id),
+        connections: showing.connections.filter(
+          (c) => c.from.componentId !== id && c.to.componentId !== id,
+        ),
+      }),
+    );
+    expect(sensor(currentDocument())).toBeUndefined();
+    await act(async () => local.host.toggleSimulation());
+    expect(local.host.simulationRunning).toBe(false);
+    act(() => {
+      expect(local.host.undo()).toBe(true);
+      local.restoreField();
+    });
+    expect(sensor(currentDocument())).toEqual(sensor(start.circuit));
+    expect(local.fieldProject.world).toEqual(start.world);
+  });
 
   it('rejects invalid geometry and implicit field version changes in Studio', () => {
     mount();

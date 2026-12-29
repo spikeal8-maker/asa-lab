@@ -2,7 +2,7 @@
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 import { checkFieldItems } from './studio-field-items.browser.mjs';
-import { checkFieldTools } from './studio-field-tools.browser.mjs';
+import { checkDriveReset, checkFieldTools } from './studio-field-tools.browser.mjs';
 import { checkFieldEditing } from './studio-field-edit.browser.mjs';
 import { chromium } from '@playwright/test';
 import { resolve } from 'node:path';
@@ -562,6 +562,21 @@ try {
     await painted(p, 'canvas[data-studio-renderer=cpu][data-assembly-ready="true"]');
     assert.deepEqual(errors, []);
     console.log('PASS permanent WebGL loss recovers the open field and assembly');
+    const touchReset = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      hasTouch: true,
+      deviceScaleFactor: 2,
+    });
+    touchReset.setDefaultTimeout(20000);
+    touchReset.on('pageerror', (e) => errors.push(e.message));
+    touchReset.on('dialog', (d) => d.accept());
+    try {
+      await touchReset.goto(url, { timeout: 90000 });
+      await checkDriveReset(touchReset);
+    } finally {
+      await touchReset.close();
+    }
+    assert.deepEqual(errors, []);
   } catch (e) {
     console.log((await p.locator('body').innerText()).slice(0, 430));
     throw e;
