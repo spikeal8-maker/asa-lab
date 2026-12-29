@@ -1,3 +1,4 @@
+import { STUDIO_MOTION_RPM, studioMotorResponse, stallTorque } from './studio-motor.js';
 import type { RoboticsWorldV3Document } from './world-document.js';
 
 export type StudioChassis = 'user' | 'round' | 'ev3';
@@ -49,10 +50,17 @@ export function createStudioAxle(
   world: RoboticsWorldV3Document,
   wheelInertia?: number,
   side = 0,
+  supply?: number,
+  massPerMotor = world.physics.robotMassKg / 2,
 ) {
-  const { rpm, stallNm } = profiles[model];
+  const powered = supply !== undefined && model !== 'ev3';
+  const rpm = powered ? STUDIO_MOTION_RPM[model] : profiles[model].rpm;
+  const stallNm = powered ? stallTorque(model) : profiles[model].stallNm;
   const radius = world.robot.wheelRadiusMeters;
   const ideal = world.physics.driveMode === 'ideal';
+  const response = powered
+    ? studioMotorResponse(supply, massPerMotor, radius, stallNm, ideal)
+    : undefined;
   const factor = ideal ? 1 : 1 + (Math.sign(side) * (world.physics.driveMismatch ?? 0)) / 200;
   const free = ((rpm * Math.PI) / 30) * factor;
   const coldLimit = Math.min(stallNm, world.physics.maxWheelForceNewton * radius);
@@ -89,7 +97,8 @@ export function createStudioAxle(
       startSpeed = contactSpeed;
       maxTorque = Math.min(coldLimit, stallNm / Math.max(1, heat));
       const slope = stallNm / free;
-      const desired = clamp((target / radius) * factor, free);
+      const requestedOmega = clamp((target / radius) * factor, free);
+      const desired = response ? free * response(requestedOmega / free, seconds) : requestedOmega;
       // An ideal velocity source has no rotor lag, droop or thermal foldback.
       // Grounded contact and finite friction still constrain the chassis.
       if (ideal) {

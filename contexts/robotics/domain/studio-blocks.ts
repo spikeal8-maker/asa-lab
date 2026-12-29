@@ -379,6 +379,14 @@ function validName(type: string, key: string, raw: string) {
   );
 }
 export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace {
+  return checkedWorkspace(value, 256);
+}
+// Text may expand one instruction into several typed operands (e.g. the
+// 30-segment guest track). Keep saved Blockly documents at their original cap.
+export function checkStudioTextWorkspace(value: StudioBlockWorkspace) {
+  return checkedWorkspace(value, 1024);
+}
+function checkedWorkspace(value: unknown, nodeLimit: number): StudioBlockWorkspace {
   const workspace = object(value, ['blocks']);
   const container = object(workspace.blocks, ['languageVersion', 'blocks']);
   if (
@@ -396,7 +404,7 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
     depth: number,
   ) {
     const block = object(value, blockKeys);
-    if (depth > 128 || visited.size >= 256 || visited.has(block)) throw invalid();
+    if (depth > 128 || visited.size >= nodeLimit || visited.has(block)) throw invalid();
     visited.add(block);
     const type = block.type;
     if (typeof type !== 'string' || !Object.hasOwn(slots, type)) throw invalid();
@@ -704,13 +712,14 @@ export function hasLessonBlocks(workspace: StudioBlockWorkspace) {
     if (visited.has(b) || visited.size >= 256) throw invalid();
     visited.add(b);
     return (
-      !!b &&
-      (b.type.startsWith('lesson_') ||
-        check(b.next?.block) ||
-        Object.values(b.inputs ?? {}).some((c) => check(c.block)))
+      check(b.next?.block) ||
+      (enabled(b) &&
+        (b.type.startsWith('lesson_') || Object.values(b.inputs ?? {}).some((c) => check(c.block))))
     );
   }
-  return workspace.blocks.blocks.some(check);
+  return workspace.blocks.blocks.some(
+    (root) => (root.type === 'robot_start' || root.type === 'robot_forever') && check(root),
+  );
 }
 export function generateStudioSimple(workspace: StudioBlockWorkspace, cpp: boolean) {
   const checked = parseStudioBlockWorkspace(workspace);

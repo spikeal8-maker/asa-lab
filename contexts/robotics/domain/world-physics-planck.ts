@@ -46,6 +46,7 @@ export interface RoboticsMechanicalSnapshot {
 export function createPlanckRoboticsPhysics(
   source: RoboticsWorldV3Document,
   model?: StudioChassis,
+  motorSupplyVolt?: number,
 ): {
   setLift: (degrees: number) => void;
   read(): RoboticsMechanicalSnapshot;
@@ -199,8 +200,8 @@ export function createPlanckRoboticsPhysics(
   const axles =
     model && source.physicsProfile === 'rigid-body-2d-v1'
       ? ([
-          createStudioAxle(model, source, undefined, 1),
-          createStudioAxle(model, source, undefined, -1),
+          createStudioAxle(model, source, undefined, 1, motorSupplyVolt),
+          createStudioAxle(model, source, undefined, -1, motorSupplyVolt),
         ] as const)
       : undefined;
   let sample: DriveSample | undefined;

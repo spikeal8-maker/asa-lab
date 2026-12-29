@@ -2,6 +2,7 @@ import {
   parseStudioBlockWorkspace,
   studioExampleWorkspace,
   STUDIO_DRIVE_EXAMPLES,
+  STUDIO_MOTION_RPM,
   studioRobotGeometry,
   type StudioAssemblyDocument,
   type StudioDriveProgram,
@@ -20,9 +21,25 @@ export function exampleWorkspace(example: StudioExample, model: Model) {
   const legacy = STUDIO_DRIVE_EXAMPLES.find((e) => e.id === example.id);
   if (legacy && model === 'user') return studioExampleWorkspace(legacy);
   const different = model === 'arm-parallel' || model === 'round';
-  return parseStudioBlockWorkspace(
+  const workspace = parseStudioBlockWorkspace(
     JSON.parse(different && example.alternative ? example.alternative : example.program),
   );
+  // Studio ships timing for TT and N20 only. For the ASA EV3 preset,
+  // derive the wait in the editable example from its own wheel and motor.
+  // Never retime an existing program or correct its final position.
+  if (model === 'ev3' && (example.id === 'v24-forward-time' || example.id === 'v24-reverse-time')) {
+    const distance = example.id === 'v24-forward-time' ? 0.5 : 0.4;
+    const robot = studioRobotGeometry({ version: 1, selected: model, arms: {} });
+    const drive = workspace.blocks.blocks.find((b) => b.type === 'robot_start')?.inputs?.DO?.block
+      ?.next?.block;
+    const speed = Number(drive?.inputs?.SPEED?.shadow?.fields?.VALUE);
+    const wait = drive?.next?.block?.inputs?.TIME?.shadow?.fields;
+    if (wait && speed > 0)
+      wait.VALUE =
+        (distance * 60) /
+        ((2 * Math.PI * robot.wheelRadiusMeters * STUDIO_MOTION_RPM.ev3 * speed) / 100);
+  }
+  return workspace;
 }
 export type FieldSnapshot = Pick<RoboticsWorldDocument, 'initialPose' | 'field'>;
 export function openStudioTask(project: RoboticsProject, id: string, scene: FieldSnapshot) {

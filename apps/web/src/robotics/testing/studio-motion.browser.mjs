@@ -1,6 +1,7 @@
 /* global document,console,process,HTMLCanvasElement,window */
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
+import { checkDriveParity } from './studio-drive-parity.browser.mjs';
 import { checkFieldItems } from './studio-field-items.browser.mjs';
 import { checkDriveReset, checkFieldTools } from './studio-field-tools.browser.mjs';
 import { checkFieldEditing } from './studio-field-edit.browser.mjs';
@@ -573,6 +574,7 @@ try {
     try {
       await touchReset.goto(url, { timeout: 90000 });
       await checkDriveReset(touchReset);
+      await checkDriveParity(touchReset);
     } finally {
       await touchReset.close();
     }

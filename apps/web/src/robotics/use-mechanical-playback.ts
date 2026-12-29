@@ -1,7 +1,7 @@
-import { extendedStudioText, parseStudioText } from './studio-text';
+import { parseStudioProgram } from './studio-text';
 import { armExecutable, checkArmInputs } from './studio-program-dock';
 import { readArmSensor } from './studio-arm-sensors';
-import { rangeMount, projectDrive } from './studio-dynamics';
+import { rangeMount, projectDrive, driveAssembly, studioMotorSupply } from './studio-dynamics';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   lessonKeys,
@@ -14,12 +14,15 @@ import {
   parseStudioBlockWorkspace,
   editedStudioLesson,
   createStudioArmPlayback,
-  createStudioMotion,
+  STUDIO_MOTION_RPM,
+  studioPowerForSpeed,
+  type StudioBlockWorkspace,
   pingRangeError,
   studioRoverAssemblyError,
   usesStudioPing,
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
+import { usesAssemblyMass } from '@asa-lab/robotics/world-document';
 import { createJointDrive, createRoboticsRuntime } from '@asa-lab/robotics/runtime';
 import { studioLineProbe } from './studio-line-probe';
 import { sampleEv3Floor } from './studio-ev3-preview';
@@ -64,51 +67,36 @@ function settling(state: RoboticsWorldState) {
     !!state.drive && Math.max(Math.abs(state.drive.left.rpm), Math.abs(state.drive.right.rpm)) > 0.1
   );
 }
-function lessonGraph(project: RoboticsProject, strict = false) {
+// The active editor determines the input only. Never fall through to an
+// Arduino sketch (or a previous workspace) after a text edit or parse error.
+function lessonProgram(project: RoboticsProject) {
   const d = project.studioDrive,
     id = project.studioAssembly?.selected;
   if (!d?.active || !id) return;
-  if (id === 'arm-parallel' || id === 'arm-articulated' || id === 'arm-articulated-long')
+  if (id.startsWith('arm-')) return { workspace: armExecutable(project.studioAssembly, d) };
+  if (d.mode === 'blocks') {
+    if (!d.workspace) throw Error('Откройте блоки программы.');
+    return { workspace: parseStudioBlockWorkspace(d.workspace) };
+  }
+  const cpp = d.mode === 'cpp';
+  const text = cpp ? d.cppSource : d.source;
+  if (!text?.trim()) throw Error('Введите программу.');
+  // Round-trip exported lessons with their input bindings and block IDs.
+  // editedStudioLesson validates every token against the live source.
+  for (const graph of [cpp ? d.cppBlocks : d.pythonBlocks, d.workspace]) {
+    if (!graph) continue;
     try {
-      return armExecutable(project.studioAssembly, d);
-    } catch (e) {
-      if (strict) throw e;
-      return;
-    }
-  if (d.mode === 'blocks')
-    return d.workspace && hasLessonBlocks(d.workspace) ? d.workspace : undefined;
-  const stored = d.mode === 'cpp' ? d.cppBlocks : d.pythonBlocks;
-  for (const graph of [stored, d.workspace]) {
-    if (!graph || !hasLessonBlocks(graph)) continue;
-    try {
-      const source = d.mode === 'cpp' ? d.cppSource : d.source;
-      if (source === undefined) continue;
-      const lesson = editedStudioLesson(graph, source, d.mode === 'cpp');
-      if (lesson) return lesson;
+      if (!hasLessonBlocks(graph)) continue;
+      const lesson = editedStudioLesson(graph, text, cpp);
+      if (lesson) return { workspace: lesson };
     } catch {
-      continue;
+      // A broken inactive stack must not prevent parsing the active text.
     }
   }
-  const text = d.mode === 'cpp' ? d.cppSource : d.source;
-  if (text && extendedStudioText(text, d.mode === 'cpp')) {
-    try {
-      return parseStudioText(text, d.mode === 'cpp');
-    } catch (e) {
-      if (strict) throw e;
-    }
-  }
-  return undefined;
+  return parseStudioProgram(text, cpp);
 }
-export function usesStudioLesson(project: RoboticsProject) {
-  return !!lessonGraph(project);
-}
-
 export function isMechanical(project: RoboticsProject) {
-  return (
-    !!project.studioDrive?.active &&
-    !!project.studioAssembly &&
-    (project.studioAssembly.selected !== 'user' || usesStudioLesson(project))
-  );
+  return !!project.studioDrive?.active && !!project.studioAssembly;
 }
 // The sweep uses the pivot, height and orientation of the installed SG90.
 export function hasStudioPusher(project: Pick<RoboticsProject, 'world' | 'studioAssembly'>) {
@@ -131,6 +119,13 @@ export function canTestPusher(project: RoboticsProject) {
   );
 }
 
+function poweredChassis(project: RoboticsProject) {
+  const a = project.studioAssembly;
+  const drive =
+    project.world.physicsProfile === 'rigid-body-2d-v1' ? driveAssembly(a) : projectDrive(project);
+  const supply = a && studioMotorSupply(a);
+  return drive && supply !== undefined ? { ...drive, motorSupplyVolt: supply } : drive;
+}
 /** Run the tabletop experiment against a fresh world. Reset always restores the authored ball. */
 export function createPusherSession(project: RoboticsProject) {
   if (!canTestPusher(project))
@@ -139,7 +134,7 @@ export function createPusherSession(project: RoboticsProject) {
   const runtime = createRoboticsRuntime(
     project.world,
     project.world.physicsProfile === 'rigid-body-3d-v1' ? 'user' : undefined,
-    projectDrive(project),
+    poweredChassis(project),
   );
   if (!runtime.sweepUpperServo) throw new Error('Откройте поле с расширенной физикой.');
   let state = runtime.read(),
@@ -200,6 +195,27 @@ export function lineInstrument(
     level: reflectance(value),
   };
 }
+// PING out of range interlocks wheel motion. A stationary program can
+// still inspect the no-echo sentinel (999 cm / zero pulse width).
+function drivesWheels(ws: StudioBlockWorkspace) {
+  function drives(node?: StudioBlockWorkspace['blocks']['blocks'][number]): boolean {
+    for (let b = node; b; b = b.next?.block) {
+      if (b.enabled === false || b.disabledReasons?.length) continue;
+      if (
+        /^robot_(motors?|wheels|turn)$|^lesson_(wheel|pin_write|go|back|left|right)(?:_s)?$/.test(
+          b.type,
+        )
+      )
+        return true;
+      if (Object.values(b.inputs ?? {}).some((c) => drives(c.block))) return true;
+    }
+    return false;
+  }
+  return ws.blocks.blocks.some(
+    (root) => (root.type === 'robot_start' || root.type === 'robot_forever') && drives(root),
+  );
+}
+
 export function createMechanicalSession(
   project: RoboticsProject,
   input: LessonInput = { keys: new Set() },
@@ -207,8 +223,9 @@ export function createMechanicalSession(
   onStep?: (id: string | undefined) => void,
 ) {
   const { studioDrive, studioAssembly: assembly, world } = project;
-  const dynamics = projectDrive(project);
-  const graph = lessonGraph(project, true);
+  const dynamics = poweredChassis(project);
+  const program = lessonProgram(project);
+  const graph = program?.workspace;
   if (!studioDrive?.active || !assembly || (assembly.selected === 'user' && !graph))
     throw new Error('Выберите модель и простой режим.');
   const model = assembly.selected;
@@ -260,7 +277,7 @@ export function createMechanicalSession(
     const rover = model === 'user' || model === 'round' ? assembly.rovers?.[model] : undefined;
     const error = studioRoverAssemblyError(project, 'mechanical');
     if (error) throw Error(error);
-    const ws = parseStudioBlockWorkspace(graph);
+    const ws = graph;
     if (arm) checkArmInputs(ws, arm.angles.length, arm.sensors);
     const sample = (index: number) => {
       const value = studioLineReading(
@@ -283,12 +300,51 @@ export function createMechanicalSession(
     let servoAngle = rover?.servoAngle ?? 0,
       servoTarget = servoAngle;
     const servoEnabled = hasStudioPusher(project) && !!runtime.sweepUpperServo;
+    const ping = usesStudioPing(project);
+    const interlock = ping && drivesWheels(ws);
+    const powerForSpeed =
+      dynamics?.motorSupplyVolt !== undefined &&
+      (model === 'user' || model === 'round') &&
+      world.physics
+        ? studioPowerForSpeed(
+            model,
+            dynamics.motorSupplyVolt,
+            world.physicsProfile === 'rigid-body-3d-v1'
+              ? (usesAssemblyMass(world.physics) ? dynamics.mass : world.physics.robotMassKg) /
+                  (2 * (dynamics.axleOffsets?.length ?? 1))
+              : world.physics.robotMassKg / 2,
+            world.robot.wheelRadiusMeters,
+            world.physics.driveMode === 'ideal',
+          )
+        : undefined;
+    const sampleField = () =>
+      measureRoboticsDistance(
+        world,
+        state.pose,
+        state.balls,
+        state.bodies,
+        rangeMount(assembly, dynamics),
+        state.chassis,
+        true,
+      );
+    // A PING sample is checked on the exact step that produced the pose. Keep
+    // that sample for the next instruction rather than casting a second ray.
+    let pending = interlock ? sampleField() : undefined;
+    const initialError = pending && pingRangeError(pending);
+    if (initialError) throw new Error(initialError);
     const machine = createLessonMachine(ws, {
+      powerForSpeed,
+      holdOutputs:
+        program && 'holdOutputs' in program && program.holdOutputs
+          ? true
+          : !arm
+            ? 'instant'
+            : false,
       onStep,
       chassis: world.robot,
       drive: () => state.drive,
       rover: model === 'user' || model === 'round',
-      ping: usesStudioPing(project),
+      ping,
       ...(servoEnabled
         ? {
             servoRead: () => servoAngle,
@@ -308,7 +364,7 @@ export function createMechanicalSession(
           }
         : {}),
       input,
-      rpm: model === 'ev3' ? 160 : model === 'round' ? 140 : 170,
+      rpm: model === 'ev3' || model === 'round' || model === 'user' ? STUDIO_MOTION_RPM[model] : 0,
       ...(arm
         ? {
             arm: {
@@ -343,17 +399,9 @@ export function createMechanicalSession(
           throw Error(
             'Для этой программы установите дальномер Д1 или выберите подключённый разъём.',
           );
-        const range = measureRoboticsDistance(
-          world,
-          state.pose,
-          state.balls,
-          state.bodies,
-          rangeMount(assembly, dynamics),
-          state.chassis,
-          true,
-        );
-        if (range.status === 'no-echo') return 999;
-        if (range.status === 'ok' && usesStudioPing(project) && pingRangeError(range)) return 999;
+        const range = pending ?? sampleField();
+        if (range.status === 'no-echo' || (ping && range.status === 'ok' && pingRangeError(range)))
+          return 999;
         if (range.status !== 'ok') throw Error(range.message);
         return range.distanceMeters * 100;
       },
@@ -402,6 +450,11 @@ export function createMechanicalSession(
             leftRpm: step.leftRpm,
             rightRpm: step.rightRpm,
           });
+          if (interlock && !state.haltReason) {
+            pending = sampleField();
+            const error = pingRangeError(pending);
+            if (error) state = { ...state, haltReason: error };
+          }
         }
         finished =
           (step.finished &&
@@ -431,60 +484,7 @@ export function createMechanicalSession(
       return { assembly: shown, finished, state };
     };
   }
-  if (model === 'user') throw Error('Проверьте программу.');
-  const error = studioRoverAssemblyError(project);
-  if (error) throw new Error(error);
-  const ping = usesStudioPing(project);
-  const sampleField = () =>
-    measureRoboticsDistance(
-      world,
-      state.pose,
-      state.balls,
-      state.bodies,
-      rangeMount(assembly, dynamics),
-      state.chassis,
-      true,
-    );
-  // A PING sample is checked on the exact step that produced the pose. Keep
-  // that sample for the next instruction rather than casting a second ray.
-  let pending = ping ? sampleField() : undefined;
-  const initialError = pending && pingRangeError(pending);
-  if (initialError) throw new Error(initialError);
-  const motion = createStudioMotion(studioDrive, model);
-  const readS3 =
-    model === 'ev3'
-      ? () => studioLineReading(assembly, state.pose, world.field, 0, state.chassis)!
-      : undefined;
-  const runtime = createRoboticsRuntime(world, model, dynamics);
-  let elapsed = -tick;
-  let finished = false;
-  return (us: number) => {
-    while (!finished && elapsed + tick <= us) {
-      elapsed += tick;
-      const sample = pending ?? sampleField();
-      if (sample.status !== 'ok' && sample.status !== 'no-echo') throw new Error(sample.message);
-      const reading = sample.status === 'ok' ? sample.distanceMeters * 100 : 999;
-      const step = motion.step(elapsed === 0 ? 0 : tick / 1e6, reading, readS3);
-      if (step.lift !== undefined) {
-        if (!runtime.setLift) throw Error('Для подъёмника EV3 выберите поле с динамикой.');
-        runtime.setLift(step.lift);
-      }
-      state = runtime.advance({
-        atMicroseconds: elapsed,
-        leftRpm: step.leftRpm,
-        rightRpm: step.rightRpm,
-      });
-      if (ping && !state.haltReason) {
-        pending = sampleField();
-        const error = pingRangeError(pending);
-        if (error) state = { ...state, haltReason: error };
-      }
-      finished =
-        (step.finished && !(elapsed === 0 && step.lift !== undefined) && !settling(state)) ||
-        !!state.haltReason;
-    }
-    return { assembly, state, finished };
-  };
+  throw Error('Проверьте программу.');
 }
 export function mechanicalError(project: RoboticsProject) {
   try {
@@ -650,7 +650,7 @@ export function useMechanicalPlayback(
       visit(node.next?.block);
     }
     if (!push)
-      for (const hat of lessonGraph(project)?.blocks.blocks ?? []) {
+      for (const hat of lessonProgram(project)?.workspace?.blocks.blocks ?? []) {
         if (hat.type === 'robot_start' || hat.type === 'robot_forever') visit(hat);
       }
     setControls(lessonKeys.filter((code) => used.has(code)));

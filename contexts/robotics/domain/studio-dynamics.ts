@@ -16,6 +16,8 @@ export interface MassElement extends LocalPoint {
   surface?: 'box' | 'disc';
 }
 export interface DriveAssembly {
+  /** Only simple Studio commands are normalized motor power. Arduino supplies measured RPM. */
+  readonly motorSupplyVolt?: number;
   model: 'round' | 'user';
   mass: number;
   center: LocalPoint;

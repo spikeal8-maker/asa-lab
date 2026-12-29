@@ -241,7 +241,11 @@ export function useRoboticsSource(
     if (!project.studioDrive?.active) return { circuit: project.circuit, error: null };
     let cached = preparedProjects.current.get(project);
     if (!cached) {
-      const result = prepareStudioDriveProject(project, projectDrive(project)?.rangeHeight);
+      const result = prepareStudioDriveProject(
+        project,
+        projectDrive(project)?.rangeHeight,
+        project.studioAssembly ? 'diagram' : 'arduino',
+      );
       cached = {
         circuit: toRoboticsWebProject(result.project).circuit,
         error: result.ok ? null : result.message,
@@ -504,6 +508,7 @@ export function useRoboticsSource(
       return;
     }
     flushProgram();
+    if (fieldRef.current.studioDrive?.active && fieldRef.current.studioAssembly) return;
     const effective = prepare(fieldRef.current);
     const error =
       effective.error ??

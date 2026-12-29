@@ -9,7 +9,8 @@ import {
 } from './studio-drive.js';
 
 // Controller targets. Physical shaft speeds are measured separately in the runtime.
-export const STUDIO_MOTION_RPM = { ev3: 160, round: 140 } as const;
+import { STUDIO_MOTION_RPM } from './studio-motor.js';
+export { STUDIO_MOTION_RPM } from './studio-motor.js';
 
 type OpticalSample = { kind: 'outside' } | { kind: 'floor' | 'mark'; color: string };
 type Action =

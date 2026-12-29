@@ -882,6 +882,8 @@ export function RoboticsWorkspace({
   const dynamics = useMemo(() => projectDrive(local.robotProject), [local.robotProject]);
   const mechanical = useMemo(() => isMechanical(local.robotProject), [local.robotProject]);
   const selected = local.robotProject.studioAssembly?.selected;
+  // The TT wiring diagram is available independently of the program executor.
+  const showHardware = mechanical && selected !== 'user';
   const arm = mechanical && selected?.startsWith('arm-');
   const armProgram = useMemo(
     () => armEditor(local.robotProject.studioAssembly, studioDrive),
@@ -986,8 +988,8 @@ export function RoboticsWorkspace({
 
   const resetWorld = useCallback(() => {
     const current = local.getFieldProject();
-    // In TT projects the board still supplies the wheel setpoints. Only the
-    // mechanical contact model changes, not the board or the Arduino program.
+    // Build the resting field and the runtime for Arduino observations.
+    // Studio playback owns a fresh motor and program state on each start.
     const build = projectDrive(current);
     const model =
       build?.model ??
@@ -1040,13 +1042,13 @@ export function RoboticsWorkspace({
   }, [compactLayout]);
 
   const showCircuitPreview =
-    simple && !mechanical && sideVisible && section !== 'electronics' && !!watch('electronics');
+    simple && !showHardware && sideVisible && section !== 'electronics' && !!watch('electronics');
   useLayoutEffect(() => {
     // Fit the read-only miniature independently from the full-size electronics tab.
     // The user's Arduino viewport is untouched.
     const host = stageHostRef.current;
     if (
-      (!showCircuitPreview && !(simple && electronicsObserver && editorVisible && !mechanical)) ||
+      (!showCircuitPreview && !(simple && electronicsObserver && editorVisible && !showHardware)) ||
       !host
     )
       return;
@@ -1071,7 +1073,7 @@ export function RoboticsWorkspace({
     simple,
     electronicsObserver,
     editorVisible,
-    mechanical,
+    showHardware,
     local.openRevision,
     local.robotProject.studioAssembly,
   ]);
@@ -1275,8 +1277,8 @@ export function RoboticsWorkspace({
     [servoDraft, shownAssembly],
   );
   const motionError = useMemo(
-    () => (mechanical ? mechanicalError(local.robotProject) : null),
-    [mechanical, local.robotProject],
+    () => (mechanical ? mechanicalError(local.fieldProject) : null),
+    [mechanical, local.fieldProject],
   );
   const bindingError = useMemo(
     () =>
@@ -1882,8 +1884,8 @@ export function RoboticsWorkspace({
       {editorActions}
       {simple && electronicsObserver && (
         <div className="studio-scheme-tools">
-          <StudioIcon name="electronics" /> {mechanical ? 'Устройства и порты' : 'Готовая схема'}
-          {!mechanical && (
+          <StudioIcon name="electronics" /> {showHardware ? 'Устройства и порты' : 'Готовая схема'}
+          {!showHardware && (
             <button
               type="button"
               onClick={() => controller.fitSceneScaled(1)}
@@ -2613,16 +2615,16 @@ export function RoboticsWorkspace({
             watchHeader(
               'electronics',
               <span>
-                {mechanical ? 'Устройства' : 'Схема'} · {running ? 'Идёт' : 'Готово'}
+                {showHardware ? 'Устройства' : 'Схема'} · {running ? 'Идёт' : 'Готово'}
               </span>,
             )}
           <div className="robotics-preview-heading" hidden={simple && section !== 'electronics'}>
-            <h2>{mechanical ? 'Устройства' : 'Схема'}</h2>
+            <h2>{showHardware ? 'Устройства' : 'Схема'}</h2>
             <button type="button" onClick={() => navigate('electronics')}>
-              {mechanical ? 'Порты ↗' : 'Открыть схему ↗'}
+              {showHardware ? 'Порты ↗' : 'Открыть схему ↗'}
             </button>
           </div>
-          {simple && electronicsObserver && !mechanical && (
+          {simple && electronicsObserver && !showHardware && (
             <>
               <span className="studio-scheme-badge">Стандартная схема</span>
               <button
@@ -2635,7 +2637,7 @@ export function RoboticsWorkspace({
               <span className="studio-scheme-note">Упрощённый режим · схема фиксирована</span>
             </>
           )}
-          {simple && mechanical && fieldAssembly ? (
+          {simple && showHardware && fieldAssembly ? (
             <StudioHardwarePanel
               assembly={fieldAssembly}
               field={sourceWorld.field}

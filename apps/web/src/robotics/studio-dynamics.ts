@@ -18,6 +18,17 @@ type CatalogueMass = {
   mass: number;
 };
 type CatalogueContact = { slot: string; x: number; y: number; z: number };
+// Use the very same catalogue entry as the constructor. This also resolves
+// the PP3 holder's installed 9 V battery and the N20 long 18650 pack.
+export function studioMotorSupply(assembly: StudioAssemblyDocument) {
+  const id = assembly.selected;
+  if (id !== 'user' && id !== 'round') return undefined;
+  const battery = assembly.rovers?.[id]?.parts?.battery;
+  const pack = battery === undefined ? studio.robotPresetConfig(id).parts.battery : battery;
+  const part = pack ? (studio.PART_CATALOG[pack] as { voltage?: number } | undefined) : undefined;
+  return part?.voltage ?? 0;
+}
+
 const cache = new WeakMap<StudioAssemblyDocument, DriveAssembly>();
 const solids = new Set([
   'chassis',

@@ -38,7 +38,7 @@ export function StudioHardwarePanel({
   const id = assembly.selected;
   const ev3 = id === 'ev3';
 
-  const wheeled = ev3 || id === 'round';
+  const wheeled = ev3 || id === 'round' || id === 'user';
   const report = id === 'round' ? assembly.rovers?.round : assembly.rovers?.user;
   const attached = (slot: string, label: string) =>
     report?.parts?.[slot] === null ? 'Снят' : label;
@@ -89,9 +89,7 @@ export function StudioHardwarePanel({
       {error && <p role="status">{error}</p>}
       <p>
         {wheeled
-          ? 'Скорость без нагрузки при полной мощности — ' +
-            String(STUDIO_MOTION_RPM[id]) +
-            ' об/мин.'
+          ? 'Номинальная скорость без нагрузки — ' + String(STUDIO_MOTION_RPM[id]) + ' об/мин.'
           : 'Программа управляет суставами. Основание закреплено.'}{' '}
         Ток и обмен Serial в этой модели не рассчитываются.
       </p>

@@ -220,9 +220,12 @@ describe('Studio v29 lessons', () => {
       pythonBlocks: ws,
     };
     expect(isMechanical({ ...original, studioDrive: drive })).toBe(true);
-    expect(
-      isMechanical({ ...original, studioDrive: { ...drive, source: 'motors.stop("all")' } }),
-    ).toBe(false);
+    const edited = { ...original, studioDrive: { ...drive, source: 'motors.stop("all")' } };
+    expect(isMechanical(edited)).toBe(true);
+    expect(createMechanicalSession(edited)(200_000)).toMatchObject({
+      finished: true,
+      state: { leftRpm: 0, rightRpm: 0, pose: original.world.initialPose },
+    });
   });
 });
 
