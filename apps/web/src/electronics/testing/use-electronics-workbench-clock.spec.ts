@@ -2477,6 +2477,28 @@ describe('mounted workbench LED temporal display', () => {
     },
   );
 
+  it.each(['paint', 'stop', 'stalled'])(
+    'keeps the first positive LED refresh clear of the toolbar after a late Worker reply (%s)',
+    async (mode) => {
+      await mount();
+      await act(async () => workbench.toggleSimulation());
+      const dark = { atMicroseconds: 0, brightness: 0, current: 0 };
+      const lit = { atMicroseconds: 2, brightness: 80, current: 0.01 };
+      const input = worker().start.mock.calls[0]![1] as SchematicDocument;
+      await act(async () => worker().callbacks!.onPreflightAssets!(observed([lit]).result, input));
+      await receive(observed([dark]), true);
+      await frame(9);
+      await tick(2);
+      await receive(observed([dark, lit, { ...lit, atMicroseconds: 1000 }]));
+      await tick(15);
+      expect(workbench.simulationStatus).toBe('starting');
+      if (mode === 'stop') await act(async () => workbench.toggleSimulation());
+      if (mode === 'paint') await frame(8);
+      await tick(26);
+      expect(workbench.simulationStatus === 'running').toBe(mode !== 'stop');
+    },
+  );
+
   it('finishes the deferred startup status when Suspense temporarily hides the first LED frame', async () => {
     const scene = () => createElement(Suspense, { fallback: 'pending' }, createElement(Probe));
     await act(async () => root.render(scene()));

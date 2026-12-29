@@ -947,6 +947,85 @@ describe('one early elapsed optical phase', () => {
     },
   );
 
+  it.each([0, 80])('counts queued layout work on a 20 ms scan from level %i', async (initial) => {
+    // Refresh, observed frame end, optional earlier Worker receipt (0.1 ms).
+    // Replay the irregular first ten cycles from 52473207920, both polarities.
+    const timings: Array<[number, number, number?]> = [
+      [127, 131],
+      [180, 273],
+      [476, 480, 356],
+      [547, 641],
+      [674, 678],
+      [909, 913, 706],
+      [1001, 1095],
+      [1251, 1264, 1119],
+      [1335, 1435],
+      [1574, 1577, 1487],
+      [1667, 1671],
+      [1837, 1903],
+      [2001, 2105],
+      [2168, 2288],
+      [2419, 2422, 2334],
+      [2500, 2576],
+      [2732, 2739, 2631],
+      [2841, 2845],
+      [3000, 3095],
+      [3218, 3223, 3116],
+      [3334, 3444],
+      [3574, 3577, 3487],
+      [3669, 3674],
+      [3836, 3898],
+      [4054, 4076, 3915],
+      [4169, 4249],
+    ];
+    const presenter = new LedTemporalPresentation();
+    const start = accepted(0, 0, [point(0, initial)]);
+    presenter.accept(solved(start), start, 0);
+    drawFrame(presenter, 0);
+    const shown: number[] = [];
+    const edge = (i: number) => 2 + Math.floor(i / 2) * 40_005 + (i % 2) * 20_002;
+    let from = 0,
+      level = initial,
+      index = 0;
+    for (const [slot, [raf, end, receipt]] of timings.entries()) {
+      const before = presenter.sample().get('led');
+      if (![0, 4, 12, 18, 23].includes(slot)) {
+        const at = edge(index++);
+        const next = accepted(from, at, [point(from, level), point(at, 80 - level)]);
+        presenter.accept(solved(next), next, receipt ? receipt * 100 : undefined);
+        if (receipt) {
+          const early = presenter.prepareElapsedFrame(receipt * 100 + 1000);
+          if (early)
+            expect(presenter.acknowledgeFrame(early, receipt * 100 + 4000, true)).toBe(true);
+        }
+        from = at;
+        level = 80 - level;
+      }
+      const frame = presenter.prepareFrame(raf * 100 + 200, undefined, true);
+      if (frame) expect(presenter.acknowledgeFrame(frame, raf * 100 + 200)).toBe(true);
+      const changed = before !== presenter.sample().get('led');
+      // When a previously idle refresh mounts a new asset, include its render cost.
+      const cost = frame && changed && end - raf < 25 ? 92 : end - raf;
+      let now = raf * 100 + Math.max(200, cost * 30);
+      queueMicrotask(() => {
+        now = (raf + cost) * 100;
+      });
+      presenter.finishOpticalFrame(now, () => now);
+      await Promise.resolve();
+      if (changed) shown.push(raf + cost);
+    }
+    expect(shown).toHaveLength(21);
+    const delay = shown.map((t, i) => t * 100 - edge(i));
+    for (const [i, t] of delay.entries()) {
+      expect(t).toBeGreaterThanOrEqual(0);
+      expect(t).toBeLessThanOrEqual(35_334);
+      for (const delta of [1, 2])
+        if (i >= delta) expect(Math.abs(t - delay[i - delta]!)).toBeLessThanOrEqual(18_667);
+    }
+    const active = shown.reduce((sum, t, i) => (i % 2 ? sum + t - shown[i - 1]! : sum), 0);
+    expect(Math.abs(active / (shown[20]! - shown[0]!) - 0.5)).toBeLessThan(0.05);
+  });
+
   it('keeps a late 20 ms edge after a slow synchronous SVG commit', () => {
     const presenter = withDarkFrame();
     let from = 0;
@@ -2864,6 +2943,8 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       state.controller = null;
       state.hostWake = new ArduinoHostWake();
       state.latestCommittedHorizon = 0;
+      state.readLayoutClock = () => Math.round((state.window as Window).performance.now() * 1000);
+      state.startup = { positiveRefresh: () => {} };
       state.setCommittedHorizonMicroseconds = () => {};
       state.publishElapsedFrame = () => {};
       state.elapsedWaitingForWitness = false;

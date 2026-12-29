@@ -1008,6 +1008,7 @@ export function useElectronicsWorkbenchHost(
         }
       }
     };
+    const readLayoutClock = () => Math.round(window.performance.now() * 1000);
     const presentLeds = () => {
       if (!currentSession()) return;
       animationFrame = window.requestAnimationFrame(presentLeds);
@@ -1086,12 +1087,16 @@ export function useElectronicsWorkbenchHost(
         // Optical commit never flushes a queued whole-Workbench metric update.
         if (currentSession() && nativePreparationSource === nativePreparationSourceRef.current) {
           setCommittedHorizonMicroseconds(latestCommittedHorizon);
-          ledPresentation.finishOpticalFrame(Math.round(window.performance.now() * 1000));
           hostWake.dispatchDue();
           nativeOpticalPresentation.witnessAfterAnimationFrame(
             publishElapsedFrame,
             () => elapsedWaitingForWitness,
           );
+          ledPresentation.finishOpticalFrame(
+            Math.round(window.performance.now() * 1000),
+            readLayoutClock,
+          );
+          if (displayed && displayed.frame.atMicroseconds > 0) startup.positiveRefresh();
         }
       }
     };
@@ -1281,6 +1286,7 @@ export function useElectronicsWorkbenchHost(
             startup.accept(
               !!ledTemporal?.components.length && !simulationPacing.explicit,
               !!nativeOpticalPresentation.getSnapshot().preparation?.assets.size,
+              () => latestCommittedHorizon > 0,
             );
           if (ledTemporal && opticsIdle) queueMicrotask(publishElapsedFrame);
           queueNativePreparation();

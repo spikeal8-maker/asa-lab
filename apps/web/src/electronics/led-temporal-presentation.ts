@@ -1156,14 +1156,29 @@ export class LedTemporalPresentation {
     return true;
   }
 
-  // ACK commits the cursor. Only time the remaining synchronous layout of
-  // this very refresh, never a pending asset or a reserved between-frame ACK.
-  finishOpticalFrame(wall: number): void {
+  // ACK commits the cursor. Measure the same refresh after its queued SVG
+  // work, without treating a pending asset or a later refresh as mount time.
+  finishOpticalFrame(wall: number, afterLayout?: () => number): void {
     if (!this.measuringLayout) return;
     this.measuringLayout = false;
     if (this.i !== this.h || this.i === this.elapsedAckSlot || !this.j) return;
     const ack = this.distinctCommitWallMicroseconds!;
-    this.recordPulse(this.j, Number.isFinite(wall) && wall >= ack ? wall : ack);
+    const frame = this.j;
+    const slot = this.h;
+    const end = Number.isFinite(wall) && wall >= ack ? wall : ack;
+    if (!afterLayout || !frame.brightness.size || this.displays.size)
+      return this.recordPulse(frame, end);
+    queueMicrotask(() => {
+      if (frame !== this.j || slot !== this.h || this.distinctCommitWallMicroseconds !== ack)
+        return;
+      const measured = afterLayout();
+      this.recordPulse(
+        frame,
+        Number.isFinite(measured) && measured >= end && measured - ack < FAST_PHASE_MICROSECONDS
+          ? measured
+          : end,
+      );
+    });
   }
 
   private recordPulse(frame: LedPresentationFrame, wall: number) {
