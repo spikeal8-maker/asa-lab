@@ -334,7 +334,8 @@ export class LedTemporalPresentation {
   private firstRafAfterCommit: number | null = null;
   private paintDeferred = false;
   private opticalTransitions: 0 | 1 | 2 = 0;
-  private pulse: OpticalPulse | null = null;
+  private pulse: (OpticalPulse & { rawSkew?: number }) | null = null;
+  private paintTail: number | null = null;
 
   /** Reanchor only this host adapter; pending frames retain their original ACK. */
   setPlaybackRate(rate: number, wallMicroseconds: number): void {
@@ -448,6 +449,7 @@ export class LedTemporalPresentation {
     this.paintDeferred = false;
     this.opticalTransitions = 0;
     this.pulse = null;
+    this.paintTail = null;
     this.g++;
   }
 
@@ -766,6 +768,7 @@ export class LedTemporalPresentation {
     this.rafStarted = wallMicroseconds;
     if (this.j && this.firstRafAfterCommit === null) this.firstRafAfterCommit = wallMicroseconds;
     if (this.h === this.elapsedAckSlot) {
+      this.paintTail = null;
       this.pulse = this.j && this.shortPulseAt(this.j.atMicroseconds, wallMicroseconds);
       return null;
     }
@@ -927,14 +930,40 @@ export class LedTemporalPresentation {
       high,
       visible,
       duration,
+      rawSkew: skew,
       skew: Math.max(-2 * FAST_PHASE_MICROSECONDS, Math.min(2 * FAST_PHASE_MICROSECONDS, skew)),
     };
+  }
+
+  // A commit between frames and a synchronous one have different mount
+  // times. Compare both levels at the same verified post-render boundary.
+  confirmVisiblePulse(frame: LedPresentationFrame, wall: number): void {
+    const pulse = this.pulse;
+    if (!pulse || this.paintTail !== null || frame !== this.j || this.h !== this.i) return;
+    const tail = wall - pulse.wall;
+    if (!(tail >= 0 && tail < FAST_PHASE_MICROSECONDS)) return;
+    this.paintTail = tail;
+    pulse.wall = wall;
+    if (!pulse.duration) return;
+    pulse.visible += tail;
+    // A paint can bring the provisional error back inside the two-frame cap.
+    const skew = (pulse.rawSkew ?? pulse.skew) + (pulse.high ? -tail : tail);
+    pulse.skew = Math.max(
+      -2 * FAST_PHASE_MICROSECONDS,
+      Math.min(2 * FAST_PHASE_MICROSECONDS, skew),
+    );
   }
 
   private balanceShortPulse(target: number, wall: number, betweenFrames: boolean): boolean {
     const last = this.pulse;
     if (!last || !this.e || this.h !== this.i + (betweenFrames ? 0 : 1)) return false;
-    const next = this.shortPulseAt(target, wall);
+    // A between-frame offer can mount now but will only be seen on the next refresh.
+    // Charge that wait to the visibility estimate alone, never to the electrical cursor.
+    const wait =
+      betweenFrames && this.paintTail !== null && this.rafStarted !== null
+        ? Math.max(0, this.rafStarted + FAST_PHASE_MICROSECONDS - wall)
+        : 0;
+    const next = this.shortPulseAt(target, wall + wait);
     if (!next) return false;
     // Mounting the lit and dark SVGs can take very different amounts of time.
     // Budget for the level we are about to show. Until both have been measured,
@@ -947,7 +976,13 @@ export class LedTemporalPresentation {
       elapsedAck: this.i === this.elapsedAckSlot,
       previousCost: this.layout.last,
       cost,
-      lateness: wall - this.e.w + this.e.m - next.edge,
+      lateness:
+        wall +
+        wait -
+        this.e.w +
+        this.e.m -
+        next.edge +
+        (this.i === this.elapsedAckSlot ? 0 : (this.paintTail ?? 0)),
       frame: FAST_PHASE_MICROSECONDS,
     });
   }
@@ -1182,6 +1217,7 @@ export class LedTemporalPresentation {
   }
 
   private recordPulse(frame: LedPresentationFrame, wall: number) {
+    this.paintTail = null;
     this.pulse = this.shortPulseAt(frame.atMicroseconds, wall);
     this.layout.record(this.pulse, wall - (this.rafStarted ?? wall), FAST_PHASE_MICROSECONDS);
   }

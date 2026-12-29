@@ -1091,6 +1091,7 @@ export function useElectronicsWorkbenchHost(
           nativeOpticalPresentation.witnessAfterAnimationFrame(
             publishElapsedFrame,
             () => elapsedWaitingForWitness,
+            (visible) => ledPresentation.confirmVisiblePulse(visible, readLayoutClock()),
           );
           ledPresentation.finishOpticalFrame(
             Math.round(window.performance.now() * 1000),
