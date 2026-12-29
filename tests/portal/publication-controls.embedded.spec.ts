@@ -433,6 +433,23 @@ it('removes retained v1 and hidden withdrawn listings without opening the histor
       await moderate(current.revisionId, version + 2, false);
       expect(await publicRows()).toEqual([]);
     }
+
+    // The author can withdraw or restrict a listing without changing its
+    // current revision or moderation version. A stale hide must not bring it back.
+    for (const visibility of ['private', 'link'] as const) {
+      const current = await publish(old);
+      const snapshot = (await list('visible')).items[0]!;
+      expect(snapshot.revisionId).toBe(current.revisionId);
+      await db.query('SELECT project_visibility_set($1,$2,$3)', [author.id, old, visibility]);
+      await expect(
+        moderate(snapshot.revisionId, snapshot.moderationVersion, true),
+      ).rejects.toMatchObject({ code: 'P5M09' });
+      await expect(remove(snapshot.revisionId, snapshot.moderationVersion)).rejects.toMatchObject({
+        code: '40001',
+      });
+      expect((await list('hidden')).items).toEqual([]);
+      expect(await list('all')).toMatchObject(working);
+    }
   } finally {
     await db.close();
   }

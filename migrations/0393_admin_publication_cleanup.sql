@@ -67,6 +67,7 @@ CREATE OR REPLACE FUNCTION public.admin_publication_transition(
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE v_project uuid; v_revision uuid; v_before boolean; v_version integer; v_at timestamptz;
+    v_public boolean;
 BEGIN
     IF public.admin_authorized_role(p_actor, 'platform', NULL) IS DISTINCT FROM 'platform_admin' THEN
         RAISE EXCEPTION 'administrative scope denied' USING ERRCODE = '42501';
@@ -81,7 +82,8 @@ BEGIN
     SELECT project_id INTO v_project FROM public.project_publication_state WHERE id = p_publication;
     IF v_project IS NULL THEN RAISE EXCEPTION 'not available' USING ERRCODE = 'P5P04'; END IF;
     PERFORM 1 FROM public.projects WHERE id = v_project FOR UPDATE;
-    PERFORM 1 FROM public.project_publication_state state
+    SELECT state.state = 'public' INTO v_public
+      FROM public.project_publication_state state
       JOIN public.project_publication_revisions revision
         ON revision.id = state.current_revision_id AND revision.publication_id = state.id
      WHERE state.id = p_publication
@@ -105,7 +107,9 @@ BEGIN
      WHERE state.id = p_publication;
     -- The expected revision is checked while holding the same Project/state lock
     -- as publish/revoke. An ABA hide/restore/hide cycle cannot reopen hidden content.
-    IF v_revision IS DISTINCT FROM p_expected_revision OR
+    -- Withdrawal may keep both versions. Do not hide private/link-only work
+    -- from a stale list, but still allow releasing an existing moderation lock.
+    IF (p_hidden AND NOT v_public) OR v_revision IS DISTINCT FROM p_expected_revision OR
        v_version <> p_expected_version OR v_before = p_hidden OR EXISTS (
         SELECT 1 FROM public.administrative_audit_events
          WHERE actor_principal_id = p_actor AND request_id = trim(p_request_id)
