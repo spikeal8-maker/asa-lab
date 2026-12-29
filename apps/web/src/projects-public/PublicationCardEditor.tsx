@@ -79,7 +79,6 @@ export function PublicationCardEditor({
   const [tags, setTags] = useState(base.tags);
   const [tagDraft, setTagDraft] = useState('');
   const [license, setLicense] = useState(base.license);
-  const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -112,8 +111,7 @@ export function PublicationCardEditor({
     base.publicationId !== item.publicationId ||
     base.revisionId !== item.revisionId ||
     base.moderationVersion !== item.moderationVersion;
-  const disabled =
-    busy || !changed || stale || !title.trim() || invalidTags || (admin && !reason.trim());
+  const disabled = busy || !changed || stale || !title.trim() || invalidTags;
   const licence = PUBLIC_PROJECT_LICENSES.find((l) => l.value === license);
   function commitTags() {
     if (!invalidTags) {
@@ -138,7 +136,7 @@ export function PublicationCardEditor({
           tags: pendingTags,
           license: admin ? base.license : license,
         },
-        admin ? reason.trim() : undefined,
+        admin ? 'admin' : 'owner',
       );
       if (!alive.current) return;
       if (!response.ok) {
@@ -238,19 +236,6 @@ export function PublicationCardEditor({
           </label>
           <small>{admin ? 'Лицензию выбирает автор.' : licence?.hint}</small>
         </div>
-        {admin && (
-          <label>
-            Причина изменения
-            <textarea
-              required
-              maxLength={500}
-              rows={2}
-              value={reason}
-              disabled={busy}
-              onChange={(e) => setReason(e.target.value)}
-            />
-          </label>
-        )}
         {stale ? (
           <div role="alert" className="publication-form-error">
             Публикация изменилась. Скопируйте нужные правки перед обновлением.

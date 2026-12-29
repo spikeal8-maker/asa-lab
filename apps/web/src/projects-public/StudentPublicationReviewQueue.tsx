@@ -26,7 +26,7 @@ export function StudentPublicationReviewQueue({
 }): JSX.Element {
   const base = publicationQueuePath(scope);
   const stage = scope ? 'waiting_teacher' : 'waiting_platform';
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(scope === null);
   const [items, setItems] = useState<ReviewRequest[]>([]);
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
@@ -36,6 +36,7 @@ export function StudentPublicationReviewQueue({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReviewRequest | null>(null);
   const summary = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const focusAfterDecision = useRef(false);
   useEffect(() => {
     if (!open) return;
@@ -59,72 +60,83 @@ export function StudentPublicationReviewQueue({
   useEffect(() => {
     if (selected || !focusAfterDecision.current) return;
     focusAfterDecision.current = false;
-    summary.current?.focus();
+    (heading.current ?? summary.current)?.focus();
   }, [selected]);
   const close = useCallback(() => setSelected(null), []);
-  return (
-    <section className="student-publication-queue" aria-label="Заявки на публикацию">
-      <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary ref={summary}>Заявки на публикацию</summary>
-        {open ? (
-          <div className="student-publication-queue-list" aria-busy={loading}>
-            {loading ? <p role="status">Загружаем заявки…</p> : null}
-            {error ? <p role="alert">{error}</p> : null}
-            {feedback ? <p role="status">{feedback}</p> : null}
-            {!loading && !error && items.length === 0 ? <p>Заявок на проверку нет.</p> : null}
-            <ul>
-              {!loading &&
-                items.map((item) => (
-                  <li key={item.requestId}>
-                    <span>
-                      <strong>{item.metadata.title}</strong>
-                      <small>
-                        {moduleTitle[item.moduleKey] ?? 'Проект'} · Версия {item.sourceRevision}
-                      </small>
-                    </span>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => setSelected(item)}
-                    >
-                      Проверить
-                    </button>
-                  </li>
-                ))}
-            </ul>
-            <div className="student-publication-actions">
-              {offset > 0 && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={loading}
-                  onClick={() => setOffset((value) => value - pageSize)}
-                >
-                  Назад
-                </button>
-              )}
-              {hasMore && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={loading}
-                  onClick={() => setOffset((value) => value + pageSize)}
-                >
-                  Далее
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={loading}
-                onClick={() => setRefresh((value) => value + 1)}
-              >
-                Обновить заявки
+  const list = open ? (
+    <div className="student-publication-queue-list" aria-busy={loading}>
+      {loading ? <p role="status">{scope ? 'Загружаем заявки…' : 'Загружаем работы…'}</p> : null}
+      {error ? <p role="alert">{error}</p> : null}
+      {feedback ? <p role="status">{feedback}</p> : null}
+      {!loading && !error && items.length === 0 ? (
+        <p>{scope ? 'Заявок на проверку нет.' : 'Нет работ на проверке.'}</p>
+      ) : null}
+      <ul>
+        {!loading &&
+          items.map((item) => (
+            <li key={item.requestId}>
+              <span>
+                <strong>{item.metadata.title}</strong>
+                <small>
+                  {moduleTitle[item.moduleKey] ?? 'Проект'} · Версия {item.sourceRevision}
+                </small>
+              </span>
+              <button type="button" className="btn-secondary" onClick={() => setSelected(item)}>
+                Проверить
               </button>
-            </div>
-          </div>
-        ) : null}
-      </details>
+            </li>
+          ))}
+      </ul>
+      <div className="student-publication-actions">
+        {offset > 0 && (
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={loading}
+            onClick={() => setOffset((value) => value - pageSize)}
+          >
+            Назад
+          </button>
+        )}
+        {hasMore && (
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={loading}
+            onClick={() => setOffset((value) => value + pageSize)}
+          >
+            Далее
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={loading}
+          onClick={() => setRefresh((value) => value + 1)}
+        >
+          {scope ? 'Обновить заявки' : 'Обновить работы'}
+        </button>
+      </div>
+    </div>
+  ) : null;
+  return (
+    <section
+      className="student-publication-queue"
+      aria-label={scope ? 'Заявки на публикацию' : 'Работы учеников'}
+    >
+      {scope ? (
+        <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+          <summary ref={summary}>Заявки на публикацию</summary>
+          {list}
+        </details>
+      ) : (
+        <>
+          <h3 ref={heading} tabIndex={-1}>
+            Работы учеников на проверке
+          </h3>
+          {list}
+        </>
+      )}
       {selected && open ? (
         <ReviewDialog
           key={selected.requestId}

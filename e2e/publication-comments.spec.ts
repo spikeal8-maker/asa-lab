@@ -126,9 +126,10 @@ test('real discussion persists, class and learner permissions are independent, o
         })
       ).status(),
     ).toBe(200);
+    const title = 'Обсуждение учебного проекта ' + randomUUID().slice(0, 8);
     const created = await owner.request.post('/api/projects', {
       headers: { ...headers(owner), 'idempotency-key': randomUUID() },
-      data: { scope: 'personal', module: 'three-d', title: 'Обсуждение учебного проекта' },
+      data: { scope: 'personal', module: 'three-d', title },
     });
     expect(created.status()).toBe(201);
     projectId = (await created.json()).project.id;
@@ -296,20 +297,27 @@ test('real discussion persists, class and learner permissions are independent, o
     }
     await moderator.goto('/#/admin/publications');
     await moderator.reload();
-    const item = moderator
-      .locator('.admin-publications-list > li')
-      .filter({ hasText: 'Обсуждение учебного проекта' });
-    await item.getByRole('button', { name: 'Комментарии', exact: true }).click();
+    const item = moderator.locator('.admin-publications-list > li').filter({ hasText: title });
     const panel = item.getByTestId('admin-publication-comments');
+    await expect(item).toBeVisible();
+    await expect(panel).not.toBeVisible();
+    await item.getByRole('button', { name: 'Ещё действия', exact: true }).click();
+    await panel.getByRole('button', { name: 'Комментарии', exact: true }).click();
     await expect(panel).toContainText('Проверка маршрута модерации');
-    await panel.getByLabel('Причина действия').fill('Проверка скрытия администратором');
+    await expect(panel.locator('input, textarea')).toHaveCount(0);
+    const hide = moderator.waitForRequest(
+      (r) =>
+        r.url().endsWith('/' + publication.publicationId + '/comments/commands') &&
+        r.method() === 'POST',
+    );
     await panel
       .locator('.admin-publication-comment')
       .filter({ hasText: 'Интересный проект! Как изменить скорость?' })
       .getByRole('button', { name: 'Скрыть модератором', exact: true })
       .click();
     await expect(panel).toContainText('Скрыт модератором');
-    await panel.getByLabel('Причина действия').fill('Обсуждение временно закрыто');
+    const hideCommand = (await hide).postDataJSON();
+    expect(hideCommand).not.toHaveProperty('reason');
     await panel.getByRole('button', { name: 'Закрыть обсуждение администратором' }).click();
     await expect(panel.getByRole('button', { name: 'Снять запрет администратора' })).toBeVisible();
     await panel.screenshot({ path: `${evidence}/admin-moderation.png` });
@@ -318,10 +326,16 @@ test('real discussion persists, class and learner permissions are independent, o
     await expect(pupilComments).toContainText('Обсуждение закрыто администратором');
     await expect(pupilComments).toContainText('Комментарий скрыт модератором');
     const audit = await db.query(
-      "SELECT reason_text FROM administrative_audit_events WHERE action='publication.comment.hide' AND reason_text=$1",
-      ['Проверка скрытия администратором'],
+      `SELECT reason_text FROM administrative_audit_events
+       WHERE (action='publication.comment.hide' AND target_id=$1)
+          OR (action='publication.comment.settings' AND target_id=$2)
+       ORDER BY action`,
+      [hideCommand.commentId, publication.publicationId],
     );
-    expect(audit.rows.length).toBeGreaterThan(0);
+    expect(audit.rows).toEqual([
+      { reason_text: 'Комментарий скрыт администратором' },
+      { reason_text: 'Комментарии запрещены' },
+    ]);
     expect(errors).toEqual([]);
     writeFileSync(
       `${evidence}/receipt.json`,

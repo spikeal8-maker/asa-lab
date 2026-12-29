@@ -30,8 +30,7 @@ export function PublicationCommentModeration({
     [page, setPage] = useState<Page | null>(null),
     [items, setItems] = useState<Comment[]>([]),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState<string | null>(null),
-    [reason, setReason] = useState('');
+    [error, setError] = useState<string | null>(null);
   const active = useRef(true),
     sequence = useRef(0),
     locked = useRef(false),
@@ -86,7 +85,7 @@ export function PublicationCommentModeration({
     }
   }
   async function change(action: string, item?: Comment) {
-    if (!page || locked.current || !reason.trim()) return;
+    if (!page || locked.current) return;
     locked.current = true;
     setBusy(true);
     setError(null);
@@ -95,7 +94,6 @@ export function PublicationCommentModeration({
       method: 'POST',
       body: JSON.stringify({
         action,
-        reason: reason.trim(),
         expectedVersion: item?.version ?? page.state.version,
         ...(item ? { commentId: item.id } : { enabled: !page.state.adminEnabled }),
       }),
@@ -104,7 +102,6 @@ export function PublicationCommentModeration({
     if (!active.current || seq !== sequence.current) return;
     setBusy(false);
     if (result.ok) {
-      setReason('');
       await load();
     } else {
       setError(
@@ -144,20 +141,7 @@ export function PublicationCommentModeration({
           {busy ? <p role="status">Выполняем запрос…</p> : null}
           {page ? (
             <>
-              <label>
-                Причина действия
-                <input
-                  value={reason}
-                  maxLength={500}
-                  disabled={busy}
-                  onChange={(e) => setReason(e.target.value)}
-                />
-              </label>
-              <button
-                type="button"
-                disabled={busy || !reason.trim()}
-                onClick={() => void change('settings')}
-              >
+              <button type="button" disabled={busy} onClick={() => void change('settings')}>
                 {page.state.adminEnabled
                   ? 'Закрыть обсуждение администратором'
                   : 'Снять запрет администратора'}
@@ -205,7 +189,7 @@ export function PublicationCommentModeration({
                   <div className="publication-comment-actions">
                     <button
                       type="button"
-                      disabled={busy || !reason.trim() || item.authorDeleted}
+                      disabled={busy || item.authorDeleted}
                       onClick={() => void change(item.moderatorHidden ? 'restore' : 'hide', item)}
                     >
                       {item.moderatorHidden ? 'Снять скрытие модератора' : 'Скрыть модератором'}
@@ -213,7 +197,7 @@ export function PublicationCommentModeration({
                     {item.reports.length ? (
                       <button
                         type="button"
-                        disabled={busy || !reason.trim()}
+                        disabled={busy}
                         onClick={() => void change('resolve', item)}
                       >
                         Жалобы рассмотрены

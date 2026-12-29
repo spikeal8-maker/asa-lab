@@ -839,6 +839,11 @@ const upgradeArtifacts = [
     '0392_publication_controls.sql',
     '3a910d5c7d4105d6dac225d47a4dddfeb679d58690fc7a95137586452b9e0b73',
   ],
+  [
+    '0393',
+    '0393_admin_publication_cleanup.sql',
+    '268dde3d046487caedfef6d73d10ca590ab3dbcee5dd7db4d8adba36dc7a63d9',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;
