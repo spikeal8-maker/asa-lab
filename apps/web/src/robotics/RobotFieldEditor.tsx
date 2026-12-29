@@ -16,6 +16,7 @@ import {
   type FieldInkGesture,
 } from './studio-field-ink';
 import { StudioMarkCard } from './StudioMarkCard';
+import type { FieldChange } from './studio-field-reset';
 import { snapFieldPoint } from './studio-field-snap';
 import { useFieldAudio } from './studio-field-audio';
 import { fieldTurn, fieldPivot } from './studio-field-handles';
@@ -745,6 +746,7 @@ export function moveFieldObject(
 export function RobotFieldEditor({
   studioFields,
   onReturn,
+  savedWorld,
   onBuild,
   onServoPreview,
   world,
@@ -805,7 +807,8 @@ export function RobotFieldEditor({
   playing?: boolean;
   showGrid: boolean;
   onShowGridChange: (show: boolean) => void;
-  onCommit: (world: RoboticsWorldDocument) => boolean;
+  savedWorld?: RoboticsWorldDocument;
+  onCommit: (world: RoboticsWorldDocument, change?: FieldChange) => boolean;
   sourceSchemaVersion: 2 | 3;
   onUpgradeField: () => boolean;
   canUndo: boolean;
@@ -1291,7 +1294,7 @@ export function RobotFieldEditor({
   function fail(error: unknown) {
     setError(error instanceof Error ? error.message : 'Не удалось изменить предмет.');
   }
-  function commit(next: RoboticsWorldDocument): boolean {
+  function commit(next: RoboticsWorldDocument, change: FieldChange = 'edit'): boolean {
     if (running || !latestAuthoringRef.current) return false;
     if (
       next.field.floorMarks === world.field.floorMarks &&
@@ -1308,8 +1311,8 @@ export function RobotFieldEditor({
       setError(parsed.message);
       return false;
     }
-    if (!onCommit(parsed.world)) {
-      setError('Не удалось применить изменение. Проверьте привязку датчика в разделе «Робот».');
+    if (!onCommit(parsed.world, change)) {
+      setError('Не удалось применить изменение. Проверьте исходную расстановку и датчик робота.');
       return false;
     }
     setError(null);
@@ -1765,7 +1768,7 @@ export function RobotFieldEditor({
         )
       )
         return;
-      if (commit(next)) {
+      if (commit(next, 'replace')) {
         setSelection(null);
         setObjectEditorOpen(false);
         clearTrace();
@@ -1776,7 +1779,7 @@ export function RobotFieldEditor({
   }
   function exportFieldFile() {
     if (!allowExport) return;
-    const blob = new Blob([exportRoboticsField(world)], { type: 'application/json' });
+    const blob = new Blob([exportRoboticsField(savedWorld ?? world)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -2166,7 +2169,7 @@ export function RobotFieldEditor({
         if (
           (result.preview.yaw ||
             (current.key === 'robot' && result.world.field !== current.world.field)) &&
-          commit(result.world)
+          commit(result.world, current.key === 'robot' ? 'robot' : 'edit')
         )
           presentSelection(current.key);
         return;
@@ -2174,6 +2177,7 @@ export function RobotFieldEditor({
       if (
         commit(
           point ? moveFieldObject(current, point, event.altKey ? false : snap).world : current.next,
+          current.key === 'robot' ? 'robot' : 'edit',
         ) &&
         studioCatalog
       )
@@ -2353,7 +2357,7 @@ export function RobotFieldEditor({
           headingRadians: pose.headingRadians + angle,
         });
         if (next === world) return false;
-        return commit(next);
+        return commit(next, 'robot');
       }
       return commit(rotateRoboticsObject(world, selection, angle));
     } catch (error) {
@@ -3797,7 +3801,13 @@ export function RobotFieldEditor({
                                       result.dyMeters !== 0 ||
                                       !!result.yaw))
                               ) {
-                                if (commit(current.next) && studioCatalog)
+                                if (
+                                  commit(
+                                    current.next,
+                                    current.key === 'robot' ? 'robot' : 'edit',
+                                  ) &&
+                                  studioCatalog
+                                )
                                   presentSelection(current.key);
                               }
                             },
@@ -4348,7 +4358,7 @@ export function RobotFieldEditor({
             {gallery && studioMode && active && !running && (
               <Suspense fallback={null}>
                 <StudioFieldLibrary
-                  world={world}
+                  world={savedWorld ?? world}
                   startSaving={gallery === 'save'}
                   currentLabel={currentFieldLabel}
                   close={() => setGallery(false)}
@@ -4360,7 +4370,10 @@ export function RobotFieldEditor({
                     if (
                       task
                         ? !studioFields?.load(task, scene)
-                        : !commit({ ...worldForSavedField(world, scene.field), ...scene })
+                        : !commit(
+                            { ...worldForSavedField(world, scene.field), ...scene },
+                            'replace',
+                          )
                     )
                       return false;
                     resetPointerMode();

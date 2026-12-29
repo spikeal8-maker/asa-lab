@@ -260,7 +260,40 @@ export async function checkFieldTools(p) {
       (el) => Number(el.dataset.xMeters) === 3,
       await topCube.elementHandle(),
     );
-    console.log('PASS release beyond field keeps the pushed cube, undo restores it');
+    await button('Повторить').first().click();
+    await p.waitForFunction(
+      (el) => Number(el.dataset.xMeters) > 3.1,
+      await topCube.elementHandle(),
+    );
+    // The start flag must keep displaced cargo. A full reset must not.
+    await button('Вернуть робота на старт').first().click();
+    await p.waitForFunction(
+      (el) => Number(el.dataset.xMeters) > 3.1,
+      await topCube.elementHandle(),
+    );
+    await button('Сбросить').click();
+    await p.waitForFunction(
+      (el) => Number(el.dataset.xMeters) === 3,
+      await topCube.elementHandle(),
+    );
+    await button('Сбросить').click();
+    assert.equal(Number(await topCube.getAttribute('data-x-meters')), 3);
+    // The EV3 footprint can cover the original cube, in which case reset
+    // has already restored the last free start and removed the contact step.
+    const robot = fieldArea.locator('[data-scene-key=robot]').first();
+    const resetX = Number(await robot.getAttribute('data-x-meters'));
+    if (resetX !== 2.5) {
+      assert.ok(resetX > 3.1);
+      await button('Отменить').first().click();
+      await p.waitForFunction(
+        (el) => Number(el.dataset.xMeters) === 2.5,
+        await robot.elementHandle(),
+      );
+    }
+    assert.equal(Number(await topCube.getAttribute('data-x-meters')), 3);
+    console.log(
+      'PASS 3D push outside the field, undo/redo, retain on restart and restore on reset',
+    );
   }
   await button('Сверху').first().click();
   await button('Показать поле целиком').first().click();
@@ -502,7 +535,17 @@ export async function checkFieldTools(p) {
           ) - 2.5,
         ) < 0.004,
     );
-    console.log('PASS push a cube by dragging the robot on a phone, undo the entire gesture');
+    await button('Повторить').first().click();
+    await p.waitForFunction(
+      (el) => Number(el.dataset.yMeters) > 2.75,
+      await topCube.elementHandle(),
+    );
+    await button('Сбросить').click();
+    await p.waitForFunction(
+      (el) => Math.abs(Number(el.dataset.yMeters) - 2.5) < 0.004,
+      await topCube.elementHandle(),
+    );
+    console.log('PASS phone push, undo, redo and restore the placed cube on reset');
     console.log('PASS phone touch stroke, group, start and heading');
   } finally {
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
@@ -541,4 +584,100 @@ export async function checkFieldTools(p) {
   await scope.getByLabel('Разброс пары, %').waitFor();
   assert.ok(await scope.evaluate((el) => el.clientWidth === el.scrollWidth));
   console.log('PASS phone settings, separate sensor modes and drive choices');
+}
+
+// Start with a touch-capable browser so a tap produces a native button click.
+export async function checkDriveReset(p) {
+  const button = (name) => p.getByRole('button', { name, exact: true });
+  const tab = (name) => p.getByRole('tab', { name, exact: true }).tap();
+  const field = p.locator('#robotics-panel-field');
+  await tab('Робот');
+  await p.getByRole('combobox', { name: 'Модель робота', exact: true }).selectOption('round');
+  await p
+    .locator('canvas[data-assembly-ready="true"][data-assembly-preset="round"]')
+    .first()
+    .waitFor();
+  await tab('Код');
+  await p.locator('.studio-language-select').selectOption('python');
+  const code = p.locator('.robotics-studio-source textarea');
+  await code.fill('motors.wheels(85,85)\nwait(10)');
+  await code.blur();
+  await tab('Поле');
+  const box = {
+    id: 'target',
+    kind: 'box',
+    widthMeters: 0.15,
+    depthMeters: 0.15,
+    heightMeters: 0.15,
+    massKg: 0.025,
+    xMeters: 2.81,
+    yMeters: 2.5,
+    headingRadians: 0,
+    contactFrictionCoefficient: 0.5,
+    slidingFrictionCoefficient: 0.3,
+    restitution: 0,
+  };
+  await p.getByLabel('Файл JSON поля', { exact: true }).setInputFiles({
+    name: 'reset.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        format: 'asa-lab/robotics-field/v1',
+        physicsProfile: 'rigid-body-3d-v1',
+        field: {
+          widthMeters: 5,
+          heightMeters: 5,
+          gridMeters: 0.3,
+          tiles: { sizeMeters: 0.3, enabled: true },
+          surface: 'wood',
+          floorMarks: [],
+          obstacles: [],
+          balls: [],
+          bodies: [box],
+        },
+      }),
+    ),
+  });
+  const cube = field.locator('[data-body-id=target]').first();
+  await cube.waitFor({ state: 'attached' });
+  const position = () =>
+    field.evaluate((el) => {
+      const load = el.querySelector('[data-body-id=target]').dataset;
+      const chassis = el.querySelector('[data-scene-key=robot]').dataset;
+      return [
+        +load.xMeters,
+        +load.yMeters,
+        +load.velocityX,
+        +load.velocityY,
+        +chassis.xMeters,
+        +chassis.yMeters,
+        +document.querySelector('[data-testid=robotics-time]').dataset.microseconds,
+      ];
+    });
+  const start = await position();
+  assert.deepEqual(start, [2.81, 2.5, 0, 0, 2.5, 2.5, 0]);
+  await p.setViewportSize({ width: 390, height: 844 });
+  for (const paused of [false, true]) {
+    await button('Запустить').tap();
+    await p.waitForFunction(
+      () =>
+        Number(
+          document.querySelector('#robotics-panel-field [data-body-id=target]').dataset.xMeters,
+        ) > 2.86,
+    );
+    if (paused) {
+      await button('Пауза').tap();
+      await button('Продолжить').waitFor();
+    }
+    await button('Сбросить').tap();
+    await button('Запустить').waitFor();
+    await p.waitForFunction(
+      () =>
+        Number(document.querySelector('[data-testid=robotics-time]').dataset.microseconds) === 0,
+    );
+    assert.deepEqual(await position(), start);
+  }
+  console.log(
+    'PASS touch reset restores robot, displaced cargo, velocity and clock during drive and pause',
+  );
 }
