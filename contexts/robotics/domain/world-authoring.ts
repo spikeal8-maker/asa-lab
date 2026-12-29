@@ -2,13 +2,16 @@
 import {
   isRoboticsWorldV3,
   nextRoboticsObjectId,
+  surfaceAtPoint,
   ROBOTICS_TILE_LIMITS,
   type RoboticsFloorMark,
   type RoboticsObjectKey,
   type RoboticsPoint,
+  type RoboticsRectObstacle,
   type RoboticsWorldDocument,
 } from './world-document.js';
 import { parseRoboticsWorldDocument } from './world.js';
+export { sweepEditorRobot } from './world-editor-push.js';
 
 type TrackTile = 'straight' | 'turn' | 'cross' | 't-junction' | 'diagonal' | 'edge-corner';
 export type RoboticsTileStampKind =
@@ -28,8 +31,11 @@ const rotated = (point: RoboticsPoint, pivot: RoboticsPoint, radians: number): R
     yMeters: metres(pivot.yMeters + x * Math.sin(radians) + y * Math.cos(radians)),
   };
 };
-function checked(world: RoboticsWorldDocument): RoboticsWorldDocument {
-  const result = parseRoboticsWorldDocument(world);
+function checked(
+  world: RoboticsWorldDocument,
+  previous?: RoboticsWorldDocument,
+): RoboticsWorldDocument {
+  const result = parseRoboticsWorldDocument(previous ? followSurfaceMarks(previous, world) : world);
   if (!result.ok) throw new Error(result.message);
   return result.world;
 }
@@ -92,6 +98,50 @@ function transformMark(
     ...(mark.kind === 'curve' ? { control: transform(mark.control) } : {}),
   };
 }
+function roadCentre(wall: RoboticsRectObstacle) {
+  return moved(wall, wall.widthMeters / 2, wall.heightMeters / 2);
+}
+
+/** Keep paint in the local XY frame of its road. The renderer projects it onto the slope. */
+export function followSurfaceMarks(
+  previous: RoboticsWorldDocument,
+  next: RoboticsWorldDocument,
+): RoboticsWorldDocument {
+  if (!next.field.floorMarks.some((mark) => mark.surfaceId)) return next;
+  const before = new Map(previous.field.obstacles.map((wall) => [wall.id, wall]));
+  const after = new Map(next.field.obstacles.map((wall) => [wall.id, wall]));
+  let changed = false;
+  const floorMarks = next.field.floorMarks.map((mark) => {
+    if (!mark.surfaceId) return mark;
+    const source = before.get(mark.surfaceId);
+    const target = after.get(mark.surfaceId);
+    if (!source || !target || source === target) return mark;
+    const pivot = roadCentre(source);
+    const centre = roadCentre(target);
+    const dx = centre.xMeters - pivot.xMeters;
+    const dy = centre.yMeters - pivot.yMeters;
+    const turn = (target.headingRadians ?? 0) - (source.headingRadians ?? 0);
+    if (!dx && !dy && !turn) return mark;
+    changed = true;
+    return transformMark(mark, (point) => moved(rotated(point, pivot, turn), dx, dy));
+  });
+  return changed ? { ...next, field: { ...next.field, floorMarks } } : next;
+}
+
+function translateStroke(
+  walls: readonly RoboticsRectObstacle[],
+  source: RoboticsFloorMark,
+  transform: (point: RoboticsPoint) => RoboticsPoint,
+) {
+  const mark = transformMark(source, transform);
+  if (mark.surfaceId === undefined || mark.kind === 'area') return mark;
+  const pivot = mark.groupPivot ?? {
+    xMeters: (mark.start.xMeters + mark.end.xMeters) / 2,
+    yMeters: (mark.start.yMeters + mark.end.yMeters) / 2,
+  };
+  return { ...mark, surfaceId: surfaceAtPoint(walls, pivot) };
+}
+
 export function translateRoboticsObject(
   world: RoboticsWorldDocument,
   input: RoboticsObjectKey,
@@ -101,39 +151,42 @@ export function translateRoboticsObject(
   if (![dx, dy].every(Number.isFinite)) throw new Error('Смещение должно быть конечным числом.');
   const key = assertKey(world, input);
   const transform = (point: RoboticsPoint): RoboticsPoint => moved(point, dx, dy);
-  return checked({
-    ...world,
-    initialPose:
-      key === 'robot'
-        ? { ...world.initialPose, ...transform(world.initialPose) }
-        : world.initialPose,
-    field: {
-      ...world.field,
-      obstacles: world.field.obstacles.map((item) =>
-        key === `wall:${item.id}` ? { ...item, ...transform(item) } : item,
-      ),
-      balls: world.field.balls.map((item) =>
-        key === `ball:${item.id}` ? { ...item, ...transform(item) } : item,
-      ),
-      ...(world.field.bodies
-        ? {
-            bodies: world.field.bodies.map((item) =>
-              key === `body:${item.id}` ? { ...item, ...transform(item) } : item,
-            ),
-          }
-        : {}),
-      floorMarks: world.field.floorMarks.map((mark) =>
-        markMatches(mark, key) ? transformMark(mark, transform) : mark,
-      ),
-      ...(world.field.visuals
-        ? {
-            visuals: world.field.visuals.map((item) =>
-              key === `decoration:${item.id}` ? { ...item, ...transform(item) } : item,
-            ),
-          }
-        : {}),
+  return checked(
+    {
+      ...world,
+      initialPose:
+        key === 'robot'
+          ? { ...world.initialPose, ...transform(world.initialPose) }
+          : world.initialPose,
+      field: {
+        ...world.field,
+        obstacles: world.field.obstacles.map((item) =>
+          key === `wall:${item.id}` ? { ...item, ...transform(item) } : item,
+        ),
+        balls: world.field.balls.map((item) =>
+          key === `ball:${item.id}` ? { ...item, ...transform(item) } : item,
+        ),
+        ...(world.field.bodies
+          ? {
+              bodies: world.field.bodies.map((item) =>
+                key === `body:${item.id}` ? { ...item, ...transform(item) } : item,
+              ),
+            }
+          : {}),
+        floorMarks: world.field.floorMarks.map((mark) =>
+          markMatches(mark, key) ? translateStroke(world.field.obstacles, mark, transform) : mark,
+        ),
+        ...(world.field.visuals
+          ? {
+              visuals: world.field.visuals.map((item) =>
+                key === `decoration:${item.id}` ? { ...item, ...transform(item) } : item,
+              ),
+            }
+          : {}),
+      },
     },
-  });
+    key.startsWith('wall:') ? world : undefined,
+  );
 }
 export function rotateRoboticsObject(
   world: RoboticsWorldDocument,
@@ -172,58 +225,61 @@ export function rotateRoboticsObject(
           yMeters: (first.start.yMeters + first.end.yMeters) / 2,
         })
       : null;
-  return checked({
-    ...world,
-    initialPose:
-      key === 'robot'
-        ? {
-            ...world.initialPose,
-            headingRadians: angle(world.initialPose.headingRadians + deltaRadians),
-          }
-        : world.initialPose,
-    field: {
-      ...world.field,
-      balls: world.field.balls.map((item) =>
-        key === `ball:${item.id}`
-          ? { ...item, headingRadians: angle((item.headingRadians ?? 0) + deltaRadians) }
-          : item,
-      ),
-      obstacles: world.field.obstacles.map((item) =>
-        key === `wall:${item.id}`
-          ? { ...item, headingRadians: angle((item.headingRadians ?? 0) + deltaRadians) }
-          : item,
-      ),
-      ...(world.field.bodies
-        ? {
-            bodies: world.field.bodies.map((item) =>
-              key === `body:${item.id}`
-                ? { ...item, headingRadians: angle(item.headingRadians + deltaRadians) }
-                : item,
-            ),
-          }
-        : {}),
-      floorMarks: world.field.floorMarks.map((mark) =>
-        markMatches(mark, key) && pivot
+  return checked(
+    {
+      ...world,
+      initialPose:
+        key === 'robot'
           ? {
-              ...transformMark(mark, (point) => rotated(point, pivot, deltaRadians)),
-              ...(mark.groupPivot ? { groupPivot: { ...pivot } } : {}),
-              ...(mark.tileWidthMeters || mark.backingMeters || mark.label === 'Плитка трассы'
-                ? { tileHeadingRadians: angle((mark.tileHeadingRadians ?? 0) + deltaRadians) }
-                : {}),
+              ...world.initialPose,
+              headingRadians: angle(world.initialPose.headingRadians + deltaRadians),
             }
-          : mark,
-      ),
-      ...(world.field.visuals
-        ? {
-            visuals: world.field.visuals.map((item) =>
-              key === `decoration:${item.id}`
-                ? { ...item, rotationRadians: angle((item.rotationRadians ?? 0) + deltaRadians) }
-                : item,
-            ),
-          }
-        : {}),
+          : world.initialPose,
+      field: {
+        ...world.field,
+        balls: world.field.balls.map((item) =>
+          key === `ball:${item.id}`
+            ? { ...item, headingRadians: angle((item.headingRadians ?? 0) + deltaRadians) }
+            : item,
+        ),
+        obstacles: world.field.obstacles.map((item) =>
+          key === `wall:${item.id}`
+            ? { ...item, headingRadians: angle((item.headingRadians ?? 0) + deltaRadians) }
+            : item,
+        ),
+        ...(world.field.bodies
+          ? {
+              bodies: world.field.bodies.map((item) =>
+                key === `body:${item.id}`
+                  ? { ...item, headingRadians: angle(item.headingRadians + deltaRadians) }
+                  : item,
+              ),
+            }
+          : {}),
+        floorMarks: world.field.floorMarks.map((mark) =>
+          markMatches(mark, key) && pivot
+            ? {
+                ...transformMark(mark, (point) => rotated(point, pivot, deltaRadians)),
+                ...(mark.groupPivot ? { groupPivot: { ...pivot } } : {}),
+                ...(mark.tileWidthMeters || mark.backingMeters || mark.label === 'Плитка трассы'
+                  ? { tileHeadingRadians: angle((mark.tileHeadingRadians ?? 0) + deltaRadians) }
+                  : {}),
+              }
+            : mark,
+        ),
+        ...(world.field.visuals
+          ? {
+              visuals: world.field.visuals.map((item) =>
+                key === `decoration:${item.id}`
+                  ? { ...item, rotationRadians: angle((item.rotationRadians ?? 0) + deltaRadians) }
+                  : item,
+              ),
+            }
+          : {}),
+      },
     },
-  });
+    key.startsWith('wall:') ? world : undefined,
+  );
 }
 export function removeRoboticsObject(
   world: RoboticsWorldDocument,
@@ -242,7 +298,9 @@ export function removeRoboticsObject(
       ...(world.field.bodies
         ? { bodies: world.field.bodies.filter((item) => key !== `body:${item.id}`) }
         : {}),
-      floorMarks: world.field.floorMarks.filter((mark) => !markMatches(mark, key)),
+      floorMarks: world.field.floorMarks.filter(
+        (mark) => !markMatches(mark, key) && !(mark.surfaceId && key === 'wall:' + mark.surfaceId),
+      ),
       ...(world.field.visuals
         ? {
             visuals: world.field.visuals.filter((item) => key !== `decoration:${item.id}`),

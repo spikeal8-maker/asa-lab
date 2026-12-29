@@ -1,9 +1,110 @@
-/* global document,console,DOMPoint */
+/* global document,console,DOMPoint,getComputedStyle */
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 export async function checkFieldTools(p) {
   const button = (name) => p.getByRole('button', { name, exact: true });
   await p.setViewportSize({ width: 1440, height: 900 });
+  const strip = p.locator('.studio-context-toolbar [aria-label="Инструменты поля"]').first();
+  const control = (name) => strip.getByRole('button', { name, exact: true });
+  for (const [width, height] of [
+    [1440, 900],
+    [1024, 768],
+    [844, 390],
+    [390, 844],
+    [320, 568],
+  ]) {
+    await p.setViewportSize({ width, height });
+    await control('Выбирать предметы').waitFor();
+    assert.ok(
+      await strip.evaluate((node) => {
+        const rect = node.getBoundingClientRect();
+        return (
+          rect.width > 130 &&
+          Array.from(node.querySelectorAll('button:not([hidden]),.robotics-grid-toggle')).every(
+            (button) => {
+              const b = button.getBoundingClientRect();
+              return (
+                b.width >= 24 &&
+                b.height >= 24 &&
+                b.top >= rect.top - 2 &&
+                b.bottom <= rect.bottom + 2
+              );
+            },
+          )
+        );
+      }),
+      'all tools visible on a single row at ' + width,
+    );
+    if (width <= 1024) {
+      const pager = button('Следующие инструменты поля');
+      await pager.click();
+      await p.waitForFunction(
+        () =>
+          document.querySelector('.studio-toolbar-slot [aria-label="Инструменты поля"]')
+            .scrollLeft > 5,
+      );
+      await button('Предыдущие инструменты поля').click();
+    }
+  }
+  await p.setViewportSize({ width: 1440, height: 900 });
+  const fieldArea = p.locator('#robotics-panel-field');
+  const cans = fieldArea.locator('.robotics-field-palette-card').filter({ hasText: 'Банка' });
+  const can = cans.first();
+  await fieldArea.locator('[data-dock-tab=objects]').click();
+  {
+    await can.hover();
+    const model = can.locator('canvas[data-angle]');
+    await model.waitFor();
+    await p.waitForFunction(
+      ([e, angle]) => e.dataset.angle !== angle,
+      [await model.elementHandle(), await model.getAttribute('data-angle')],
+    );
+    await p.mouse.move(8, 8);
+    await model.waitFor();
+  }
+  const pad = fieldArea.getByRole('button', { name: 'Экранные клавиши', exact: true });
+  await pad.click();
+  const handle = fieldArea.getByRole('button', {
+    name: 'Переместить экранные клавиши',
+    exact: true,
+  });
+  const initial = await handle.boundingBox();
+  await p.mouse.move(initial.x + 12, initial.y + 12);
+  await p.mouse.down();
+  await p.mouse.move(initial.x + 132, initial.y - 68, { steps: 6 });
+  await p.mouse.up();
+  assert.ok((await handle.boundingBox()).x > initial.x + 95);
+  await p.keyboard.press('Escape');
+  await handle.waitFor({ state: 'hidden' });
+  await control('Следовать за роботом').click();
+  const follow = fieldArea.locator('canvas[data-tracking=follow]').first();
+  await follow.waitFor();
+  const oldCamera = await follow.getAttribute('data-camera');
+  const view = await follow.boundingBox();
+  const x0 = view.x + view.width / 2,
+    y0 = view.y + view.height / 2;
+  await p.mouse.move(x0, y0);
+  await p.mouse.down({ button: 'right' });
+  await p.mouse.move(x0 + 70, y0 + 10, { steps: 5 });
+  await p.mouse.up({ button: 'right' });
+  await p.waitForFunction(
+    (previous) =>
+      document.querySelector('#robotics-panel-field canvas[data-tracking=follow]').dataset
+        .camera !== previous,
+    oldCamera,
+  );
+  await control('От первого лица').click();
+  await fieldArea.locator('canvas[data-tracking=pilot]').first().waitFor();
+  await control('Сверху').click();
+  const ruler = fieldArea.locator('.robotics-side-scale').first();
+  await ruler.waitFor();
+  assert.equal(
+    await ruler.evaluate((e) => getComputedStyle(e).backgroundColor),
+    'rgba(0, 0, 0, 0)',
+  );
+  console.log(
+    'PASS single field toolbar 320–1440, movable keypad, chase orbit, pilot and transparent ruler',
+  );
   const input = p.getByLabel('Файл JSON поля', { exact: true });
   const cube = (id, xMeters) => ({
     id,
@@ -191,6 +292,47 @@ export async function checkFieldTools(p) {
     'PASS desktop rotation, line over image, clipboard, sensor map, corner resize and label',
   );
 
+  const inkCanvas = area.locator('.robotics-field-viewport canvas[data-rendered=true]').first();
+  const pencil = button('Рисовать линию от руки').first();
+  const lines = area.locator('[data-floor-mark-id]');
+  const drawInPerspective = async (mobile) => {
+    await pencil.click();
+    await button('Показать поле целиком').first().click();
+    const bounds = await inkCanvas.boundingBox();
+    const cx = bounds.x + bounds.width / 2,
+      cy = bounds.y + bounds.height / 2;
+    const before = await lines.count();
+    if (mobile) {
+      await button('Перспектива').first().click();
+    } else {
+      await p.mouse.move(cx, cy);
+      await p.mouse.down({ button: 'right' });
+      await p.mouse.move(cx + 48, cy + 74, { steps: 6 });
+      await p.mouse.up({ button: 'right' });
+    }
+    await area.locator('.robotics-field-stage[data-view=orbit]').waitFor();
+    assert.equal(await pencil.getAttribute('aria-pressed'), 'true');
+    assert.equal(await lines.count(), before);
+    return { cx, cy, before };
+  };
+  const finishInk = async (before) => {
+    await info.getByLabel('Синий', { exact: true }).waitFor();
+    assert.ok((await lines.count()) >= before + 2, 'missing elbow drawn in perspective');
+    await button('Закрыть карточку разметки').click();
+    assert.equal(await pencil.getAttribute('aria-pressed'), 'true');
+    await button('Сверху').first().click();
+  };
+  {
+    const { cx, cy, before } = await drawInPerspective(false);
+    await p.mouse.move(cx - 40, cy + 20);
+    await p.mouse.down();
+    await p.mouse.move(cx, cy - 24, { steps: 6 });
+    await p.mouse.move(cx + 40, cy + 20, { steps: 6 });
+    await p.mouse.up();
+    await finishInk(before);
+    console.log('PASS pencil stays active on right-drag and draws a bend in perspective');
+  }
+
   await p.setViewportSize({ width: 390, height: 844 });
   await button('Показать поле целиком').first().click();
   const cdp = await p.context().newCDPSession(p);
@@ -222,6 +364,29 @@ export async function checkFieldTools(p) {
     await info.getByLabel('Синий', { exact: true }).waitFor();
     assert.ok((await area.locator('[data-floor-mark-id]').count()) > 2);
     await button('Закрыть карточку разметки').click();
+    {
+      const { cx, cy, before } = await drawInPerspective(true);
+      const touch = (type, ...touchPoints) =>
+        cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+      const camera = await inkCanvas.getAttribute('data-camera');
+      const left = { id: 1, x: cx - 42, y: cy };
+      await touch('touchStart', left);
+      await touch('touchStart', left, { id: 2, x: cx + 42, y: cy });
+      await touch('touchMove', { ...left, x: cx - 22 }, { id: 2, x: cx + 62, y: cy });
+      await touch('touchEnd');
+      await p.waitForFunction(
+        ([canvas, old]) => canvas.dataset.camera !== old,
+        [await inkCanvas.elementHandle(), camera],
+      );
+      assert.equal(await lines.count(), before);
+      assert.equal(await pencil.getAttribute('aria-pressed'), 'true');
+      await touch('touchStart', { x: cx - 22, y: cy + 12 });
+      await touch('touchMove', { x: cx, y: cy - 18 });
+      await touch('touchMove', { x: cx + 24, y: cy + 12 });
+      await touch('touchEnd');
+      await finishInk(before);
+      console.log('PASS two fingers rotate without a stray mark, then one finger draws');
+    }
     await drag('Поставить робота', [
       [3, 2],
       [3, 2.45],
@@ -247,6 +412,30 @@ export async function checkFieldTools(p) {
     await protect.click();
     assert.equal(await button('Повернуть робота на 90°').isEnabled(), true);
     await button('Закрыть карточку робота').click();
+    await drag('Выбирать предметы', [
+      [3, 2],
+      [3, 2.25],
+      [3, 2.45],
+      [3, 2.72],
+    ]);
+    await p.waitForFunction(
+      () =>
+        Number(
+          document.querySelector('#robotics-panel-field [data-scene-key="body:top"]').dataset
+            .yMeters,
+        ) > 2.75,
+    );
+    await button('Отменить').first().click();
+    await p.waitForFunction(
+      () =>
+        Math.abs(
+          Number(
+            document.querySelector('#robotics-panel-field [data-scene-key="body:top"]').dataset
+              .yMeters,
+          ) - 2.5,
+        ) < 0.004,
+    );
+    console.log('PASS push a cube by dragging the robot on a phone, undo the entire gesture');
     console.log('PASS phone touch stroke, group, start and heading');
   } finally {
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });

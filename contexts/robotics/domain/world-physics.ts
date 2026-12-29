@@ -1,10 +1,13 @@
 import { isRoundTable, roundGap } from './field-perimeter.js';
-import { bodyRotation, bodyExtents, tilted } from './world-tilt.js';
+import { STUDIO_EV3_ROBOT } from './studio-geometry.js';
+import { STUDIO_N20_ROBOT } from './studio-assembly.js';
+import { bodyRotation, bodyExtents, tilted, intersectsBody, rotationAngles } from './world-tilt.js';
 import {
   obstacleFootprints,
+  overheadPlatform,
   terrainBottom,
   terrainHull,
-  tiltedWallCollision,
+  roadFrame,
   intersectsTerrain,
 } from './world-terrain.js';
 import type {
@@ -198,6 +201,42 @@ export function circleRectangle(
   };
 }
 
+// The saved world contains the chassis calibration, not the live joint state.
+// Use the drive decks and EV3 brick heights from studio-chassis in the same
+// wheel-contact frame as the renderer. The planar modes keep their old footprint.
+export function robotEnvelope(world: RoboticsWorldDocument, pose: RoboticsPose) {
+  const { robot } = world;
+  const matches = (preset: typeof robot) =>
+    robot.bodyLengthMeters === preset.bodyLengthMeters &&
+    robot.bodyWidthMeters === preset.bodyWidthMeters &&
+    robot.wheelRadiusMeters === preset.wheelRadiusMeters;
+  const radius = robot.wheelRadiusMeters;
+  const deck = radius * 1.62 + (matches(STUDIO_N20_ROBOT) ? 0.031 : 0.04) + 0.002;
+  const heightMeters = matches(STUDIO_EV3_ROBOT) ? 0.088 + 0.067 / 2 : Math.max(radius * 2, deck);
+  const footprint = robotRectangle(world, pose);
+  const frame = roadFrame(world.field.obstacles, pose, heightMeters / 2);
+  const body = {
+    kind: 'box' as const,
+    xMeters: pose.xMeters,
+    yMeters: pose.yMeters,
+    ...rotationAngles(frame.rotation),
+    widthMeters: footprint.halfX * 2,
+    depthMeters: footprint.halfY * 2,
+    heightMeters,
+  };
+  // A pitched top corner may project beyond the flat footprint. Keep the
+  // broad phase in the robot's local frame before the exact 3-D test.
+  if (tilted(body)) {
+    const local = bodyExtents({ ...body, headingRadians: 0 });
+    return {
+      body,
+      bottom: frame.centerZMeters - local.z,
+      footprint: { ...footprint, halfX: local.x, halfY: local.y },
+    };
+  }
+  return { body, bottom: frame.centerZMeters - heightMeters / 2, footprint };
+}
+
 export function findRoboticsCollision(
   world: RoboticsWorldDocument,
   pose: RoboticsPose,
@@ -207,10 +246,28 @@ export function findRoboticsCollision(
   const robot = robotRectangle(world, pose);
   if (rectangleBoundaryGap(world, robot) <= 0) return 'граница поля';
   const spatial = world.physicsProfile === 'rigid-body-3d-v1';
-  const hit = spatial && tiltedWallCollision(world.field.obstacles, robot);
-  if (hit) return `препятствие «${hit.id}»`;
+  let chassis: ReturnType<typeof robotEnvelope> | undefined;
+  if (spatial) {
+    for (const wall of world.field.obstacles) {
+      if (!tilted(wall) && !wall.baseHeightMeters && wall.appearance?.variantId !== 'arch-garage')
+        continue;
+      // Sloped road segments are supports, not overhead walls.
+      if (
+        !tilted(wall) &&
+        !obstacleFootprints([wall]).length &&
+        !overheadPlatform(world.field.obstacles, wall)
+      )
+        continue;
+      chassis ??= robotEnvelope(world, pose);
+      if (intersectsTerrain([wall], chassis.body, chassis.bottom))
+        return 'препятствие «' + wall.id + '»';
+    }
+  }
   for (const wall of obstacleFootprints(world.field.obstacles).sort(byId))
-    if (!(spatial && tilted(wall)) && rectangleGap(robot, wallRectangle(wall)) <= 0)
+    if (
+      !(spatial && (tilted(wall) || wall.baseHeightMeters)) &&
+      rectangleGap(robot, wallRectangle(wall)) <= 0
+    )
       return `препятствие «${wall.id}»`;
   return null;
 }
@@ -256,11 +313,17 @@ export function validateRoboticsWorldGeometry(
     world.physicsProfile === 'rigid-body-3d-v1'
       ? world.field.balls.map((ball) => spatialBottom(world, ball))
       : undefined;
+  const chassis = robot && bottoms?.length ? robotEnvelope(world, world.initialPose) : null;
   for (let index = 0; index < world.field.balls.length; index += 1) {
     const ball = world.field.balls[index];
     if (ballBoundaryGap(world, ball, ball.radiusMeters) < -CONTACT_EPSILON)
       return `Мяч «${ball.label ?? ball.id}» выходит за границы поля.`;
-    if (robot && circleRectangle(ball, ball.radiusMeters, robot).gap < -CONTACT_EPSILON)
+    if (
+      robot &&
+      (chassis
+        ? intersectsBody(chassis.body, ball, chassis.bottom, bottoms![index]!)
+        : circleRectangle(ball, ball.radiusMeters, robot).gap < -CONTACT_EPSILON)
+    )
       return `Мяч «${ball.label ?? ball.id}» пересекает стартовое положение робота.`;
     if (
       bottoms

@@ -1012,12 +1012,33 @@ const materialLabel = {
   rubber: 'Резина',
 };
 
+// Build only one newly visible thumbnail per idle slot. Hover bypasses the queue.
+const pendingThumbnails = new Set<() => void>();
+let thumbnailScheduled = false;
+function scheduleThumbnail() {
+  if (thumbnailScheduled || !pendingThumbnails.size) return;
+  thumbnailScheduled = true;
+  const run = () => {
+    thumbnailScheduled = false;
+    const job = pendingThumbnails.values().next().value;
+    if (job) {
+      pendingThumbnails.delete(job);
+      job();
+    }
+    scheduleThumbnail();
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 350 });
+  else requestAnimationFrame(run);
+}
+
 export function CatalogPreview({
   item,
   thumbnail = false,
+  spinning = false,
 }: {
   item: FieldCatalogItem;
   thumbnail?: boolean;
+  spinning?: boolean;
 }) {
   const element = useRef<HTMLCanvasElement>(null);
   const scene = useRef<ReturnType<
@@ -1025,37 +1046,85 @@ export function CatalogPreview({
   > | null>(null);
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+  const play = useRef<((value: boolean) => void) | null>(null);
   useEffect(() => {
     const canvas = element.current;
     if (!canvas) return;
     let active = true;
+    let visible = !thumbnail || typeof IntersectionObserver === 'undefined';
+    let loading = false;
+    let rotating = false;
     let frame = 0;
     let last = 0;
     function turn(time: number) {
-      if (!active) return;
       if (time - last >= 40) {
-        scene.current?.turn(last ? (time - last) / 1000 : 0);
+        scene.current?.turn((time - last) / 1000);
         last = time;
       }
       frame = requestAnimationFrame(turn);
     }
-    void import('./field-spatial-scene')
-      .then(({ createCatalogViewport }) => {
-        if (active) {
-          scene.current = createCatalogViewport(canvas, item, thumbnail);
-          if (thumbnail) frame = requestAnimationFrame(turn);
+    function sync() {
+      if (visible && rotating && scene.current) {
+        if (!frame) {
+          last = performance.now();
+          frame = requestAnimationFrame(turn);
         }
-      })
-      .catch(() => {
-        if (active) setUnavailable(true);
-      });
+      } else {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    }
+    function load() {
+      pendingThumbnails.delete(load);
+      if (loading || scene.current || !canvas) return;
+      loading = true;
+      void import('./field-spatial-scene')
+        .then(({ createCatalogViewport }) => {
+          if (!active) return;
+          scene.current = createCatalogViewport(canvas, item, thumbnail);
+          sync();
+        })
+        .catch(() => {
+          if (active) setUnavailable(true);
+        });
+    }
+    function update() {
+      if (!visible) pendingThumbnails.delete(load);
+      else if (!thumbnail || rotating) load();
+      else if (!loading && canvas?.clientWidth && canvas.clientHeight) {
+        pendingThumbnails.add(load);
+        scheduleThumbnail();
+      }
+      sync();
+    }
+    play.current = (value) => {
+      rotating = value;
+      update();
+    };
+    const observer = visible
+      ? null
+      : new IntersectionObserver(
+          ([entry]) => {
+            visible = !!entry?.isIntersecting;
+            update();
+          },
+          { rootMargin: '50px' },
+        );
+    observer?.observe(canvas);
+    update();
     return () => {
       active = false;
+      observer?.disconnect();
+      pendingThumbnails.delete(load);
+      play.current = null;
       cancelAnimationFrame(frame);
       scene.current?.dispose();
       scene.current = null;
     };
   }, [item, thumbnail]);
+  useEffect(() => {
+    play.current?.(spinning);
+  }, [spinning, item, thumbnail]);
   if (thumbnail)
     return unavailable ? null : (
       <canvas aria-hidden="true" className="studio-item-spin" ref={element} />

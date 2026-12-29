@@ -8,6 +8,7 @@ import {
 } from '@asa-lab/robotics/document';
 import type { RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
 import { parseRoboticsProject, type RoboticsProject } from './robotics-project';
+import { worldForSavedField } from './world';
 import library from './assets/studio-lessons.json';
 
 export const studioExamples = library.examples;
@@ -75,7 +76,7 @@ export function openStudioTask(project: RoboticsProject, id: string, scene: Fiel
     studioAssembly,
     studioDrive,
     world: {
-      ...project.world,
+      ...worldForSavedField(project.world, scene.field),
       ...scene,
       robot: studioRobotGeometry(studioAssembly, project.world.robot),
     },

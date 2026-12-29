@@ -121,8 +121,12 @@ export function worldForSavedField(
     Array.isArray(list) && list.some((item) => item && (item.baseHeightMeters || tilted(item)));
   const tiltedTerrain =
     Array.isArray(field?.obstacles) && field.obstacles.some((item) => item && tilted(item));
+  // A planar project cannot reach checkpoints on a bridge.
+  const elevatedCourse =
+    Array.isArray(field?.floorMarks) &&
+    field.floorMarks.some((mark) => mark?.kind === 'area' && (mark.zone?.level ?? 0) > 0);
   return world.physicsProfile !== 'rigid-body-3d-v1' &&
-    (raised(field?.bodies) || raised(field?.balls) || tiltedTerrain)
+    (raised(field?.bodies) || raised(field?.balls) || tiltedTerrain || elevatedCourse)
     ? extendRoboticsWorld(world, 'spatial')
     : world;
 }
