@@ -518,6 +518,87 @@ for (const width of [1440, 1024, 390, 320]) {
       expect(await projectRecord()).toEqual(projectBefore);
       expect(await frozen()).toEqual(versionsBefore);
 
+      // Admin card changes never save the author's private project or replace its runtime.
+      const search = moderator.getByRole('search', { name: 'Поиск публикаций' });
+      await search.getByLabel('Название, автор или ID публикации').fill(publicationId);
+      const searched = moderator.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === BASE && url.searchParams.get('q') === publicationId;
+      });
+      await search.getByRole('button', { name: 'Найти' }).click();
+      expect((await searched).status()).toBe(200);
+      const saveCard = async (page: Page, name: string) => {
+        const editor = page.getByRole('dialog', { name: 'Изменить карточку публикации' });
+        await editor.getByLabel('Название', { exact: true }).fill(name);
+        if (page === moderator) {
+          await editor.getByLabel('Причина изменения').fill('Исправление опечатки');
+        }
+        await expect(editor).toBeVisible();
+        const bounds = await editor.boundingBox();
+        expect(bounds!.x).toBeGreaterThanOrEqual(0);
+        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+        await editor.getByRole('button', { name: 'Сохранить карточку' }).click();
+        await expect(editor).toHaveCount(0);
+      };
+      const editedTitle = 'Исправлено ' + title;
+      await row.getByRole('button', { name: 'Изменить карточку' }).click();
+      await saveCard(moderator, editedTitle);
+      await expect(
+        moderator.getByRole('heading', { name: editedTitle, exact: true }),
+      ).toBeVisible();
+      expect((await (await guest.request.get(publicPath)).json()).publication.title).toBe(
+        editedTitle,
+      );
+      expect(await original()).toEqual(draftBefore);
+      expect(await projectRecord()).toEqual(projectBefore);
+      expect(await frozen()).toEqual(versionsBefore);
+
+      const trashed = await author.request.post(privatePath + '/status', {
+        headers: headers(author),
+        data: { status: 'trashed' },
+      });
+      expect(trashed.status()).toBe(201);
+      await guest.reload();
+      await expect(
+        guest.getByRole('heading', { name: editedTitle, exact: true }).first(),
+      ).toBeVisible();
+      await expect(guest.getByRole('button', { name: 'Изменить карточку' })).toHaveCount(0);
+      await author.goto('/#/explore');
+      await author.reload();
+      await author.getByRole('button', { name: 'Мои публикации', exact: true }).click();
+      const mine = author.getByRole('dialog', { name: 'Мои публикации', exact: true });
+      const entry = mine.getByRole('listitem').filter({ hasText: editedTitle });
+      await expect(entry).toContainText('в корзине');
+      await entry.getByRole('button', { name: 'Изменить карточку' }).click();
+      const authorTitle = 'Автор ' + title;
+      await saveCard(author, authorTitle);
+      await expect(mine).toContainText(authorTitle);
+      expect((await (await guest.request.get(publicPath)).json()).publication.title).toBe(
+        authorTitle,
+      );
+      expect(await frozen()).toEqual(versionsBefore);
+
+      await search.getByRole('button', { name: 'Найти' }).click();
+      const updatedRow = moderator.getByRole('listitem').filter({
+        has: moderator.getByRole('heading', { name: authorTitle, exact: true }),
+      });
+      await updatedRow.getByRole('button', { name: 'Удалить публикацию', exact: true }).click();
+      const removal = moderator.getByRole('dialog', { name: 'Удалить публикацию?' });
+      const confirmRemoval = removal.getByRole('button', { name: 'Подтвердить удаление' });
+      await expect(confirmRemoval).toBeDisabled();
+      await removal.getByLabel('Причина (обязательно, до 500 символов)').fill('Нарушение правил');
+      await confirmRemoval.click();
+      await expect(
+        updatedRow.getByRole('button', { name: 'Разрешить повторную публикацию' }),
+      ).toBeVisible();
+      expect((await guest.request.get(publicPath)).status()).toBe(404);
+      expect(await (await author.request.get(privatePath + '/publication')).json()).toMatchObject({
+        canPublish: false,
+        reasonCode: 'publication_removed',
+        moderationReason: 'Нарушение правил',
+      });
+      expect(await frozen()).toEqual(versionsBefore);
+
       failures.forEach((collector) => collector.assertEmpty());
     } finally {
       await Promise.all(contexts.map((context) => context.close()));

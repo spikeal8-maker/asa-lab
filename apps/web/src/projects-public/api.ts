@@ -61,6 +61,30 @@ export interface PublicationMetadata {
   readonly license: string;
 }
 
+export interface PublicationCard extends PublicationMetadata {
+  readonly publicationId: string;
+  readonly revisionId: string;
+  readonly moderationVersion: number;
+}
+
+export interface PublicationEditor {
+  readonly projectId: string;
+  readonly moduleKey: string;
+  readonly canEdit: boolean;
+  readonly moderationVersion: number;
+  readonly sourceStatus: string;
+}
+
+export interface MyPublication extends PublicationCard, PublicationEditor {
+  readonly revisionNo: number;
+  readonly versionNo: number;
+  readonly publicPath: string | null;
+  readonly hidden: boolean;
+  readonly reason: string | null;
+  readonly state: 'public' | 'revoked';
+  readonly removed: boolean;
+}
+
 export interface PublicProjectList {
   readonly items: readonly PublicProject[];
   readonly nextOffset: number | null;
@@ -85,8 +109,30 @@ export interface PublicationLikeState {
 
 /** Public reads use only the immutable publication namespace. */
 export const publicProjectsApi = {
+  mine: (offset: number, signal: AbortSignal) =>
+    call<{ items: MyPublication[]; hasMore: boolean }>(
+      `/api/public-projects/mine?offset=${offset}&limit=25`,
+      { cache: 'no-store', signal },
+    ),
+  updateCard: (card: PublicationCard, adminReason?: string) => {
+    const { publicationId, revisionId, moderationVersion, title, description, tags, license } =
+      card;
+    const base = adminReason === undefined ? '/api/public-projects' : '/api/admin/v1/publications';
+    return call<{ revisionId: string }>(`${base}/${encodeURIComponent(publicationId)}/card`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        title,
+        description,
+        tags,
+        license,
+        expectedRevisionId: revisionId,
+        expectedModerationVersion: moderationVersion,
+        ...(adminReason !== undefined ? { reason: adminReason } : {}),
+      }),
+    });
+  },
   editor: (publicationId: string, signal?: AbortSignal) =>
-    call<{ editor: { projectId: string; moduleKey: string } | null }>(
+    call<{ editor: PublicationEditor | null }>(
       `/api/public-projects/${encodeURIComponent(publicationId)}/editor`,
       { cache: 'no-store', ...(signal ? { signal } : {}) },
     ),
@@ -156,10 +202,10 @@ export const publicProjectsApi = {
       cache: 'no-store',
       ...(signal ? { signal } : {}),
     }),
-  publish: (projectId: string, metadata: PublicationMetadata) =>
+  publish: (projectId: string, metadata: PublicationMetadata, expectedRevisionId: string | null) =>
     call<ProjectPublicationStatus>(`/api/projects/${encodeURIComponent(projectId)}/publication`, {
       method: 'POST',
-      body: JSON.stringify(metadata),
+      body: JSON.stringify({ ...metadata, expectedRevisionId }),
     }),
   setAcquisition: (
     projectId: string,
@@ -174,10 +220,13 @@ export const publicProjectsApi = {
         body: JSON.stringify({ allowed, expectedVersion, expectedRevisionId }),
       },
     ),
-  revoke: (projectId: string) =>
-    call<ProjectPublicationStatus>(`/api/projects/${encodeURIComponent(projectId)}/publication`, {
-      method: 'DELETE',
-    }),
+  revoke: (projectId: string, expectedRevisionId: string) =>
+    call<ProjectPublicationStatus>(
+      `/api/projects/${encodeURIComponent(projectId)}/publication?expectedRevisionId=${encodeURIComponent(expectedRevisionId)}`,
+      {
+        method: 'DELETE',
+      },
+    ),
 };
 
 export function publicationError(
@@ -185,6 +234,8 @@ export function publicationError(
   fallback: string,
 ): string {
   if (result.status === 0) return 'Сервер недоступен. Проверьте соединение и повторите.';
+  if (result.status === 409)
+    return 'Публикация изменилась. Обновите данные и проверьте новую версию.';
   if (result.status === 401) return 'Войдите в свой аккаунт, чтобы управлять публикацией.';
   if (result.error.code === 'preview_required')
     return 'Откройте проект в редакторе и дождитесь сохранения: для публикации нужно актуальное изображение.';

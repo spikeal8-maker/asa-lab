@@ -9,6 +9,7 @@ import { creatorViewToHref, type ProjectListView } from '../creator-portal/navig
 import { call } from '../api-call';
 import { newClientId } from '../client-id';
 import { ProjectCard } from '../modules/ProjectCard';
+import { MyPublications } from '../projects-public/MyPublications';
 import { ProjectProperties } from '../components/ProjectProperties';
 import { ProjectHistoryDialog } from '../components/ProjectHistoryDialog';
 import { CollectPicker } from '../components/CollectPicker';
@@ -254,6 +255,16 @@ export function MyProjectsPage({
       setActionError(result.error.message || 'Не удалось изменить состояние проекта.');
       return;
     }
+    if (
+      status === 'trashed' &&
+      project.status === 'active' &&
+      !project.isLearningWork &&
+      !project.privateClassroomCopy
+    ) {
+      setShareNotice(
+        'Личный проект в корзине. Если работа была опубликована, она осталась в каталоге. Снять её можно в разделе «Мои публикации».',
+      );
+    }
     await load();
   }
 
@@ -295,6 +306,7 @@ export function MyProjectsPage({
       <section className="portal-hero project-hub-heading">
         <div>
           <h1>Мои проекты</h1>
+          {workKind !== 'learning' ? <MyPublications onUpdated={() => void load()} /> : null}
         </div>
         <div className="project-hub-heading-tools">
           <form

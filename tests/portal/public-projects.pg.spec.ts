@@ -5,6 +5,7 @@ import { LearningWorkReadOnlyError } from '../../contexts/projects/domain/projec
 import type { CreateProjectInput } from '../../contexts/projects/application/ports';
 import type { OwnerPublicationStatus } from '../../apps/api/src/public-projects.controller';
 import { seedTeacher, testAdminPool, testAppPool } from './helpers';
+import { studentProjectPolicyFixture } from './student-project-policy-fixture';
 import { acquireLearningSubmissionSuiteLock } from '../courses/learning-submission-suite-lock';
 
 let admin: pg.Pool;
@@ -1464,6 +1465,284 @@ describe('explicit Public Projects on real PostgreSQL', () => {
     expect(await counts(source)).toEqual({ versions: 0, revisions: 0, states: 0 });
   });
 
+  it('keeps only the approved Seat revision in trash and lets its authenticated owner withdraw it', async () => {
+    const seat = await studentProjectPolicyFixture(admin, runtime);
+    const { principal, projectId, hash } = seat;
+    fixtureProjectIds.push(projectId);
+    await seat.write({ publish: true, download: false, expectedVersion: 0 });
+    const { publicationId, revisionId } = (await seat.publish()).publication;
+    const owner = { principalId: principal, userId: null };
+    expect(
+      (await repo.updateStatus(seat.teacher.tenantId, projectId, owner, 'trashed'))?.status,
+    ).toBe('trashed');
+    const mine = async () =>
+      (await runtime.query('SELECT project_publication_mine($1,0,10) AS mine', [principal])).rows[0]
+        .mine.items;
+    expect(await mine()).toMatchObject([
+      {
+        publicationId,
+        revisionId,
+        sourceStatus: 'trashed',
+        canEdit: false,
+        publicPath: `#/public-projects/${publicationId}`,
+      },
+    ]);
+    const editor = await runtime.query('SELECT project_publication_owner_editor($1,$2) AS source', [
+      principal,
+      publicationId,
+    ]);
+    expect(editor.rows[0].source).toMatchObject({
+      projectId,
+      sourceStatus: 'trashed',
+      canEdit: false,
+    });
+    const reviewer = await seat.platformReviewer();
+    const listed = await runtime.query(
+      "SELECT admin_publications_filtered($1,0,10,$2,'visible') AS page",
+      [reviewer, publicationId],
+    );
+    expect(listed.rows[0].page.items).toMatchObject([
+      { publicationId, revisionId, canEdit: false },
+    ]);
+    // Approval covers the exact metadata and snapshot, even for an administrator.
+    for (const actor of [principal, reviewer]) {
+      await expect(
+        runtime.query('SELECT project_publication_card_edit($1,$2,$3,0,$4::jsonb,$5,$6,$7)', [
+          actor,
+          publicationId,
+          revisionId,
+          JSON.stringify({ title: 'Unreviewed', description: null, tags: [], license: 'reserved' }),
+          actor === reviewer,
+          'Change reviewed title',
+          crypto.randomUUID(),
+        ]),
+      ).rejects.toMatchObject({ code: '42501' });
+    }
+    const withdraw = async (session: string | null) =>
+      (
+        await runtime.query('SELECT project_publication_revoke_checked($1,$2,$3,$4) AS ok', [
+          principal,
+          projectId,
+          revisionId,
+          session,
+        ])
+      ).rows[0].ok;
+    expect(await withdraw(null)).toBe(false);
+    expect(await withdraw('0'.repeat(64))).toBe(false);
+    expect((await publicRead(publicationId)).rows).toMatchObject([{ revision_id: revisionId }]);
+    expect((await publicImage(publicationId, revisionId)).rows).toHaveLength(1);
+    expect(await withdraw(hash)).toBe(true);
+    expect(await mine()).toEqual([]);
+    expect((await publicRead(publicationId)).rows).toEqual([]);
+    expect((await publicImage(publicationId, revisionId)).rows).toEqual([]);
+    expect(
+      (await repo.updateStatus(seat.teacher.tenantId, projectId, owner, 'active'))?.status,
+    ).toBe('active');
+    expect((await publicRead(publicationId)).rows).toEqual([]);
+  });
+
+  it('honors permanent Safe Mode revocation while an approved Seat project is in trash', async () => {
+    const seat = await studentProjectPolicyFixture(admin, runtime);
+    fixtureProjectIds.push(seat.projectId);
+    await seat.write({ publish: true, download: false, expectedVersion: 0 });
+    const { publicationId, revisionId } = (await seat.publish()).publication;
+    const move = (status: 'active' | 'trashed') =>
+      repo.updateStatus(
+        seat.teacher.tenantId,
+        seat.projectId,
+        { principalId: seat.principal, userId: null },
+        status,
+      );
+    expect((await move('trashed'))?.status).toBe('trashed');
+    expect((await publicRead(publicationId)).rows).toHaveLength(1);
+    for (const enabled of [true, false]) {
+      await admin.query('UPDATE classroom_student_seats SET safe_mode=$2 WHERE id=$1', [
+        seat.seatId,
+        enabled,
+      ]);
+      expect((await publicRead(publicationId)).rows).toEqual([]);
+      expect((await publicImage(publicationId, revisionId)).rows).toEqual([]);
+    }
+    expect((await move('active'))?.status).toBe('active');
+    expect((await publicRead(publicationId)).rows).toEqual([]);
+  });
+
+  it('keeps only the frozen public version after its owner trashes a private draft', async () => {
+    const source = await fixture('kept-public');
+    const viewer = await fixture('kept-viewer');
+    const { publicationId, revisionId } = await publish(source, {
+      title: 'Version visible to all',
+    });
+    const saved = await collection(viewer, source);
+    const { tenantId, actor } = source.input;
+    const projectId = source.projectId;
+    const privateDraft = {
+      schemaVersion: 1,
+      components: [],
+      connections: [],
+      privateMarker: 'secret',
+    };
+    await repo.saveDraft({
+      tenantId,
+      projectId,
+      actor,
+      document: privateDraft,
+      preview: null,
+      baseRevision: 1,
+      mutationId: crypto.randomUUID(),
+    });
+    await snapshot(source, 2, 34);
+    expect((await repo.updateStatus(tenantId, projectId, actor, 'trashed'))?.status).toBe(
+      'trashed',
+    );
+
+    const binding = [publicationId, revisionId];
+    expect((await publicRead(publicationId)).rows[0]).toMatchObject({
+      revision_id: revisionId,
+      title: 'Version visible to all',
+    });
+    expect((await publicImage(publicationId, revisionId)).rows[0].image).toEqual(
+      Buffer.alloc(64, 17),
+    );
+    const artifact = await runtime.query(
+      'SELECT * FROM public_project_artifact_document($1,$2)',
+      binding,
+    );
+    expect(artifact.rows[0].document_json).toEqual(source.input.initialDocument);
+    const foreign = await runtime.query('SELECT * FROM collection_items_list($1,$2)', [
+      viewer.principalId,
+      saved,
+    ]);
+    expect(foreign.rows).toMatchObject([{ title: 'Version visible to all', published: true }]);
+    expect(await ownerStatus(source)).toMatchObject({
+      canPublish: false,
+      reasonCode: 'publication_forbidden',
+      publication: { publicPath: `#/public-projects/${publicationId}`, revisionId },
+    });
+    const editor = async (principal: string) =>
+      (
+        await runtime.query('SELECT project_publication_owner_editor($1,$2) AS source', [
+          principal,
+          publicationId,
+        ])
+      ).rows[0].source;
+    expect(await editor(viewer.principalId)).toBeNull();
+    expect(await editor(source.principalId)).toMatchObject({
+      projectId,
+      sourceStatus: 'trashed',
+      canEdit: true,
+    });
+    expect(await repo.authorize(tenantId, projectId, source.principalId, 'edit')).toBeNull();
+    await expect(publish(source)).rejects.toMatchObject({ code: 'P5P01' });
+    const mine = async (principal: string) =>
+      (await runtime.query('SELECT project_publication_mine($1,0,10) AS mine', [principal])).rows[0]
+        .mine.items;
+    expect(await mine(viewer.principalId)).toEqual([]);
+    expect(await mine(source.principalId)).toMatchObject([
+      { publicationId, sourceStatus: 'trashed', canEdit: true },
+    ]);
+
+    const edit = async (principal: string) =>
+      (
+        await runtime.query(
+          'SELECT project_publication_card_edit($1,$2,$3,0,$4::jsonb,false,NULL,NULL) AS edited',
+          [
+            principal,
+            publicationId,
+            revisionId,
+            JSON.stringify({
+              title: 'Edited public title',
+              description: null,
+              tags: [],
+              license: 'reserved',
+            }),
+          ],
+        )
+      ).rows[0].edited;
+    expect(await edit(viewer.principalId)).toBeNull();
+    const edited = await edit(source.principalId);
+    expect(edited.revisionId).not.toBe(revisionId);
+    expect((await publicRead(publicationId)).rows[0]).toMatchObject({
+      title: 'Edited public title',
+      revision_id: edited.revisionId,
+      revision_no: 2,
+      version_no: 1,
+    });
+    const frozen = await runtime.query('SELECT * FROM public_project_artifact_document($1,$2)', [
+      publicationId,
+      edited.revisionId,
+    ]);
+    expect(frozen.rows[0].document_json).toEqual(source.input.initialDocument);
+    expect((await publicImage(publicationId, edited.revisionId)).rows[0].image).toEqual(
+      Buffer.alloc(64, 17),
+    );
+    await expect(edit(source.principalId)).rejects.toMatchObject({ code: '40001' });
+    const revoke = (principal: string, revision: string) =>
+      runtime.query('SELECT project_publication_revoke_checked($1,$2,$3,NULL) AS ok', [
+        principal,
+        projectId,
+        revision,
+      ]);
+    expect((await revoke(viewer.principalId, edited.revisionId)).rows[0].ok).toBe(false);
+    await expect(revoke(source.principalId, revisionId)).rejects.toMatchObject({ code: '40001' });
+    expect((await publicRead(publicationId)).rows).toHaveLength(1);
+    expect((await revoke(source.principalId, edited.revisionId)).rows[0].ok).toBe(true);
+    await assertUnavailable(source, publicationId);
+    expect(
+      (
+        await runtime.query('SELECT * FROM public_project_artifact_document($1,$2)', [
+          publicationId,
+          edited.revisionId,
+        ])
+      ).rows,
+    ).toEqual([]);
+    await repo.updateStatus(tenantId, projectId, actor, 'active');
+    await assertUnavailable(source, publicationId);
+    expect(await counts(source)).toEqual({ versions: 1, revisions: 2, states: 1 });
+  });
+
+  it('keeps editorial choices across private trash and restore, but never revives archived work via trash', async () => {
+    const source = await fixture('kept-badges');
+    const { publicationId, revisionId } = await publish(source);
+    const { actor, tenantId } = source.input;
+    const transition = async (status: 'active' | 'archived' | 'trashed') => {
+      expect((await repo.updateStatus(tenantId, source.projectId, actor, status))?.status).toBe(
+        status,
+      );
+    };
+    for (const insert of [
+      'project_publication_pin (publication_id, revision_id, pinned, pin_version, moderation_version, lifecycle_version, actor_principal_id)',
+      'project_publication_editorial (publication_id, revision_id, featured, editorial_version, moderation_version, lifecycle_version, actor_principal_id)',
+    ]) {
+      await admin.query(
+        `INSERT INTO ${insert}
+        SELECT publication_id, $2, true, 1, 0, lifecycle_version, $3
+        FROM project_publication_editorial_lifecycle WHERE publication_id = $1`,
+        [publicationId, revisionId, source.principalId],
+      );
+    }
+    const badges = async () =>
+      (
+        await runtime.query(
+          'SELECT project_publication_pinned($1,$2) AS pin, project_publication_featured($1,$2) AS featured',
+          [publicationId, revisionId],
+        )
+      ).rows[0];
+    for (const status of ['trashed', 'active', 'trashed'] as const) {
+      await transition(status);
+      expect(await badges()).toEqual({ pin: true, featured: true });
+    }
+    await admin.query("UPDATE accounts SET status='suspended' WHERE id=$1", [source.accountId]);
+    await assertUnavailable(source, publicationId);
+    await admin.query("UPDATE accounts SET status='active' WHERE id=$1", [source.accountId]);
+    expect((await publicRead(publicationId)).rows).toHaveLength(1);
+    expect(await badges()).toEqual({ pin: false, featured: false });
+    await transition('active');
+    await transition('archived');
+    await transition('trashed');
+    await assertUnavailable(source, publicationId);
+  });
+
   it('rechecks current Project scope and active owner on every public and foreign collection read', async () => {
     const source = await fixture('current-policy');
     const viewer = await fixture('current-policy-viewer');
@@ -1698,6 +1977,8 @@ describe('explicit Public Projects on real PostgreSQL', () => {
              AND permission.grantee=0 AND permission.privilege_type='EXECUTE'
          ) AS classify_public_execute,
          has_function_privilege('asalab_app','public.project_publication_policy_reason(uuid)','EXECUTE') AS policy_execute,
+         has_function_privilege('asalab_app','public.project_publication_frozen_reason(uuid)','EXECUTE') AS frozen_execute,
+         has_function_privilege('asalab_app','public.project_publication_source_reason(uuid,boolean)','EXECUTE') AS source_execute,
          has_function_privilege('asalab_app','public.project_publication_readable(uuid)','EXECUTE') AS readable_execute,
          has_function_privilege('asalab_app','public.project_publication_legacy_learning_guard(uuid,uuid)','EXECUTE') AS legacy_guard_execute,
          has_function_privilege('asalab_app','public.gallery_publish_unprotected(uuid,uuid)','EXECUTE') AS unprotected_execute`,
@@ -1710,6 +1991,8 @@ describe('explicit Public Projects on real PostgreSQL', () => {
       classify_execute: true,
       classify_public_execute: false,
       policy_execute: false,
+      frozen_execute: false,
+      source_execute: false,
       readable_execute: false,
       legacy_guard_execute: false,
       unprotected_execute: false,

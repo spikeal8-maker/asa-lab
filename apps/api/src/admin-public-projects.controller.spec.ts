@@ -45,6 +45,8 @@ describe('administrative publication transport', () => {
             reason: 'Enable',
           }),
         () => controller.list(request()),
+        () => controller.card(request(), ID, {}),
+        () => controller.remove(request(), ID, {}),
         () =>
           controller.reactions(request(), ID, {
             enabled: false,
@@ -91,6 +93,8 @@ describe('administrative publication transport', () => {
     const req = request({ [SESSION_COOKIE]: 'valid-admin', [STUDENT_SESSION_COOKIE]: '' });
     for (const call of [
       () => controller.list(req),
+      () => controller.card(req, ID, {}),
+      () => controller.remove(req, ID, {}),
       () => controller.image(req, ID, {} as FastifyReply),
       () => controller.hide(req, ID, { reason: 'x', expectedVersion: 0, expectedRevisionId: ID }),
       () =>
@@ -349,5 +353,118 @@ describe('global publication acquisition transport', () => {
     const { controller, query } = fixture();
     await expect(controller.setAcquisition(request(), body)).rejects.toMatchObject({ status: 400 });
     expect(query).not.toHaveBeenCalled();
+  });
+});
+
+describe('administer publication cards independently from private projects', () => {
+  const publication = '10000000-0000-4000-8000-000000000002';
+  const revision = '10000000-0000-4000-8000-000000000003';
+  const command = {
+    expectedRevisionId: revision,
+    expectedModerationVersion: 3,
+    reason: ' Неверное описание ',
+  };
+  const metadata = { title: 'Маяк', description: 'Схема', tags: ['свет'], license: 'reserved' };
+  it('binds query, visibility filter, and pagination to the verified administrator', async () => {
+    const { controller, query } = fixture();
+    for (const filter of ['all', 'visible', 'hidden', 'removed']) {
+      await controller.list(request(), '50', '10', '  Дата  ', filter);
+      expect(query).toHaveBeenLastCalledWith(
+        expect.stringContaining('public.admin_publications_filtered('),
+        [ID, 50, 10, 'Дата', filter],
+      );
+    }
+    await controller.list(request(), undefined, undefined, 'Автор');
+    expect(query).toHaveBeenLastCalledWith(expect.any(String), [ID, 0, 25, 'Автор', 'all']);
+    await controller.list(request(), undefined, undefined, undefined, 'hidden');
+    expect(query).toHaveBeenLastCalledWith(expect.any(String), [ID, 0, 25, '', 'hidden']);
+    await expect(controller.list(request(), '0', '20', 'x'.repeat(121))).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(controller.list(request(), '0', '20', '', 'unknown')).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(query).toHaveBeenCalledTimes(6);
+  });
+
+  it('audits a card change or removal with exact revision, moderation version, server request and reason', async () => {
+    const { controller, query } = fixture();
+    query.mockResolvedValueOnce({ rows: [{ result: { revisionId: revision } }] });
+    expect(await controller.card(request(), publication, { ...command, ...metadata })).toEqual({
+      revisionId: revision,
+    });
+    expect(query).toHaveBeenLastCalledWith(
+      expect.stringContaining('public.project_publication_card_edit('),
+      [
+        ID,
+        publication,
+        revision,
+        3,
+        JSON.stringify(metadata),
+        true,
+        'Неверное описание',
+        'request-1',
+      ],
+    );
+    query.mockResolvedValueOnce({ rows: [{ result: { removed: true } }] });
+    expect(await controller.remove(request(), publication, command)).toEqual({ removed: true });
+    expect(query).toHaveBeenLastCalledWith(
+      expect.stringContaining('public.admin_publication_remove('),
+      [ID, publication, revision, 3, 'Неверное описание', 'request-1'],
+    );
+  });
+  it.each([
+    { reason: '' },
+    { reason: 'x'.repeat(501) },
+    { expectedRevisionId: 'invalid' },
+    { expectedModerationVersion: -1 },
+    { expectedModerationVersion: '0' },
+    { actor: publication },
+    { admin: true },
+  ])('rejects invalid admin input %j before SQL', async (change) => {
+    const { controller, query } = fixture();
+    await expect(
+      controller.card(request(), publication, { ...metadata, ...command, ...change }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      controller.remove(request(), publication, { ...command, ...change }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(query).not.toHaveBeenCalled();
+  });
+  it('requires an audit reason and a strict action-specific body', async () => {
+    const { controller, query } = fixture();
+    const version = { expectedRevisionId: revision, expectedModerationVersion: 3 };
+    await expect(
+      controller.card(request(), publication, { ...version, ...metadata }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(controller.remove(request(), publication, version)).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(
+      controller.remove(request(), publication, { ...command, ...metadata }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(controller.card(request(), publication, command)).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(query).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['40001', 409],
+    ['42501', 403],
+    ['22023', 400],
+    [null, 404],
+  ] as const)('maps %s without disclosure', async (code, status) => {
+    const { controller, query } = fixture();
+    if (code === null) query.mockResolvedValue({ rows: [{ result: null }] });
+    else query.mockRejectedValue({ code, message: 'private sql' });
+    for (const action of [
+      () => controller.card(request(), publication, { ...metadata, ...command }),
+      () => controller.remove(request(), publication, command),
+    ]) {
+      await expect(action()).rejects.toMatchObject({
+        status,
+        message: expect.not.stringContaining('private sql'),
+      });
+    }
   });
 });

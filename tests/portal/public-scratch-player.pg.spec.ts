@@ -145,11 +145,35 @@ describe('public Scratch exact-version authority under restricted PostgreSQL', (
       f.service.asset(f.binding, b.runtimeToken, ORIGIN, f.ref.assetId, 'svg'),
     ).rejects.toMatchObject({ status: 404 });
   });
-  it('fresh project visibility is required, and runtime role cannot directly write publication or asset tables', async () => {
+  it('plays the published Scratch version and exact asset after draft trash until explicit revoke', async () => {
     const f = await fixture();
-    await f.service.issue(f.binding);
+    const first = await f.service.issue(f.binding);
     await admin.query("UPDATE projects SET status='trashed' WHERE id=$1", [f.projectId]);
+    const current = await f.service.issue(f.binding);
+    expect(current.projectJson).toEqual(first.projectJson);
+    const asset = await f.service.asset(
+      f.binding,
+      first.runtimeToken,
+      ORIGIN,
+      f.ref.assetId,
+      'svg',
+    );
+    const parts = [];
+    try {
+      for await (const bytes of asset.body) parts.push(bytes);
+    } finally {
+      asset.release();
+    }
+    expect(Buffer.concat(parts)).toEqual(f.bytes);
+    await expect(f.publish()).rejects.toMatchObject({ code: 'P5P01' });
+    await runtime.query('SELECT project_publication_revoke($1,$2)', [f.principal, f.projectId]);
     await expect(f.service.issue(f.binding)).rejects.toMatchObject({ status: 404 });
+    await expect(
+      f.service.asset(f.binding, current.runtimeToken, ORIGIN, f.ref.assetId, 'svg'),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+  it('denies runtime writes to publication and asset tables', async () => {
+    const f = await fixture();
     await expect(
       runtime.query('UPDATE project_publication_state SET current_revision_id=NULL WHERE id=$1', [
         f.binding.publicationId,

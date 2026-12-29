@@ -2,8 +2,10 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MyPublications } from './MyPublications';
+import { PublicationCardEditor } from './PublicationCardEditor';
 import { PublicationOwnerActions } from './PublicationOwnerActions';
-import { publicProjectsApi, type PublicProject } from './api';
+import { publicProjectsApi, type PublicProject, type MyPublication } from './api';
 import { api, type Project } from '../api';
 vi.mock('../components/ProjectProperties', () => ({
   ProjectProperties: ({
@@ -20,6 +22,20 @@ beforeEach(() => {
   (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    },
+  });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -29,7 +45,54 @@ afterEach(async () => {
   host.remove();
   vi.restoreAllMocks();
 });
-const editor = { projectId: 'original', moduleKey: 'electronics' };
+const editor = {
+  projectId: 'original',
+  moduleKey: 'electronics',
+  sourceStatus: 'active',
+  canEdit: true,
+  moderationVersion: 3,
+};
+const publication: PublicProject = {
+  publicationId: 'published',
+  revisionId: 'accepted',
+  title: 'Светофор',
+  description: 'Соберите схему',
+  license: 'reserved',
+  tags: ['схема'],
+  revisionNo: 3,
+  versionNo: 2,
+  summary: null,
+  moduleKey: 'electronics',
+  authorLabel: 'Автор проекта',
+  featured: false,
+  pinned: false,
+  publishedAt: '2026-12-01T10:00:00Z',
+  preview: null,
+  capabilities: { viewer: 'static', canCopy: false, downloadFormats: [] },
+};
+const mine: MyPublication = {
+  ...editor,
+  ...publication,
+  sourceStatus: 'trashed',
+  state: 'public',
+  hidden: false,
+  removed: false,
+  reason: null,
+  publicPath: '#/public-projects/published',
+};
+const findButton = (text: string, scope: ParentNode = document) =>
+  [...scope.querySelectorAll('button')].find((button) => button.textContent?.trim() === text)!;
+async function click(button: HTMLElement) {
+  await act(async () => button.click());
+}
+async function setValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const prototype =
+    input instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
 async function render(publication?: PublicProject) {
   await act(async () =>
     root.render(
@@ -68,9 +131,9 @@ it('links the owner to the original and reads current private metadata before ma
   } as never);
   await render();
   expect(host.querySelector('a')?.getAttribute('href')).toContain('original');
-  expect(host.querySelector('a')?.textContent).toBe('Редактировать проект');
-  expect(host.querySelector('button')?.textContent).toBe('Редактировать публикацию');
-  await act(async () => host.querySelector('button')!.click());
+  expect(host.querySelector('a')?.textContent).toBe('Редактировать личный проект');
+  expect(host.querySelector('button')?.textContent).toBe('Обновить из личного проекта');
+  await click(findButton('Обновить из личного проекта'));
   expect(open).toHaveBeenCalledWith('original');
   expect(host.textContent).toContain('Последний черновик');
 });
@@ -90,13 +153,13 @@ it('keeps the original editor separate from the published article and rejects an
     .spyOn(api, 'openProject')
     .mockResolvedValueOnce(source('unrelated'))
     .mockResolvedValueOnce(source(editor.projectId));
-  await render({ publicationId: 'published', title: 'Сборка светофора' } as PublicProject);
+  await render({ ...publication, title: 'Сборка светофора' });
   expect(host.querySelector('a')?.pathname).toBe('/projects/original/electronics/edit');
   expect(open).not.toHaveBeenCalled();
-  await act(async () => host.querySelector('button')!.click());
+  await click(findButton('Обновить из личного проекта'));
   expect(host.querySelector('[data-private-project]')).toBeNull();
   expect(host.querySelector('[role=alert]')).not.toBeNull();
-  await act(async () => host.querySelector('button')!.click());
+  await click(findButton('Обновить из личного проекта'));
   expect(host.querySelector('[data-private-project=original]')?.textContent).toBe(
     'Сборка светофора',
   );
@@ -106,7 +169,7 @@ it('opens the original directly in the 3D editor and keeps a return path', async
   vi.spyOn(publicProjectsApi, 'editor').mockResolvedValue({
     ok: true,
     status: 200,
-    data: { editor: { projectId: 'original', moduleKey: 'three-d' } },
+    data: { editor: { ...editor, moduleKey: 'three-d' } },
   });
   const open = vi.spyOn(api, 'openProject');
   await render();
@@ -125,7 +188,134 @@ it('offers a retry on a failed ownership lookup without granting access', async 
   await render();
   expect(host.querySelector('a')).toBeNull();
   expect(host.textContent).toContain('Повторить проверку доступа');
-  await act(async () => host.querySelector('button')!.click());
+  await click(findButton('Повторить проверку доступа'));
   expect(lookup).toHaveBeenCalledTimes(2);
   expect(host.textContent).toContain('Редактировать');
+});
+
+it.each(['archived', 'trashed', 'active'])(
+  'edits only the published fields when the source is %s',
+  async (sourceStatus) => {
+    vi.spyOn(publicProjectsApi, 'editor').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { editor: { ...editor, sourceStatus } },
+    });
+    const read = vi.spyOn(api, 'openProject');
+    const write = vi
+      .spyOn(publicProjectsApi, 'updateCard')
+      .mockResolvedValue({ ok: true, status: 200, data: { revisionId: 'new-revision' } });
+    await render(publication);
+    expect(Boolean(host.querySelector('a'))).toBe(sourceStatus === 'active');
+    await click(findButton('Изменить карточку'));
+    const dialog = document.querySelector('dialog')!;
+    expect(dialog.querySelector('textarea')?.value).toBe(publication.description);
+    const title = dialog.querySelector('input')!;
+    expect(title.value).toBe(publication.title);
+    await setValue(title, ' Новый светофор ');
+    await click(findButton('Сохранить карточку'));
+    expect(read).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      {
+        title: 'Новый светофор',
+        description: publication.description,
+        tags: publication.tags,
+        license: 'reserved',
+        publicationId: 'published',
+        revisionId: 'accepted',
+        moderationVersion: 3,
+      },
+      undefined,
+    );
+  },
+);
+it('does not open a direct card editor for a Seat', async () => {
+  vi.spyOn(publicProjectsApi, 'editor').mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { editor: { ...editor, canEdit: false } },
+  });
+  await render(publication);
+  expect(host.textContent).not.toContain('Изменить карточку');
+  expect(host.textContent).not.toContain('Обновить из личного проекта');
+  expect(host.textContent).toContain('Снять с публикации');
+});
+it('keeps form text after a conflict and requires an administrator reason without granting license access', async () => {
+  const write = vi.spyOn(publicProjectsApi, 'updateCard').mockResolvedValue({
+    ok: false,
+    status: 409,
+    error: { code: 'publication_changed', message: 'Changed' },
+  });
+  const onSaved = vi.fn(),
+    onReload = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(PublicationCardEditor, {
+        item: mine,
+        admin: true,
+        onClose: vi.fn(),
+        onSaved,
+        onReload,
+      }),
+    ),
+  );
+  const dialog = document.querySelector('dialog')!;
+  expect(dialog.querySelector('select')?.disabled).toBe(true);
+  await setValue(dialog.querySelector('input')!, 'Заголовок');
+  expect(findButton('Сохранить карточку').disabled).toBe(true);
+  await setValue(dialog.querySelectorAll('textarea')[1]!, '  Исправлена опечатка ');
+  await click(findButton('Сохранить карточку'));
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ title: 'Заголовок', license: 'reserved' }),
+    'Исправлена опечатка',
+  );
+  expect(dialog.querySelector('input')!.value).toBe('Заголовок');
+  expect(dialog.querySelector('[role=alert]')?.textContent).toContain('Публикация изменилась');
+  expect(findButton('Сохранить карточку').disabled).toBe(true);
+  expect(onSaved).not.toHaveBeenCalled();
+  await click(findButton('Обновить без сохранения'));
+  expect(onReload).toHaveBeenCalledOnce();
+});
+it('lists moderated entries and confirms withdrawal independently of private project status', async () => {
+  const read = vi.spyOn(api, 'openProject');
+  const removed: MyPublication = {
+    ...mine,
+    publicationId: 'other',
+    state: 'revoked',
+    removed: true,
+    hidden: true,
+    canEdit: false,
+    publicPath: null,
+    reason: 'Содержимое нарушает правила',
+  };
+  const list = vi
+    .spyOn(publicProjectsApi, 'mine')
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { items: [mine, removed], hasMore: false },
+    })
+    .mockResolvedValue({ ok: true, status: 200, data: { items: [removed], hasMore: false } });
+  const revoke = vi.spyOn(publicProjectsApi, 'revoke').mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { publication: null, canPublish: false, reasonCode: null },
+  });
+  const onUpdated = vi.fn();
+  await act(async () => root.render(createElement(MyPublications, { onUpdated })));
+  await click(findButton('Мои публикации'));
+  expect(list).toHaveBeenCalledWith(0, expect.any(AbortSignal));
+  const rows = document.querySelectorAll('.publication-list li');
+  expect(rows[0]?.textContent).toContain('в корзине');
+  expect(rows[1]?.textContent).toContain('Публикация удалена администратором');
+  expect(rows[1]?.textContent).toContain(removed.reason);
+  expect(rows[1]?.querySelector('button,a')).toBeNull();
+  await click(findButton('Снять с публикации'));
+  expect(revoke).not.toHaveBeenCalled();
+  await click(findButton('Подтвердить снятие'));
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('original', 'accepted');
+  expect(read).not.toHaveBeenCalled();
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(onUpdated).toHaveBeenCalledOnce();
+  expect(document.querySelectorAll('.publication-list li')).toHaveLength(1);
 });

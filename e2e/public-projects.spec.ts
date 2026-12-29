@@ -1316,6 +1316,7 @@ test('ordinary Account publishes in UI; anonymous V1 survives draft V2 until exp
     );
     await expect(updateDialog.getByTestId('publication-publish')).toHaveText('Обновить публикацию');
     await updateDialog.getByTestId('publication-publish').click();
+    await updateDialog.getByTestId('publication-update-confirm').click();
     expect((await updateResponse).status()).toBe(200);
     const v2 = await publication(guest, publicationId);
     expect(v2.revisionNo).toBe(v1.revisionNo + 1);

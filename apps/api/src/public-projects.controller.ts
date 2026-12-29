@@ -26,19 +26,18 @@ import { SeatContextUseCase, STUDENT_SESSION_COOKIE } from './seat-context.js';
 import { noteAuthoritativeMutationSession } from './mutation-session-proof.js';
 import { checkBodyShape, checkIdempotencyKey } from './validation.js';
 import { PublicArtifactService } from './public-project-artifact.js';
+import {
+  EDIT_PUBLICATION_CARD,
+  publicationCardInput,
+  publicationInput,
+  requireUuid,
+  throwPublicationCommandError,
+} from './publication-card-input.js';
 import { publicationError, throwPublicationError } from './public-projects.errors.js';
 import { createStudentPublicationReview } from './student-publication-review.js';
 import { sendPublicAvatar, type PublicAvatarSource } from './public-avatar.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const LICENSES = new Set(['reserved', 'public-domain', 'cc-by', 'cc-by-sa', 'cc-by-nc']);
-
-function requireUuid(value: string): void {
-  if (!UUID.test(value)) {
-    throw publicationError('validation_error', 'Некорректный идентификатор.', 400);
-  }
-}
-
 function requirePool(pool: pg.Pool | null): pg.Pool {
   if (!pool) throw publicationError('database_unavailable', 'База данных недоступна.', 503);
   return pool;
@@ -46,7 +45,7 @@ function requirePool(pool: pg.Pool | null): pg.Pool {
 
 function boundedInteger(value: string | undefined, fallback: number, min: number, max: number) {
   if (value === undefined) return fallback;
-  if (!/^\d{1,7}$/.test(value)) {
+  if (typeof value !== 'string' || !/^\d{1,7}$/.test(value)) {
     throw publicationError('validation_error', 'Некорректная страница каталога.', 400);
   }
   const number = Number(value);
@@ -318,6 +317,68 @@ export class PublicProjectsController {
     };
   }
 
+  @Get('mine')
+  @Header('Cache-Control', 'private, no-store')
+  async mine(
+    @Req() request: FastifyRequest,
+    @Query('offset') offset?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const actor = await this.reactionActor(request);
+    const skip = boundedInteger(offset, 0, 0, 1000000);
+    const take = boundedInteger(limit, 25, 1, 50);
+    try {
+      const result = await requirePool(this.pool).query<{ result: unknown }>(
+        'SELECT public.project_publication_mine($1,$2,$3) AS result',
+        [actor.principal, skip, take],
+      );
+      const page = result.rows[0]?.result;
+      if (!page) throw publicationError('not_available', 'Публикации недоступны.', 404);
+      return page;
+    } catch (cause) {
+      throwPublicationCommandError(cause);
+    }
+  }
+
+  @Put(':publicationId/card')
+  @Header('Cache-Control', 'private, no-store')
+  async card(
+    @Req() request: FastifyRequest,
+    @Param('publicationId') publicationId: string,
+    @Body() rawBody: unknown,
+  ) {
+    if (Object.prototype.hasOwnProperty.call(request.cookies, STUDENT_SESSION_COOKIE))
+      throw publicationError(
+        'publication_forbidden',
+        'Изменения ученической работы требуют согласования.',
+        403,
+      );
+    const actor = await this.reactionActor(request);
+    noteAuthoritativeMutationSession(request, 'account', request.cookies[SESSION_COOKIE]);
+    requireUuid(publicationId);
+    const input = publicationCardInput(rawBody, request.id, 'owner');
+    try {
+      const result = await requirePool(this.pool).query<{ result: { revisionId: string } | null }>(
+        EDIT_PUBLICATION_CARD,
+        [
+          actor.principal,
+          publicationId,
+          input.revision,
+          input.version,
+          JSON.stringify(input.metadata),
+          false,
+          null,
+          request.id,
+        ],
+      );
+      const card = result.rows[0]?.result;
+      if (!card) throw publicationError('not_available', 'Публикация недоступна.', 404);
+      return card;
+    } catch (cause) {
+      throwPublicationCommandError(cause);
+    }
+  }
+
   @Get(':publicationId')
   @Header('Cache-Control', 'no-store')
   async detail(@Param('publicationId') publicationId: string) {
@@ -338,7 +399,13 @@ export class PublicProjectsController {
     requireUuid(publicationId);
     const actor = await this.reactionActor(request);
     const result = await requirePool(this.pool).query<{
-      editor: { projectId: string; moduleKey: string } | null;
+      editor: {
+        projectId: string;
+        moduleKey: string;
+        canEdit: boolean;
+        moderationVersion: number;
+        sourceStatus: string;
+      } | null;
     }>('SELECT public.project_publication_owner_editor($1, $2) AS editor', [
       actor.principal,
       publicationId,
@@ -581,81 +648,70 @@ export class ProjectPublicationController {
   ) {
     const session = await this.requireOwnerSession(request);
     requireUuid(projectId);
-    const shape = checkBodyShape(rawBody ?? {}, ['title', 'description', 'tags', 'license']);
-    if (!shape.ok) throw publicationError('validation_error', shape.message, 400);
-    const metadata: Record<string, unknown> = {};
-    if ('title' in shape.body) {
-      const title = shape.body['title'];
-      if (typeof title !== 'string' || !title.trim() || title.trim().length > 255) {
-        throw publicationError('validation_error', 'Название должно содержать 1–255 знаков.', 400);
-      }
-      metadata['title'] = title.trim();
-    }
-    if ('description' in shape.body) {
-      const description = shape.body['description'];
-      if (description !== null && (typeof description !== 'string' || description.length > 2000)) {
-        throw publicationError('validation_error', 'Описание должно быть короче 2001 знака.', 400);
-      }
-      metadata['description'] = typeof description === 'string' ? description.trim() : null;
-    }
-    if ('tags' in shape.body) {
-      const tags = shape.body['tags'];
-      if (
-        !Array.isArray(tags) ||
-        tags.length > 10 ||
-        tags.some((tag) => typeof tag !== 'string' || !tag.trim() || tag.trim().length > 32)
-      ) {
-        throw publicationError('validation_error', 'Добавьте не более десяти коротких тегов.', 400);
-      }
-      metadata['tags'] = [...new Set((tags as string[]).map((tag) => tag.trim().toLowerCase()))];
-    }
-    if ('license' in shape.body) {
-      const license = shape.body['license'];
-      if (typeof license !== 'string' || !LICENSES.has(license)) {
-        throw publicationError('validation_error', 'Неизвестная лицензия.', 400);
-      }
-      metadata['license'] = license;
-    }
+    const { metadata, revision } = publicationInput(rawBody);
     try {
+      const checked = revision !== undefined;
       const result = await requirePool(this.pool).query<{
-        result: OwnerPublicationStatus;
+        result: OwnerPublicationStatus | null;
       }>(
-        session.seatSessionHash
-          ? 'SELECT project_publication_publish_seat($1, $2, $3::jsonb, $4) AS result'
-          : 'SELECT project_publication_publish($1, $2, $3::jsonb) AS result',
+        checked
+          ? 'SELECT public.project_publication_publish_checked($1,$2,$3::jsonb,$4,$5) AS result'
+          : session.seatSessionHash
+            ? 'SELECT project_publication_publish_seat($1, $2, $3::jsonb, $4) AS result'
+            : 'SELECT project_publication_publish($1, $2, $3::jsonb) AS result',
         [
           session.principalId,
           projectId,
           JSON.stringify(metadata),
-          ...(session.seatSessionHash ? [session.seatSessionHash] : []),
+          ...(checked
+            ? [revision, session.seatSessionHash]
+            : session.seatSessionHash
+              ? [session.seatSessionHash]
+              : []),
         ],
       );
       const status = result.rows[0]?.result;
       if (!status) throw publicationError('not_available', 'Проект недоступен.', 404);
       return this.ownerStatusResponse(status, session);
     } catch (cause) {
-      throwPublicationError(cause);
+      throwPublicationCommandError(cause);
     }
   }
 
   @Delete()
   @Header('Cache-Control', 'no-store')
-  async revoke(@Req() request: FastifyRequest, @Param('projectId') projectId: string) {
+  async revoke(
+    @Req() request: FastifyRequest,
+    @Param('projectId') projectId: string,
+    @Query('expectedRevisionId') revision?: string,
+  ) {
     const session = await this.requireOwnerSession(request);
     requireUuid(projectId);
-    const result = await requirePool(this.pool).query<{ ok: boolean }>(
-      session.seatSessionHash
-        ? 'SELECT project_publication_revoke_seat($1, $2, $3) AS ok'
-        : 'SELECT project_publication_revoke($1, $2) AS ok',
-      [
-        session.principalId,
-        projectId,
-        ...(session.seatSessionHash ? [session.seatSessionHash] : []),
-      ],
-    );
-    if (result.rows[0]?.ok !== true) {
-      throw publicationError('not_available', 'Проект недоступен.', 404);
+    const checked = revision !== undefined;
+    if (checked) requireUuid(revision);
+    try {
+      const result = await requirePool(this.pool).query<{ ok: boolean | null }>(
+        checked
+          ? 'SELECT public.project_publication_revoke_checked($1,$2,$3,$4) AS ok'
+          : session.seatSessionHash
+            ? 'SELECT project_publication_revoke_seat($1, $2, $3) AS ok'
+            : 'SELECT project_publication_revoke($1, $2) AS ok',
+        [
+          session.principalId,
+          projectId,
+          ...(checked
+            ? [revision, session.seatSessionHash]
+            : session.seatSessionHash
+              ? [session.seatSessionHash]
+              : []),
+        ],
+      );
+      if (result.rows[0]?.ok !== true) {
+        throw publicationError('not_available', 'Проект недоступен.', 404);
+      }
+      return await this.ownerStatus(session, projectId);
+    } catch (cause) {
+      throwPublicationCommandError(cause);
     }
-    return this.ownerStatus(session, projectId);
   }
 }
