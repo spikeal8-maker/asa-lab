@@ -691,90 +691,6 @@
     > .studio-observer-toggle {
     display: none;
   }
-  .studio-v29[data-studio='true'][data-section='field']
-    .studio-toolbar-slot
-    > .robotics-field-toolbar {
-    height: 32px;
-    min-height: 0;
-    padding: 0;
-    display: flex;
-    flex-flow: row nowrap;
-    overflow: auto hidden;
-    scrollbar-width: none;
-    gap: 3px;
-  }
-  .studio-v29[data-studio='true'][data-section='field']
-    .studio-toolbar-slot
-    .robotics-field-toolbar
-    :is(
-      .robotics-field-toolbar-scroll,
-      .robotics-field-view-tools,
-      .robotics-field-toolbar-primary
-    ) {
-    display: contents;
-  }
-  .studio-v29[data-studio='true'][data-section='field']
-    .studio-toolbar-slot
-    .robotics-field-toolbar
-    .robotics-field-history {
-    order: -7;
-  }
-  .studio-v29[data-studio='true'][data-section='field']
-    .studio-toolbar-slot
-    .robotics-field-toolbar
-    .studio-field-select {
-    order: -6;
-  }
-  .studio-v29[data-studio='true'][data-section='field']
-    .studio-toolbar-slot
-    .robotics-field-toolbar
-    .studio-field-pan {
-    order: -5;
-  }
-  .studio-v29[data-studio='true'][data-section='field'] .studio-toolbar-slot .studio-field-actions {
-    display: flex;
-    order: -4;
-    gap: 2px;
-    align-items: center;
-  }
-  .studio-v29[data-studio='true'][data-section='field']
-    .studio-toolbar-slot
-    .robotics-field-toolbar
-    :is(button, .robotics-grid-toggle) {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 28px;
-    width: 28px;
-    height: 28px;
-    min-height: 0;
-    min-width: 0;
-    padding: 0;
-    border-radius: 6px;
-    align-self: center;
-  }
-  .studio-v29[data-studio='true'][data-section='field']
-    .studio-toolbar-slot
-    .robotics-field-toolbar
-    button
-    > span {
-    display: none;
-  }
-  .studio-v29[data-studio='true'][data-section='field']
-    .studio-toolbar-slot
-    .robotics-field-toolbar
-    button
-    svg {
-    display: block;
-    width: 17px;
-    height: 17px;
-  }
-  .studio-v29[data-studio='true'][data-section='field']
-    .studio-toolbar-slot
-    .robotics-field-toolbar
-    .robotics-field-zoom {
-    order: 4;
-  }
 }
 
 .studio-v29 .studio-observer-toggle {
@@ -1734,9 +1650,9 @@
   .studio-v29[data-studio='true'] [data-mobile-dock] .robotics-field-palette-card {
     gap: 1px;
   }
-  .studio-v29[data-studio='true'] [data-mobile-dock] .studio-field-atlas {
-    width: 100%;
-    max-width: 116px;
+  .studio-v29[data-studio='true'] [data-mobile-dock] .studio-field-atlas,
+  .studio-v29[data-studio='true'] [data-mobile-dock] .robotics-field-palette-art .studio-item-spin {
+    width: min(100%, 90px);
   }
 }
 
@@ -2914,5 +2830,63 @@
     .robotics-observation:has(.robotics-status-popover:not([open])) {
     bottom: 38px;
     left: 7px;
+  }
+}
+
+.studio-v29 .studio-field-pad {
+  max-width: calc(100% - 12px);
+  max-height: calc(100% - 12px);
+  gap: 4px;
+  align-items: flex-start;
+}
+.studio-v29 .studio-field-pad[data-open='true'] {
+  left: 7px;
+  bottom: 8px;
+}
+.studio-v29 .studio-pad-head {
+  display: grid;
+  gap: 4px;
+}
+.studio-v29 .studio-pad-head button {
+  cursor: grab;
+}
+.studio-v29 .studio-pad-head button:active {
+  cursor: grabbing;
+}
+.studio-v29 .studio-field-keys {
+  width: 160px;
+  max-height: inherit;
+  grid-auto-flow: row;
+  align-items: center;
+}
+.studio-v29 .studio-field-keys select {
+  min-width: 0;
+  width: 100%;
+  height: 34px;
+  background: white;
+  border: 1px solid var(--studio-line);
+  color: #354768;
+  font: 600 12px/1 system-ui;
+  border-radius: 7px;
+}
+.studio-v29 .studio-field-keys .studio-pad-space {
+  grid-column: 1/3;
+}
+.studio-v29 .studio-field-keys button:last-of-type {
+  grid-column: 3;
+}
+.studio-v29 .studio-field-keys .studio-pad-extra {
+  grid-column: 3;
+  grid-row: 1;
+}
+.studio-v29 .studio-field-keys small {
+  font-size: 10px;
+}
+@media (max-height: 540px) {
+  .studio-v29 .studio-field-keys button {
+    height: 29px;
+  }
+  .studio-v29 .studio-field-keys small {
+    display: none;
   }
 }

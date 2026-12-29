@@ -1,10 +1,12 @@
 import type { HandleLayer, FieldResize } from './studio-field-handles';
+import { rideCamera } from './studio-field-tracking';
 import { fieldOrbit } from './studio-field-orbit';
 import { metricScale, type SideMetricScale } from './studio-metric';
 import { studioRenderer, StudioCpuRenderer } from './studio-3d-renderer';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import * as THREE from 'three';
+import { inkPoint, inkRayDistance, sampleFieldInk, type FieldInkGesture } from './studio-field-ink';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   bodyExtents,
@@ -12,7 +14,9 @@ import {
   terrainBottom,
   terrainHull,
   type RoboticsObjectKey,
+  type RoboticsRectObstacle,
   type RoboticsPoint,
+  type RoboticsWorldDocument,
 } from '@asa-lab/robotics/world-document';
 import type { RoboticsFieldGeometry } from './RobotField';
 import {
@@ -257,6 +261,7 @@ export function readOrbitMetricScale(
 
 export interface SpatialObjectPreview {
   key: RoboticsObjectKey;
+  pushed?: Pick<RoboticsWorldDocument['field'], 'balls' | 'bodies'>;
   dxMeters: number;
   dyMeters: number;
   yaw?: number;
@@ -264,6 +269,7 @@ export interface SpatialObjectPreview {
   angles?: { headingRadians: number; tiltXRadians: number; tiltYRadians: number };
 }
 interface SpatialEdit {
+  ink?: FieldInkGesture | undefined;
   deselect?: () => void;
   place?: ((point: RoboticsPoint) => void) | undefined;
   begin: (key: RoboticsObjectKey, point: RoboticsPoint) => boolean;
@@ -282,6 +288,7 @@ export function spatialEditPoint(
   clientX: number,
   clientY: number,
   z: number,
+  roads?: readonly RoboticsRectObstacle[],
 ): RoboticsPoint | null {
   if (
     ![area.left, area.top, area.width, area.height, clientX, clientY, z].every(Number.isFinite) ||
@@ -305,7 +312,7 @@ export function spatialEditPoint(
   if (Math.abs(ray.ray.direction.z) <= Number.EPSILON) return null;
   const t = (z - ray.ray.origin.z) / ray.ray.direction.z;
   if (!Number.isFinite(t) || t < 0) return null;
-  const p = ray.ray.at(t, new THREE.Vector3());
+  const p = ray.ray.at(roads ? inkRayDistance(ray.ray, roads, t) : t, new THREE.Vector3());
   return [p.x, p.y].every(Number.isFinite) ? { xMeters: p.x, yMeters: p.y } : null;
 }
 
@@ -322,6 +329,7 @@ export function bindSpatialFieldGestures(
     };
     hit: (x: number, y: number) => { key: RoboticsObjectKey; point: THREE.Vector3 } | undefined;
     project: (x: number, y: number, z: number) => RoboticsPoint | null;
+    inkAt?: (x: number, y: number, clamp: boolean) => RoboticsPoint | null;
     preview: (value: SpatialObjectPreview | null) => void;
     select: (key: RoboticsObjectKey) => void;
     resetControls: () => void;
@@ -332,13 +340,19 @@ export function bindSpatialFieldGestures(
     x: number;
     y: number;
     world: unknown;
-    key: RoboticsObjectKey;
+    key: RoboticsObjectKey | undefined;
     z: number;
+    samples: RoboticsPoint[];
     moved: boolean;
     edit: SpatialEdit;
     controls: OrbitControls;
     features: readonly [boolean, boolean, boolean];
   } | null = null;
+  const inkAt = (x: number, y: number) => env.inkAt?.(x, y, true) ?? null;
+  function cancelEdit(edit: SpatialEdit) {
+    if (edit.ink) edit.ink.cancel();
+    else edit.cancel();
+  }
   function clear(reset: boolean) {
     const old = press;
     press = null;
@@ -348,7 +362,7 @@ export function bindSpatialFieldGestures(
     old.controls.enableZoom = old.features[2];
     env.preview(null);
     if (reset) {
-      old.edit.cancel();
+      cancelEdit(old.edit);
       if (canvas.hasPointerCapture?.(old.id)) canvas.releasePointerCapture(old.id);
       env.resetControls();
     }
@@ -357,7 +371,10 @@ export function bindSpatialFieldGestures(
   function sync() {
     if (
       press &&
-      (!env.current().enabled || env.current().world !== press.world || !env.current().edit)
+      (!env.current().enabled ||
+        env.current().world !== press.world ||
+        !env.current().edit ||
+        env.current().edit?.ink?.mode !== press.edit.ink?.mode)
     )
       clear(true);
   }
@@ -366,7 +383,7 @@ export function bindSpatialFieldGestures(
       if (event.pointerId !== press.id) {
         const old = press;
         clear(false);
-        old.edit.cancel();
+        cancelEdit(old.edit);
       }
       return;
     }
@@ -380,18 +397,20 @@ export function bindSpatialFieldGestures(
       !event.isPrimary
     )
       return;
-    const hit = env.hit(event.clientX, event.clientY);
-    if (!hit) return;
-    const point = env.project(event.clientX, event.clientY, hit.point.z);
-    if (!point || !state.edit.begin(hit.key, point)) return;
+    const hit = state.edit.ink ? undefined : env.hit(event.clientX, event.clientY);
+    const point = state.edit.ink
+      ? env.inkAt?.(event.clientX, event.clientY, false)
+      : hit && env.project(event.clientX, event.clientY, hit.point.z);
+    if (!point || (hit && !state.edit.begin(hit.key, point))) return;
     const controls = state.controls;
     press = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
       world: state.world,
-      key: hit.key,
-      z: hit.point.z,
+      key: hit?.key,
+      z: hit?.point.z ?? 0,
+      samples: [point],
       moved: false,
       edit: state.edit,
       controls,
@@ -405,6 +424,13 @@ export function bindSpatialFieldGestures(
     if (!press || press.id !== event.pointerId) return;
     if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 5) press.moved = true;
     if (!press.moved) return;
+    if (press.edit.ink) {
+      const cursor = inkAt(event.clientX, event.clientY);
+      if (!cursor) return;
+      if (press.edit.ink.mode === 'free') sampleFieldInk(press.samples, event, inkAt);
+      press.edit.ink.preview([...press.samples, cursor]);
+      return;
+    }
     const point = env.project(event.clientX, event.clientY, press.z);
     if (!point) {
       clear(true);
@@ -422,9 +448,18 @@ export function bindSpatialFieldGestures(
     sync();
     const old = press;
     if (!old || old.id !== event.pointerId) return;
-    const point = env.project(event.clientX, event.clientY, old.z);
     // Evaluate final travel too: missing/coalesced pointermove must never turn a drag into a click.
     const moved = old.moved || Math.hypot(event.clientX - old.x, event.clientY - old.y) > 5;
+    if (old.edit.ink) {
+      const point = inkAt(event.clientX, event.clientY);
+      if (moved && old.edit.ink.mode === 'free') sampleFieldInk(old.samples, event, inkAt);
+      clear(false);
+      if (point || (old.moved && old.samples.length > 1))
+        old.edit.ink.finish(point ? [...old.samples, point] : old.samples, moved);
+      else old.edit.ink.cancel();
+      return;
+    }
+    const point = env.project(event.clientX, event.clientY, old.z);
     clear(false);
     if (moved && point)
       old.edit.finish(point, {
@@ -434,7 +469,7 @@ export function bindSpatialFieldGestures(
       });
     else {
       old.edit.cancel();
-      if (!moved && point) env.select(old.key);
+      if (!moved && point && old.key) env.select(old.key);
     }
   }
   function cancel() {
@@ -542,33 +577,40 @@ function createViewport(
   // A tracking view never changes the free camera or its OrbitControls target.
   const tracking = new THREE.PerspectiveCamera(54, 1, 0.002, 100);
   const aim = new THREE.Vector3();
-  tracking.up.set(0, 0, 1);
+  const ride = rideCamera();
+  let previousMode: RobotCamera | undefined;
+  let ridePointer: { id: number; x: number; y: number } | undefined;
+  function rideZoom(event: WheelEvent) {
+    if (!available() || getProps().robotCamera !== 'follow') return;
+    event.preventDefault();
+    ride.dolly(event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? size.y : 1));
+    invalidate();
+  }
+  function suppressRideMenu(event: MouseEvent) {
+    if (getProps().robotCamera) event.preventDefault();
+  }
   function frameCamera(): ViewportCamera {
     const { robotCamera, state, world } = getProps();
+    if (previousMode !== robotCamera) {
+      previousMode = robotCamera;
+      ridePointer = undefined;
+      ride.reset();
+    }
     if (!robotCamera || selectedView !== 'orbit') return camera();
     const pose = state?.pose ?? world.initialPose;
-    const dx = Math.cos(pose.headingRadians);
-    const dy = Math.sin(pose.headingRadians);
-    const sizeMeters = Math.max(world.robot.bodyLengthMeters, world.robot.bodyWidthMeters);
-    const pilot = robotCamera === 'pilot';
-    const offset = pilot ? sizeMeters * 0.54 : -Math.max(0.52, sizeMeters * 2.4);
     const halfZ = Math.max(0.026, world.robot.wheelRadiusMeters * 1.25);
-    const altitude =
-      (state?.chassis ?? roadFrame(world.field.obstacles, pose, halfZ)).centerZMeters - halfZ;
-    const height = pilot
-      ? Math.max(0.11, world.robot.wheelRadiusMeters * 3.6)
-      : Math.max(0.4, sizeMeters * 1.65);
-    const ahead = pilot ? 0.95 : sizeMeters * 0.65;
     tracking.aspect = size.x / size.y;
-    tracking.fov = pilot ? 68 : 54;
-    tracking.position.set(
-      pose.xMeters + dx * offset,
-      pose.yMeters + dy * offset,
-      height + altitude,
+    tracking.fov = robotCamera === 'pilot' ? 68 : 54;
+    ride.place(
+      tracking,
+      aim,
+      robotCamera,
+      world.robot,
+      pose,
+      state?.chassis ?? roadFrame(world.field.obstacles, pose, halfZ),
+      halfZ,
+      getProps().studioAssembly?.selected.startsWith('arm-') ?? false,
     );
-    aim.set(pose.xMeters + dx * ahead, pose.yMeters + dy * ahead, 0.04 + altitude);
-    tracking.lookAt(aim);
-    tracking.updateProjectionMatrix();
     return tracking;
   }
   const perspective = new THREE.PerspectiveCamera(
@@ -895,7 +937,10 @@ function createViewport(
           renderedCamera.quaternion.toArray(),
           renderedCamera === tracking ? aim.toArray() : controls?.target.toArray(),
         ]);
-        canvas.dataset.editPreview = JSON.stringify(preview ?? getProps().topMove);
+        const editPreview = preview ?? getProps().topMove;
+        canvas.dataset.editPreview = JSON.stringify(
+          editPreview?.pushed ? { ...editPreview, pushed: undefined } : editPreview,
+        );
         if (getProps().subject === 'field')
           canvas.dataset.placementPreview = JSON.stringify(drawing.readPlacementPreview());
         setScale(
@@ -1166,6 +1211,10 @@ function createViewport(
     if (studioAssembly && studioAssembly !== sourceAssembly) drawing?.poseAssembly(studioAssembly);
     sourceAssembly = studioAssembly;
     if (selectedView !== view || !controls) switchView(view);
+    if (controls && view === 'orbit')
+      controls.touches.TWO = getProps().edit?.ink
+        ? THREE.TOUCH.DOLLY_ROTATE
+        : THREE.TOUCH.DOLLY_PAN;
     if (view === 'top') projection();
     drawing?.applySnapshot(
       state,
@@ -1176,7 +1225,7 @@ function createViewport(
       getProps().guides,
     );
     if (resizeDraft && resizeDraft.key === selection) drawing?.previewResize(resizeDraft);
-    drawing?.setStroke(view === 'top' ? getProps().stroke : null);
+    drawing?.setStroke(view === 'top' || view === 'orbit' ? getProps().stroke : null);
     if (getProps().subject === 'field')
       drawing?.setPlacementPreview(
         view === 'orbit' || view === 'top' ? getProps().placementPreview : null,
@@ -1364,6 +1413,15 @@ function createViewport(
     }),
     hit,
     project: (x, y, z) => spatialEditPoint(camera(), canvas.getBoundingClientRect(), x, y, z),
+    inkAt: (x, y, clamp) => {
+      const { field } = getProps().world;
+      return inkPoint(
+        field,
+        spatialEditPoint(camera(), canvas.getBoundingClientRect(), x, y, 0, field.obstacles),
+        clamp,
+        getProps().edit?.ink?.radius ?? 0,
+      );
+    },
     preview: (next) => {
       preview = next;
       update();
@@ -1374,12 +1432,29 @@ function createViewport(
     },
   });
   function pointerDown(event: PointerEvent): void {
+    if (
+      available() &&
+      getProps().robotCamera === 'follow' &&
+      event.isPrimary &&
+      (event.button === 2 || event.button === 0)
+    ) {
+      press = null;
+      ridePointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
     // Capture runs after the edit recognizer and before OrbitControls.
     panning =
       event.button === 1 || event.shiftKey || event.ctrlKey || event.metaKey || !event.isPrimary;
     if (panning || gestures.owns() || event.button === 0) interrupt();
     if (getProps().subject === 'robot' && interactive()) cameraPointers.add(event.pointerId);
-    if (!interactive() || gestures.owns() || !event.isPrimary || event.button !== 0) {
+    if (
+      !interactive() ||
+      gestures.owns() ||
+      getProps().edit?.ink ||
+      !event.isPrimary ||
+      event.button !== 0
+    ) {
       press = null;
       return;
     }
@@ -1392,6 +1467,13 @@ function createViewport(
     };
   }
   function pointerTravel(event: PointerEvent) {
+    if (ridePointer?.id === event.pointerId && getProps().robotCamera === 'follow') {
+      ride.orbit(event.clientX - ridePointer.x, event.clientY - ridePointer.y);
+      ridePointer.x = event.clientX;
+      ridePointer.y = event.clientY;
+      invalidate();
+      return;
+    }
     if (
       press?.pointerId === event.pointerId &&
       Math.hypot(event.clientX - press.x, event.clientY - press.y) > 5
@@ -1399,6 +1481,7 @@ function createViewport(
       press = null;
   }
   function pointerUp(event: PointerEvent): void {
+    if (ridePointer?.id === event.pointerId) ridePointer = undefined;
     panning = false;
     cameraPointers.delete(event.pointerId);
     const start = press;
@@ -1426,6 +1509,7 @@ function createViewport(
     else getProps().edit?.deselect?.();
   }
   function pointerCancel(event: PointerEvent): void {
+    if (ridePointer?.id === event.pointerId) ridePointer = undefined;
     panning = false;
     cameraPointers.delete(event.pointerId);
     press = null;
@@ -1463,6 +1547,8 @@ function createViewport(
     update();
   }
 
+  canvas.addEventListener('wheel', rideZoom, { passive: false });
+  canvas.addEventListener('contextmenu', suppressRideMenu);
   canvas.addEventListener('pointerdown', pointerDown, true);
   canvas.addEventListener('pointermove', pointerTravel, true);
   canvas.addEventListener('pointerup', pointerUp);
@@ -1484,6 +1570,8 @@ function createViewport(
     gestures.dispose();
     if (frame) window.cancelAnimationFrame(frame);
     resize.disconnect();
+    canvas.removeEventListener('wheel', rideZoom);
+    canvas.removeEventListener('contextmenu', suppressRideMenu);
     canvas.removeEventListener('pointerdown', pointerDown, true);
     canvas.removeEventListener('pointermove', pointerTravel, true);
     canvas.removeEventListener('pointerup', pointerUp);
@@ -1714,6 +1802,7 @@ export default function RobotFieldSpatialView({
     view,
     active,
     Boolean(edit),
+    edit?.ink?.mode,
     placementPreview,
     stroke,
     topMove,
