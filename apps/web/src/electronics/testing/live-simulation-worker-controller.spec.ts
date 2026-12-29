@@ -1798,6 +1798,38 @@ describe('Electronics canonical Worker controller', () => {
     expect(executor.advances).toHaveLength(1);
   });
 
+  it('charges only time spent after the complete zero receipt, before Serial projection', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    let elapsed = 0;
+    let receipt: number | undefined;
+    let started: number | undefined;
+    const failure = vi.fn();
+    controller.start('receipt', circuit, {
+      onInitialReceipt: () => {
+        receipt = elapsed;
+      },
+      onSerialProjection: () => {
+        elapsed += 500;
+      },
+      onInitialReady: () => {
+        started = receipt ?? elapsed;
+      },
+      readHostHorizonMicroseconds: () => (started === undefined ? null : elapsed - started),
+      onResult: vi.fn(),
+      onFailure: failure,
+    });
+    executor.preflights[0]!.resolve(result(1));
+    await flush();
+    elapsed = 90_000;
+    expect(receipt).toBeUndefined();
+    executor.advances[0]!.deferred.resolve(timedAdvance('ready', 0, 0));
+    await flush();
+    expect(executor.advances.map((call) => call.requestedHorizonMicroseconds)).toEqual([0, 500]);
+    expect(failure).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+
   it('pulls already elapsed positive host demand immediately after H0 without an external tick', async () => {
     const executor = new FakeExecutor();
     const controller = new ElectronicsLiveSimulationWorkerController(executor);

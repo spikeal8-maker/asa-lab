@@ -68,6 +68,7 @@ export interface LiveSimulationWorkerCallbacks {
     result: SolveResult,
     document: SchematicDocument,
   ) => void | Promise<void>;
+  readonly onInitialReceipt?: () => void;
   readonly onInitialReady?: (hostHorizonOffsetMicroseconds: number) => void;
   /** Read current bounded host demand at dispatch; null pauses ordinary host work. */
   readonly readHostHorizonMicroseconds?: () => number | null;
@@ -1077,16 +1078,19 @@ export class ElectronicsLiveSimulationWorkerController {
       this.fail(generationId, timedAdvanceFailure(advance));
       return;
     }
-    if (
-      advance.executionStatus === 'ready' &&
-      target === this.startupTarget &&
-      (advance.requestedHorizonMicroseconds !== 0 || advance.committedHorizonMicroseconds !== 0)
-    ) {
-      this.fail(
-        generationId,
-        new Error('Initial Electronics observation must be complete at zero.'),
-      );
-      return;
+    if (advance.executionStatus === 'ready' && target === this.startupTarget) {
+      if (
+        advance.requestedHorizonMicroseconds !== 0 ||
+        advance.committedHorizonMicroseconds !== 0
+      ) {
+        this.fail(
+          generationId,
+          new Error('Initial Electronics observation must be complete at zero.'),
+        );
+        return;
+      }
+      if (advance.result) this.callbacks?.onInitialReceipt?.();
+      if (generationId !== this.generationId) return;
     }
     this.acceptedInputEventCount += inputEventCount;
     const previouslyCommitted = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
@@ -1171,11 +1175,8 @@ export class ElectronicsLiveSimulationWorkerController {
     if (isStartup) {
       this.firstPositiveObservation = this.callbacks?.readHostHorizonMicroseconds !== undefined;
       this.startupTarget = null;
-      // Only the editor schedules optical wakes. Read-only players drive
-      // frames from RAF and expect a reply for every computation request.
-      // Let the Worker validate the accepted zero checkpoint in parallel. A
-      // one-microsecond lower bound stops before the first MCU instruction.
-      // Only a later positive host reading can claim this preparation.
+      // Only the editor prepares the zero checkpoint in parallel. One microsecond
+      // stops before the first MCU instruction. Only elapsed time can claim it.
       const runtime = this.lastRuntimeDocument;
       if (
         this.firstPositiveObservation &&

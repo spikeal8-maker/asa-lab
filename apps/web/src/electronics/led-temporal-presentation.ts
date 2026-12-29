@@ -1,4 +1,9 @@
-import { filledOpticalPhase, shouldHoldPulse, type OpticalPulse } from './led-pulse-balance';
+import {
+  filledOpticalPhase,
+  PulseLayout,
+  shouldHoldPulse,
+  type OpticalPulse,
+} from './led-pulse-balance';
 import {
   alignDisplayScans,
   measuredDisplayScan,
@@ -323,9 +328,8 @@ export class LedTemporalPresentation {
     null;
   private elapsedAckSlot = -1;
   private rafStarted: number | null = null;
-  private layoutCost = 0;
-  private highLayoutCost: number | null = null;
-  private lowLayoutCost: number | null = null;
+  private layout = new PulseLayout();
+  private measuringLayout = false;
   private distinctCommitWallMicroseconds: number | null = null;
   private firstRafAfterCommit: number | null = null;
   private paintDeferred = false;
@@ -432,8 +436,8 @@ export class LedTemporalPresentation {
     this.elapsedFrame = null;
     this.elapsedAckSlot = -1;
     this.rafStarted = null;
-    this.layoutCost = 0;
-    this.highLayoutCost = this.lowLayoutCost = null;
+    this.layout = new PulseLayout();
+    this.measuringLayout = false;
     this.k = null;
     this.j = null;
     this.l = null;
@@ -752,7 +756,12 @@ export class LedTemporalPresentation {
    * asset or React commit freezes this exact frame. The monotonic wall origin
    * remains unchanged; after ACK only complete accepted history can catch up.
    */
-  prepareFrame(wallMicroseconds: number, confirmedIdleUntil?: number): LedPresentationFrame | null {
+  prepareFrame(
+    wallMicroseconds: number,
+    confirmedIdleUntil?: number,
+    measureLayout = false,
+  ): LedPresentationFrame | null {
+    this.measuringLayout = measureLayout;
     this.h++;
     this.rafStarted = wallMicroseconds;
     if (this.j && this.firstRafAfterCommit === null) this.firstRafAfterCommit = wallMicroseconds;
@@ -930,13 +939,13 @@ export class LedTemporalPresentation {
     // Mounting the lit and dark SVGs can take very different amounts of time.
     // Budget for the level we are about to show. Until both have been measured,
     // keep the last synchronous commit as the estimate.
-    const cost = (next.high ? this.highLayoutCost : this.lowLayoutCost) ?? this.layoutCost;
+    const cost = this.layout.estimate(next.high);
     return shouldHoldPulse({
       last,
       next,
       betweenFrames,
       elapsedAck: this.i === this.elapsedAckSlot,
-      previousCost: this.layoutCost,
+      previousCost: this.layout.last,
       cost,
       lateness: wall - this.e.w + this.e.m - next.edge,
       frame: FAST_PHASE_MICROSECONDS,
@@ -1018,7 +1027,7 @@ export class LedTemporalPresentation {
       // A late first refresh leaves less than a full interval for mounting
       // the next SVG. Split only the remaining budget between the two slots.
       wall - transitionWall <
-        (first ? (FAST_PHASE_MICROSECONDS - this.layoutCost) / 2 : FAST_PHASE_MICROSECONDS / 3)
+        (first ? (FAST_PHASE_MICROSECONDS - this.layout.last) / 2 : FAST_PHASE_MICROSECONDS / 3)
     )
       return true;
     if (path === 'raf' && first) return false;
@@ -1141,25 +1150,25 @@ export class LedTemporalPresentation {
       const reserved = this.elapsedFrame?.proposal === frame ? this.elapsedFrame.slot : this.h;
       this.i = Math.max(this.h, reserved);
       if (reserved > this.h) this.elapsedAckSlot = reserved;
-      else {
-        this.pulse = this.shortPulseAt(frame.atMicroseconds, wallMicroseconds);
-        // Never turn a pending asset or a paused tab into an estimate.
-        const cost = wallMicroseconds - (this.rafStarted ?? wallMicroseconds);
-        if (!this.pulse?.duration) this.highLayoutCost = this.lowLayoutCost = null;
-        if (this.pulse && cost >= 0 && cost < FAST_PHASE_MICROSECONDS) {
-          this.layoutCost = cost;
-          // A single cheap mount between slower SVG changes must not erase
-          // their cost and move another edge into an already full refresh.
-          const previous = this.pulse.high ? this.highLayoutCost : this.lowLayoutCost;
-          // Smooth each level separately, weighting the latest mount twice as much.
-          const estimate = previous === null ? cost : (previous + 2 * cost) / 3;
-          if (this.pulse.high) this.highLayoutCost = estimate;
-          else this.lowLayoutCost = estimate;
-        }
-      }
+      else if (!this.measuringLayout) this.recordPulse(frame, wallMicroseconds);
     }
     this.elapsedFrame = null;
     return true;
+  }
+
+  // ACK commits the cursor. Only time the remaining synchronous layout of
+  // this very refresh, never a pending asset or a reserved between-frame ACK.
+  finishOpticalFrame(wall: number): void {
+    if (!this.measuringLayout) return;
+    this.measuringLayout = false;
+    if (this.i !== this.h || this.i === this.elapsedAckSlot || !this.j) return;
+    const ack = this.distinctCommitWallMicroseconds!;
+    this.recordPulse(this.j, Number.isFinite(wall) && wall >= ack ? wall : ack);
+  }
+
+  private recordPulse(frame: LedPresentationFrame, wall: number) {
+    this.pulse = this.shortPulseAt(frame.atMicroseconds, wall);
+    this.layout.record(this.pulse, wall - (this.rafStarted ?? wall), FAST_PHASE_MICROSECONDS);
   }
 
   /** A read of the last acknowledged vector; it cannot advance model time. */

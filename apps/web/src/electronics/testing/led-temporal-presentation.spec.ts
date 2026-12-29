@@ -14,6 +14,7 @@ import {
   type ElectronicsLedTemporalSample,
 } from '@asa-lab/electronics/engine';
 import type { SolveResult } from '../../api';
+import { ArduinoHostWake } from '../simulation-pacing';
 import {
   LedTemporalPresentation,
   ELECTRONICS_CLASSROOM_PACE,
@@ -876,16 +877,19 @@ describe('one early elapsed optical phase', () => {
   const offers = [137, 522, 836, 1307, 1636, 2100, 2464, 2835, 3294, 3629, 4121];
   it.each(
     [layoutSlots, receiptSlots, compressedSlots, compressedSlots].flatMap((slots, trace) =>
-      [0, 80].map((initial) => ({
-        slots,
-        trace,
-        initial,
-        repeated: slots === compressedSlots ? [2, 10, 15, 22] : [1, 7, 12, 19, 24],
-      })),
+      [0, 80].flatMap((initial) =>
+        [1, 0.3].map((ackFraction) => ({
+          slots,
+          trace,
+          initial,
+          ackFraction,
+          repeated: slots === compressedSlots ? [2, 10, 15, 22] : [1, 7, 12, 19, 24],
+        })),
+      ),
     ),
   )(
-    'balances short pulses with unequal SVG costs from level $initial on trace $trace',
-    ({ slots, initial, repeated, trace }) => {
+    'balances short pulses with unequal SVG costs from level $initial on trace $trace (ACK at $ackFraction)',
+    ({ slots, initial, repeated, trace, ackFraction }) => {
       const presenter = new LedTemporalPresentation();
       const start = accepted(0, 0, [point(0, initial)]);
       presenter.accept(solved(start), start, 0);
@@ -917,8 +921,13 @@ describe('one early elapsed optical phase', () => {
           level = 80 - level;
           index++;
         }
-        const frame = presenter.prepareFrame(raf * 100);
-        if (frame) expect(presenter.acknowledgeFrame(frame, ready * 100)).toBe(true);
+        // React confirms the mounted vector before synchronous subscribers finish.
+        const frame = presenter.prepareFrame(raf * 100, undefined, ackFraction !== 1);
+        const ack = Math.round((raf + (ready - raf) * ackFraction) * 100);
+        if (frame) expect(presenter.acknowledgeFrame(frame, ack)).toBe(true);
+        presenter.finishOpticalFrame(ready * 100);
+        // A second completion cannot charge the cost twice or move a reserved slot.
+        presenter.finishOpticalFrame(ready * 100 + 5_000);
         const value = presenter.sample().get('led')!;
         expect(presenter.arduinoLStates().get('uno')).toBe(value > 0);
         if (before !== value) shown.push(ready);
@@ -2853,6 +2862,7 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       state.nativePreparationSource = source;
       state.nativePreparationSourceRef = { current: source };
       state.controller = null;
+      state.hostWake = new ArduinoHostWake();
       state.latestCommittedHorizon = 0;
       state.setCommittedHorizonMicroseconds = () => {};
       state.publishElapsedFrame = () => {};

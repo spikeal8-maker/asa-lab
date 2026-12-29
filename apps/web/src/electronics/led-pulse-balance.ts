@@ -37,6 +37,28 @@ export interface OpticalPulse {
   skew: number;
 }
 
+/** Measure the complete synchronous mount. HIGH and LOW can have different SVG costs. */
+export class PulseLayout {
+  last = 0;
+  private high: number | null = null;
+  private low: number | null = null;
+
+  estimate(high: boolean) {
+    return (high ? this.high : this.low) ?? this.last;
+  }
+
+  record(pulse: OpticalPulse | null, cost: number, frame: number) {
+    if (!pulse?.duration) this.high = this.low = null;
+    // Never use a pending asset or a paused tab as a mount estimate.
+    if (!pulse || !(cost >= 0 && cost < frame)) return;
+    this.last = cost;
+    const previous = pulse.high ? this.high : this.low;
+    const estimate = previous === null ? cost : (previous + 2 * cost) / 3;
+    if (pulse.high) this.high = estimate;
+    else this.low = estimate;
+  }
+}
+
 /** Defer at most one refresh, only when it fits inside the phase deadline. */
 export function shouldHoldPulse({
   last,

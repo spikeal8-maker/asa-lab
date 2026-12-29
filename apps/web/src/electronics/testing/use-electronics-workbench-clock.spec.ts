@@ -1675,6 +1675,74 @@ describe('mounted workbench host demand clock', () => {
     },
   );
 
+  it('dispatches an overdue Arduino wake in the refresh before a busy timer queue', async () => {
+    transport.autoReady = false;
+    await mount();
+    await act(async () => workbench.toggleSimulation());
+    const callbacks = worker().callbacks!;
+    await act(async () => callbacks.onInitialReady!(0));
+    const first = vi.fn();
+    const cancel = callbacks.scheduleArduinoWake!(20_001, first);
+    expect(cancel).toBeTypeOf('function');
+    // Move the host clock without executing the queued timers.
+    vi.setSystemTime(20);
+    await frame();
+    expect(first).not.toHaveBeenCalled();
+    vi.setSystemTime(21);
+    await frame();
+    expect(first).toHaveBeenCalledOnce();
+    const second = vi.fn();
+    const cancelSecond = callbacks.scheduleArduinoWake!(40_000, second);
+    cancel?.();
+    vi.setSystemTime(40);
+    await frame();
+    expect(second).toHaveBeenCalledOnce();
+    cancelSecond?.();
+    await tick(50);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
+  });
+
+  it('preserves a deadline crossed while arming and cancels a stale wake', async () => {
+    transport.autoReady = false;
+    await mount();
+    await act(async () => workbench.toggleSimulation());
+    const callbacks = worker().callbacks!;
+    await act(async () => callbacks.onInitialReady!(0));
+    const missed = vi.fn();
+    vi.setSystemTime(21);
+    const cancel = callbacks.scheduleArduinoWake!(20_001, missed);
+    expect(cancel).toBeTypeOf('function');
+    expect(missed).not.toHaveBeenCalled();
+    await tick(1);
+    expect(missed).toHaveBeenCalledOnce();
+    const stale = vi.fn();
+    const cancelStale = callbacks.scheduleArduinoWake!(40_000, stale);
+    cancelStale?.();
+    vi.setSystemTime(41);
+    await frame();
+    await tick(30);
+    expect(stale).not.toHaveBeenCalled();
+    expect(callbacks.scheduleArduinoWake!(50_001, stale)).toBeNull();
+  });
+
+  it('uses the zero receipt for the first demand and drops it on Reset', async () => {
+    transport.autoReady = false;
+    await mount();
+    await act(async () => workbench.toggleSimulation());
+    await tick(700);
+    const callbacks = worker().callbacks!;
+    callbacks.onInitialReceipt?.();
+    await tick(2);
+    expect(callbacks.readHostHorizonMicroseconds!()).toBeNull();
+    await act(async () => callbacks.onInitialReady!(0));
+    expect(callbacks.readHostHorizonMicroseconds!()).toBe(2000);
+    await act(async () => callbacks.onGenerationPending!());
+    await tick(500);
+    await act(async () => callbacks.onInitialReady!(40_000));
+    expect(callbacks.readHostHorizonMicroseconds!()).toBe(40_000);
+  });
+
   it('waits through preflight and H0, then retains elapsed demand across later ready frames', async () => {
     transport.autoReady = false;
     await mount();

@@ -1386,6 +1386,7 @@ function* iterateArduinoCircuitClock(
             },
           },
           { simulationTimeMs: time / 1000 },
+          ownedPreparation?.bank?.wiring,
         ).passed,
     );
   };

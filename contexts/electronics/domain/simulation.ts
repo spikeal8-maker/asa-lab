@@ -25,6 +25,7 @@ import {
   type NumericalCircuitTopology,
 } from './numerical-shunt-power.js';
 import { buildNetlist, terminalKey, type Netlist } from './netlist.js';
+import type { ScanBank } from './passive-scan.js';
 import { createL298nArduinoCurrentSampler } from './models/l298n-pwm-model.js';
 import { L298N_BOARD_PROFILE } from './models/l298n-dc-model.js';
 import { canonicalElectricalModelRegistry } from './model-identity.js';
@@ -425,6 +426,8 @@ export function verifyComponentCurrents(
   return checkBalance(document, compiled, result, options, finite);
 }
 
+type ScanWiring = Pick<NonNullable<ScanBank['wiring']>, 'topology' | 'terminalNodes'>;
+
 /** The passive scanner recombines private, already solved rows. Validate each
  * row in place without flattening all its numbers into another large array.
  * Keep the public projection (including Array species) and all balance checks. */
@@ -433,6 +436,7 @@ export function verifyPassiveScanCurrents(
   compiled: NumericalCircuitTopology,
   result: ComponentReading,
   options: SimulationOptions,
+  wiring?: ScanWiring,
 ): SimulationQuality {
   let finite = stateNumbers(result).every(Number.isFinite);
   let maxCurrent = 0;
@@ -442,7 +446,9 @@ export function verifyPassiveScanCurrents(
       for (const value of Object.values(row.terminalCurrents))
         maxCurrent = Math.max(maxCurrent, Math.abs(value ?? 0));
   }
-  return checkBalance(document, compiled, result, options, finite, maxCurrent);
+  // A wiper edit can reuse pin indices, but only within this exact private netlist.
+  const pins = wiring?.topology === compiled.netlist ? wiring.terminalNodes : undefined;
+  return checkBalance(document, compiled, result, options, finite, maxCurrent, pins);
 }
 
 function checkBalance(
@@ -452,6 +458,7 @@ function checkBalance(
   options: SimulationOptions,
   finite: boolean,
   scanMaxCurrent?: number,
+  pins?: ScanWiring['terminalNodes'],
 ): SimulationQuality {
   if (result.components.length === 0) {
     return {
@@ -470,7 +477,9 @@ function checkBalance(
   const componentResult = new Map(result.components.map((entry) => [entry.componentId, entry]));
   const residualByNode = new Map<number, number>();
   const addAtNode = (componentId: string, terminal: Terminal, currentLeaving: number): void => {
-    const node = compiled.netlist.nodeOf.get(terminalKey(componentId, terminal));
+    const node =
+      pins?.get(componentId)?.get(terminal) ??
+      compiled.netlist.nodeOf.get(terminalKey(componentId, terminal));
     if (node === undefined) return;
     residualByNode.set(node, (residualByNode.get(node) ?? 0) + currentLeaving);
   };

@@ -857,6 +857,51 @@ describe('private drive and peripheral layouts', () => {
   });
 });
 describe('Electronics canonical timed engine facade', () => {
+  it('uses prepared pin nodes only for the active scan topology and still checks actual currents', () => {
+    const doc = rawDisplayCircuit();
+    const compiled = simulation.compileCircuit(doc);
+    const options = { simulationTimeMs: 5 };
+    const { components, controllerState, transientState } = simulation.analyseCircuit(doc, options);
+    const frame = { components, controllerState, transientState };
+    const wiring = {
+      topology: compiled.netlist,
+      terminalNodes: solver.circuitTerminalNodes(doc, compiled.netlist),
+    };
+    const verify = (sample: typeof frame, pins = wiring) =>
+      simulation.verifyPassiveScanCurrents(doc, compiled, sample, options, pins);
+    const expected = simulation.verifyComponentCurrents(doc, compiled, frame, options);
+    expect(expected.passed).toBe(true);
+    const damaged = structuredClone(frame);
+    const display = damaged.components.find((c) => c.componentId === 'display')!;
+    Object.assign(display.branchCurrents!, { a: display.branchCurrents!['a']! + 0.1 });
+    const rejected = simulation.verifyComponentCurrents(doc, compiled, damaged, options);
+    expect(rejected.maxKclResidualAmp).toBeGreaterThan(rejected.kclToleranceAmp);
+    expect(rejected.passed).toBe(false);
+
+    const other = rawDisplayCircuit({ resistanceOhm: 0 });
+    const topology = simulation.compileCircuit(other).netlist;
+    const foreign = { topology, terminalNodes: solver.circuitTerminalNodes(other, topology) };
+    const partial = new Map(wiring.terminalNodes);
+    partial.delete('display');
+    partial.set('r-a', new Map());
+    const lookup = vi.spyOn(compiled.netlist.nodeOf, 'get');
+    const stale = vi.spyOn(foreign.terminalNodes, 'get');
+    try {
+      expect(verify(frame)).toStrictEqual(expected);
+      expect(verify(damaged)).toStrictEqual(rejected);
+      expect(lookup).not.toHaveBeenCalledWith('display:bottom-3');
+      expect(verify(damaged, { ...wiring, terminalNodes: partial })).toStrictEqual(rejected);
+      expect(lookup).toHaveBeenCalledWith('display:bottom-3');
+      expect(lookup).toHaveBeenCalledWith('r-a:lead-1');
+      expect(verify(frame, foreign)).toStrictEqual(expected);
+      expect(verify(damaged, foreign)).toStrictEqual(rejected);
+      expect(stale).not.toHaveBeenCalled();
+    } finally {
+      stale.mockRestore();
+      lookup.mockRestore();
+    }
+  });
+
   it('rejects non-finite node, display and pin readings even at the tail of a scan', () => {
     const doc = rawDisplayCircuit();
     const topology = simulation.compileCircuit(doc);
