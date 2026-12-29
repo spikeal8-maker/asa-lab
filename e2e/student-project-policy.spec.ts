@@ -196,8 +196,14 @@ test('teacher and platform approve the saved Seat work before its author publish
     expect(await readPublication()).toBeNull();
 
     const openReview = async (reviewer: Page) => {
-      const queue = reviewer.getByRole('region', { name: 'Заявки на публикацию' });
-      await queue.locator('summary').click();
+      const platform = reviewer === moderator;
+      const queue = reviewer.getByRole('region', {
+        name: platform ? 'Работы учеников' : 'Заявки на публикацию',
+        exact: true,
+      });
+      if (platform)
+        await reviewer.getByRole('button', { name: 'На проверке', exact: true }).click();
+      else await queue.locator('summary').click();
       await queue
         .getByRole('listitem')
         .filter({ hasText: 'Публикация ученика' })

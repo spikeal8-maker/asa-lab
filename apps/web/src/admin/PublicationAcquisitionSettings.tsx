@@ -11,7 +11,6 @@ export function PublicationAcquisitionSettings({
   readonly onAccessDenied: () => void;
 }): JSX.Element {
   const [policy, setPolicy] = useState<Policy | null>(null);
-  const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -25,7 +24,7 @@ export function PublicationAcquisitionSettings({
       setError(null);
     } else {
       setPolicy(null);
-      setError('Не удалось прочитать общее разрешение.');
+      setError('Не удалось загрузить настройку копирования.');
       if ([401, 403].includes(result.status)) onAccessDenied();
     }
   }, [onAccessDenied]);
@@ -36,7 +35,7 @@ export function PublicationAcquisitionSettings({
     };
   }, [load]);
   async function save() {
-    if (!policy || inFlight.current || !reason.trim()) return;
+    if (!policy || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -47,18 +46,16 @@ export function PublicationAcquisitionSettings({
         body: JSON.stringify({
           enabled: !policy.enabled,
           expectedVersion: policy.version,
-          reason: reason.trim(),
         }),
       });
       if (current !== generation.current) return;
       if (result.ok) {
         setPolicy(result.data);
-        setReason('');
       } else {
         setPolicy(null);
         setError(
           result.status === 409
-            ? 'Настройка изменилась. Прочитайте актуальное состояние.'
+            ? 'Настройка изменилась. Проверьте её ещё раз.'
             : 'Изменение не подтверждено.',
         );
         if ([401, 403].includes(result.status)) onAccessDenied();
@@ -75,33 +72,22 @@ export function PublicationAcquisitionSettings({
   }
   return (
     <div className="publication-acquisition-settings" aria-busy={busy}>
-      <p>
-        <strong>
-          Получение публичных проектов:{' '}
-          {policy ? (policy.enabled ? 'разрешено' : 'запрещено') : 'проверяем…'}
-        </strong>
-      </p>
-      <p>Общий запрет действует для всех аккаунтов и учеников. Просмотр остаётся доступным.</p>
+      <div>
+        <strong>Копирование проектов</strong>
+        <small aria-live="polite">
+          {policy
+            ? policy.enabled
+              ? 'Доступно с разрешения автора, если позволяют лицензия и настройки класса.'
+              : 'Отключено для всех. Публичные проекты по-прежнему можно смотреть.'
+            : error
+              ? null
+              : 'Проверяем настройку…'}
+        </small>
+      </div>
       {policy ? (
-        <>
-          <label>
-            Причина изменения{' '}
-            <input
-              value={reason}
-              maxLength={500}
-              disabled={busy}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </label>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={busy || !reason.trim()}
-            onClick={() => void save()}
-          >
-            {busy ? 'Сохраняем…' : policy.enabled ? 'Запретить получение' : 'Разрешить получение'}
-          </button>
-        </>
+        <button type="button" className="btn-secondary" disabled={busy} onClick={() => void save()}>
+          {busy ? 'Сохраняем…' : policy.enabled ? 'Отключить копирование' : 'Включить копирование'}
+        </button>
       ) : null}
       {error ? (
         <>

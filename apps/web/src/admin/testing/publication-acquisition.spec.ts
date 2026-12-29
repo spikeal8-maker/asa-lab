@@ -19,7 +19,7 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
 });
-it('requires reason and sends the displayed CAS; conflict removes stale switch and offers reload', async () => {
+it('uses the displayed version directly and reloads the switch after a conflict', async () => {
   vi.mocked(call)
     .mockResolvedValueOnce({ ok: true, status: 200, data: { enabled: false, version: 7 } })
     .mockResolvedValueOnce({
@@ -30,22 +30,24 @@ it('requires reason and sends the displayed CAS; conflict removes stale switch a
   await act(async () =>
     root.render(createElement(PublicationAcquisitionSettings, { onAccessDenied: vi.fn() })),
   );
-  expect(host.textContent).toContain('запрещено');
-  expect(host.querySelector('button')!.disabled).toBe(true);
-  const input = host.querySelector('input')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
-      input,
-      'Explicit permission',
-    );
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  expect(host.textContent).toContain('Копирование проектов');
+  expect(host.textContent).toContain('Отключено для всех');
+  expect(host.querySelector('button')!.textContent).toBe('Включить копирование');
+  expect(host.querySelector('input, textarea')).toBeNull();
   await act(async () => host.querySelector('button')!.click());
   expect(call).toHaveBeenLastCalledWith('/api/admin/v1/publications/acquisition', {
     method: 'POST',
-    body: JSON.stringify({ enabled: true, expectedVersion: 7, reason: 'Explicit permission' }),
+    body: JSON.stringify({ enabled: true, expectedVersion: 7 }),
   });
-  expect(host.querySelector('input')).toBeNull();
+  expect(host.querySelector('button')!.textContent).toBe('Проверить состояние');
   expect(host.querySelector('[role="alert"]')!.textContent).toContain('изменилась');
   expect(host.textContent).not.toContain('private');
+  vi.mocked(call).mockResolvedValueOnce({
+    ok: true,
+    status: 200,
+    data: { enabled: true, version: 8 },
+  });
+  await act(async () => host.querySelector('button')!.click());
+  expect(host.querySelector('button')!.textContent).toBe('Отключить копирование');
+  expect(host.querySelector('[role="alert"]')).toBeNull();
 });

@@ -5,7 +5,8 @@ import type { ActiveContextUseCase } from '@asa-lab/identity';
 import type { AdminControlPlaneService } from './admin-control-plane.service.js';
 import { AdminPublicProjectsController } from './admin-public-projects.controller.js';
 import { SESSION_COOKIE } from './tokens.js';
-import { STUDENT_SESSION_COOKIE } from './seat-context.js';
+import { type SeatContextUseCase, STUDENT_SESSION_COOKIE } from './seat-context.js';
+import { PublicationCommentsController } from './publication-comments.controller.js';
 
 const ID = '10000000-0000-4000-8000-000000000001';
 const request = (cookies: Record<string, string> = {}) =>
@@ -197,6 +198,54 @@ describe('administrative publication transport', () => {
     );
   });
 
+  it.each([
+    ['hide', true, 'Публикация скрыта администратором'],
+    ['restore', false, 'Публикация восстановлена администратором'],
+  ] as const)('records %s without a manual reason', async (action, hidden, audit) => {
+    const { controller, query } = fixture();
+    await controller[action](request(), ID, { expectedVersion: 3, expectedRevisionId: ID });
+    expect(query).toHaveBeenLastCalledWith(
+      expect.stringContaining('public.admin_publication_transition('),
+      [ID, ID, hidden, audit, 'request-1', 3, ID],
+    );
+  });
+
+  it.each([
+    [true, 'Реакции разрешены', 'Получение публичных проектов разрешено'],
+    [false, 'Реакции запрещены', 'Получение публичных проектов запрещено'],
+  ] as const)(
+    'records reaction and acquisition switches set to %s',
+    async (enabled, reactions, acquisition) => {
+      const { controller, query } = fixture();
+      const settings = { enabled, expectedVersion: 2 };
+      await controller.reactions(request(), ID, { ...settings, expectedRevisionId: ID });
+      expect(query).toHaveBeenLastCalledWith(
+        expect.stringContaining('public.admin_publication_reactions_write('),
+        [ID, ID, enabled, 2, ID, reactions, 'request-1'],
+      );
+      await controller.setAcquisition(request(), settings);
+      expect(query).toHaveBeenLastCalledWith(
+        expect.stringContaining('admin_publication_acquisition_write('),
+        [ID, enabled, 2, acquisition, 'request-1'],
+      );
+    },
+  );
+
+  it.each([null, ' ', 1, 'x'.repeat(501), 'invalid\0text'])(
+    'rejects invalid explicit settings reasons %j',
+    async (reason) => {
+      const { controller, query } = fixture();
+      const settings = { enabled: true, expectedVersion: 0, reason };
+      await expect(
+        controller.reactions(request(), ID, { ...settings, expectedRevisionId: ID }),
+      ).rejects.toMatchObject({ status: 400 });
+      await expect(controller.setAcquisition(request(), settings)).rejects.toMatchObject({
+        status: 400,
+      });
+      expect(query).not.toHaveBeenCalled();
+    },
+  );
+
   it('uses bounded defaults, bound SQL parameters and authenticated actor identity', async () => {
     const { controller, query } = fixture();
     await expect(controller.list(request())).resolves.toEqual({ items: [], nextOffset: null });
@@ -367,7 +416,7 @@ describe('administer publication cards independently from private projects', () 
   const metadata = { title: 'Маяк', description: 'Схема', tags: ['свет'], license: 'reserved' };
   it('binds query, visibility filter, and pagination to the verified administrator', async () => {
     const { controller, query } = fixture();
-    for (const filter of ['all', 'visible', 'hidden', 'removed']) {
+    for (const filter of ['all', 'visible', 'hidden', 'unavailable', 'removed']) {
       await controller.list(request(), '50', '10', '  Дата  ', filter);
       expect(query).toHaveBeenLastCalledWith(
         expect.stringContaining('public.admin_publications_filtered('),
@@ -384,7 +433,7 @@ describe('administer publication cards independently from private projects', () 
     await expect(controller.list(request(), '0', '20', '', 'unknown')).rejects.toMatchObject({
       status: 400,
     });
-    expect(query).toHaveBeenCalledTimes(6);
+    expect(query).toHaveBeenCalledTimes(7);
   });
 
   it('audits a card change or removal with exact revision, moderation version, server request and reason', async () => {
@@ -431,15 +480,31 @@ describe('administer publication cards independently from private projects', () 
     ).rejects.toMatchObject({ status: 400 });
     expect(query).not.toHaveBeenCalled();
   });
-  it('requires an audit reason and a strict action-specific body', async () => {
+  it('records card edits and removal without a manual reason', async () => {
     const { controller, query } = fixture();
     const version = { expectedRevisionId: revision, expectedModerationVersion: 3 };
-    await expect(
-      controller.card(request(), publication, { ...version, ...metadata }),
-    ).rejects.toMatchObject({ status: 400 });
-    await expect(controller.remove(request(), publication, version)).rejects.toMatchObject({
-      status: 400,
-    });
+    await controller.card(request(), publication, { ...version, ...metadata });
+    expect(query).toHaveBeenLastCalledWith(
+      expect.stringContaining('public.project_publication_card_edit('),
+      [
+        ID,
+        publication,
+        revision,
+        3,
+        JSON.stringify(metadata),
+        true,
+        'Карточка публикации изменена администратором',
+        'request-1',
+      ],
+    );
+    await controller.remove(request(), publication, version);
+    expect(query).toHaveBeenLastCalledWith(
+      expect.stringContaining('public.admin_publication_remove('),
+      [ID, publication, revision, 3, 'Публикация удалена администратором', 'request-1'],
+    );
+  });
+  it('still requires a strict action-specific body', async () => {
+    const { controller, query } = fixture();
     await expect(
       controller.remove(request(), publication, { ...command, ...metadata }),
     ).rejects.toMatchObject({ status: 400 });
@@ -466,5 +531,72 @@ describe('administer publication cards independently from private projects', () 
         message: expect.not.stringContaining('private sql'),
       });
     }
+  });
+});
+
+describe('publication comment moderation audit', () => {
+  const account = request({ [SESSION_COOKIE]: 'valid-admin' });
+  function commentsFixture() {
+    const { query, resolve } = fixture();
+    const comments = new PublicationCommentsController(
+      { query } as unknown as pg.Pool,
+      { resolve } as unknown as ActiveContextUseCase,
+      {} as SeatContextUseCase,
+    );
+    return { comments, query };
+  }
+
+  it.each([
+    ['hide', { commentId: ID }, 'Комментарий скрыт администратором'],
+    ['restore', { commentId: ID }, 'Комментарий восстановлен администратором'],
+    ['resolve', { commentId: ID }, 'Жалобы на комментарий рассмотрены'],
+    ['settings', { enabled: true }, 'Комментарии разрешены'],
+    ['settings', { enabled: false }, 'Комментарии запрещены'],
+    ['hide', { commentId: ID, reason: 'Проверено' }, 'Проверено'],
+  ] as const)(
+    'records %s with a server description or the supplied explanation',
+    async (action, input, reason) => {
+      const { comments, query } = commentsFixture();
+      await comments.adminWrite(account, ID, { action, ...input, expectedVersion: 5 });
+      expect(query).toHaveBeenCalledWith(
+        expect.stringContaining('public.admin_publication_comment_write('),
+        [ID, expect.any(String), ID, action, expect.any(String), 'request-1'],
+      );
+      expect(JSON.parse(query.mock.calls[0]![1][4])).toEqual({
+        ...input,
+        expectedVersion: 5,
+        reason,
+      });
+    },
+  );
+
+  it.each([null, ' ', 1, 'x'.repeat(501), 'invalid\0text'])(
+    'rejects invalid supplied reasons %j',
+    async (reason) => {
+      const { comments, query } = commentsFixture();
+      await expect(
+        comments.adminWrite(account, ID, {
+          action: 'hide',
+          commentId: ID,
+          expectedVersion: 5,
+          reason,
+        }),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(query).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps the complaint mandatory for users and the version mandatory for moderators', async () => {
+    const { comments, query } = commentsFixture();
+    await expect(
+      comments.write(account, ID, { action: 'report', commentId: ID }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      comments.adminWrite(account, ID, { action: 'hide', commentId: ID }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      comments.adminWrite(account, ID, { action: 'report', commentId: ID, expectedVersion: 0 }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(query).not.toHaveBeenCalled();
   });
 });

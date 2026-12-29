@@ -92,27 +92,13 @@ async function mount(
   );
 }
 function button(label: string): HTMLButtonElement {
-  return [...host.querySelectorAll('button')].find((item) => item.textContent === label)!;
+  return [...host.querySelectorAll('button')].find(
+    (item) => (item.getAttribute('aria-label') ?? item.textContent) === label,
+  )!;
 }
 async function click(label: string) {
   await act(async () => button(label).click());
 }
-async function enterReason(value = 'Проверенная причина') {
-  await act(async () => {
-    const field = host.querySelector('textarea')!;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
-      field,
-      value,
-    );
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-}
-function submit() {
-  host
-    .querySelector('dialog form')!
-    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-}
-
 describe('publications moderation', () => {
   it('keeps retained legacy metadata visible without unsupported image or moderation actions', async () => {
     vi.mocked(call).mockResolvedValueOnce({
@@ -134,7 +120,8 @@ describe('publications moderation', () => {
       root.render(createElement(AdminPublicationsPage, { onAccessDenied: denied })),
     );
     expect(host.textContent).toContain('Реальный проект');
-    expect(host.textContent).toContain('Исходные данные сохранены');
+    expect(host.textContent).toContain('Старый формат');
+    expect(button('Удалить публикацию')).toBeDefined();
     expect(host.querySelector('img')).toBeNull();
     expect(host.querySelector('a')).toBeNull();
     expect(button('Скрыть')).toBeUndefined();
@@ -193,19 +180,11 @@ describe('publications moderation', () => {
     expect(host.querySelector('a')?.getAttribute('href')).toBe('/#/public-projects/publication-1');
   });
   it.each([false, true])(
-    'requires reason and explicit confirmation (hidden=%s)',
+    'executes one visibility action in the row without a dialog or free text (hidden=%s)',
     async (hidden) => {
       await mount(hidden);
-      await click(hidden ? 'Восстановить' : 'Скрыть');
-      expect(call).toHaveBeenCalledTimes(1);
-      expect(host.textContent).toContain('Рабочий проект не удаляется');
-      expect(button(hidden ? 'Подтвердить восстановление' : 'Подтвердить скрытие').disabled).toBe(
-        true,
-      );
-      await enterReason('   ');
-      await act(async () => submit());
-      expect(call).toHaveBeenCalledTimes(1);
-      await enterReason();
+      expect(host.querySelector('dialog, textarea')).toBeNull();
+      expect(host.textContent).not.toContain('Причина');
       vi.mocked(call).mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -236,14 +215,13 @@ describe('publications moderation', () => {
           },
         });
       }
-      await act(async () => submit());
+      await click(hidden ? 'Восстановить' : 'Скрыть');
       expect(call).toHaveBeenNthCalledWith(
         2,
         `/api/admin/v1/publications/publication-1/${hidden ? 'restore' : 'hide'}`,
         {
           method: 'POST',
           body: JSON.stringify({
-            reason: 'Проверенная причина',
             expectedVersion: hidden ? 1 : 0,
             expectedRevisionId: publication.revisionId,
           }),
@@ -253,6 +231,7 @@ describe('publications moderation', () => {
       expect(host.querySelector('a') !== null).toBe(hidden);
       if (hidden) {
         expect(call).toHaveBeenNthCalledWith(3, '/api/admin/v1/publications?offset=0&limit=25');
+        await click('Ещё действия');
         expect(button('Выбор редакции')).toBeDefined();
       } else {
         expect(button('Выбор редакции')).toBeUndefined();
@@ -261,6 +240,7 @@ describe('publications moderation', () => {
   );
   it('publishes a real editorial toggle only after a matching server receipt', async () => {
     await mount();
+    await click('Ещё действия');
     vi.mocked(call).mockResolvedValueOnce({
       ok: true,
       status: 200,
@@ -313,6 +293,7 @@ describe('publications moderation', () => {
 
   it('keeps a failed editorial request uncommitted and never shows it for hidden content', async () => {
     await mount();
+    await click('Ещё действия');
     vi.mocked(call).mockResolvedValueOnce({
       ok: false,
       status: 409,
@@ -325,8 +306,6 @@ describe('publications moderation', () => {
 
   it('blocks duplicate submissions and never invents success after a server error', async () => {
     await mount();
-    await click('Скрыть');
-    await enterReason();
     let finish!: (value: Awaited<ReturnType<typeof call>>) => void;
     vi.mocked(call).mockImplementationOnce(
       () =>
@@ -335,52 +314,50 @@ describe('publications moderation', () => {
         }),
     );
     await act(async () => {
-      submit();
-      submit();
+      button('Скрыть').click();
+      button('Скрыть').click();
     });
     expect(call).toHaveBeenCalledTimes(2);
-    expect(button('Сохраняем…').disabled).toBe(true);
+    expect(button('Скрыть').disabled).toBe(true);
     await act(async () =>
       finish({ ok: false, status: 500, error: { code: 'server_error', message: 'Failed' } }),
     );
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
       'Изменение не подтверждено',
     );
-    expect(host.querySelector('dialog')).not.toBeNull();
+    expect(host.querySelector('dialog')).toBeNull();
     expect(host.querySelector('a')).not.toBeNull();
   });
   it.each([401, 403])('stops interactions after HTTP %s', async (status) => {
     await mount();
-    await click('Скрыть');
-    await enterReason();
     vi.mocked(call).mockResolvedValueOnce({
       ok: false,
       status,
       error: { code: 'forbidden', message: 'Denied' },
     });
-    await act(async () => submit());
+    await click('Скрыть');
     expect(denied).toHaveBeenCalledTimes(1);
     expect(button('Обновить').disabled).toBe(true);
     expect(host.querySelector('img')).toBeNull();
   });
   it('cancels without a write and restores focus', async () => {
     await mount();
-    const trigger = button('Скрыть');
-    await click('Скрыть');
+    await click('Удалить публикацию');
+    expect(document.activeElement).toBe(button('Отмена'));
     await click('Отмена');
     expect(call).toHaveBeenCalledTimes(1);
-    expect(document.activeElement).toBe(trigger);
+    expect(document.activeElement).toBe(button('Удалить публикацию'));
   });
   it('keeps hidden publications private while allowing the authorized preview', async () => {
     await mount(true);
     expect(host.querySelector('a')).toBeNull();
-    expect(host.textContent).toContain('Причина: Нарушение');
+    expect(host.textContent).not.toContain('Нарушение');
     expect(host.querySelector('img')?.getAttribute('src')).toBe(
       '/api/admin/v1/publications/publication-1/image',
     );
-    await click('Восстановить');
+    expect(button('Восстановить').disabled).toBe(false);
     expect(call).toHaveBeenCalledTimes(1);
-    expect(host.querySelector('textarea')).toBe(document.activeElement);
+    expect(host.querySelector('textarea')).toBeNull();
   });
   it('shows loading and a retryable list error without displaying sample data', async () => {
     let finish!: () => void;
@@ -421,6 +398,7 @@ describe('publications moderation', () => {
 
   it('pins and unpins only after matching server CAS receipts without changing editorial choice', async () => {
     await mount();
+    await click('Ещё действия');
     expect(button('Закрепить')).toBeDefined();
     vi.mocked(call).mockResolvedValueOnce({
       ok: true,
@@ -476,6 +454,7 @@ describe('publications moderation', () => {
 
   it('retains unpinned UI after conflict and withholds the pin control for ineligible publication', async () => {
     await mount();
+    await click('Ещё действия');
     vi.mocked(call).mockResolvedValueOnce({
       ok: false,
       status: 409,
@@ -505,25 +484,14 @@ describe('authoritative reaction list refresh', () => {
       root.render(createElement(AdminPublicationsPage, { onAccessDenied: denied })),
     );
   }
-  function reactionInput(): HTMLInputElement {
-    return host.querySelector<HTMLInputElement>('[aria-label="Причина изменения реакций"]')!;
-  }
-  async function typeReactionReason(value: string) {
-    await act(async () => {
-      const field = reactionInput();
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-  }
-  it('accepts fresh counts only after a successful full read and preserves a form during rerender/loading/failed refresh', async () => {
+  const reaction = () => host.querySelector('[data-testid="admin-publication-reactions"]');
+  it('keeps additional actions out of the default row and preserves the last verified count on a failed refresh', async () => {
     await mountReactions();
-    await typeReactionReason('Unsaved reason');
-    const originalInput = reactionInput();
-    await act(async () =>
-      root.render(createElement(AdminPublicationsPage, { onAccessDenied: denied })),
-    );
-    expect(reactionInput()).toBe(originalInput);
-    expect(reactionInput().value).toBe('Unsaved reason');
+    expect(host.querySelector('.pub-extra')?.hasAttribute('hidden')).toBe(true);
+    await click('Ещё действия');
+    expect(button('Ещё действия').getAttribute('aria-expanded')).toBe('true');
+    expect(reaction()?.textContent).toContain('1 нравится');
+    expect(reaction()?.querySelector('input')).toBeNull();
     let finish!: (value: ReturnType<typeof reactionPage>) => void;
     vi.mocked(call).mockReturnValueOnce(
       new Promise((resolve) => {
@@ -531,50 +499,32 @@ describe('authoritative reaction list refresh', () => {
       }),
     );
     await click('Обновить');
-    expect(reactionInput()).toBe(originalInput);
-    expect(reactionInput().value).toBe('Unsaved reason');
-    expect(
-      host.querySelector('[data-testid="admin-publication-reactions"]')!.textContent,
-    ).toContain('1 нравится');
+    expect(reaction()?.textContent).toContain('1 нравится');
     await act(async () => finish(reactionPage(2)));
-    expect(
-      host.querySelector('[data-testid="admin-publication-reactions"]')!.textContent,
-    ).toContain('2 нравится');
-    expect(reactionInput().value).toBe('');
-    await typeReactionReason('Retain on failure');
-    const refreshedInput = reactionInput();
+    expect(reaction()?.textContent).toContain('2 нравится');
     vi.mocked(call).mockResolvedValueOnce({
       ok: false,
       status: 503,
       error: { code: 'unavailable', message: 'private' },
     });
     await click('Обновить');
-    expect(reactionInput()).toBe(refreshedInput);
-    expect(reactionInput().value).toBe('Retain on failure');
-    expect(
-      host.querySelector('[data-testid="admin-publication-reactions"]')!.textContent,
-    ).toContain('2 нравится');
+    expect(reaction()?.textContent).toContain('2 нравится');
+    expect(button('Ещё действия').getAttribute('aria-expanded')).toBe('true');
   });
-  it('recovers a failed mutation from a successful list refresh even when count, revision and settings version are identical', async () => {
+  it('recovers a failed reaction change only after a successful list refresh', async () => {
     await mountReactions();
-    await typeReactionReason('Reviewed setting');
+    await click('Ещё действия');
     vi.mocked(call).mockResolvedValueOnce({
       ok: false,
       status: 503,
       error: { code: 'unavailable', message: 'private' },
     });
     await click('Отключить реакции');
-    expect(reactionInput()).toBeNull();
-    expect(
-      host.querySelector('[data-testid="admin-publication-reactions"]')!.textContent,
-    ).toContain('обновите список');
+    expect(reaction()?.querySelector('button')).toBeNull();
+    expect(reaction()?.querySelector('[role=alert]')).not.toBeNull();
     vi.mocked(call).mockResolvedValueOnce(reactionPage());
     await click('Обновить');
-    expect(
-      host.querySelector('[data-testid="admin-publication-reactions"]')!.textContent,
-    ).toContain('1 нравится · Реакции включены');
-    expect(reactionInput().value).toBe('');
-    await typeReactionReason('Retry after authoritative refresh');
+    expect(reaction()?.textContent).toContain('1 нравится · Реакции включены');
     expect(button('Отключить реакции').disabled).toBe(false);
   });
 });
@@ -694,7 +644,7 @@ describe('managing project publications from the platform desk', () => {
     expect(host.querySelectorAll('.admin-publication-row')).toHaveLength(1);
   });
 
-  it('edits a hidden card through the admin endpoint only, with reason and fixed author license', async () => {
+  it('edits a hidden card through the admin endpoint only, without a reason and with fixed author license', async () => {
     const article = { ...current, hidden: true, editorialEligible: false };
     await show(article);
     const transport = vi
@@ -704,8 +654,7 @@ describe('managing project publications from the platform desk', () => {
     const form = 'dialog.publication-dialog form';
     expect(document.querySelector<HTMLSelectElement>(form + ' select')?.disabled).toBe(true);
     await type(form + ' input[required]', ' Отредактировано ');
-    expect(portalButton('Сохранить карточку').disabled).toBe(true);
-    await type(form + ' textarea[maxlength="500"]', ' Опечатка ');
+    expect(document.querySelector(form)?.textContent).not.toContain('Причина');
     expect(portalButton('Сохранить карточку').disabled).toBe(false);
     respond([{ ...article, revisionId: 'revision-2', revisionNo: 4, title: 'Отредактировано' }]);
     await act(async () => portalButton('Сохранить карточку').click());
@@ -718,14 +667,14 @@ describe('managing project publications from the platform desk', () => {
         license: current.license,
         expectedRevisionId: current.revisionId,
         expectedModerationVersion: 5,
-        reason: 'Опечатка',
       }),
     });
     expect(document.querySelector(form)).toBeNull();
     expect(call).toHaveBeenLastCalledWith(page);
     expect(host.textContent).toContain('Отредактировано');
+    await click('Ещё действия');
     expect(host.textContent).toContain('Редакция 4');
-    expect(host.textContent).toContain('Скрыта модератором');
+    expect(host.textContent).toContain('Скрыта');
     expect(host.querySelector('.admin-publication-row a')).toBeNull();
   });
 
@@ -735,7 +684,6 @@ describe('managing project publications from the platform desk', () => {
     await click('Изменить карточку');
     const selector = 'dialog.publication-dialog input[required]';
     await type(selector, 'Моя правка');
-    await type('dialog.publication-dialog textarea[maxlength="500"]', 'Опечатка');
     await act(async () => portalButton('Сохранить карточку').click());
     expect(document.querySelector<HTMLInputElement>(selector)?.value).toBe('Моя правка');
     expect(document.querySelector('dialog [role="alert"]')?.textContent).toContain(
@@ -753,12 +701,10 @@ describe('managing project publications from the platform desk', () => {
   it('removes just the publication and allows the author to republish without restoring public access', async () => {
     await show();
     await click('Удалить публикацию');
-    expect(host.querySelector('dialog')?.textContent).toContain('Рабочий проект не удаляется');
-    expect(button('Подтвердить удаление').disabled).toBe(true);
-    await enterReason('  ');
-    await act(async () => submit());
+    expect(host.querySelector('dialog,textarea')).toBeNull();
+    expect(host.textContent).toContain('Личный проект автора сохранится');
+    expect(button('Подтвердить удаление').disabled).toBe(false);
     expect(call).toHaveBeenCalledTimes(1);
-    await enterReason(' Личные данные ');
     vi.mocked(call).mockResolvedValueOnce(
       ok({
         publicationId: current.publicationId,
@@ -775,14 +721,16 @@ describe('managing project publications from the platform desk', () => {
     expect(call).toHaveBeenNthCalledWith(2, base + '/publication-1/remove', {
       method: 'POST',
       body: JSON.stringify({
-        reason: 'Личные данные',
         expectedModerationVersion: 5,
         expectedRevisionId: current.revisionId,
       }),
     });
     expect(call).toHaveBeenNthCalledWith(3, page);
-    expect(host.textContent).toContain('Удалена из каталога');
-    expect(host.textContent).toContain('Личные данные');
+    expect(host.querySelector('.admin-publication-row')).toBeNull();
+    respond([removed]);
+    await filterBy('removed');
+    expect(host.textContent).toContain('Удалена');
+    expect(host.textContent).not.toContain('Личные данные');
     for (const action of [
       'Изменить карточку',
       'Удалить публикацию',
@@ -792,9 +740,7 @@ describe('managing project publications from the platform desk', () => {
     ]) {
       expect(button(action)).toBeUndefined();
     }
-    await click('Разрешить повторную публикацию');
-    expect(button('Снять блокировку').disabled).toBe(true);
-    await enterReason('Причина устранена');
+    expect(button('Разрешить повторную публикацию')).toBeDefined();
     vi.mocked(call).mockResolvedValueOnce(
       ok({
         publicationId: current.publicationId,
@@ -805,19 +751,18 @@ describe('managing project publications from the platform desk', () => {
       }),
     );
     respond([]);
-    await click('Снять блокировку');
-    expect(call).toHaveBeenNthCalledWith(4, base + '/publication-1/restore', {
+    await click('Разрешить повторную публикацию');
+    expect(call).toHaveBeenNthCalledWith(5, base + '/publication-1/restore', {
       method: 'POST',
       body: JSON.stringify({
-        reason: 'Причина устранена',
         expectedVersion: 6,
         expectedRevisionId: current.revisionId,
       }),
     });
-    expect(call).toHaveBeenNthCalledWith(5, page);
-    expect(call).toHaveBeenCalledTimes(5);
+    expect(call).toHaveBeenNthCalledWith(6, page + '&q=&filter=removed');
+    expect(call).toHaveBeenCalledTimes(6);
     expect(host.querySelector('.admin-publication-row')).toBeNull();
-    expect(host.textContent).toContain('Публикаций пока нет');
+    expect(host.textContent).toContain('Публикаций с такими условиями нет');
   });
 
   it.each([409, 503, 200])(
@@ -825,15 +770,13 @@ describe('managing project publications from the platform desk', () => {
     async (status) => {
       await show();
       await click('Удалить публикацию');
-      await enterReason('Личные данные');
+
       vi.mocked(call).mockResolvedValueOnce(
         status === 200 ? ok({ ...removed, removed: false }) : failed(status),
       );
       await click('Подтвердить удаление');
-      expect(host.querySelector('dialog [role="alert"]')).not.toBeNull();
-      expect(host.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe(
-        'Личные данные',
-      );
+      expect(host.querySelector('[role="alert"]')).not.toBeNull();
+      expect(button('Подтвердить удаление')).toBeDefined();
       expect(host.textContent).not.toContain('private detail');
       expect(host.textContent).not.toContain('Удалена из каталога');
       expect(host.querySelector('.admin-publication-row a')).not.toBeNull();
@@ -843,10 +786,65 @@ describe('managing project publications from the platform desk', () => {
     },
   );
 
+  it('removes a first-generation publication without previewing it or leaking a stale entry after a failed refresh', async () => {
+    await show();
+    const old = {
+      ...current,
+      schemaVersion: 1,
+      moderationSupported: false,
+      canEdit: false,
+      editorialEligible: false,
+    };
+    respond([old]);
+    await filterBy('unavailable');
+    expect(call).toHaveBeenLastCalledWith(page + '&q=&filter=unavailable');
+    expect(host.querySelector('img,a')).toBeNull();
+    await click('Удалить публикацию');
+    vi.mocked(call).mockResolvedValueOnce(ok(removed)).mockResolvedValueOnce(failed(503));
+    await click('Подтвердить удаление');
+    expect(host.querySelector('[role=alert]')).not.toBeNull();
+    expect(host.querySelector('.admin-publication-row')).toBeNull();
+    expect(call).toHaveBeenNthCalledWith(3, base + '/publication-1/remove', {
+      method: 'POST',
+      body: JSON.stringify({
+        expectedModerationVersion: 5,
+        expectedRevisionId: current.revisionId,
+      }),
+    });
+  });
+
+  it('keeps already loaded pages and accounts for a removed row before requesting older items', async () => {
+    const rows = Array.from({ length: 25 }, (_, i) => ({
+      ...current,
+      title: 'Работа ' + i,
+      publicationId: 'earlier-' + i,
+    }));
+    respond(rows, 25);
+    await act(async () =>
+      root.render(createElement(AdminPublicationsPage, { onAccessDenied: denied })),
+    );
+    respond([current, { ...current, publicationId: 'next', title: 'Соседняя запись' }], 27);
+    await click('Показать ещё');
+    const trash = host.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="Удалить публикацию"]',
+    )[25]!;
+    await act(async () => trash.click());
+    vi.mocked(call).mockResolvedValueOnce(ok(removed));
+    await click('Подтвердить удаление');
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(host.querySelectorAll('.admin-publication-row')).toHaveLength(26);
+    expect(host.textContent).toContain('Соседняя запись');
+    respond([{ ...current, publicationId: 'last', title: 'Последняя запись' }]);
+    await click('Показать ещё');
+    expect(call).toHaveBeenLastCalledWith(base + '?offset=26&limit=25');
+    expect(host.textContent).toContain('Последняя запись');
+    expect(host.textContent).not.toContain(current.title);
+  });
+
   it('discards the moderation view when removal is denied', async () => {
     await show();
     await click('Удалить публикацию');
-    await enterReason();
+
     vi.mocked(call).mockResolvedValueOnce(failed(403));
     await click('Подтвердить удаление');
     expect(denied).toHaveBeenCalledOnce();

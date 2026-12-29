@@ -43,7 +43,7 @@ async function click(label: string) {
     [...host.querySelectorAll('button')].find((b) => b.textContent === label)!.click(),
   );
 }
-it('loads lazily, requires a reason and sends the comment CAS to real moderation endpoint', async () => {
+it('loads lazily, keeps user reports and sends moderation commands with their own versions', async () => {
   await act(async () =>
     root.render(
       createElement(PublicationCommentModeration, { publicationId: 'pub', onAccessDenied: denied }),
@@ -54,18 +54,7 @@ it('loads lazily, requires a reason and sends the comment CAS to real moderation
   await click('Комментарии');
   expect(host.textContent).toContain('Скрыт владельцем');
   expect(host.textContent).toContain('Проверить');
-  expect(
-    [...host.querySelectorAll('button')].find((b) => b.textContent === 'Скрыть модератором')!
-      .disabled,
-  ).toBe(true);
-  await act(async () => {
-    const i = host.querySelector('input')!;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
-      i,
-      'Нарушение правил',
-    );
-    i.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  expect(host.querySelector('input, textarea')).toBeNull();
   vi.mocked(call)
     .mockResolvedValueOnce({ ok: true, status: 200, data: {} })
     .mockResolvedValueOnce({ ok: true, status: 200, data });
@@ -77,7 +66,15 @@ it('loads lazily, requires a reason and sends the comment CAS to real moderation
     action: 'hide',
     commentId: 'c',
     expectedVersion: 3,
-    reason: 'Нарушение правил',
+  });
+  vi.mocked(call)
+    .mockResolvedValueOnce({ ok: true, status: 200, data: {} })
+    .mockResolvedValueOnce({ ok: true, status: 200, data });
+  await click('Закрыть обсуждение администратором');
+  expect(JSON.parse(vi.mocked(call).mock.calls[3]![1]!.body as string)).toEqual({
+    action: 'settings',
+    enabled: false,
+    expectedVersion: 2,
   });
   vi.mocked(call).mockResolvedValueOnce({
     ok: false,
@@ -87,4 +84,28 @@ it('loads lazily, requires a reason and sends the comment CAS to real moderation
   await click('Обновить');
   expect(denied).toHaveBeenCalledOnce();
   expect(host.textContent).not.toContain('Комментарий');
+});
+it('disables moderation for an author-deleted comment while preserving report resolution', async () => {
+  vi.mocked(call)
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { ...data, items: [{ ...data.items[0]!, authorDeleted: true }] },
+    })
+    .mockResolvedValueOnce({ ok: true, status: 200, data: {} })
+    .mockResolvedValueOnce({ ok: true, status: 200, data });
+  await act(async () =>
+    root.render(
+      createElement(PublicationCommentModeration, { publicationId: 'pub', onAccessDenied: denied }),
+    ),
+  );
+  await click('Комментарии');
+  await click('Скрыть модератором');
+  expect(call).toHaveBeenCalledOnce();
+  await click('Жалобы рассмотрены');
+  expect(JSON.parse(vi.mocked(call).mock.calls[1]![1]!.body as string)).toEqual({
+    action: 'resolve',
+    commentId: 'c',
+    expectedVersion: 3,
+  });
 });
