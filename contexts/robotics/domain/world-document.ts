@@ -1,4 +1,4 @@
-import { restoreRampContact } from './world-terrain.js';
+import { restoreRampContact, terrainParts } from './world-terrain.js';
 import { tilted, cleanTilt } from './world-tilt.js';
 /** Source scene only: runtime positions and velocities never become saved construction data. */
 export interface RoboticsPoint {
@@ -111,6 +111,8 @@ export type RoboticsBody = RoboticsBodyBase &
       }
   );
 export interface RoboticsMarkGroup {
+  /** A painted road, the ground (null), or a legacy draped stroke (absent). */
+  readonly surfaceId?: string | null | undefined;
   readonly editLocked?: boolean;
   /** Tile footprint in its local frame. Old, square tiles only carry backingMeters. */
   readonly tileWidthMeters?: number;
@@ -194,6 +196,38 @@ export type RoboticsFloorMark = RoboticsMarkGroup &
         readonly color: string;
       }
   );
+function isTileStroke(mark: RoboticsFloorMark) {
+  return !!mark.tileWidthMeters || !!mark.backingMeters || mark.label === 'Плитка трассы';
+}
+
+/** Keep source IDs for picking while drawing each continuous stroke as a single path. */
+export function* strokeBatches(marks: readonly RoboticsFloorMark[]) {
+  for (let index = 0; index < marks.length;) {
+    const first = marks[index]!;
+    const tail: RoboticsPoint[] = [];
+    if (first.kind === 'line' && first.groupId && !isTileStroke(first)) {
+      let end = first.end;
+      for (let i = index + 1; i < marks.length; ++i) {
+        const next = marks[i]!;
+        if (
+          next.kind !== 'line' ||
+          next.groupId !== first.groupId ||
+          next.surfaceId !== first.surfaceId ||
+          next.widthMeters !== first.widthMeters ||
+          next.color !== first.color ||
+          isTileStroke(next) ||
+          Math.hypot(next.start.xMeters - end.xMeters, next.start.yMeters - end.yMeters) > 1e-5
+        )
+          break;
+        end = next.end;
+        tail.push(end);
+      }
+    }
+    yield { first, index, tail };
+    index += 1 + tail.length;
+  }
+}
+
 /** Purely visual 2-D annotations. They do not participate in physical collisions. */
 export interface RoboticsFieldDecoration extends RoboticsPoint {
   readonly id: string;
@@ -396,6 +430,10 @@ export {
 export {
   obstacleFootprints,
   terrainHeight,
+  terrainEcho,
+  markObstacles,
+  surfaceAtPoint,
+  roadSurface,
   archSideWidth,
   terrainBottom,
   terrainFrame,
@@ -996,6 +1034,17 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       throw new Error('Цвет разметки должен иметь формат #RRGGBB.');
     if (mark.zone !== undefined && (!extended || mark.kind !== 'area'))
       throw new Error('Для контрольной зоны требуется расширенное поле.');
+    const surfaceId =
+      mark.surfaceId == null ? mark.surfaceId : identifier(mark.surfaceId, 'опора разметки');
+    if (
+      surfaceId !== undefined &&
+      (mark.kind === 'area' ||
+        (surfaceId !== null &&
+          !obstacles.some(
+            (wall) => wall.id === surfaceId && terrainParts(wall).some((part) => part.road),
+          )))
+    )
+      throw new Error('В разметке указана неизвестная опора.');
     let group: RoboticsMarkGroup = {};
     if (extended && (mark.groupId !== undefined || mark.groupPivot !== undefined)) {
       if (mark.kind !== 'line' && mark.kind !== 'curve')
@@ -1040,6 +1089,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
     }
     const common = {
       id: objectId(mark.id),
+      ...(surfaceId !== undefined ? { surfaceId } : {}),
       ...label(mark.label),
       color: mark.color,
       ...group,
@@ -1269,7 +1319,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
     throw new Error(
       `На поле допускается не более ${ROBOTICS_SCENE_LIMITS.dynamicBodies} подвижных предметов.`,
     );
-  const groups = new Map<string, RoboticsPoint>();
+  const groups = new Map<string, RoboticsPoint & Pick<RoboticsMarkGroup, 'surfaceId'>>();
   for (const mark of floorMarks)
     if (mark.groupId && mark.groupPivot) {
       if (ids.has(mark.groupId)) throw new Error('Идентификатор штампа совпадает с предметом.');
@@ -1280,7 +1330,9 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
           previous.yMeters !== mark.groupPivot.yMeters)
       )
         throw new Error('Части штампа должны иметь общий центр.');
-      groups.set(mark.groupId, mark.groupPivot);
+      if (previous && previous.surfaceId !== mark.surfaceId)
+        throw new Error('Части штампа должны находиться на одной поверхности.');
+      groups.set(mark.groupId, { ...mark.groupPivot, surfaceId: mark.surfaceId });
     }
   let physics: RoboticsPhysicsParameters | undefined;
   let extraField: Partial<RoboticsWorldV3Document['field']> = {};
