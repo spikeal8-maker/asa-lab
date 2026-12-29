@@ -19,12 +19,18 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
 });
-it('uses displayed revision/CAS and a mandatory reason; stale state is retired without guessing counts', async () => {
-  vi.mocked(call).mockResolvedValue({
-    ok: false,
-    status: 409,
-    error: { code: 'conflict', message: 'private' },
-  });
+it('allows one-click toggling with current revision and version, retiring counts on conflict', async () => {
+  vi.mocked(call)
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { likeCount: 12, reactionsEnabled: false, reactionsVersion: 4 },
+    })
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      error: { code: 'conflict', message: 'private' },
+    });
   await act(async () =>
     root.render(
       createElement(PublicationReactionSettings, {
@@ -35,16 +41,9 @@ it('uses displayed revision/CAS and a mandatory reason; stale state is retired w
       }),
     ),
   );
-  expect(host.querySelector('button')!.disabled).toBe(true);
-  expect(host.textContent).toContain('12 нравится');
-  await act(async () => {
-    const input = host.querySelector('input')!;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
-      input,
-      'Safety review',
-    );
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  expect(host.querySelector('details, input, textarea')).toBeNull();
+  expect(host.textContent).toContain('12 нравится · Реакции включены');
+  expect(host.querySelector('button')!.textContent).toBe('Отключить реакции');
   await act(async () => host.querySelector('button')!.click());
   expect(call).toHaveBeenCalledWith('/api/admin/v1/publications/pub/reactions', {
     method: 'POST',
@@ -52,10 +51,17 @@ it('uses displayed revision/CAS and a mandatory reason; stale state is retired w
       enabled: false,
       expectedVersion: 3,
       expectedRevisionId: 'revision',
-      reason: 'Safety review',
     }),
   });
-  expect(host.querySelector('input')).toBeNull();
+  expect(host.textContent).toContain('12 нравится · Реакции выключены');
+  expect(host.querySelector('button')!.textContent).toBe('Включить реакции');
+  await act(async () => host.querySelector('button')!.click());
+  expect(call).toHaveBeenLastCalledWith('/api/admin/v1/publications/pub/reactions', {
+    method: 'POST',
+    body: JSON.stringify({ enabled: true, expectedVersion: 4, expectedRevisionId: 'revision' }),
+  });
+  expect(host.querySelector('button')).toBeNull();
+  expect(host.textContent).not.toContain('12 нравится');
   expect(host.textContent).toContain('изменилась');
   expect(host.textContent).not.toContain('private');
 });

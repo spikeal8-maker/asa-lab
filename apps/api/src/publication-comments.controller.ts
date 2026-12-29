@@ -260,15 +260,27 @@ export class PublicationCommentsController {
     if (!shape.ok) invalid();
     const { action, ...input } = shape.body;
     if (
-      !['hide', 'restore', 'resolve', 'settings'].includes(String(action)) ||
+      (action !== 'hide' &&
+        action !== 'restore' &&
+        action !== 'resolve' &&
+        action !== 'settings') ||
       !expected(input['expectedVersion']) ||
+      (action === 'settings' ? typeof input['enabled'] !== 'boolean' : !uuid(input['commentId']))
+    )
+      invalid();
+    if (input['reason'] === undefined) {
+      input['reason'] = {
+        hide: 'Комментарий скрыт администратором',
+        restore: 'Комментарий восстановлен администратором',
+        resolve: 'Жалобы на комментарий рассмотрены',
+        settings: input['enabled'] ? 'Комментарии разрешены' : 'Комментарии запрещены',
+      }[action];
+    } else if (
       typeof input['reason'] !== 'string' ||
       !input['reason'].trim() ||
       Array.from(input['reason'].trim()).length > 500 ||
       input['reason'].includes('\0')
     )
-      invalid();
-    if (action === 'settings' ? typeof input['enabled'] !== 'boolean' : !uuid(input['commentId']))
       invalid();
     const a = await this.actor(req, true, true);
     return this.query(

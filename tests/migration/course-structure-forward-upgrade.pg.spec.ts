@@ -262,6 +262,7 @@ describe('Course Builder structure forward upgrade', () => {
         '0390', // 0390_games_number_memory.sql
         '0391', // 0391_knowledge_review_followup.sql
         '0392', // 0392_publication_controls.sql
+        '0393', // 0393_admin_publication_cleanup.sql
       ];
       const pre153 = plan.filter((item) => Number(item.version) <= 152);
       const upgradePlan = plan.filter((item) => Number(item.version) > 152);
@@ -683,6 +684,7 @@ describe('Course Builder structure forward upgrade', () => {
           '0390', // 0390_games_number_memory.sql
           '0391', // 0391_knowledge_review_followup.sql
           '0392', // 0392_publication_controls.sql
+          '0393', // 0393_admin_publication_cleanup.sql
         ]);
         expect(
           await applyIsolatedTestPlan(

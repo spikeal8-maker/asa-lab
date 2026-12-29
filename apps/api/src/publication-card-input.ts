@@ -57,6 +57,14 @@ export function publicationInput(rawBody: unknown) {
   return { metadata: metadataFrom(shape.body), revision };
 }
 
+// Older clients can send an explanation. Otherwise the server records the action itself.
+export function publicationAuditReason(raw: unknown, action: string): string {
+  if (raw === undefined) return action;
+  if (typeof raw !== 'string' || !raw.trim() || raw.trim().length > 500 || raw.includes('\0'))
+    throw publicationError('validation_error', 'Укажите причину длиной до 500 знаков.', 400);
+  return raw.trim();
+}
+
 export function publicationCardInput(
   body: unknown,
   requestId: string,
@@ -79,17 +87,20 @@ export function publicationCardInput(
     version > 2147483646
   )
     throw publicationError('validation_error', 'Нужна актуальная версия модерации.', 400);
-  if (
-    mode !== 'owner' &&
-    (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500)
-  )
-    throw publicationError('validation_error', 'Укажите причину длиной до 500 знаков.', 400);
   if (mode !== 'remove' && !METADATA.every((name) => Object.hasOwn(shape.body, name)))
     throw publicationError('validation_error', 'Заполните карточку публикации.', 400);
   return {
     revision,
     version,
-    reason: typeof reason === 'string' ? reason.trim() : null,
+    reason:
+      mode === 'owner'
+        ? null
+        : publicationAuditReason(
+            reason,
+            mode === 'remove'
+              ? 'Публикация удалена администратором'
+              : 'Карточка публикации изменена администратором',
+          ),
     metadata: metadataFrom(shape.body),
   };
 }

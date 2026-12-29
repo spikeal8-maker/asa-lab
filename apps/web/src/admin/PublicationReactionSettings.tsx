@@ -18,7 +18,6 @@ export function PublicationReactionSettings({
   readonly onAccessDenied: () => void;
 }): JSX.Element {
   const [settings, setSettings] = useState<Settings | null>(initial);
-  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const active = useRef(true);
@@ -30,7 +29,7 @@ export function PublicationReactionSettings({
     };
   }, []);
   async function save() {
-    if (!settings || inFlight.current || !reason.trim()) return;
+    if (!settings || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -43,14 +42,12 @@ export function PublicationReactionSettings({
             enabled: !settings.reactionsEnabled,
             expectedVersion: settings.reactionsVersion,
             expectedRevisionId: revisionId,
-            reason: reason.trim(),
           }),
         },
       );
       if (!active.current) return;
       if (result.ok) {
         setSettings(result.data);
-        setReason('');
       } else {
         setSettings(null);
         setError(
@@ -71,38 +68,28 @@ export function PublicationReactionSettings({
     }
   }
   return (
-    <details className="publication-reaction-settings" data-testid="admin-publication-reactions">
-      <summary>
-        {settings
-          ? `${settings.likeCount} нравится · Реакции ${settings.reactionsEnabled ? 'включены' : 'выключены'}`
-          : 'Реакции: обновите список'}
-      </summary>
+    <div
+      className="publication-reaction-settings"
+      data-testid="admin-publication-reactions"
+      aria-busy={busy}
+    >
       {settings ? (
         <>
-          <label>
-            Причина изменения
-            <input
-              aria-label="Причина изменения реакций"
-              maxLength={500}
-              value={reason}
-              disabled={busy}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </label>
+          <span aria-live="polite">
+            {settings.likeCount} нравится · Реакции{' '}
+            {settings.reactionsEnabled ? 'включены' : 'выключены'}
+          </span>
           <button
             type="button"
             className="btn-secondary"
-            disabled={busy || !reason.trim()}
+            disabled={busy}
             onClick={() => void save()}
           >
             {settings.reactionsEnabled ? 'Отключить реакции' : 'Включить реакции'}
           </button>
-          <small>
-            Накопленные лайки сохраняются. Свой лайк можно убрать и при отключённых реакциях.
-          </small>
         </>
       ) : null}
       {error ? <p role="alert">{error}</p> : null}
-    </details>
+    </div>
   );
 }

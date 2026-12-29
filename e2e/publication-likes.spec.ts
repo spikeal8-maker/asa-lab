@@ -190,9 +190,10 @@ for (const { width, seat } of [
       await reader.reload();
       await expect(button).toHaveAttribute('aria-pressed', 'true');
       await expect(reader.getByTestId('publication-like-count')).toHaveText('1');
+      const updatedTitle = 'Обновлённый проект ' + randomUUID().slice(0, 8);
       const republished = await author.request.post(`/api/projects/${source}/publication`, {
         headers: headers(author),
-        data: { title: 'Updated title; same liked work', license: 'reserved' },
+        data: { title: updatedTitle, license: 'reserved' },
       });
       expect(republished.status()).toBe(200);
       await reader.reload();
@@ -214,10 +215,14 @@ for (const { width, seat } of [
       // Ground this selector in the actual publication list item rather than a global dialog.
       const item = moderator
         .locator('.admin-publications-list > li')
-        .filter({ hasText: 'Updated title; same liked work' });
+        .filter({ hasText: updatedTitle });
       await expect(item).toBeVisible();
-      const reactionSummary = item.getByTestId('admin-publication-reactions').locator('summary');
-      await expect(reactionSummary).toContainText('1 нравится');
+      const more = item.getByRole('button', { name: 'Ещё действия', exact: true });
+      const reactions = item.getByTestId('admin-publication-reactions');
+      await expect(reactions).not.toBeVisible();
+      await more.click();
+      await expect(reactions).toContainText('1 нравится · Реакции включены');
+      await expect(reactions.locator('input, textarea')).toHaveCount(0);
       // Real user reactions change neither publication revision nor admin CAS.
       // A successful list refresh must still replace the displayed count.
       for (const expectedCount of ['0', '1']) {
@@ -230,7 +235,8 @@ for (const { width, seat } of [
         expect((await reaction).status()).toBe(200);
         await expect(reader.getByTestId('publication-like-count')).toHaveText(expectedCount);
         await moderator.getByRole('button', { name: 'Обновить', exact: true }).click();
-        await expect(reactionSummary).toContainText(`${expectedCount} нравится`);
+        await expect(more).toHaveAttribute('aria-expanded', 'true');
+        await expect(reactions).toContainText(`${expectedCount} нравится`);
         if (expectedCount === '0') {
           await moderator.screenshot({
             path: `${EVIDENCE}/${seat ? 'seat' : 'account'}-admin-refreshed-count.png`,
@@ -238,19 +244,14 @@ for (const { width, seat } of [
           });
         }
       }
-      await item.getByTestId('admin-publication-reactions').locator('summary').click();
-      await expect(item.getByRole('button', { name: 'Отключить реакции' })).toBeDisabled();
-      await item.getByLabel('Причина изменения реакций').fill('Reviewed test reactions');
       const disabled = moderator.waitForResponse(
         (r) =>
           r.url().endsWith(`/${publication.publicationId}/reactions`) &&
           r.request().method() === 'POST',
       );
-      await item.getByRole('button', { name: 'Отключить реакции' }).click();
+      await reactions.getByRole('button', { name: 'Отключить реакции', exact: true }).click();
       expect((await disabled).ok()).toBe(true);
-      await expect(item.getByTestId('admin-publication-reactions')).toContainText(
-        '1 нравится · Реакции выключены',
-      );
+      await expect(reactions).toContainText('1 нравится · Реакции выключены');
       await moderator.screenshot({
         path: `${EVIDENCE}/${seat ? 'seat' : 'account'}-admin-disabled.png`,
         fullPage: true,
@@ -262,13 +263,24 @@ for (const { width, seat } of [
       await expect(button).toHaveAttribute('aria-pressed', 'false');
       await expect(reader.getByTestId('publication-like-count')).toHaveText('0');
       await expect(button).toBeDisabled();
+      await reactions.getByRole('button', { name: 'Включить реакции', exact: true }).click();
+      await expect(reactions).toContainText('0 нравится · Реакции включены');
+      await reader.reload();
+      await expect(button).toBeEnabled();
+      await expect(button).toHaveAttribute('aria-pressed', 'false');
       const audit = (
         await db.query(
           "SELECT reason_text FROM administrative_audit_events WHERE action='publication.reactions' AND target_id=$1",
           [publication.publicationId],
         )
       ).rows;
-      expect(audit).toEqual([{ reason_text: 'Reviewed test reactions' }]);
+      expect(audit).toHaveLength(2);
+      expect(audit).toEqual(
+        expect.arrayContaining([
+          { reason_text: 'Реакции запрещены' },
+          { reason_text: 'Реакции разрешены' },
+        ]),
+      );
       writeFileSync(
         `${EVIDENCE}/${seat ? 'seat' : 'account'}-receipt.json`,
         JSON.stringify(

@@ -199,7 +199,7 @@ async function unavailable(source: Awaited<ReturnType<typeof publication>>) {
 }
 
 describe('publication moderation with real runtime privileges and sessions', () => {
-  it('lists retained legacy metadata without reopening unsupported public reads or mutations', async () => {
+  it('allows removal and release of legacy listings without reopening unsupported access', async () => {
     const source = await publication();
     const platform = await identity('legacy-catalog', 'verified');
     const current = await publication();
@@ -265,15 +265,30 @@ describe('publication moderation with real runtime privileges and sessions', () 
     await expect(
       transition(platform.principalId, source.publicationId, true),
     ).rejects.toMatchObject({ code: 'P5P04' });
-    await expect(
-      runtime.query('SELECT admin_publication_remove($1,$2,$3,0,$4,$5)', [
+    const removed = await runtime.query(
+      'SELECT admin_publication_remove($1,$2,$3,0,$4,$5) AS result',
+      [
         platform.principalId,
         source.publicationId,
         legacyRevision,
         'Unsupported historical revision',
         randomUUID(),
-      ]),
-    ).rejects.toMatchObject({ code: 'P5P04' });
+      ],
+    );
+    expect(removed.rows[0].result).toMatchObject({
+      removed: true,
+      hidden: true,
+      moderationVersion: 1,
+    });
+    await transition(
+      platform.principalId,
+      source.publicationId,
+      false,
+      'Release',
+      randomUUID(),
+      1,
+      legacyRevision,
+    );
     expect(
       (
         await admin.query(
@@ -281,7 +296,7 @@ describe('publication moderation with real runtime privileges and sessions', () 
           [source.publicationId],
         )
       ).rows[0],
-    ).toEqual({ state: 'public', current_revision_id: legacyRevision });
+    ).toEqual({ state: 'revoked', current_revision_id: legacyRevision });
     expect(
       (await runtime.query('SELECT * FROM public_project_image($1,NULL)', [source.publicationId]))
         .rows,
