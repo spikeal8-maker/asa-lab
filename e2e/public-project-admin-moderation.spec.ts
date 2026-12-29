@@ -584,9 +584,28 @@ for (const width of [1440, 1024, 390, 320]) {
       const authorTitle = 'Автор ' + title;
       await saveCard(author, authorTitle);
       await expect(mine).toContainText(authorTitle);
-      expect((await (await guest.request.get(publicPath)).json()).publication.title).toBe(
-        authorTitle,
-      );
+      const updatedPublication = (await (await guest.request.get(publicPath)).json()).publication;
+      expect(updatedPublication.title).toBe(authorTitle);
+      const updatedImage = updatedPublication.preview.url as string;
+      expect(updatedImage).not.toBe(publicImage);
+
+      // Saving the card also refreshes the author's catalogue. Check the new
+      // image before the moderator revokes access to that exact revision.
+      await mine.getByRole('button', { name: 'Закрыть', exact: true }).click();
+      const authorPreview = author
+        .getByTestId('public-project-card')
+        .filter({ has: author.getByRole('heading', { name: authorTitle, exact: true }) })
+        .getByTestId('public-project-card-preview');
+      await expect(authorPreview).toHaveAttribute('src', updatedImage);
+      await authorPreview.scrollIntoViewIfNeeded();
+      await expect
+        .poll(() =>
+          authorPreview.evaluate(
+            (img: HTMLImageElement) =>
+              img.complete && img.naturalWidth === 32 && img.naturalHeight === 32,
+          ),
+        )
+        .toBe(true);
       expect(await frozen()).toEqual(versionsBefore);
 
       await search.getByRole('button', { name: 'Найти' }).click();
@@ -603,6 +622,7 @@ for (const width of [1440, 1024, 390, 320]) {
         updatedRow.getByRole('button', { name: 'Разрешить повторную публикацию' }),
       ).toBeVisible();
       expect((await guest.request.get(publicPath)).status()).toBe(404);
+      expect((await guest.request.get(updatedImage)).status()).toBe(404);
       expect(await (await author.request.get(privatePath + '/publication')).json()).toMatchObject({
         canPublish: false,
         reasonCode: 'publication_removed',
