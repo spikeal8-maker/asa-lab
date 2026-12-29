@@ -168,6 +168,22 @@ describe('simulation input digest', () => {
     );
   });
 
+  it('revalidates in-place edits on repeated initial and timed reads', () => {
+    const resistor = { ...document.components[0]!, value: 1000 };
+    const circuit = { ...document, components: [resistor, document.components[1]!] };
+    const initial = simulationInputDigest(circuit);
+    expect(simulationInputDigest(circuit)).toBe(initial);
+    resistor.value = 220;
+    const updated = simulationInputDigest(circuit);
+    expect(updated).not.toBe(initial);
+    expect(updated).toBe(sha256Hex(canonicalSimulationInput(circuit, 0)));
+    expect(simulationInputDigest(circuit, 5)).toBe(sha256Hex(canonicalSimulationInput(circuit, 5)));
+    resistor.value = Number.NaN;
+    expect(() => simulationInputDigest(circuit)).toThrow(/must be finite/);
+    resistor.value = 1000;
+    expect(simulationInputDigest(circuit)).toBe(initial);
+  });
+
   it('rejects non-finite electrical values', () => {
     const invalid: ElectronicsDocument = {
       ...document,

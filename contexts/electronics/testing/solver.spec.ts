@@ -2034,6 +2034,22 @@ describe('netlist', () => {
     );
   });
 
+  it('collapses a long chain of wires without recursion and leaves every open lead isolated', () => {
+    const ids = Array.from({ length: 12000 }, (_, i) => 'r' + String(i).padStart(5, '0'));
+    const network = buildNetlist({
+      ...doc([component('sample', 'resistor', 100)], []),
+      components: ids.map((id) => component(id, 'resistor', 100)),
+      connections: ids.slice(1).map((id, i) => connect('w' + i, ids[i]!, 'a', id, 'a')),
+    });
+    const joined = network.nodeOf.get(terminalKey(ids[0]!, 'a'))!;
+    expect(network.nodeCount).toBe(ids.length + 1);
+    expect(network.terminalsByNode.get(joined)).toHaveLength(ids.length);
+    const open = new Set(ids.map((id) => network.nodeOf.get(terminalKey(id, 'b'))));
+    expect(open.size).toBe(ids.length);
+    expect(open.has(undefined)).toBe(false);
+    expect(open.has(joined)).toBe(false);
+  });
+
   it('assigns the same canonical node ids regardless of component and wire order', () => {
     const components = [component('source', 'source', 5), component('r1', 'resistor', 100)];
     const connections = [

@@ -211,6 +211,17 @@ export function sha256Hex(input: string): string {
   return h.map((value) => value.toString(16).padStart(8, '0')).join('');
 }
 
+// Compilation and validation can inspect the same mutable document many
+// times. Always canonicalize again, retaining at most one small initial input
+// per live document. A changed pin, value or wire invalidates the match.
+const initialInputs = new WeakMap<ElectronicsDocument, { input: string; digest: string }>();
+
 export function simulationInputDigest(document: ElectronicsDocument, simulationTimeMs = 0): string {
-  return sha256Hex(canonicalSimulationInput(document, simulationTimeMs));
+  const input = canonicalSimulationInput(document, simulationTimeMs);
+  if (simulationTimeMs !== 0 || input.length > 8192) return sha256Hex(input);
+  const known = initialInputs.get(document);
+  if (known?.input === input) return known.digest;
+  const digest = sha256Hex(input);
+  initialInputs.set(document, { input, digest });
+  return digest;
 }
