@@ -90,6 +90,86 @@ function level(result: ArduinoCircuitClockAdvance, pin: string) {
   checked(result);
   return result.result!.components.find((c) => c.componentId === 'uno')!.terminalVoltages[pin]!;
 }
+function filteredPwm(duty: number, before = '') {
+  const uno = board(
+    'uno',
+    `void setup(){${before}analogWrite(5,${duty});}void loop(){delay(100);}`,
+  );
+  const cap: SchematicComponent = {
+    ...part('cap', 'visual', 100),
+    componentTypeId: 'electrolytic-capacitor',
+    pinIds: ['positive', 'negative'],
+    stateProperties: { initialVoltageVolt: 0, voltageRatingVolt: 25 },
+  };
+  return circuit(
+    [uno, part('r', 'resistor', 1000), cap],
+    [
+      ['uno', 'd5', 'r', 'a'],
+      ['r', 'b', 'cap', 'positive'],
+      ['cap', 'negative', 'uno', 'power-gnd-1'],
+      ['cap', 'positive', 'uno', 'a0'],
+    ],
+  );
+}
+describe('direct PWM transient analysis', () => {
+  it.each([1, 10, 128, 254])(
+    'brackets every D5 pulse with duty %i/255, including partial windows',
+    (duty) => {
+      const doc = filteredPwm(duty);
+      const live = through(doc, 50000);
+      checked(live);
+      const full = analyseCircuit(doc, { simulationTimeMs: 50 });
+      expect(full.quality.passed).toBe(true);
+      const at25 = analyseCircuit(doc, { simulationTimeMs: 25 });
+      const restored = analyseCircuit(doc, {
+        simulationTimeMs: 50,
+        ...JSON.parse(
+          JSON.stringify({
+            transientState: at25.transientState,
+            controllerState: at25.controllerState,
+          }),
+        ),
+      });
+      expect(restored.quality.passed).toBe(true);
+      const voltage = full.transientState!.capacitors[0]!.voltageVolt;
+      expect(voltage).toBeCloseTo(live.result!.transientState!.capacitors[0]!.voltageVolt, 4);
+      expect(restored.transientState!.capacitors[0]!.voltageVolt).toBeCloseTo(voltage, 8);
+      if (duty === 10) expect(voltage).toBeCloseTo(0.076214, 5);
+      // Exactly 49 periods have elapsed. Charge persists, while the pin is HIGH again.
+      expect(
+        full.components.find((c) => c.componentId === 'uno')!.terminalVoltages.d5,
+      ).toBeGreaterThan(4.9);
+    },
+  );
+  it('does not charge retroactively when setup enables PWM after delay', () => {
+    const doc = filteredPwm(10, 'delay(25);');
+    const start = analyseCircuit(doc, { simulationTimeMs: 25 });
+    expect(start.quality.passed).toBe(true);
+    expect(start.transientState!.capacitors[0]!.voltageVolt).toBeCloseTo(0, 8);
+    const final = analyseCircuit(doc, { simulationTimeMs: 50 });
+    expect(final.quality.passed).toBe(true);
+    const live = through(doc, 50000);
+    checked(live);
+    expect(final.transientState!.capacitors[0]!.voltageVolt).toBeCloseTo(
+      live.result!.transientState!.capacitors[0]!.voltageVolt,
+      4,
+    );
+  });
+  it('keeps the previous level up to the exact 40 µs falling edge', () => {
+    const doc = filteredPwm(10);
+    for (const [t, high] of [
+      [0.0399, true],
+      [0.04, false],
+    ] as const) {
+      const frame = analyseCircuit(doc, { simulationTimeMs: t });
+      expect(frame.quality.passed).toBe(true);
+      expect(
+        frame.components.find((c) => c.componentId === 'uno')!.terminalVoltages.d5! > 2.5,
+      ).toBe(high);
+    }
+  });
+});
+
 describe('Uno pins on the common electrical clock', () => {
   it('resolves both phases of the 10 ms PWM benchmark rather than its duty mean', () => {
     const doc = circuit(

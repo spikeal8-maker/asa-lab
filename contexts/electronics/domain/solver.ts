@@ -55,8 +55,9 @@ import {
   l298nArduinoSetupHighImpedance,
 } from './models/l298n-input-network.js';
 import {
-  l298nExternalTimeMicroseconds,
-  nextL298nExternalSquareEdgeMicroseconds,
+  hasArduinoPwmProgram,
+  holdDirectPwm,
+  directWaveInterval,
   prepareL298nExternalSquareWaves,
   sampleArduinoPwmVoltage,
   sampleL298nExternalSquareVoltage,
@@ -1889,6 +1890,8 @@ function solveCircuitBase(
       : undefined);
   // The canonical scheduler already brackets each physical interval. The
   // direct solver must also respect external edges when called on its own.
+  const directPwm =
+    !options.clockedRcTransient && !options.heldArduinoSnapshots && hasArduinoPwmProgram(document);
   const directExternalWaves =
     options.l298nPwmSampleTimeMs === undefined && l298nExternalSquareWaves?.waves.size
       ? l298nExternalSquareWaves.waves
@@ -1949,9 +1952,10 @@ function solveCircuitBase(
   const requestedTimeMs = Number.isFinite(options.simulationTimeMs)
     ? Math.max(0, options.simulationTimeMs ?? 0)
     : 0;
-  const targetTimeMs = options.clockedRcTransient
-    ? requestedTimeMs
-    : Math.max(TRANSIENT_INITIAL_SAMPLE_MS, requestedTimeMs);
+  const targetTimeMs =
+    options.clockedRcTransient || (directPwm && requestedTimeMs > 0)
+      ? requestedTimeMs
+      : Math.max(TRANSIENT_INITIAL_SAMPLE_MS, requestedTimeMs);
   const compatibleState = capacitorTransientStateIsCompatible(
     options.transientState,
     orderedCapacitors,
@@ -2099,16 +2103,16 @@ function solveCircuitBase(
     motors: orderedMotors.map((component) => motorStateById[component.id]!),
     multimeterFuses: orderedMultimeters.map((component) => multimeterFuseById.get(component.id)!),
   });
-  const observeHeldState = () => {
+  const observeHeldState = (at = targetTimeMs) => {
     const frame = solveCircuitStep(document, {
       preparation: options.preparation,
       operatingPointReuse: options.operatingPointReuse,
-      simulationTimeMs: targetTimeMs,
+      simulationTimeMs: at,
       heldArduinoSnapshots: options.heldArduinoSnapshots,
       clockedArduinoInputs: options.clockedArduinoInputs,
       l298nPwmSampleTimeMs: options.l298nPwmSampleTimeMs,
       l298nExternalSquareWaves,
-      ...(directExternalWaves ? { arduinoRuntimeStateById } : {}),
+      ...(directExternalWaves || directPwm ? { arduinoRuntimeStateById } : {}),
       ...peripheralRuntimeStates,
       holdCapacitorVoltages: true,
       holdMotorStates: true,
@@ -2132,7 +2136,7 @@ function solveCircuitBase(
     });
     return applyThermalObservations(document, frame, thermalById, failedComponentIds);
   };
-  if (options.clockedRcTransient && startTimeMs === targetTimeMs) {
+  if ((options.clockedRcTransient || directPwm) && startTimeMs === targetTimeMs) {
     return {
       ...observeHeldState(),
       transientState: physicalState(),
@@ -2141,6 +2145,14 @@ function solveCircuitBase(
   }
   let accumulatedIterations = 0;
   let finalResult: SolveResult | null = null;
+  let pwm: ReturnType<typeof holdDirectPwm> | undefined;
+  if (directPwm) {
+    const initial = observeHeldState(startTimeMs);
+    if (!initial.solved) return initial;
+    accumulatedIterations += initial.iterations;
+    arduinoRuntimeStateById = arduinoRuntimeStatesFromController(initial.controllerState);
+    pwm = holdDirectPwm(arduinoRuntimeStateById);
+  }
   let currentTimeMs = startTimeMs;
   let candidateStepMs = externalShaft
     ? targetTimeMs - startTimeMs
@@ -2155,7 +2167,7 @@ function solveCircuitBase(
   let minStepMs = Number.POSITIVE_INFINITY;
   let maxStepMs = 0;
   const minimumStepMs =
-    options.clockedRcTransient || directExternalWaves
+    options.clockedRcTransient || directExternalWaves || directPwm
       ? Math.max(1e-6, Number.EPSILON * Math.max(1, targetTimeMs) * 4)
       : TRANSIENT_MIN_STEP_MS;
 
@@ -2170,15 +2182,20 @@ function solveCircuitBase(
       : 0;
     const nominalStepMs =
       remainingMs <= candidateStepMs + endpointToleranceMs ? remainingMs : candidateStepMs;
-    const nextExternalEdgeMs = directExternalWaves
-      ? nextL298nExternalSquareEdgeMicroseconds(
-          directExternalWaves,
-          l298nExternalTimeMicroseconds(currentTimeMs),
-        ) / 1000
-      : Number.POSITIVE_INFINITY;
     const nominalEndTimeMs =
       nominalStepMs === remainingMs ? targetTimeMs : currentTimeMs + nominalStepMs;
-    const stepEndTimeMs = Math.min(nominalEndTimeMs, nextExternalEdgeMs);
+    const wave =
+      pwm || directExternalWaves
+        ? directWaveInterval(
+            currentTimeMs,
+            nominalEndTimeMs,
+            targetTimeMs,
+            directExternalWaves,
+            pwm,
+          )
+        : undefined;
+    const stepEndTimeMs = wave?.until ?? nominalEndTimeMs;
+    const heldArduinoSnapshots = pwm?.held ?? options.heldArduinoSnapshots;
     const stepMs = stepEndTimeMs < nominalEndTimeMs ? stepEndTimeMs - currentTimeMs : nominalStepMs;
     const common = {
       capacitorPreviousVoltageById: previousVoltageById,
@@ -2199,9 +2216,9 @@ function solveCircuitBase(
         ]),
       ),
       arduinoRuntimeStateById,
-      heldArduinoSnapshots: options.heldArduinoSnapshots,
+      heldArduinoSnapshots,
       clockedArduinoInputs: options.clockedArduinoInputs,
-      l298nPwmSampleTimeMs: options.l298nPwmSampleTimeMs,
+      l298nPwmSampleTimeMs: wave?.sampleMs ?? options.l298nPwmSampleTimeMs,
       l298nExternalSquareSampleTimeMs: directExternalWaves ? currentTimeMs : undefined,
       l298nExternalSquareWaves,
       ...peripheralRuntimeStates,
@@ -2298,7 +2315,7 @@ function solveCircuitBase(
         failedComponentIds,
         meterFuseBlownById: common.meterFuseBlownById,
         arduinoRuntimeStateById: arduinoRuntimeStatesFromController(firstHalf.controllerState),
-        heldArduinoSnapshots: options.heldArduinoSnapshots,
+        heldArduinoSnapshots,
         clockedArduinoInputs: options.clockedArduinoInputs,
         l298nPwmSampleTimeMs: common.l298nPwmSampleTimeMs,
         l298nExternalSquareSampleTimeMs: common.l298nExternalSquareSampleTimeMs,
@@ -2375,7 +2392,8 @@ function solveCircuitBase(
     }
 
     motorStateById = acceptedMotorStateById;
-    arduinoRuntimeStateById = arduinoRuntimeStatesFromController(acceptedResult.controllerState);
+    if (!directPwm)
+      arduinoRuntimeStateById = arduinoRuntimeStatesFromController(acceptedResult.controllerState);
 
     if (!acceptedResult.solved) {
       return {
@@ -2498,7 +2516,7 @@ function solveCircuitBase(
       const postFailure = solveCircuitStep(document, {
         preparation: options.preparation,
         operatingPointReuse: options.operatingPointReuse,
-        heldArduinoSnapshots: options.heldArduinoSnapshots,
+        heldArduinoSnapshots,
         clockedArduinoInputs: options.clockedArduinoInputs,
         l298nPwmSampleTimeMs: common.l298nPwmSampleTimeMs,
         l298nExternalSquareSampleTimeMs: common.l298nExternalSquareSampleTimeMs,
@@ -2579,9 +2597,14 @@ function solveCircuitBase(
     // Show the settled endpoint, not the 1 µs opening impulse.
     const motorFaultEdge =
       options.clockedRcTransient && failureOccurred && orderedMotors.length > 0;
-    if (stepEndTimeMs === targetTimeMs && (nextExternalEdgeMs === targetTimeMs || motorFaultEdge)) {
-      finalResult = observeHeldState();
+    if (wave?.settle || (stepEndTimeMs === targetTimeMs && motorFaultEdge)) {
+      finalResult = observeHeldState(stepEndTimeMs);
+      if (!finalResult.solved) return finalResult;
       accumulatedIterations += finalResult.iterations;
+      if (pwm) {
+        arduinoRuntimeStateById = arduinoRuntimeStatesFromController(finalResult.controllerState);
+        pwm = holdDirectPwm(arduinoRuntimeStateById);
+      }
     }
     currentTimeMs = stepEndTimeMs;
     acceptedSteps += 1;
@@ -2593,6 +2616,10 @@ function solveCircuitBase(
     );
     const toleranceVolt =
       TRANSIENT_ABSOLUTE_TOLERANCE_VOLT + TRANSIENT_RELATIVE_TOLERANCE * scaleVolt;
+    if (wave?.restart) {
+      candidateStepMs = 1;
+      continue;
+    }
     candidateStepMs =
       usesSwitchedBjtTransient || orderedMotors.length > 0
         ? Math.min(SWITCHED_BJT_TRANSIENT_STEP_MS, Math.max(SWITCHED_BJT_MIN_STEP_MS, stepMs * 2))

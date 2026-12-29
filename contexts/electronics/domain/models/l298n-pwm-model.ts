@@ -3,7 +3,7 @@ import { arduinoServoNextDueMicroseconds } from '../arduino-servo-runtime.js';
 import { isArduinoTimedWaveformState } from '../arduino-waveform-runtime.js';
 import type { ElectronicsDocument, Terminal } from '../document.js';
 import type { ArduinoRuntimeState } from '../arduino-program-runtime.js';
-import { isArduinoUno } from '../arduino-model.js';
+import { arduinoSnapshotFromState, arduinoSourceFor, isArduinoUno } from '../arduino-model.js';
 import { arduinoServoWaveforms } from '../arduino-servo-runtime.js';
 import { isL298n } from './l298n-dc-model.js';
 import { createL298nExternalControlSourceMatcher } from './l298n-input-network.js';
@@ -144,7 +144,7 @@ export function sampleArduinoPwmVoltage(
 ): number {
   const signal = waveform(pin, meanVoltage);
   if (!signal) return meanVoltage;
-  const at = Math.round(simulationTimeMs * 1000);
+  const at = l298nExternalTimeMicroseconds(simulationTimeMs);
   if (!Number.isSafeInteger(at)) return Number.NaN;
   if (at < 0) return 0;
   return arduinoWaveformLevelAt(signal, at) * 5;
@@ -232,6 +232,54 @@ export function nextArduinoPwmEdgeMicroseconds(
     }
   }
   return next;
+}
+
+export function hasArduinoPwmProgram(document: ElectronicsDocument): boolean {
+  return document.components.some(
+    (c) => isArduinoUno(c) && /\banalogWrite\b/i.test(arduinoSourceFor(c)),
+  );
+}
+
+// Only refresh snapshots on a controller observation. Adaptive full and half
+// steps, including rejected estimates, all see the same GPIO state.
+export function holdDirectPwm(statesById: Readonly<Record<string, ArduinoRuntimeState>>) {
+  const states = new Map(Object.entries(statesById));
+  const held = new Map(
+    [...states].map(([id, state]) => [id, arduinoSnapshotFromState(state)] as const),
+  );
+  return { states, held };
+}
+
+// Direct analysis and the live scheduler share the carrier, GPIO level and
+// 1 ms physical grid. A sketch may also change duty on waking from delay().
+export function directWaveInterval(
+  startMs: number,
+  endMs: number,
+  targetMs: number,
+  waves: L298nExternalSquareWaves['waves'] | undefined,
+  pwm: ReturnType<typeof holdDirectPwm> | undefined,
+) {
+  const tick = l298nExternalTimeMicroseconds(startMs);
+  const externalMs = waves ? nextL298nExternalSquareEdgeMicroseconds(waves, tick) / 1000 : Infinity;
+  const edgeMs = pwm ? nextArduinoPwmEdgeMicroseconds(pwm.states, tick) / 1000 : Infinity;
+  const gridMs = Number.isFinite(edgeMs) ? Math.floor(startMs) + 1 : Infinity;
+  let resumeMs = Infinity;
+  if (pwm) {
+    for (const state of pwm.states.values()) {
+      if (state.resumeAtMs > startMs) resumeMs = Math.min(resumeMs, state.resumeAtMs);
+    }
+  }
+  const until = Math.min(endMs, externalMs, edgeMs, gridMs, resumeMs);
+  return {
+    until,
+    sampleMs: pwm ? tick / 1000 : undefined,
+    settle:
+      (pwm && (until === resumeMs || until === targetMs)) ||
+      (until === targetMs && until === externalMs),
+    // A previous narrow pulse must not dictate the first adaptive step on
+    // the new interval or change the trajectory on a grid-aligned resume.
+    restart: until === gridMs || until === edgeMs,
+  };
 }
 
 /** Read the live pins at each barrier. No second clock or per-frame phase reset. */
