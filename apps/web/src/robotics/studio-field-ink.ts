@@ -1,11 +1,206 @@
 import * as THREE from 'three';
 import {
+  ROBOTICS_SCENE_LIMITS,
+  nextRoboticsObjectId,
+  strokeBatches,
+  type RoboticsWorldDocument,
+  type RoboticsObjectKey,
+  type RoboticsFloorMark,
   terrainEcho,
   roadSurface,
   terrainParts,
   type RoboticsPoint,
   type RoboticsRectObstacle,
 } from '@asa-lab/robotics/world-document';
+
+type InkRun = { surfaceId: string | null; points: RoboticsPoint[] };
+function mix(a: RoboticsPoint, b: RoboticsPoint, t: number) {
+  if (t === 0) return a;
+  if (t === 1) return b;
+  return {
+    xMeters: a.xMeters + (b.xMeters - a.xMeters) * t,
+    yMeters: a.yMeters + (b.yMeters - a.yMeters) * t,
+  };
+}
+
+// Project each convex road edge onto the drawing plane. A single pointer event
+// can traverse an entire ramp even when both sampled ends lie on the floor.
+export function inkRuns(walls: readonly RoboticsRectObstacle[], points: readonly RoboticsPoint[]) {
+  const roads = walls.flatMap((wall) => terrainParts(wall).filter((p) => p.road));
+  if (!roads.length) return points.length > 1 ? [{ surfaceId: null, points: [...points] }] : [];
+  const runs: InkRun[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!,
+      b = points[i]!;
+    const dx = b.xMeters - a.xMeters,
+      dy = b.yMeters - a.yMeters;
+    const length = Math.hypot(dx, dy);
+    if (length < 1e-10) continue;
+    const cuts = [0, 1];
+    for (const part of roads) {
+      for (const [v, w] of part.edges) {
+        const vx = w.x - v.x,
+          vy = w.y - v.y;
+        const cross = dx * vy - dy * vx;
+        if (Math.abs(cross) < 1e-14) continue;
+        const px = v.x - a.xMeters,
+          py = v.y - a.yMeters;
+        const t = (px * vy - py * vx) / cross,
+          u = (px * dy - py * dx) / cross;
+        if (t > 0 && t < 1 && u >= -1e-9 && u <= 1 + 1e-9) cuts.push(t);
+      }
+    }
+    cuts.sort((x, y) => x - y);
+    let at = 0;
+    for (const end of cuts) {
+      if ((end - at) * length < 1e-9) continue;
+      const sample = mix(a, b, (at + end) / 2);
+      const id = roadSurface(walls, sample.xMeters, sample.yMeters, Infinity).surfaceId;
+      const prev = runs.at(-1),
+        last = mix(a, b, end);
+      if (prev && prev.surfaceId === id) {
+        if (at === 0) prev.points.push(last);
+        else prev.points[prev.points.length - 1] = last;
+      } else runs.push({ surfaceId: id, points: [mix(a, b, at), last] });
+      at = end;
+    }
+  }
+  return runs;
+}
+
+export function inkCurve(a: RoboticsPoint, c: RoboticsPoint, b: RoboticsPoint) {
+  return Array.from({ length: 33 }, (_, index) => {
+    const t = index / 32;
+    return mix(mix(a, c, t), mix(c, b, t), t);
+  });
+}
+
+// A group has exactly one support and a pivot inside that support. All runs
+// are written in one document change so undo never leaves a half-drawn path.
+export function appendInk(
+  world: RoboticsWorldDocument,
+  runs: readonly InkRun[],
+  widthMeters: number,
+  color: string,
+  bind = true,
+  original?: RoboticsFloorMark,
+) {
+  let next = world;
+  let key: RoboticsObjectKey | undefined;
+  for (const { surfaceId, points } of runs) {
+    // The document requires 1 mm per grouped segment. Merge near-duplicate
+    // samples into the end of the run without moving the seam itself.
+    const clean = [points[0]!];
+    const gap = (a: RoboticsPoint, b: RoboticsPoint) =>
+      Math.hypot(a.xMeters - b.xMeters, a.yMeters - b.yMeters);
+    for (const p of points.slice(1, -1)) if (gap(clean.at(-1)!, p) >= 0.001) clean.push(p);
+    const last = points.at(-1)!;
+    while (clean.length > 1 && gap(clean.at(-1)!, last) < 0.001) clean.pop();
+    if (gap(clean.at(-1)!, last) < 0.001) continue;
+    clean.push(last);
+    const groupId =
+      (!key && original?.groupId) ||
+      (clean.length > 2 || gap(clean[0]!, last) < 0.02
+        ? nextRoboticsObjectId(next, 'line-group')
+        : undefined);
+    const groupPivot = runs.length > 1 ? mix(clean[0]!, clean[1]!, 0.5) : clean[0]!;
+    if (next.field.floorMarks.length + clean.length - 1 > ROBOTICS_SCENE_LIMITS.floorMarks)
+      return null;
+    for (let i = 1; i < clean.length; i++) {
+      const id = !key && original ? original.id : nextRoboticsObjectId(next, 'line');
+      key ??= groupId ? `mark-group:${groupId}` : `mark:${id}`;
+      const mark: RoboticsFloorMark = {
+        id,
+        kind: 'line',
+        label: original?.label ?? 'Линия',
+        ...(original?.editLocked ? { editLocked: true } : {}),
+        start: clean[i - 1]!,
+        end: clean[i]!,
+        widthMeters,
+        color,
+        ...(bind ? { surfaceId } : {}),
+        ...(groupId ? { groupId, groupPivot } : {}),
+      };
+      next = { ...next, field: { ...next.field, floorMarks: [...next.field.floorMarks, mark] } };
+    }
+  }
+  return { world: next, key };
+}
+
+// Re-cut the selected, continuous stroke only when its coordinates changed.
+// Changing a support itself must keep its paint, including paint under bridges.
+export function refitMovedInk(
+  previous: RoboticsWorldDocument,
+  next: RoboticsWorldDocument,
+  selection: RoboticsObjectKey | null,
+) {
+  if (
+    !selection?.startsWith('mark') ||
+    previous.field.floorMarks === next.field.floorMarks ||
+    !next.field.obstacles.length
+  )
+    return next;
+  const marks = next.field.floorMarks;
+  const index = marks.findIndex(
+    (m) => selection === 'mark:' + m.id || (!!m.groupId && selection === 'mark-group:' + m.groupId),
+  );
+  const first = marks[index];
+  if (
+    !first ||
+    first.kind === 'area' ||
+    first.surfaceId === undefined ||
+    first.tileWidthMeters ||
+    first.backingMeters ||
+    first.label === 'Плитка трассы'
+  )
+    return next;
+  const count = first.groupId ? marks.filter((m) => m.groupId === first.groupId).length : 1;
+  const batch = strokeBatches(marks.slice(index, index + count)).next().value;
+  if (!batch || batch.tail.length + 1 !== count) return next;
+  const changed = marks.slice(index, index + count).some((m, i) => {
+    const source = previous.field.floorMarks[index + i];
+    if (!source || m.id !== source.id || source.kind === 'area' || m.kind === 'area') return false;
+    const different = (a: RoboticsPoint, b: RoboticsPoint) =>
+      a.xMeters !== b.xMeters || a.yMeters !== b.yMeters;
+    return (
+      different(source.start, m.start) ||
+      different(source.end, m.end) ||
+      (m.kind === 'curve' && source.kind === 'curve' && different(source.control, m.control))
+    );
+  });
+  if (!changed) return next;
+  const path =
+    first.kind === 'curve'
+      ? inkCurve(first.start, first.control, first.end)
+      : [first.start, first.end, ...batch.tail];
+  const runs = inkRuns(next.field.obstacles, path);
+  if (!runs.length) return next;
+  let replacement: RoboticsFloorMark[];
+  if (runs.length === 1) {
+    const surfaceId = runs[0]!.surfaceId;
+    replacement = marks.slice(index, index + count).map((mark) => ({ ...mark, surfaceId }));
+  } else {
+    // Keep the original selection and order for undo, hit tests and sensor priority.
+    const rest = [...marks.slice(0, index), ...marks.slice(index + count)];
+    const result = appendInk(
+      { ...next, field: { ...next.field, floorMarks: rest } },
+      runs,
+      first.widthMeters,
+      first.color,
+      true,
+      first,
+    );
+    if (!result || !result.key) return null;
+    replacement = result.world.field.floorMarks.slice(rest.length);
+  }
+  return {
+    ...next,
+    field: {
+      ...next.field,
+      floorMarks: [...marks.slice(0, index), ...replacement, ...marks.slice(index + count)],
+    },
+  };
+}
 
 export type FieldInkGesture = {
   radius?: number;
@@ -101,24 +296,69 @@ export function fieldInkGeometry(
   const positions: number[] = [];
   const triangles: number[] = [];
   const radius = width / 2;
+  // Intersect each top face with the painted footprint in XY. Interpolating
+  // the face vertices in 3D preserves both sloping edges and the exact crest.
+  // Never drop a full strip because just one of its two corners left the road.
+  function paintFace(outline: THREE.Vector2[]) {
+    for (const wall of roads)
+      for (const part of terrainParts(wall)) {
+        if (!part.road) continue;
+        for (const face of part.faces) {
+          if (face.n.z < 1e-8) continue;
+          let polygon = face.indices.map((id) => part.vertices[id]!);
+          for (let i = 0; i < outline.length && polygon.length >= 3; i++) {
+            const a = outline[i]!,
+              b = outline[(i + 1) % outline.length]!;
+            const side = (p: { x: number; y: number }) =>
+              (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+            const clipped: typeof polygon = [];
+            let from = polygon.at(-1)!;
+            let prev = side(from);
+            for (const to of polygon) {
+              const next = side(to);
+              if ((prev < 0 && next > 0) || (prev > 0 && next < 0)) {
+                const t = prev / (prev - next);
+                clipped.push({
+                  x: from.x + t * (to.x - from.x),
+                  y: from.y + t * (to.y - from.y),
+                  z: from.z + t * (to.z - from.z),
+                });
+              }
+              if (next >= 0) clipped.push(to);
+              from = to;
+              prev = next;
+            }
+            polygon = clipped;
+          }
+          if (polygon.length < 3) continue;
+          const first = positions.length / 3;
+          for (const p of polygon) positions.push(p.x, p.y, ground + p.z);
+          for (let i = 2; i < polygon.length; i++) triangles.push(first, first + i - 1, first + i);
+        }
+      }
+  }
   function vertex(x: number, y: number) {
     const hit = roads.length ? roadSurface(roads, x, y, Infinity) : null;
-    // Do not drape the edge of an elevated stripe down to the floor.
-    if (clipToSurface && !hit?.surfaceId) return -1;
     positions.push(x, y, ground + (hit?.height ?? 0));
     return positions.length / 3 - 1;
   }
   function arc(p: THREE.Vector2, start: number, angle: number) {
     const count = Math.ceil((12 * angle) / Math.PI);
     if (!count) return;
+    if (clipToSurface) {
+      const sector = [p];
+      for (let i = 0; i <= count; i++) {
+        const t = start + (angle * i) / count;
+        sector.push(new THREE.Vector2(p.x + Math.cos(t) * radius, p.y + Math.sin(t) * radius));
+      }
+      paintFace(sector);
+      return;
+    }
     const center = vertex(p.x, p.y);
-    if (center < 0) return;
-    let last = -1;
     for (let i = 0; i <= count; i++) {
       const t = start + (angle * i) / count;
       const end = vertex(p.x + Math.cos(t) * radius, p.y + Math.sin(t) * radius);
-      if (last >= 0 && end >= 0) triangles.push(center, last, end);
-      last = end;
+      if (i) triangles.push(center, end - 1, end);
     }
   }
   let previous: number | undefined;
@@ -131,18 +371,23 @@ export function fieldInkGeometry(
     if (distance < 1e-9) continue;
     const nx = (-dy * radius) / distance,
       ny = (dx * radius) / distance;
-    // Intermediate samples follow slope changes on a ramp. Flat floor needs only two pairs.
-    const steps = roads.length ? Math.ceil(distance / 0.01) : 1;
-    let previousPair = -1;
-    for (let j = 0; j <= steps; j++) {
-      const x = a.x + dx * (j / steps),
-        y = a.y + dy * (j / steps);
-      const top = vertex(x + nx, y + ny);
-      const bottom = vertex(x - nx, y - ny);
-      const valid = top >= 0 && bottom >= 0;
-      if (j && previousPair >= 0 && valid)
-        triangles.push(previousPair, previousPair + 1, top, previousPair + 1, bottom, top);
-      previousPair = valid ? top : -1;
+    if (clipToSurface) {
+      paintFace([
+        new THREE.Vector2(a.x + nx, a.y + ny),
+        new THREE.Vector2(a.x - nx, a.y - ny),
+        new THREE.Vector2(b.x - nx, b.y - ny),
+        new THREE.Vector2(b.x + nx, b.y + ny),
+      ]);
+    } else {
+      // Unbound legacy marks may cross several surfaces. Keep their sampling rule.
+      const steps = roads.length ? Math.ceil(distance / 0.01) : 1;
+      for (let j = 0; j <= steps; j++) {
+        const x = a.x + dx * (j / steps),
+          y = a.y + dy * (j / steps);
+        const top = vertex(x + nx, y + ny);
+        vertex(x - nx, y - ny);
+        if (j) triangles.push(top - 2, top - 1, top, top - 1, top + 1, top);
+      }
     }
     const angle = Math.atan2(dy, dx);
     if (previous === undefined) {

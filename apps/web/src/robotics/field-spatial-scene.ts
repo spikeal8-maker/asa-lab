@@ -1,4 +1,4 @@
-import { fieldInkGeometry } from './studio-field-ink';
+import { fieldInkGeometry, inkRuns } from './studio-field-ink';
 import type { FieldResize } from './studio-field-handles';
 import { studioLineProbe } from './studio-line-probe';
 import { rangeHardware } from './studio-sensors';
@@ -724,7 +724,6 @@ function createBall({
 }
 
 export type FieldStroke = {
-  surfaceId?: string | null;
   freehand?: boolean;
   points: readonly RoboticsPoint[];
   curve: boolean;
@@ -2274,11 +2273,20 @@ export function createFieldSpatialScene(
       clippingPlanes,
       side: THREE.DoubleSide,
     });
-    const roads = markObstacles(field.obstacles, stroke);
-    if (path.length > 1) {
+    const roads = field.obstacles;
+    for (const run of inkRuns(
+      roads,
+      path.map((p) => ({ xMeters: p.x, yMeters: p.y })),
+    )) {
       const segment = addMesh(
         pen,
-        fieldInkGeometry(path, stroke.width, GROUND, roads, { clipToSurface: !!stroke.surfaceId }),
+        fieldInkGeometry(
+          run.points.map((p) => new THREE.Vector2(p.xMeters, p.yMeters)),
+          stroke.width,
+          GROUND,
+          markObstacles(roads, run),
+          { clipToSurface: !!run.surfaceId },
+        ),
         material,
       );
       segment.renderOrder = DECORATION_ORDER + 500;

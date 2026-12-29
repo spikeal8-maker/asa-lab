@@ -6,7 +6,15 @@ import {
   pasteMarking,
   type FieldMarking,
 } from './studio-marking';
-import { inkPoint, sampleFieldInk, type FieldInkGesture } from './studio-field-ink';
+import {
+  appendInk,
+  refitMovedInk,
+  inkCurve,
+  inkRuns,
+  inkPoint,
+  sampleFieldInk,
+  type FieldInkGesture,
+} from './studio-field-ink';
 import { StudioMarkCard } from './StudioMarkCard';
 import { snapFieldPoint } from './studio-field-snap';
 import { useFieldAudio } from './studio-field-audio';
@@ -14,7 +22,7 @@ import { fieldTurn, fieldPivot } from './studio-field-handles';
 import { StudioFieldHandles } from './StudioFieldHandles';
 import { StudioTurnHandles } from './StudioTurnHandles';
 import { CourseSummary, ZoneCard, TurnRobot, LegacyCourse, zoneColors } from './StudioCourse';
-import { isCourseMark, surfaceAtPoint, usesAssemblyMass } from '@asa-lab/robotics/world-document';
+import { isCourseMark, usesAssemblyMass } from '@asa-lab/robotics/world-document';
 import { driveAssembly, fittedDrive, rangeMount } from './studio-dynamics';
 import {
   rangeSockets,
@@ -1284,7 +1292,12 @@ export function RobotFieldEditor({
       next.field.obstacles !== world.field.obstacles
     )
       next = followSurfaceMarks(world, next);
-    const parsed = parseRoboticsWorldDocument(next);
+    const adjusted = studioMode ? refitMovedInk(world, next, selection) : next;
+    if (!adjusted) {
+      setError('Недостаточно места для всех участков линии.');
+      return false;
+    }
+    const parsed = parseRoboticsWorldDocument(adjusted);
     if (!parsed.ok) {
       setError(parsed.message);
       return false;
@@ -1577,40 +1590,24 @@ export function RobotFieldEditor({
         ) < 0.02)
     )
       return clearTrace();
-    if (points.length - 1 + world.field.floorMarks.length > ROBOTICS_SCENE_LIMITS.floorMarks) {
+    saveStroke(inkRuns(studioMode ? world.field.obstacles : [], points), drawn);
+  }
+  function saveStroke(runs: ReturnType<typeof inkRuns>, drawn: boolean) {
+    const stroke = appendInk(
+      world,
+      runs,
+      studioMode ? penWidth / 1000 : 0.02,
+      studioMode ? penColor : '#1e293b',
+      studioMode,
+    );
+    if (!stroke) {
       setError('Достигнут лимит линий. Удалите лишние элементы разметки.');
+      clearTrace();
       return;
     }
-    const groupId = points.length > 2 ? nextRoboticsObjectId(world, 'line-group') : undefined;
-    const surface = studioMode
-      ? { surfaceId: surfaceAtPoint(world.field.obstacles, points[0]!) }
-      : {};
-    let next = world;
-    let firstId = '';
-    for (let i = 1; i < points.length; i += 1) {
-      const id = nextRoboticsObjectId(next, 'line');
-      if (!firstId) firstId = id;
-      const mark: RoboticsFloorMark = {
-        id,
-        kind: 'line',
-        label: 'Линия',
-        ...surface,
-        start: points[i - 1]!,
-        end: points[i]!,
-        widthMeters: studioMode ? penWidth / 1000 : 0.02,
-        color: studioMode ? penColor : '#1e293b',
-        ...(groupId ? { groupId, groupPivot: points[0]! } : {}),
-      };
-      next = {
-        ...next,
-        field: {
-          ...next.field,
-          floorMarks: [...next.field.floorMarks, mark],
-        },
-      };
-    }
+    const { world: next, key } = stroke;
+    if (!key) return clearTrace();
     if (commit(next)) {
-      const key: RoboticsObjectKey = groupId ? `mark-group:${groupId}` : `mark:${firstId}`;
       setSelection(key);
       if (studioMode) presentSelection(key, next);
       else openDockProperties();
@@ -1647,6 +1644,12 @@ export function RobotFieldEditor({
         setTraceCursor(null);
         return;
       }
+      // Keep native editable Béziers on one surface. Where the curve crosses
+      // an edge, split the same 32 legs that the viewport uses for its preview.
+      const runs = studioMode
+        ? inkRuns(world.field.obstacles, inkCurve(tracePoints[0]!, tracePoints[1]!, point))
+        : [];
+      if (runs.length > 1) return saveStroke(runs, false);
       const id = nextRoboticsObjectId(world, 'curve');
       const curve: RoboticsFloorMark = {
         ...createRoboticsCurve(id, tracePoints[0]!),
@@ -1654,7 +1657,7 @@ export function RobotFieldEditor({
           ? {
               widthMeters: penWidth / 1000,
               color: penColor,
-              surfaceId: surfaceAtPoint(world.field.obstacles, tracePoints[0]!),
+              surfaceId: runs[0]?.surfaceId ?? null,
             }
           : {}),
         start: tracePoints[0]!,
@@ -2682,7 +2685,6 @@ export function RobotFieldEditor({
           ? {
               curve: tool === 'curve',
               freehand,
-              surfaceId: surfaceAtPoint(world.field.obstacles, tracePoints[0]!),
               points: traceCursor ? [...tracePoints, traceCursor] : tracePoints,
               width: penWidth / 1000,
               color: penColor,

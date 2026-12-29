@@ -3,14 +3,85 @@ import { expect, it, vi } from 'vitest';
 import { Mesh, PerspectiveCamera, Raycaster, TOUCH, MOUSE, Vector2, Vector3 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
+  createStudioEmptyField,
   createRoboticsWall,
   markObstacles,
   surfaceAtPoint,
   type RoboticsPoint,
 } from '@asa-lab/robotics/world-document';
-import { fieldInkGeometry, inkPoint, sampleFieldInk } from '../studio-field-ink';
+import { parseRoboticsWorldDocument } from '../world';
+import { translateRoboticsObject, rotateRoboticsObject } from '@asa-lab/robotics/world-authoring';
+import { sampleEv3Floor } from '../studio-ev3-preview';
+import {
+  appendInk,
+  refitMovedInk,
+  inkRuns,
+  inkCurve,
+  fieldInkGeometry,
+  inkPoint,
+  sampleFieldInk,
+} from '../studio-field-ink';
 import { bindSpatialFieldGestures, spatialEditPoint } from '../RobotFieldSpatialView';
 
+it('splits a single drag, a polyline and a curve across floor, ramp and deck for EV3 and reload', () => {
+  const empty = createStudioEmptyField();
+  const surface = (id: string, yMeters: number, variantId: string) => ({
+    ...createRoboticsWall(id, { xMeters: 0.2, yMeters }),
+    widthMeters: 0.4,
+    heightMeters: 0.4,
+    verticalHeightMeters: 0.1,
+    appearance: { variantId, material: 'wood' as const, color: '#996633' },
+  });
+  const obstacles = [surface('up', 0.6, 'ramp-30'), surface('deck', 1, 'platform-30')];
+  const field = { ...empty.field, obstacles, floorMarks: [] };
+  const world = { ...empty, physicsProfile: 'rigid-body-3d-v1' as const, field };
+  const p = (yMeters: number, xMeters = 0.4) => ({ xMeters, yMeters });
+  for (const path of [
+    [p(0.4), p(1.6)],
+    [p(0.4), p(0.6), p(0.83), p(1), p(1.12), p(1.6)],
+    inkCurve(p(0.4), p(0.92), p(1.6)),
+  ]) {
+    const runs = inkRuns(obstacles, path);
+    expect(runs.map((r) => r.surfaceId)).toEqual([null, 'up', 'deck', null]);
+    for (const [i, y] of [0.6, 1, 1.4].entries()) {
+      expect(runs[i]!.points.at(-1)!.yMeters).toBeCloseTo(y, 9);
+      expect(runs[i + 1]!.points[0]).toEqual(runs[i]!.points.at(-1));
+    }
+    const result = appendInk(world, runs, 0.02, '#112233')!;
+    const parsed = parseRoboticsWorldDocument(JSON.parse(JSON.stringify(result.world)));
+    expect(parsed.ok).toBe(true);
+    for (const y of [0.5, 0.601, 0.8, 0.999, 1.001, 1.2, 1.39, 1.52])
+      expect(sampleEv3Floor(result.world.field, p(y)).kind).toBe('mark');
+    expect(sampleEv3Floor(result.world.field, { ...p(1.2), zMeters: 0 }).kind).toBe('floor');
+  }
+  const before = appendInk(world, inkRuns(obstacles, [p(0.4, 0.1), p(1.6, 0.1)]), 0.02, '#112233')!;
+  const translated = translateRoboticsObject(before.world, before.key!, 0.3, 0);
+  const fixed = refitMovedInk(before.world, translated, before.key!)!;
+  expect(fixed.field.floorMarks.map((m) => m.surfaceId)).toEqual([null, 'up', 'deck', null]);
+  expect(fixed.field.floorMarks[0]!.id).toBe(before.world.field.floorMarks[0]!.id);
+  expect(parseRoboticsWorldDocument(fixed).ok).toBe(true);
+  const along = appendInk(
+    world,
+    [{ surfaceId: 'deck', points: [p(1, 0.1), p(1, 0.7)] }],
+    0.02,
+    '#123456',
+  )!;
+  const rotated = rotateRoboticsObject(along.world, along.key!, Math.PI / 2);
+  const across = refitMovedInk(along.world, rotated, along.key!)!;
+  expect(across.field.floorMarks.map((m) => m.surfaceId)).toEqual(['up', 'deck']);
+  expect(parseRoboticsWorldDocument(across).ok).toBe(true);
+  const short = appendInk(
+    world,
+    inkRuns(obstacles, [p(0.595), p(0.605), p(1.5)]),
+    0.02,
+    '#112233',
+  )!;
+  expect(parseRoboticsWorldDocument(short.world).ok).toBe(true);
+  expect(short.world.field.floorMarks[0]!.groupId).toBeTruthy();
+  expect(short.world.field.floorMarks[1]!.groupId).not.toBe(
+    short.world.field.floorMarks[0]!.groupId,
+  );
+});
 it('covers the outside of a drawn elbow in both the preview and separately saved segments', () => {
   const corner = [new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1)];
   const preview = new Mesh(fieldInkGeometry(corner, 0.02, 0));
@@ -158,4 +229,33 @@ it('draws over objects in perspective, rotates with RMB or a second finger and n
     controls.dispose();
     canvas.remove();
   }
+});
+
+it('clips diagonal strips at exact road edges and keeps the ridge between samples', () => {
+  const deck = {
+    ...createRoboticsWall('deck', { xMeters: 0, yMeters: 0 }),
+    heightMeters: 0.6,
+    appearance: { variantId: 'platform-30', material: 'wood' as const, color: '#996633' },
+    verticalHeightMeters: 0.12,
+  };
+  const path = [new Vector2(0, 0.2), new Vector2(0.3, 0.5)];
+  const line = new Mesh(fieldInkGeometry(path, 0.04, 0, [deck], { clipToSurface: true }));
+  const probe = (mesh: Mesh, x: number, y: number) =>
+    new Raycaster(new Vector3(x, y, 1), new Vector3(0, 0, -1)).intersectObject(mesh)[0]?.point.z;
+  expect(probe(line, 0.001, 0.216)).toBeCloseTo(0.12, 6);
+  expect(probe(line, 0.299, 0.482)).toBeCloseTo(0.12, 6);
+  expect(probe(line, 0.002, 0.191)).toBeCloseTo(0.12, 6);
+  expect(probe(line, -0.001, 0.2)).toBeUndefined();
+  // One edge of this brush is outside the deck along its entire length.
+  const along = new Mesh(
+    fieldInkGeometry([new Vector2(0.005, 0.02), new Vector2(0.005, 0.56)], 0.04, 0, [deck], {
+      clipToSurface: true,
+    }),
+  );
+  expect(probe(along, 0.001, 0.31)).toBeCloseTo(0.12, 6);
+  expect(probe(along, 0.026, 0.31)).toBeUndefined();
+  const hill = { ...deck, appearance: { ...deck.appearance, variantId: 'hill-30' } };
+  const slope = new Mesh(fieldInkGeometry(path, 0.04, 0, [hill], { clipToSurface: true }));
+  expect(probe(slope, 0.1, 0.3)).toBeCloseTo(0.12, 6);
+  expect(probe(slope, 0.2, 0.4)).toBeCloseTo(0.08, 6);
 });
