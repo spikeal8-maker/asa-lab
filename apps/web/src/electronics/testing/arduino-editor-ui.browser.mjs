@@ -19,7 +19,7 @@ const result = await build({
     import {ArduinoCodePanel} from './src/electronics/ArduinoCodePanel';
     import {ScratchWorkspace} from './src/electronics/ArduinoBlocksEditor';
     const initial = JSON.stringify({variables:Array.from({length:12},(_,i)=>({id:'v'+i,name:'переменная '+i,type:S.SCALAR_VARIABLE_TYPE})),blocks:{blocks:[{type:'asa_loop',id:'loop'}]}});
-    window.fixture={S,A,workspace:initial,mountPanel:(mode='text')=>{const board={id:'uno',kind:'visual',componentTypeId:'arduino-uno',stateProperties:{arduinoCodeMode:mode,arduinoWorkspace:initial,arduinoSource:['void setup(){}','void loop(){','  // iii WWW 123','}'].join(String.fromCharCode(10))}};const c={document:{components:[board]},selection:null,simulationRunning:false,arduinoSerialByBoard:{},updateArduinoProgram:(id,properties)=>{window.saved=properties},setNotice:()=>{},sendArduinoSerialRx:()=>{}};createRoot(document.getElementById('app')).render(<ArduinoCodePanel controller={c} open collapsiblePalette drawerWidth={700} onDrawerWidthChange={()=>{}} mobileHeightPercent={80} onMobileHeightChange={()=>{}} onClose={()=>{}}/>);},mount:(scale,width)=>{
+    window.fixture={S,A,workspace:initial,mountPanel:(mode='text',drawerWidth=700)=>{const board={id:'uno',kind:'visual',componentTypeId:'arduino-uno',stateProperties:{arduinoCodeMode:mode,arduinoWorkspace:initial,arduinoSource:['void setup(){}','void loop(){','  // iii WWW 123','}'].join(String.fromCharCode(10))}};const c={document:{components:[board]},selection:null,simulationRunning:false,arduinoSerialByBoard:{},updateArduinoProgram:(id,properties)=>{window.saved=properties},setNotice:()=>{},sendArduinoSerialRx:()=>{}};createRoot(document.getElementById('app')).render(<ArduinoCodePanel controller={c} open collapsiblePalette drawerWidth={drawerWidth} onDrawerWidthChange={()=>{}} mobileHeightPercent={80} onMobileHeightChange={()=>{}} onClose={()=>{}}/>);},mount:(scale,width)=>{
       const root=createRoot(document.getElementById('app'));
       function Demo(){const programWorkspaceRef=React.useRef(null);const [category,setCategory]=React.useState('data');return <div className="arduino-block-editor" style={{height:600,'--arduino-flyout-width':width+'px'}}>
         <ScratchWorkspace initialWorkspace={initial} inputPins={[]} programWorkspaceRef={programWorkspaceRef} category={category} flyoutWidth={width} paletteScale={scale} onChange={(state,source)=>{window.latest={state,source}}}/>
@@ -79,6 +79,69 @@ const browser = await chromium.launch({ headless: true });
 const receipts = [];
 let activePage;
 try {
+  if (!process.argv.includes('--commands-before')) {
+    const phone = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    activePage = phone;
+    await phone.route('**/*', (route) =>
+      route.fulfill(
+        assets.get(route.request().url()) ?? { contentType: 'text/html', body: panelMarkup },
+      ),
+    );
+    await phone.goto('https://asa-fixture.invalid/');
+    await phone.addStyleTag({ content: panelCss });
+    await phone.addScriptTag({ content: result.outputFiles[0].text });
+    await phone.evaluate(() => {
+      // Observe a real refresh before Scratch mounts, independent of how fast the module loads.
+      const observe = () => {
+        if (document.querySelector('.arduino-scratch-host')) return;
+        const status = document.querySelector('.arduino-block-editor [role="status"]');
+        if (status?.textContent === 'Открываем блоки…' && status.getBoundingClientRect().height)
+          window.sawLoading = true;
+        else window.requestAnimationFrame(observe);
+      };
+      window.requestAnimationFrame(observe);
+      window.fixture.mountPanel('blocks', 390);
+    });
+    await phone.waitForFunction(() =>
+      window.fixture.S.common.getMainWorkspace()?.getBlockById('loop'),
+    );
+    assert.equal(await phone.evaluate(() => window.sawLoading), true);
+    const program = () =>
+      phone.evaluate(() => {
+        const { S } = window.fixture;
+        return S.serialization.workspaces.save(S.common.getMainWorkspace());
+      });
+    const before = await program();
+    const show = phone.getByRole('button', { name: 'Палитра', exact: true });
+    assert.equal(await show.getAttribute('aria-expanded'), 'false');
+    assert.equal(await phone.locator('.blocklyFlyout .blocklyDraggable').count(), 0);
+    const usable = (type) =>
+      phone.waitForFunction((type) => {
+        const flyout = window.fixture.S.common.getMainWorkspace().getFlyout().getWorkspace();
+        const block = flyout.getTopBlocks(false).find((item) => item.type === type);
+        const rect = block?.getSvgRoot().getBoundingClientRect();
+        if (!rect?.width || !rect.height) return false;
+        const hit = document.elementFromPoint(rect.left + 12, rect.top + rect.height / 2);
+        return Boolean(hit?.closest('.blocklyFlyout'));
+      }, type);
+    await show.tap();
+    await usable('asa_digital_write');
+    const control = phone.getByRole('tab', { name: 'Управление' });
+    await control.tap();
+    await usable('asa_wait');
+    await phone.getByRole('button', { name: 'Скрыть палитру' }).tap();
+    await control.waitFor({ state: 'hidden' });
+    await show.tap();
+    await usable('asa_wait');
+    assert.equal(await control.getAttribute('aria-selected'), 'true');
+    assert.deepEqual(await program(), before);
+    console.log('PASS saved blocks: loading frame and palette preserve category and program');
+    await phone.close();
+  }
   if (process.argv.includes('--commands-before')) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     activePage = page;

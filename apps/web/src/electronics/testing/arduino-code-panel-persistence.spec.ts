@@ -134,10 +134,12 @@ function Probe({
   projectId,
   drawerWidth = 700,
   collapsiblePalette,
+  open = true,
 }: {
   projectId: string;
   drawerWidth?: number;
   collapsiblePalette?: boolean;
+  open?: boolean;
 }) {
   current = useElectronicsWorkbench(projectId, userId);
   const ready = current.status === 'ready';
@@ -147,7 +149,7 @@ function Probe({
   return current.status === 'ready'
     ? createElement(ArduinoCodePanel, {
         controller: current,
-        open: true,
+        open,
         drawerWidth,
         ...(collapsiblePalette === undefined ? {} : { collapsiblePalette }),
         onDrawerWidthChange: () => undefined,
@@ -261,6 +263,22 @@ afterEach(async () => {
 });
 
 describe('latest visible Arduino text is canonical before save or departure', () => {
+  it('keeps a new selection made immediately after accepting a completion', async () => {
+    await prepare();
+    const callbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => callbacks.push(cb));
+    const textarea = host!.querySelector<HTMLTextAreaElement>('[aria-label="Код Arduino C++"]')!;
+    act(() => textarea.focus());
+    await act(async () => input('dela'));
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
+    });
+    expect(textarea.value).toBe('delay(1000);\n');
+    await act(async () => textarea.select());
+    act(() => callbacks.slice().forEach((callback) => callback(16)));
+    expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([0, textarea.value.length]);
+  });
+
   it('edits a legacy sketch immediately and changes only the Serial flag when toggled', async () => {
     const original = source('legacy');
     const legacy = normalizeLoadedDocument({
@@ -454,6 +472,85 @@ function stubSvgSurface() {
 }
 
 describe('per-board Arduino input settings', () => {
+  it.each([false, true])(
+    'paints the panel first, cancels quick close and opens the flyout on demand (damaged=%s)',
+    async (damaged) => {
+      stubSvgSurface();
+      const doc = blockSettingsDocument();
+      const save = await prepare(
+        damaged
+          ? {
+              ...doc,
+              components: doc.components.map((c) =>
+                c.id === 'uno-a'
+                  ? {
+                      ...c,
+                      stateProperties: { ...c.stateProperties, arduinoWorkspace: '{' },
+                    }
+                  : c,
+              ),
+            }
+          : doc,
+      );
+      const sourceBefore = controller().document!.components[0]!.stateProperties;
+      await act(async () => root!.unmount());
+      injected.mounts = injected.refreshes = 0;
+      root = createRoot(host!);
+      const frames = new Map<number, FrameRequestCallback>();
+      let ticket = 0;
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        frames.set(++ticket, cb);
+        return ticket;
+      });
+      vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+      const renderPanel = (open: boolean) =>
+        act(async () =>
+          root!.render(
+            createElement(Probe, {
+              open,
+              projectId: 'first',
+              drawerWidth: 360,
+              collapsiblePalette: true,
+            }),
+          ),
+        );
+      const frame = () => {
+        const callbacks = [...frames.values()];
+        frames.clear();
+        act(() => callbacks.forEach((callback) => callback(16)));
+      };
+      await renderPanel(true);
+      expect(host!.querySelector('.arduino-serial-title')).not.toBeNull();
+      expect(host!.textContent).toContain('Открываем блоки');
+      const settings = () =>
+        Array.from(host!.querySelectorAll('button')).find(
+          (b) => b.textContent === 'Настройки блоков',
+        )!;
+      expect(settings().disabled).toBe(true);
+      frame();
+      expect(injected.mounts).toBe(0);
+      await renderPanel(false);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(injected.mounts).toBe(0);
+      await renderPanel(true);
+      frame();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(injected.mounts).toBe(1);
+      expect(injected.refreshes).toBe(0);
+      expect(settings().disabled).toBe(false);
+      if (damaged) expect(controller().notice).toContain('Код сохранён');
+      const toggle = host!.querySelector<HTMLButtonElement>('.arduino-palette-toggle')!;
+      act(() => toggle.click());
+      expect(injected.refreshes).toBe(1);
+      act(() => toggle.click());
+      act(() => toggle.click());
+      expect(injected.refreshes).toBe(1);
+      expect(injected.mounts).toBe(1);
+      expect(controller().document!.components[0]!.stateProperties).toEqual(sourceBefore);
+      expect(save).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([false, true])(
     'replays a pending reveal once for its original board only (switch=%s)',
     async (switchBeforePaint) => {
