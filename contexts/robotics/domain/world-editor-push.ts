@@ -111,6 +111,40 @@ function overlapsAtHeight(world: RoboticsWorldDocument, a: Prop, b: Prop) {
   );
 }
 
+// A projected overlap bounds the travel needed to clear a contact. For a sphere
+// above the deck, unequal spheres or tilted solids it can be centimetres too
+// large. Resolve only the actual overlap before rolling the painted surface.
+function spatialPush(
+  item: Prop,
+  hit: { nx: number; ny: number; depth: number },
+  overlaps: (probe: Prop) => boolean,
+  stepX: number,
+  stepY: number,
+) {
+  const touching = (s: number) =>
+    overlaps({ ...item, xMeters: item.xMeters + hit.nx * s, yMeters: item.yMeters + hit.ny * s });
+  let low = 0,
+    high = hit.depth;
+  // A tilted corner can make the projected normal almost tangent to the
+  // actual face. Follow the pusher if that clears it in less travel.
+  const step = Math.hypot(stepX, stepY);
+  if (
+    high > step + 1e-7 &&
+    touching(step + 1e-7) &&
+    !overlaps({ ...item, xMeters: item.xMeters + stepX, yMeters: item.yMeters + stepY })
+  )
+    return displaced(item, stepX, stepY, true);
+  // Flat faces usually need the full correction, even in a spatial scene.
+  if (high > 1e-7 && !touching(high - 1e-7)) {
+    for (let i = 0; i < 24 && high - low > epsilon; i++) {
+      const mid = (low + high) / 2;
+      if (touching(mid)) low = mid;
+      else high = mid;
+    }
+  }
+  return displaced(item, (high + epsilon) * hit.nx, (high + epsilon) * hit.ny, true);
+}
+
 function displaced(item: Prop, dx: number, dy: number, spatial: boolean): Prop {
   const next = { ...item, xMeters: item.xMeters + dx, yMeters: item.yMeters + dy };
   if ('kind' in item || !spatial) return next;
@@ -201,11 +235,21 @@ export function sweepEditorRobot(
         if (i === from) continue;
         const item = next[i],
           hit = contact(pusher, footprints[i]);
-        if (!hit || !(from < 0 ? contactsChassis(item) : overlapsAtHeight(world, next[from], item)))
-          continue;
+        if (!hit) continue;
+        const overlaps = (probe: Prop) =>
+          from < 0 ? contactsChassis(probe) : overlapsAtHeight(world, next[from], probe);
+        if (!overlaps(item)) continue;
         if (item.editLocked || ('kind' in item && item.kind === 'box' && item.fixed)) return false;
-        const gap = hit.depth + epsilon;
-        const moved = displaced(item, gap * hit.nx, gap * hit.ny, spatial);
+        const previous = from < 0 ? pose : props[from];
+        const moved = spatial
+          ? spatialPush(
+              item,
+              hit,
+              overlaps,
+              pusher.x - previous.xMeters,
+              pusher.y - previous.yMeters,
+            )
+          : displaced(item, (hit.depth + epsilon) * hit.nx, (hit.depth + epsilon) * hit.ny, false);
         const projected = shape(moved);
         if (
           ('radius' in projected

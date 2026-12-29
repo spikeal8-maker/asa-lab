@@ -337,15 +337,46 @@ export class StudioCpuRenderer {
     const red = channel(a[4]! * a[9]!),
       green = channel(a[5]! * a[9]!),
       blue = channel(a[6]! * a[9]!);
+    const solid =
+      flat && !m.clippingPlanes?.length && m.depthTest && m.depthWrite && m.opacity === 1;
+    const pixels = this.frame!.data;
+    const dxC = -dxA - dxB;
+    const tolerance = -1e-8;
     for (let y = y0; y <= y1; y++) {
       let u = dxA * (x0 + 0.5 - cx) + dyA * (y + 0.5 - cy);
       let v = dxB * (x0 + 0.5 - cx) + dyB * (y + 0.5 - cy);
-      for (let x = x0; x <= x1; x++, u += dxA, v += dxB) {
+      let start = x0,
+        end = x1;
+      // Long diagonal walls cover only a few pixels per row. Intersect the
+      // three linear barycentric inequalities, rounding outwards so the
+      // original coverage test below still decides shared and clipped edges.
+      if (x1 - x0 > 48) {
         const t = 1 - u - v;
-        if (u < -1e-8 || v < -1e-8 || t < -1e-8) continue;
+        if (dxA > 0) start = Math.max(start, x0 + Math.floor((tolerance - u) / dxA));
+        else if (dxA < 0) end = Math.min(end, x0 + Math.ceil((tolerance - u) / dxA));
+        if (dxB > 0) start = Math.max(start, x0 + Math.floor((tolerance - v) / dxB));
+        else if (dxB < 0) end = Math.min(end, x0 + Math.ceil((tolerance - v) / dxB));
+        if (dxC > 0) start = Math.max(start, x0 + Math.floor((tolerance - t) / dxC));
+        else if (dxC < 0) end = Math.min(end, x0 + Math.ceil((tolerance - t) / dxC));
+        u += (start - x0) * dxA;
+        v += (start - x0) * dxB;
+      }
+      for (let x = start; x <= end; x++, u += dxA, v += dxB) {
+        const t = 1 - u - v;
+        if (u < tolerance || v < tolerance || t < tolerance) continue;
         const z = u * az + v * bz + t * cz;
         const pixel = y * w + x;
         if (m.depthTest && z > this.depth[pixel]! + 1e-8) continue;
+        if (solid) {
+          if (z < -1 || z > 1) continue;
+          this.depth[pixel] = z;
+          const i = pixel * 4;
+          pixels[i] = red;
+          pixels[i + 1] = green;
+          pixels[i + 2] = blue;
+          pixels[i + 3] = 255;
+          continue;
+        }
         if (m.clippingPlanes?.length) {
           const point = this.vertex
             .set(((x + 0.5) * 2) / w - 1, 1 - ((y + 0.5) * 2) / h, z)

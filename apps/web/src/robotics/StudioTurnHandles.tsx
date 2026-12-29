@@ -1,10 +1,14 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import { Plane, Raycaster, Vector2, Vector3 } from 'three';
-import type { RoboticsObjectKey, RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
+import {
+  bodyExtents,
+  type RoboticsObjectKey,
+  type RoboticsWorldDocument,
+} from '@asa-lab/robotics/world-document';
 import type { FieldViewportControls, FieldView } from './RobotFieldSpatialView';
 import { fieldAngles, type FieldAngles } from './RobotObjectInspector';
 import { relativeFieldTurn } from './StudioPanels';
-import { gripCenter, type HandleFrame } from './studio-field-handles';
+import { gripCenter, gripRadius, nearestRing, type HandleFrame } from './studio-field-handles';
 
 const axes = ['X', 'Y', 'Z'] as const;
 type Axis = (typeof axes)[number];
@@ -23,15 +27,29 @@ function turnTarget({ field }: RoboticsWorldDocument, key: RoboticsObjectKey) {
       : 'radiusMeters' in item
         ? 0
         : (item.verticalHeightMeters ?? 0.1);
-  const radius =
-    'radiusMeters' in item
-      ? Math.hypot(item.radiusMeters, height / 2)
-      : Math.hypot(
-          item.widthMeters,
-          'kind' in item ? item.depthMeters : item.heightMeters,
-          height,
-        ) / 2;
-  return { height, radius, angles: fieldAngles(item) };
+  // The reference uses the world bounds of the oriented box around each
+  // object. A ball is the one shape whose bounds never change with rotation.
+  const box =
+    'radiusMeters' in item && !('kind' in item)
+      ? null
+      : {
+          kind: 'box' as const,
+          headingRadians: item.headingRadians ?? 0,
+          heightMeters: height,
+          widthMeters: 'radiusMeters' in item ? item.radiusMeters * 2 : item.widthMeters,
+          depthMeters:
+            'radiusMeters' in item
+              ? item.radiusMeters * 2
+              : 'kind' in item
+                ? item.depthMeters
+                : item.heightMeters,
+        };
+  return {
+    height,
+    box,
+    radius: 'radiusMeters' in item ? item.radiusMeters : 0,
+    angles: fieldAngles(item),
+  };
 }
 
 function ringsAt(frame: HandleFrame, target: NonNullable<ReturnType<typeof turnTarget>>) {
@@ -44,61 +62,48 @@ function ringsAt(frame: HandleFrame, target: NonNullable<ReturnType<typeof turnT
   pixel.x += 2 / width;
   const scale = pixel.unproject(camera).distanceTo(center);
   if (!(scale > 0)) return;
-  const radius = Math.min(0.39 * Math.min(width, height), Math.max(60, target.radius / scale + 14));
-  const project = (v: Vector3) => {
-    v.project(camera);
-    return new Vector2(((1 + v.x) * width) / 2, ((1 - v.y) * height) / 2);
-  };
-  return { center, origin: project(center.clone()), radius, scale, project, frame };
+  const bounds = target.box ? bodyExtents(target.box, root.quaternion.toArray()) : null;
+  const half = bounds ? Math.max(bounds.x, bounds.y, bounds.z) : target.radius;
+  const worldRadius = Math.max(half, 0.025) * 1.33 + gripRadius(frame, center);
+  const radius = worldRadius / scale;
+  const screen = (p: Vector3) => new Vector2(((1 + p.x) * width) / 2, ((1 - p.y) * height) / 2);
+  const project = (v: Vector3) => screen(v.project(camera));
+  const curves = axes.map((_, i) => {
+    const u = normals[(i + 1) % 3],
+      v = normals[(i + 2) % 3];
+    return Array.from({ length: 65 }, (_, n) => {
+      const t = (n * Math.PI) / 32;
+      const p = center
+        .clone()
+        .addScaledVector(u, Math.cos(t) * worldRadius)
+        .addScaledVector(v, Math.sin(t) * worldRadius)
+        .project(camera);
+      return Math.abs(p.z) <= 1 ? screen(p) : null;
+    });
+  });
+  return { center, origin: screen(clip), radius, scale, project, frame, curves };
 }
 
 type Rings = NonNullable<ReturnType<typeof ringsAt>>;
 
-// Pick a visible spot on each projected ring. Avoid the other buttons even
-// when two axes project to straight lines in an orthographic view.
-function drawRings(rings: Rings, paths: SVGPathElement[], buttons: HTMLButtonElement[]) {
-  const {
-    center,
-    origin,
-    radius,
-    scale,
-    project,
-    frame: { width, height },
-  } = rings;
-  const used: Vector2[] = [];
-  axes.forEach((_, i) => {
-    const u = normals[(i + 1) % 3],
-      v = normals[(i + 2) % 3];
-    let best = -Infinity;
-    let label = origin;
+function drawRings(rings: Rings, paths: SVGPathElement[]) {
+  rings.curves.forEach((curve, i) => {
     let d = '';
-    let pen = false;
-    for (let n = 0; n <= 72; n++) {
-      const t = (n * Math.PI) / 36;
-      const p = project(
-        center
-          .clone()
-          .addScaledVector(u, Math.cos(t) * radius * scale)
-          .addScaledVector(v, Math.sin(t) * radius * scale),
-      );
-      const dist = p.distanceTo(origin);
-      const edge = Math.min(p.x, width - p.x, p.y, height - p.y);
-      const score =
-        Math.min(edge - 22, ...used.map((q) => p.distanceTo(q) - 46), 10) + (6 * dist) / radius;
-      if (score > best) {
-        best = score;
-        label = p;
-      }
-      // Leave the central pick area open for the original object drag.
-      if (dist > 17) d += (pen ? 'L' : 'M') + p.x.toFixed(1) + ',' + p.y.toFixed(1);
-      pen = dist > 17;
-    }
-    paths[i * 2].setAttribute('d', d);
-    paths[i * 2 + 1].setAttribute('d', d);
-    used.push(label);
-    buttons[i].style.left = label.x + 'px';
-    buttons[i].style.top = label.y + 'px';
+    curve.forEach((p, index) => {
+      if (p) d += (curve[index - 1] ? 'L' : 'M') + p.x.toFixed(2) + ',' + p.y.toFixed(2);
+    });
+    const ink = paths[2 * i];
+    ink.setAttribute('d', d);
+    ink.style.strokeWidth = Math.max(1.5, rings.radius * 0.05) + 'px';
+    paths[2 * i + 1].setAttribute('d', d);
   });
+}
+
+function screenPoint({ frame: { width, height } }: Rings, rect: DOMRect, e: PointerEvent) {
+  return new Vector2(
+    ((e.clientX - rect.left) * width) / rect.width,
+    ((e.clientY - rect.top) * height) / rect.height,
+  );
 }
 
 // Measure against the original world plane for the entire drag. When viewed
@@ -122,18 +127,14 @@ function dragAngle(rings: Rings, axis: Axis, rect: DOMRect, start: PointerEvent)
     );
     return caster.ray;
   };
-  const screen = (e: PointerEvent) =>
-    new Vector2(
-      ((e.clientX - rect.left) * width) / rect.width,
-      ((e.clientY - rect.top) * height) / rect.height,
-    );
+  const screen = (e: PointerEvent) => screenPoint(rings, rect, e);
   const toward = ray(origin).direction.clone().negate();
   const down = screen(start);
   if (Math.abs(toward.dot(normal)) < 0.22) {
     const tangent = project(center.clone().addScaledVector(normal.clone().cross(toward), scale))
       .sub(origin)
       .normalize();
-    return (e: PointerEvent) => screen(e).sub(down).dot(tangent) / radius;
+    return (e: PointerEvent) => screen(e).sub(down).dot(tangent) / Math.max(32, radius);
   }
   const plane = new Plane().setFromNormalAndCoplanarPoint(normal, center);
   const hit = (point: Vector2) => ray(point).intersectPlane(plane, new Vector3())?.sub(center);
@@ -142,7 +143,7 @@ function dragAngle(rings: Rings, axis: Axis, rect: DOMRect, start: PointerEvent)
   return (e: PointerEvent) => {
     const p = screen(e);
     const next = hit(p);
-    if (!next || p.distanceTo(origin) < 10) return angle;
+    if (!next || p.distanceTo(origin) < Math.min(10, radius * 0.2)) return angle;
     if (previous) angle += Math.atan2(normal.dot(previous.clone().cross(next)), previous.dot(next));
     previous = next;
     return angle;
@@ -167,6 +168,7 @@ export function StudioTurnHandles({
   onAngle: (radians: number | undefined) => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const clipId = useId();
   const callbacks = useRef({ onPreview, onCommit, onAngle });
   callbacks.current = { onPreview, onCommit, onAngle };
   useLayoutEffect(() => {
@@ -178,7 +180,7 @@ export function StudioTurnHandles({
       return;
     }
     const buttons = Array.from(host.querySelectorAll('button'));
-    const paths = Array.from(host.querySelectorAll('path'));
+    const paths = Array.from(host.querySelectorAll<SVGPathElement>('g > path'));
     let rings: Rings | undefined;
     let drag: {
       id: number;
@@ -189,12 +191,25 @@ export function StudioTurnHandles({
     } | null = null;
     const binding = controls.attachHandles(selection, {
       draw(frame) {
-        // A live topMove hides ordinary size markers. Preserve this dial and
-        // its pointer capture while only the underlying mesh is changing.
-        if (drag) return;
+        // Keep the original drag plane, but redraw around the current support
+        // height and bounds as a tilted object turns in place.
+        if (!frame && drag) return;
         rings = frame ? ringsAt(frame, target) : undefined;
         host.hidden = !rings;
-        if (rings) drawRings(rings, paths, buttons);
+        if (rings) {
+          drawRings(rings, paths);
+          // A ring viewed edge-on crosses the centre of the object.
+          // Leave its normal planar rotation gesture reachable, also by touch.
+          const { x, y } = rings.origin;
+          const r = Math.max(2, Math.min(16, rings.radius * 0.44));
+          const { width, height } = rings.frame;
+          host
+            .querySelector('clipPath path')!
+            .setAttribute(
+              'd',
+              `M0 0H${width}V${height}H0Z M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`,
+            );
+        }
       },
       cancel,
     });
@@ -208,14 +223,14 @@ export function StudioTurnHandles({
       callbacks.current.onAngle(undefined);
     }
     function down(e: PointerEvent) {
-      if (drag && drag.id !== e.pointerId) cancel();
       if (!rings || drag || !e.isPrimary || e.button !== 0) return;
-      const key = (e.target as Element).closest('[data-turn-axis]')?.getAttribute('data-turn-axis');
-      const axis = axes.find((a) => a === key);
+      const rect = host!.getBoundingClientRect();
+      const axis = axes[nearestRing(screenPoint(rings, rect, e), rings.curves)];
       if (!axis) return;
       e.preventDefault();
       e.stopPropagation();
       const button = buttons[axes.indexOf(axis)];
+      binding.begin();
       button.focus({ preventScroll: true });
       button.setPointerCapture(e.pointerId);
       host!.dataset.dragging = axis;
@@ -224,7 +239,7 @@ export function StudioTurnHandles({
         button,
         id: e.pointerId,
         last: 0,
-        angle: dragAngle(rings, axis, host!.getBoundingClientRect(), e),
+        angle: dragAngle(rings, axis, rect, e),
       };
       callbacks.current.onAngle(0);
     }
@@ -281,6 +296,14 @@ export function StudioTurnHandles({
     }
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
+    window.addEventListener('blur', cancel, options);
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (drag && drag.id !== e.pointerId) cancel();
+      },
+      { ...options, capture: true },
+    );
     host.addEventListener('pointerdown', down, options);
     host.addEventListener('pointermove', move, options);
     host.addEventListener('pointerup', up, options);
@@ -299,8 +322,13 @@ export function StudioTurnHandles({
   return (
     <div ref={panel} className="studio-turn-rings" role="group" aria-label="Поворот на поле" hidden>
       <svg aria-hidden="true">
+        <defs>
+          <clipPath id={clipId}>
+            <path clipRule="evenodd" />
+          </clipPath>
+        </defs>
         {axes.map((axis) => (
-          <g key={axis} data-turn-axis={axis}>
+          <g key={axis} data-turn-axis={axis} clipPath={`url(#${clipId})`}>
             <path />
             <path className="studio-turn-hit" />
           </g>

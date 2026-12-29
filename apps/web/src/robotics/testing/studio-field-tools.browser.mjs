@@ -1,6 +1,23 @@
 /* global document,console,DOMPoint,getComputedStyle */
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
+import { Vector3, Quaternion, Matrix4 } from 'three';
+async function project(canvas, xyz) {
+  const { rect, pose, projection } = await canvas.evaluate((el) => ({
+    rect: el.getBoundingClientRect().toJSON(),
+    pose: JSON.parse(el.dataset.camera),
+    projection: JSON.parse(el.dataset.projection),
+  }));
+  const point = new Vector3(...xyz)
+    .sub(new Vector3(...pose[0]))
+    .applyQuaternion(new Quaternion(...pose[1]).invert())
+    .applyMatrix4(new Matrix4().fromArray(projection));
+  return {
+    x: rect.x + ((point.x + 1) * rect.width) / 2,
+    y: rect.y + ((1 - point.y) * rect.height) / 2,
+  };
+}
+
 export async function checkFieldTools(p) {
   const button = (name) => p.getByRole('button', { name, exact: true });
   await p.setViewportSize({ width: 1440, height: 900 });
@@ -61,6 +78,20 @@ export async function checkFieldTools(p) {
     );
     await p.mouse.move(8, 8);
     await model.waitFor();
+    const quality = await model.evaluate((el) => {
+      const pixels = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+      let solid = 0,
+        partial = 0;
+      for (let i = 3; i < pixels.length; i += 4) {
+        if (pixels[i] === 255) solid++;
+        else if (pixels[i] > 0) partial++;
+      }
+      return { solid, partial, ratio: el.width / el.clientWidth };
+    });
+    assert.ok(
+      quality.ratio >= 2 && quality.solid > 1000 && quality.partial > 10,
+      JSON.stringify(quality),
+    );
   }
   const pad = fieldArea.getByRole('button', { name: 'Экранные клавиши', exact: true });
   await pad.click();
@@ -195,6 +226,42 @@ export async function checkFieldTools(p) {
     .locator('#robotics-panel-field [data-scene-key="body:top"]:not([data-vector-handle])')
     .first();
   await topCube.waitFor({ state: 'attached' });
+  await control('Перспектива').click();
+  await control('Показать поле целиком').click();
+  {
+    const canvas = fieldArea.locator('canvas[data-rendered=true]').first();
+    await fieldArea.locator('.robotics-field-stage[data-view=orbit]').waitFor();
+    await p.waitForFunction(
+      (el) =>
+        el.dataset.projection &&
+        JSON.parse(el.dataset.projection)[15] === 0 &&
+        Math.abs(JSON.parse(el.dataset.camera)[2][0] - 2.5) < 0.01,
+      await canvas.elementHandle(),
+    );
+    const rect = await canvas.boundingBox();
+    const start = await project(canvas, [2.5, 2.5, 0.075]),
+      end = await project(canvas, [3.19, 2.5, 0.075]);
+    await p.mouse.move(start.x, start.y);
+    await p.mouse.down();
+    await p.mouse.move(end.x, end.y, { steps: 10 });
+    await p.waitForFunction(
+      (el) => JSON.parse(el.dataset.editPreview)?.dxMeters > 0.5,
+      await canvas.elementHandle(),
+    );
+    // Release outside the 3D canvas, after a real push, in one coalesced step.
+    await p.mouse.move(rect.x + rect.width + 6, rect.y + 10);
+    await p.mouse.up();
+    await p.waitForFunction(
+      (el) => Number(el.dataset.xMeters) > 3.1,
+      await topCube.elementHandle(),
+    );
+    await button('Отменить').first().click();
+    await p.waitForFunction(
+      (el) => Number(el.dataset.xMeters) === 3,
+      await topCube.elementHandle(),
+    );
+    console.log('PASS release beyond field keeps the pushed cube, undo restores it');
+  }
   await button('Сверху').first().click();
   await button('Показать поле целиком').first().click();
   await topCube.click();

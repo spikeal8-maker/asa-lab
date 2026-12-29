@@ -383,6 +383,7 @@
 }
 
 .studio-v29 .studio-turn-rings {
+  touch-action: none;
   position: absolute;
   inset: 0;
   z-index: 4;
@@ -400,6 +401,7 @@
   --turn-ink: #668bd8;
 }
 .studio-v29 .studio-turn-rings svg {
+  touch-action: none;
   display: block;
   width: 100%;
   height: 100%;
@@ -407,59 +409,51 @@
 }
 .studio-v29 .studio-turn-rings path {
   stroke: var(--turn-ink);
-  stroke-width: 3px;
+  stroke-opacity: 0.8;
   fill: none;
   pointer-events: stroke;
   stroke-linecap: round;
   cursor: grab;
   touch-action: none;
-  filter: drop-shadow(0 1px 1px #fff9);
+  transition: none;
 }
 .studio-v29 .studio-turn-rings .studio-turn-hit {
   stroke: transparent;
   stroke-width: 13px;
-  filter: none;
 }
+/* Keyboard-only alternatives stay at fixed positions. Pointer input uses the
+   full coloured arcs, without floating labels covering other axes. */
 .studio-v29 .studio-turn-rings button {
+  touch-action: none;
   position: absolute;
-  transform: translate(-50%, -50%);
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  min-width: 0;
-  min-height: 0;
+  top: 8px;
+  left: 8px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 2px solid var(--turn-ink);
   border-radius: 50%;
-  font:
-    700 13px/1 system-ui,
-    sans-serif;
   color: #172541;
   background: white;
-  box-shadow: 0 1px 4px #17254140;
-  cursor: grab;
-  touch-action: none;
-  pointer-events: auto;
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
 }
-.studio-v29 .studio-turn-rings button:is(:hover, :focus-visible) {
+.studio-v29 .studio-turn-rings button:focus-visible {
+  opacity: 1;
   outline: 2px solid var(--turn-ink);
   outline-offset: 2px;
 }
-.studio-v29 .studio-turn-rings[data-dragging] button {
+.studio-v29 .studio-turn-rings[data-dragging] path {
   cursor: grabbing;
 }
-.studio-v29 .studio-turn-rings[data-dragging='X'] [data-turn-axis]:not([data-turn-axis='X']),
-.studio-v29 .studio-turn-rings[data-dragging='Y'] [data-turn-axis]:not([data-turn-axis='Y']),
-.studio-v29 .studio-turn-rings[data-dragging='Z'] [data-turn-axis]:not([data-turn-axis='Z']) {
+.studio-v29 .studio-turn-rings[data-dragging='X'] g[data-turn-axis]:not([data-turn-axis='X']),
+.studio-v29 .studio-turn-rings[data-dragging='Y'] g[data-turn-axis]:not([data-turn-axis='Y']),
+.studio-v29 .studio-turn-rings[data-dragging='Z'] g[data-turn-axis]:not([data-turn-axis='Z']) {
   opacity: 0.3;
 }
 @media (any-pointer: coarse) {
   .studio-v29 .studio-turn-rings .studio-turn-hit {
     stroke-width: 22px;
-  }
-  .studio-v29 .studio-turn-rings button {
-    width: 36px;
-    height: 36px;
   }
 }

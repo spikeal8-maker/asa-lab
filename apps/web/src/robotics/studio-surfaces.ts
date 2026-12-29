@@ -169,7 +169,7 @@ export function studioSurface(
     map,
     bumpMap: map,
     bumpScale: basket ? 0.00032 : bumps[material],
-    roughness: roughness[material],
+    roughness: painted ? 0.43 : roughness[material],
     metalness: painted ? 0.18 : material === 'ceramic' ? 0.03 : material === 'aluminium' ? 0.72 : 0,
   });
 }

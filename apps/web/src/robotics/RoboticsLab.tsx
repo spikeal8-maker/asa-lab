@@ -884,8 +884,8 @@ export function RoboticsWorkspace({
     () => previewServo(undefined),
     [section, sourceWorld, local.robotProject.studioAssembly],
   );
-  const dynamics = projectDrive(local.robotProject);
-  const mechanical = isMechanical(local.robotProject);
+  const dynamics = useMemo(() => projectDrive(local.robotProject), [local.robotProject]);
+  const mechanical = useMemo(() => isMechanical(local.robotProject), [local.robotProject]);
   const selected = local.robotProject.studioAssembly?.selected;
   const arm = mechanical && selected?.startsWith('arm-');
   const armProgram = useMemo(
@@ -1284,9 +1284,13 @@ export function RoboticsWorkspace({
     () => (mechanical ? mechanicalError(local.robotProject) : null),
     [mechanical, local.robotProject],
   );
-  const bindingError = mechanical
-    ? motionError
-    : (local.studioDriveError ?? validateRoboticsBindings(displayedProject));
+  const bindingError = useMemo(
+    () =>
+      mechanical
+        ? motionError
+        : (local.studioDriveError ?? validateRoboticsBindings(displayedProject)),
+    [mechanical, motionError, local.studioDriveError, displayedProject],
+  );
   const running = controller.simulationRunning || mechanicalRun.active;
   const starting = running && controller.simulationStatus === 'starting';
   const paused = running && pace.phase === 'paused';
@@ -2251,6 +2255,7 @@ export function RoboticsWorkspace({
               </>,
             )}
           <RobotFieldEditor
+            playing={running && !starting && !paused && !pausing && !haltReason}
             onReturn={returnToStart}
             onBuild={() => navigate('robot')}
             onServoPreview={previewServo}
@@ -2675,6 +2680,7 @@ export function RoboticsWorkspace({
               </>,
             )}
             <RobotFieldEditor
+              playing={running && !starting && !paused && !pausing && !haltReason}
               studioMode
               observation
               compactDock

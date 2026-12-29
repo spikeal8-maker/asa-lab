@@ -571,8 +571,10 @@ export function useRoboticsProject(
   const [opening] = useState(() => {
     const draft = readLocalProjectDraft(storage, projectId, 'robotics', userId, identityKind);
     const parsed = draft ? parseRoboticsProject(draft.document) : null;
-    const restored = parsed?.ok === true && bytes(parsed.project) !== bytes(opened.draft.document);
+    const savedBytes = bytes(opened.draft.document);
+    const restored = parsed?.ok === true && bytes(parsed.project) !== savedBytes;
     return {
+      savedBytes,
       source: restored ? parsed.project : opened.draft.document,
       restored,
       conflict: restored && draft?.baseRevision !== opened.draft.revision,
@@ -585,7 +587,7 @@ export function useRoboticsProject(
     revision: opened.draft.revision,
     recoveryRevision: opening.recoveryRevision,
     serverDocument: opened.draft.document,
-    savedBytes: bytes(opened.draft.document),
+    savedBytes: opening.savedBytes,
     pending: null as PendingSave | null,
     promise: null as Promise<boolean> | null,
     conflict: opening.conflict,
@@ -1013,11 +1015,14 @@ export function useRoboticsProject(
     };
   }, [scope, flushProgram, getCurrentProject, persistRecovery, hasUnsavedChanges, clearError]);
 
+  // Playback only changes the live pose. Canonicalize authored data once
+  // per immutable revision. Persistence still reads the latest source ref.
+  const authoredBytes = useMemo(() => bytes(source.robotProject), [source.robotProject]);
   const saveStatus: SaveStatus = saveError
     ? 'error'
     : saving || renaming
       ? 'saving'
-      : hasUnsavedChanges()
+      : authoredBytes !== scope.savedBytes || projectTitle !== project.title
         ? 'dirty'
         : 'saved';
   const host: ElectronicsWorkbenchProjectHost = {

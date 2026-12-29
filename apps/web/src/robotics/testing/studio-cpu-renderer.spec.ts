@@ -94,6 +94,35 @@ describe('Studio software 3D', () => {
       expect(pixel(32, 32)[3]).toBe(0);
     },
   );
+  it.each([-0.61, 0.61])(
+    'keeps every visible pixel of a thin oblique wall at %s radians',
+    (angle) => {
+      const { renderer, pixel } = target();
+      const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+      camera.position.z = 2;
+      const scene = new Scene();
+      const wall = new Mesh(new PlaneGeometry(3, 0.09), new MeshBasicMaterial({ color: 0xff0000 }));
+      wall.rotation.z = angle;
+      wall.position.set(0, 0.013, 0.1);
+      // Submit the floor last so a missing wall depth write would hide the strip.
+      scene.add(
+        wall,
+        new Mesh(new PlaneGeometry(2, 2), new MeshBasicMaterial({ color: 0x0000ff })),
+      );
+      renderer.render(scene, camera);
+      const missed: number[] = [];
+      for (let y = 0; y < 64; y++)
+        for (let x = 0; x < 64; x++) {
+          const dx = (x + 0.5) / 32 - 1;
+          const dy = 1 - (y + 0.5) / 32 - wall.position.y;
+          const onWall = Math.abs(dy * Math.cos(angle) - dx * Math.sin(angle)) < 0.045;
+          const [red, , blue, alpha] = pixel(x, y);
+          if (red !== (onWall ? 255 : 0) || blue !== (onWall ? 0 : 255) || alpha !== 255)
+            missed.push(y * 64 + x);
+        }
+      expect(missed).toEqual([]);
+    },
+  );
   it('projects instances with individual colors and texture alpha', () => {
     const { renderer, pixel } = target();
     const camera = new OrthographicCamera(-2, 2, 2, -2, 0.1, 10);

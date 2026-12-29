@@ -14,6 +14,7 @@ import {
   fieldGrips,
   fieldResizeTarget,
   gripAxis,
+  gripHitArea,
   gripCenter,
   gripPositions,
   resizeFromFace,
@@ -51,7 +52,6 @@ export function StudioFieldHandles({
     );
     const buttons = Array.from(host.querySelectorAll('button'));
     const output = host.querySelector('output')!;
-    const touch = window.matchMedia?.('(any-pointer: coarse)').matches ?? false;
     let frame: HandleFrame | null = null;
     let pending = 0;
     let drag: {
@@ -73,16 +73,16 @@ export function StudioFieldHandles({
         host.hidden = !next || !target;
         if (!next) return;
         const positions = target
-          ? (target.image ? cornerPositions : gripPositions)(next, target.size, touch)
+          ? (target.image ? cornerPositions : gripPositions)(next, target.size)
           : [];
+        const points = positions.flatMap((pos) => (pos ? [pos.point] : []));
+        const center = (
+          target ? gripCenter(next.root, target.size) : next.root.position.clone()
+        ).project(next.camera);
+        points.push(
+          new Vector2(((1 + center.x) * next.width) / 2, ((1 - center.y) * next.height) / 2),
+        );
         if (card && !drag && !card.contains(document.activeElement)) {
-          const points = positions.flatMap((pos) => (pos ? [pos.point] : []));
-          const center = (
-            target ? gripCenter(next.root, target.size) : next.root.position.clone()
-          ).project(next.camera);
-          points.push(
-            new Vector2(((1 + center.x) * next.width) / 2, ((1 - center.y) * next.height) / 2),
-          );
           const corner = fieldCardCorner(
             next.width,
             next.height,
@@ -101,6 +101,8 @@ export function StudioFieldHandles({
           element.style.left = pos.point.x + 'px';
           element.style.top = pos.point.y + 'px';
           element.style.cursor = pos.cursor;
+          element.style.setProperty('--grip-diameter', pos.diameter + 'px');
+          element.style.setProperty('--grip-hit', gripHitArea(pos.point, points));
           if (element === drag?.element) {
             output.style.left = Math.max(50, Math.min(next.width - 50, pos.point.x)) + 'px';
             output.style.top = (pos.point.y < 62 ? pos.point.y + 30 : pos.point.y - 56) + 'px';
@@ -138,6 +140,7 @@ export function StudioFieldHandles({
       if (origin === null) return;
       e.stopPropagation();
       e.preventDefault();
+      binding.begin();
       element.setPointerCapture(e.pointerId);
       element.focus({ preventScroll: true });
       drag = {

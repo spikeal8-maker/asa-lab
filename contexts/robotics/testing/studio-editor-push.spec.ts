@@ -122,6 +122,75 @@ describe('manual wheel drive after editing', () => {
 });
 
 describe('Height-aware spatial editor contacts', () => {
+  const small = { ...ball, id: 'small', radiusMeters: 0.02, xMeters: 0.58 };
+  // Both spheres rest on the ground, so their centres differ in height by R - r.
+  const separation = 2 * Math.sqrt(ball.radiusMeters * small.radiusMeters);
+
+  it('keeps unequal balls in contact across short pushes, release and recontact', () => {
+    const source = scene({ balls: [ball, small] });
+    let current = sweepEditorRobot(source, pose(0.35));
+    expect(current.field.balls[1]).toBe(small);
+    for (let n = 1; n <= 20; n++) {
+      const x = 0.35 + n / 1000;
+      const next = sweepEditorRobot(current, pose(x));
+      const [large, little] = next.field.balls;
+      expect(little.xMeters - large.xMeters).toBeCloseTo(separation, 6);
+      expect(little.xMeters).toBeGreaterThan(current.field.balls[1].xMeters);
+      expect(parseRoboticsWorldDocument(next).ok).toBe(true);
+      current = next;
+    }
+    const released = sweepEditorRobot(current, pose(0.23));
+    expect(released.field).toBe(current.field);
+    const again = sweepEditorRobot(released, pose(0.4));
+    const direct = sweepEditorRobot(source, pose(0.4));
+    expect(again.field.balls[1].xMeters).toBeCloseTo(direct.field.balls[1].xMeters, 6);
+    expect(again.field.balls[1].xMeters).toBeCloseTo(0.56 + separation, 6);
+  });
+
+  it('keeps the smaller ball against the circular rim without a premature stop', () => {
+    const source = scene({ table: 'circle', border: true, widthMeters: 2.4, balls: [ball, small] });
+    const pushed = sweepEditorRobot(source, pose(2.24));
+    const rim = 2.4 - small.radiusMeters;
+    expect(pushed.field.balls[1].xMeters).toBeCloseTo(rim, 4);
+    expect(pushed.initialPose.xMeters).toBeCloseTo(rim - separation - 0.16, 4);
+    expect(parseRoboticsWorldDocument(pushed).ok).toBe(true);
+    expect(sweepEditorRobot(pushed, pose(1.9)).field).toBe(pushed.field);
+  });
+
+  it.each([box, can])('moves a tilted $kind smoothly at an oblique chassis angle', (item) => {
+    const angle = Math.PI / 4;
+    const cargo = { ...item, xMeters: 0.47, headingRadians: angle, tiltYRadians: Math.PI / 3 };
+    const start = pose(0.295, angle);
+    let current = { ...scene({ bodies: [cargo] }), initialPose: start };
+    for (let n = 1; n <= 80; n++) {
+      const target = pose(start.xMeters + n / 1000, angle);
+      const next = sweepEditorRobot(current, target);
+      const before = current.field.bodies![0],
+        after = next.field.bodies![0];
+      expect(next.initialPose).toEqual(target);
+      expect(
+        Math.hypot(after.xMeters - before.xMeters, after.yMeters - before.yMeters),
+      ).toBeLessThanOrEqual(0.0010001);
+      expect(parseRoboticsWorldDocument(next).ok).toBe(true);
+      current = next;
+    }
+    expect(current.field.bodies![0].xMeters).toBeGreaterThan(cargo.xMeters + 0.04);
+    expect(sweepEditorRobot(current, start).field).toBe(current.field);
+  });
+
+  it('rolls a suspended ball by the actual travel at the top corner of the deck', () => {
+    const raised = { ...ball, baseHeightMeters: 0.09 };
+    const before = sweepEditorRobot(scene({ balls: [raised] }), pose(0.346));
+    expect(before.field.balls[0]).toBe(raised);
+    const next = sweepEditorRobot(before, pose(0.347));
+    const rolled = next.field.balls[0];
+    const shift = rolled.xMeters - raised.xMeters;
+    expect(shift).toBeGreaterThan(0);
+    expect(shift).toBeLessThan(0.001);
+    expect(rolled.tiltYRadians).toBeCloseTo(shift / raised.radiusMeters, 7);
+    expect(parseRoboticsWorldDocument(next).ok).toBe(true);
+  });
+
   const high = 0.6;
   const beam = {
     id: 'beam',
