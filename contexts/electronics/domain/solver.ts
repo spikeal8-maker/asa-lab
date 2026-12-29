@@ -1888,8 +1888,7 @@ function solveCircuitBase(
     (document.components.some((component) => component.componentTypeId === 'signal-generator')
       ? prepareL298nExternalSquareWaves(document, buildNetlist(document).nodeOf)
       : undefined);
-  // The canonical scheduler already brackets each physical interval. The
-  // direct solver must also respect external edges when called on its own.
+  // The live scheduler already splits physical intervals at waveform edges.
   const directPwm =
     !options.clockedRcTransient && !options.heldArduinoSnapshots && hasArduinoPwmProgram(document);
   const directExternalWaves =
@@ -2163,6 +2162,7 @@ function solveCircuitBase(
         elapsedTimeMs,
       );
   let acceptedSteps = 0;
+  let carrierSteps = 0;
   let rejectedSteps = 0;
   let minStepMs = Number.POSITIVE_INFINITY;
   let maxStepMs = 0;
@@ -2175,7 +2175,10 @@ function solveCircuitBase(
     result.components.find((component) => component.componentId === componentId)?.voltageDrop ??
     fallback;
 
-  while (currentTimeMs < targetTimeMs && acceptedSteps < TRANSIENT_MAX_ACCEPTED_STEPS) {
+  while (
+    currentTimeMs < targetTimeMs &&
+    acceptedSteps < TRANSIENT_MAX_ACCEPTED_STEPS + carrierSteps
+  ) {
     const remainingMs = targetTimeMs - currentTimeMs;
     const endpointToleranceMs = options.clockedRcTransient
       ? Number.EPSILON * Math.max(1, targetTimeMs) * 8
@@ -2608,6 +2611,7 @@ function solveCircuitBase(
     }
     currentTimeMs = stepEndTimeMs;
     acceptedSteps += 1;
+    if (wave?.carrier && carrierSteps < TRANSIENT_MAX_ACCEPTED_STEPS) carrierSteps++;
     minStepMs = Math.min(minStepMs, stepMs);
     maxStepMs = Math.max(maxStepMs, stepMs);
     const scaleVolt = Math.max(

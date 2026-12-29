@@ -112,6 +112,65 @@ function filteredPwm(duty: number, before = '') {
   );
 }
 describe('direct PWM transient analysis', () => {
+  it.each([
+    ['CHANGE', 5],
+    ['FALLING', 3],
+    ['RISING', 2],
+  ] as const)(
+    'delivers %s while the foreground sleeps, independently of display frames',
+    (mode, count) => {
+      const doc =
+        feedback(`volatile int count=0;void tick(){count++;if(count>=3)digitalWrite(13,HIGH);}
+      void setup(){pinMode(13,OUTPUT);analogWrite(9,128);attachInterrupt(0,tick,${mode});delay(50);}
+      void loop(){delay(100);}`);
+      const live = checked(through(doc, 5400));
+      expect(live.variables.count).toBe(count);
+      const full = analyseCircuit(doc, { simulationTimeMs: 5.4 });
+      let resumed: ReturnType<typeof analyseCircuit> | undefined;
+      for (const simulationTimeMs of [0.2, 1.2, 2.4, 3.8, 4.8, 5.4]) {
+        resumed = analyseCircuit(doc, {
+          simulationTimeMs,
+          ...(resumed
+            ? JSON.parse(
+                JSON.stringify({
+                  controllerState: resumed.controllerState,
+                  transientState: resumed.transientState,
+                }),
+              )
+            : {}),
+        });
+      }
+      for (const result of [full, resumed!]) {
+        expect(result.solved).toBe(true);
+        expect(result.quality.passed).toBe(true);
+        expect(result.controllerState!.boards[0]!.runtime.variables.count).toBe(count);
+        expect(
+          result.components.find((c) => c.componentId === 'uno')!.terminalVoltages.d13,
+        ).toBeCloseTo(count >= 3 ? 5 : 0, 6);
+      }
+    },
+  );
+  it.each([5, 9])(
+    'keeps bounded carrier steps separate from ordinary steps on D%i',
+    (pin) => {
+      const doc =
+        pin === 5
+          ? filteredPwm(128)
+          : feedback('void setup(){analogWrite(9,128);}void loop(){delay(100);}');
+      const simulationTimeMs = pin === 5 ? 1500 : 2500;
+      const full = analyseCircuit(doc, { simulationTimeMs });
+      expect(full.solved).toBe(true);
+      expect(full.quality.passed).toBe(true);
+      expect(full.transientState?.simulationTimeMs).toBe(simulationTimeMs);
+      expect(full.transientAnalysis!.acceptedSteps).toBeLessThanOrEqual(8192);
+      if (pin === 5) expect(full.transientState!.capacitors[0]!.voltageVolt).toBeCloseTo(2.5, 1);
+      else
+        expect(
+          full.components.find((c) => c.componentId === 'uno')!.terminalVoltages.d2,
+        ).toBeGreaterThan(4.9);
+    },
+    20000,
+  );
   it.each([1, 10, 128, 254])(
     'brackets every D5 pulse with duty %i/255, including partial windows',
     (duty) => {

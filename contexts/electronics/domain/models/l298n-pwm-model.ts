@@ -247,7 +247,10 @@ export function holdDirectPwm(statesById: Readonly<Record<string, ArduinoRuntime
   const held = new Map(
     [...states].map(([id, state]) => [id, arduinoSnapshotFromState(state)] as const),
   );
-  return { states, held };
+  const watchesEdges = [...states.values()].some(
+    (s) => s.interrupts?.external.length || s.pulseWait,
+  );
+  return { states, held, watchesEdges };
 }
 
 // Direct analysis and the live scheduler share the carrier, GPIO level and
@@ -274,10 +277,16 @@ export function directWaveInterval(
     until,
     sampleMs: pwm ? tick / 1000 : undefined,
     settle:
-      (pwm && (until === resumeMs || until === targetMs)) ||
+      (pwm &&
+        (until === resumeMs ||
+          until === targetMs ||
+          (pwm.watchesEdges && (until === edgeMs || until === externalMs)))) ||
       (until === targetMs && until === externalMs),
     // A previous narrow pulse must not dictate the first adaptive step on
     // the new interval or change the trajectory on a grid-aligned resume.
+    // Charge only actual PWM boundaries to the separate, bounded carrier
+    // budget. The solver still caps its adaptive work and ordinary grid.
+    carrier: until === edgeMs,
     restart: until === gridMs || until === edgeMs,
   };
 }
