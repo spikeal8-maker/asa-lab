@@ -195,6 +195,7 @@ export function ScratchWorkspace({
   const inputPinsRef = useRef(inputPins);
   const refreshToolboxRef = useRef<(() => void) | null>(null);
   const appliedPalette = useRef({ category, flyoutWidth, paletteScale });
+  const paletteDeferred = useRef(flyoutWidth === 0);
   const variablePromptCallbackRef = useRef<ArduinoVariablePromptCallback | null>(null);
   const [blockContextMenu, setBlockContextMenu] = useState<ArduinoBlockContextMenu | null>(null);
   const [variablePrompt, setVariablePrompt] = useState<ArduinoVariablePrompt | null>(null);
@@ -213,7 +214,11 @@ export function ScratchWorkspace({
       // the four pinned vendor filenames together; configure their local base
       // before creation, rather than relying on the later DOM refresh.
       media: new URL('.', new URL(scratchZoomInUrl, document.baseURI)).href,
-      toolbox: toolboxForCategory(category, [], paletteScale),
+      // Keep a real flyout so scroll and scale bindings survive the first open.
+      // A collapsed palette doesn't need its own copy of every block yet.
+      toolbox: flyoutWidth
+        ? toolboxForCategory(category, [], paletteScale)
+        : { kind: 'flyoutToolbox', contents: [] },
       scratchTheme: ScratchBlocks.ScratchBlocksTheme.CLASSIC,
       theme: ARDUINO_SCRATCH_THEME,
       trashcan: true,
@@ -255,6 +260,8 @@ export function ScratchWorkspace({
     document.documentElement.classList.add('arduino-block-editor-active');
 
     const refreshToolbox = (): void => {
+      paletteDeferred.current = flyoutWidthRef.current === 0;
+      if (paletteDeferred.current) return;
       const variables = arduinoVariableChoices(workspace);
       for (const variable of variables) {
         workspace.registerButtonCallback(arduinoRenameVariableCallback(variable.id), () => {
@@ -541,7 +548,11 @@ export function ScratchWorkspace({
     if (previous.paletteScale !== paletteScale) {
       workspace.getFlyout()?.getWorkspace().setScale(paletteScale);
     }
-    if (previous.category !== category || previous.paletteScale !== paletteScale) {
+    if (
+      (paletteDeferred.current && flyoutWidth > 0) ||
+      previous.category !== category ||
+      previous.paletteScale !== paletteScale
+    ) {
       refreshToolboxRef.current?.();
     } else if (previous.flyoutWidth !== flyoutWidth) {
       workspace.getFlyout()?.reflow();

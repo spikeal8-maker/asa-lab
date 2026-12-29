@@ -10,6 +10,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -295,6 +296,7 @@ function ArduinoSourceEditor({
 }): JSX.Element {
   const editorRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const pendingInsertion = useRef<{ source: string; cursor: number } | null>(null);
   const highlightRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const highlightedLines = useMemo(
@@ -371,26 +373,32 @@ function ArduinoSourceEditor({
     setScroll({ left: target.scrollLeft, top: target.scrollTop });
   }
 
-  function applyCompletion(item: ArduinoCompletion, key: 'Enter' | 'Tab'): void {
-    if (!completion) return;
-    const insertion = insertArduinoCompletion(source, completion.from, cursor, item, key);
-    setCompletionDismissed(true);
+  // Place the caret in the same commit as the controlled value. An RAF here
+  // can overwrite a subsequent selection, paste or change of focus.
+  useLayoutEffect(() => {
+    const insertion = pendingInsertion.current;
+    const textarea = textareaRef.current;
+    if (!insertion) return;
+    pendingInsertion.current = null;
+    if (!textarea || readOnly || textarea.value !== insertion.source) return;
+    textarea.focus();
+    textarea.setSelectionRange(insertion.cursor, insertion.cursor);
+  });
+
+  function applyInsertion(insertion: { source: string; cursor: number }): void {
+    pendingInsertion.current = insertion;
     onChange(insertion.source);
     updateCursor(insertion.cursor);
-    requestAnimationFrame(() => {
-      textareaRef.current?.focus();
-      textareaRef.current?.setSelectionRange(insertion.cursor, insertion.cursor);
-    });
+  }
+
+  function applyCompletion(item: ArduinoCompletion, key: 'Enter' | 'Tab'): void {
+    if (!completion) return;
+    setCompletionDismissed(true);
+    applyInsertion(insertArduinoCompletion(source, completion.from, cursor, item, key));
   }
 
   function applySnippet(snippet: string, position: number): void {
-    const insertion = insertArduinoSnippet(source, snippet, position);
-    onChange(insertion.source);
-    updateCursor(insertion.cursor);
-    requestAnimationFrame(() => {
-      textareaRef.current?.focus();
-      textareaRef.current?.setSelectionRange(insertion.cursor, insertion.cursor);
-    });
+    applyInsertion(insertArduinoSnippet(source, snippet, position));
   }
 
   function acceptsArduinoSnippet(event: DragEvent<HTMLTextAreaElement>): boolean {
@@ -729,7 +737,24 @@ export function ArduinoCodePanel({
       active = false;
     };
   }, [needsBlocks, blocks, loadFailed]);
-  const ScratchWorkspace = blocks?.ScratchWorkspace;
+  // A preloaded Scratch module still builds its SVG synchronously in an effect.
+  // On first open let the workbench paint the toolbar and Serial monitor first.
+  // New boards must still publish their default sketch immediately.
+  const [canMountWorkspace, setCanMountWorkspace] = useState(
+    () => !collapsiblePalette || !hasSavedWorkspace || program.mode === 'text',
+  );
+  useEffect(() => {
+    if (canMountWorkspace || !open || !needsBlocks) return;
+    let task: number | undefined;
+    const frame = window.requestAnimationFrame(() => {
+      task = window.setTimeout(() => setCanMountWorkspace(true), 0);
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      if (task !== undefined) window.clearTimeout(task);
+    };
+  }, [canMountWorkspace, open, needsBlocks]);
+  const ScratchWorkspace = canMountWorkspace ? blocks?.ScratchWorkspace : undefined;
   const modeMenuRef = useRef<HTMLDetailsElement>(null);
   const inputSettingsButtonRef = useRef<HTMLButtonElement>(null);
   const [inputSettings, setInputSettings] = useState<{
@@ -868,7 +893,7 @@ export function ArduinoCodePanel({
 
   function openInputSettings(): void {
     // Source-only C++ never consumes the block generator's input-pin settings.
-    if (programRef.current.mode === 'text' || !blocks) return;
+    if (programRef.current.mode === 'text' || !blocks || !canMountWorkspace) return;
     const { arduinoPinSetup, activeArduinoGraph, withSavedArduinoWorkspace } = blocks;
     const current = programRef.current;
     const handle = programWorkspaceRef.current;
@@ -1033,7 +1058,7 @@ export function ArduinoCodePanel({
               <button
                 type="button"
                 ref={inputSettingsButtonRef}
-                disabled={!blocks}
+                disabled={!ScratchWorkspace}
                 onClick={openInputSettings}
               >
                 Настройки блоков
