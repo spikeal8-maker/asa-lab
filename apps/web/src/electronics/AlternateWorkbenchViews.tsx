@@ -5,6 +5,11 @@ import { catalogEntry } from './component-catalog';
 import type { ElectronicsWorkbenchController } from './use-electronics-workbench';
 import { schematicLayout } from './schematic-layout';
 
+// The SPST slider is closed on the left. A button closes when pressed.
+function contactClosed(c: SchematicDocument['components'][number]) {
+  return c.componentTypeId === 'switch-spst' ? c.state !== true : c.state === true;
+}
+
 export function SchematicView({
   document,
   controller,
@@ -103,15 +108,13 @@ export function SchematicView({
               <g {...clickable(c.id)} key={c.id} transform={`translate(192 ${y})`}>
                 <title>{catalogEntry(c)?.label ?? c.name}</title>
                 <path d="M0 -46V-30M0 30V46" />
-                <g
-                  transform={
-                    /^(BAT-|negative|ground|cathode|minus|K|-)$/.test(pin)
-                      ? 'rotate(-90)'
-                      : 'rotate(90)'
-                  }
-                >
-                  <CircuitSymbol kind={kind} closed={!!c.state} vertical />
-                </g>
+                <CircuitSymbol
+                  kind={kind}
+                  closed={contactClosed(c)}
+                  vertical
+                  leadingPin={pin}
+                  electrolytic={c.componentTypeId === 'electrolytic-capacitor'}
+                />
                 <text x="32" y="-3" style={{ textAnchor: 'start' }}>
                   {ref.get(c.id)}
                 </text>
@@ -137,7 +140,6 @@ export function SchematicView({
         {path.map(({ row, left }, i) => {
           const c = row.component;
           const kind = symbolOf(row);
-          const reverse = /^(BAT-|negative|ground|cathode|minus|K|-)$/.test(left.pin);
           const label = catalogEntry(c)?.label ?? c.name;
           const value = partValue(c, kind);
           return (
@@ -145,11 +147,14 @@ export function SchematicView({
               <title>{label}</title>
               <rect x="-45" y="-50" width="90" height="88" fill="transparent" stroke="none" />
               <text y="-30">{ref.get(c.id)}</text>
-              <text y="32">{value}</text>
+              <text y={kind === 'G' ? 39 : 32}>{value}</text>
               <path d="M-50 0H-30M30 0H50" />
-              <g transform={reverse ? 'scale(-1 1)' : undefined}>
-                <CircuitSymbol kind={kind} closed={!!c.state} />
-              </g>
+              <CircuitSymbol
+                kind={kind}
+                closed={contactClosed(c)}
+                leadingPin={left.pin}
+                electrolytic={c.componentTypeId === 'electrolytic-capacitor'}
+              />
             </g>
           );
         })}

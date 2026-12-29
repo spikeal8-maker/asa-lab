@@ -1,3 +1,4 @@
+import { requestPortalNavigation } from '../creator-portal/portal-navigation-guard';
 import { Editorial, PostPage, Report, type Shelf } from '../learning/knowledge-editorial';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { api, type PublicKnowledgeItem } from '../api';
@@ -114,17 +115,15 @@ function CourseEntry({
               <span>Рекомендуем</span>
             )}
             {status && <span>{status}</span>}
-            <span>{lessonCount(lessons?.length ?? item.lessonCount)}</span>
-            {!!minutes && (
+            <span>{lessonCount(item.lessonCount)}</span>
+            {!!minutes && study?.latestNumber === preview?.versionNumber && (
               <span>
                 {lessons?.every((l) => l.estimatedMinutes) ? 'Около' : 'От'} {minutes} мин
               </span>
             )}
           </div>
-          <h2>{preview?.title ?? item.title}</h2>
-          {(preview ? preview.summary : item.summary) && (
-            <p>{preview ? preview.summary : item.summary}</p>
-          )}
+          <h2>{item.title}</h2>
+          {item.summary && <p>{item.summary}</p>}
           <div className="knowledge-byline">
             <span>{item.isAuthor ? 'Ваш курс' : item.authorName}</span>
             <strong>{study?.enrolled ? 'Продолжить' : 'Открыть курс'} →</strong>
@@ -145,6 +144,7 @@ export function KnowledgePage({
   onBack: () => void;
 }): JSX.Element {
   const [shelf, setShelf] = useState<Shelf | 'mine'>('all');
+  const [openId, setOpenId] = useState<string>();
   const post = courseId?.startsWith('post-');
   const showCourses = !!courseId || shelf === 'all' || shelf === 'course';
   const [items, setItems] = useState<PublicKnowledgeItem[]>([]);
@@ -215,8 +215,15 @@ export function KnowledgePage({
                 key={id}
                 aria-pressed={shelf === id}
                 onClick={() => {
-                  setOffset(0);
-                  setShelf(id);
+                  if (id !== shelf)
+                    requestPortalNavigation(
+                      () => true,
+                      () => {
+                        setOpenId(undefined);
+                        setOffset(0);
+                        setShelf(id);
+                      },
+                    );
                 }}
               >
                 {title}
@@ -225,10 +232,20 @@ export function KnowledgePage({
           </nav>
           {shelf === 'mine' ? (
             <Suspense fallback={<p role="status">Загружаем публикации…</p>}>
-              <OwnPublications />
+              <OwnPublications openId={openId} />
             </Suspense>
           ) : (
-            shelf !== 'course' && <Editorial key={shelf} filter={shelf} onOpen={onOpen} />
+            shelf !== 'course' && (
+              <Editorial
+                key={shelf}
+                filter={shelf}
+                onOpen={onOpen}
+                onManage={(id) => {
+                  setOpenId(id);
+                  setShelf('mine');
+                }}
+              />
+            )
           )}
         </>
       )}

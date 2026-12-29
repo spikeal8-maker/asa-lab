@@ -703,8 +703,9 @@ export function App(): JSX.Element {
   }, [loadAdminAccess]);
 
   const openAdminSection = useCallback(
-    (section: AdminSection): void => {
+    (section: AdminSection, afterApproval?: () => void): void => {
       requestPortalNavigation(mayLeaveLearning, () => {
+        afterApproval?.();
         setAdminSection(section);
         acceptLocation(adminHref(section));
       });

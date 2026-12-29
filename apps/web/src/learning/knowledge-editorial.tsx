@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { CircuitSymbol } from '../electronics/circuit-symbols';
 import { PortalLink } from '../components/PortalLink';
 import {
@@ -13,80 +13,78 @@ import {
 } from './knowledge-desk';
 import './knowledge-desk.css';
 
+const CircuitArtwork = lazy(() => import('./knowledge-circuit'));
+function Diagram({ closed, lit, ohms }: { closed: boolean; lit: boolean; ohms: number }) {
+  return (
+    <svg
+      viewBox="0 0 360 152"
+      role="img"
+      aria-label="Последовательная цепь из батареи, выключателя, резистора и светодиода"
+    >
+      <g stroke={closed ? '#086457' : '#193857'} fill="none" strokeWidth="2" strokeLinejoin="round">
+        <path d="M37 52V42H72M132 42H180M240 42H309V52M309 112V132H37V112" />
+        <g transform="translate(37 82) rotate(90)">
+          <CircuitSymbol kind="GB" closed={false} />
+        </g>
+        <g transform="translate(102 42)">
+          <CircuitSymbol kind="SA" closed={closed} />
+        </g>
+        <g transform="translate(210 42)">
+          <CircuitSymbol kind="R" closed={false} />
+        </g>
+        <g transform="translate(309 82) rotate(90)">
+          <CircuitSymbol kind="HL" closed={false} lit={lit} />
+        </g>
+      </g>
+      <g fontSize="13" fontWeight="600" fill="#193857" textAnchor="middle">
+        <text x="102" y="19">
+          SA1
+        </text>
+        <text x="210" y="19">
+          R1
+        </text>
+        <text x="210" y="68">
+          {ohms} Ом
+        </text>
+        <text x="79" y="81">
+          GB1
+        </text>
+        <text x="79" y="98">
+          3 В
+        </text>
+        <text x="269" y="87">
+          HL1
+        </text>
+      </g>
+    </svg>
+  );
+}
 function Lamp() {
-  const [closed, setClosed] = useState(false);
   return (
     <figure className="kd-lamp">
-      <svg
-        viewBox="0 0 360 152"
-        role="img"
-        aria-label="Последовательная цепь из батареи, выключателя, резистора и светодиода"
-      >
-        <g
-          stroke={closed ? '#086457' : '#193857'}
-          fill="none"
-          strokeWidth="2"
-          strokeLinejoin="round"
-        >
-          <path d="M37 52V42H72M132 42H180M240 42H309V52M309 112V132H37V112" />
-          <g transform="translate(37 82) rotate(90)">
-            <CircuitSymbol kind="GB" closed={false} />
-          </g>
-          <g transform="translate(102 42)">
-            <CircuitSymbol kind="SA" closed={closed} />
-          </g>
-          <g transform="translate(210 42)">
-            <CircuitSymbol kind="R" closed={false} />
-          </g>
-          <g transform="translate(309 82) rotate(90)">
-            {closed && <circle r="19" fill="#ffb5a8" stroke="#e64327" />}
-            <CircuitSymbol kind="HL" closed={false} />
-          </g>
-        </g>
-        <g fontSize="13" fontWeight="600" fill="#193857" textAnchor="middle">
-          <text x="102" y="19">
-            SA1
-          </text>
-          <text x="210" y="19">
-            R1
-          </text>
-          <text x="210" y="68">
-            330 Ом
-          </text>
-          <text x="79" y="81">
-            GB1
-          </text>
-          <text x="79" y="98">
-            3 В
-          </text>
-          <text x="269" y="87">
-            HL1
-          </text>
-        </g>
-      </svg>
+      <Suspense fallback={<Diagram closed={false} ohms={330} lit={false} />}>
+        <CircuitArtwork diagram={Diagram} />
+      </Suspense>
       <figcaption>
-        <button type="button" onClick={() => setClosed(!closed)}>
-          {closed ? 'Разомкнуть' : 'Замкнуть'} SA1
-        </button>
-        <span aria-live="polite">
-          {closed ? 'Цепь замкнута. HL1 светится.' : 'Между контактами разрыв. Тока нет.'}
-        </span>
+        Одна цепь в двух представлениях. Размеры деталей увеличены для наглядности.
       </figcaption>
     </figure>
   );
 }
+const designator = /^(GB|R|C|VD|HL|SA|SB|G|M|BQ|HA)\d+$/;
 function cell(value: string) {
-  const code = /^(GB|R|C|VD|HL|SA|SB|G|M|BQ)\d+$/.exec(value);
+  const code = designator.exec(value);
   return code ? (
     <span className="kd-symbol">
       <svg
         aria-hidden="true"
-        viewBox="-35 -26 70 52"
+        viewBox="-35 -28 70 56"
+        strokeLinejoin="round"
         stroke="currentColor"
         fill="none"
         strokeWidth="2"
       >
-        <CircuitSymbol kind={code[1]!} closed={false} />
+        <CircuitSymbol kind={code[1]!} closed={false} electrolytic={code[1] === 'C'} />
       </svg>
       {value}
     </span>
@@ -99,12 +97,17 @@ function cell(value: string) {
 export function ArticleBody({ body }: { body: string }) {
   const lines = body.split(/\r?\n/);
   const blocks = [];
+  // A submitted post must not mount a solver for every repeated line.
+  let hasCircuit = false;
+  let remainingArt = 40;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.trim();
     if (!line) continue;
     const link = /^\[([^\]]{1,160})\]\((https:\/\/[^\s()]+)\)$/.exec(line);
-    if (line === '[[lamp]]') blocks.push(<Lamp key={i} />);
-    else if (line.startsWith('## ')) blocks.push(<h2 key={i}>{line.slice(3)}</h2>);
+    if (line === '[[lamp]]' && !hasCircuit) {
+      hasCircuit = true;
+      blocks.push(<Lamp key={i} />);
+    } else if (line.startsWith('## ')) blocks.push(<h2 key={i}>{line.slice(3)}</h2>);
     else if (line.startsWith('|') && line.endsWith('|')) {
       const table = [line];
       while (lines[i + 1]?.trim().startsWith('|') && lines[i + 1]?.trim().endsWith('|'))
@@ -115,10 +118,14 @@ export function ArticleBody({ body }: { body: string }) {
           .split('|')
           .map((v) => v.trim()),
       );
+      const reference =
+        rows.length > 1 &&
+        rows.every((row) => row.length === 3) &&
+        rows.slice(1).every((row) => designator.test(row[0]!));
       blocks.push(
         <div
           key={i}
-          className="kd-table"
+          className={reference ? 'kd-table kd-reference' : 'kd-table'}
           role="region"
           aria-label={rows[0]!.join(', ')}
           tabIndex={0}
@@ -142,7 +149,14 @@ export function ArticleBody({ body }: { body: string }) {
                         {cell(v)}
                       </th>
                     ) : (
-                      <td key={j}>{v}</td>
+                      <td key={j}>
+                        {reference && j === 1 && remainingArt-- > 0 && (
+                          <Suspense fallback={null}>
+                            <CircuitArtwork code={designator.exec(row[0]!)![1]!} />
+                          </Suspense>
+                        )}
+                        {v}
+                      </td>
                     ),
                   )}
                 </tr>
@@ -202,6 +216,7 @@ export function Report({ id }: { id: string }) {
       <label>
         Что нужно проверить?
         <textarea
+          readOnly={busy}
           maxLength={1000}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
@@ -268,9 +283,11 @@ export type Shelf = 'all' | 'course' | 'article' | 'news' | 'messages';
 export function Editorial({
   filter,
   onOpen,
+  onManage,
 }: {
   filter: Exclude<Shelf, 'course'>;
   onOpen: (id: string) => void;
+  onManage: (id: string) => void;
 }) {
   const [skip, setSkip] = useState(0),
     [data, setData] = useState<(Notice | Card)[]>(),
@@ -300,7 +317,7 @@ export function Editorial({
         {filter === 'messages' ? 'Решений по вашим публикациям пока нет.' : 'Публикаций пока нет.'}
       </p>
     );
-  const limit = filter === 'all' ? 3 : filter === 'messages' ? 30 : 20;
+  const limit = filter === 'all' ? 3 : 20;
   return (
     <section className="kd-feed">
       {data.slice(0, limit).map((item, i) =>
@@ -311,6 +328,11 @@ export function Editorial({
             </span>
             <h2>{item.title}</h2>
             <p>{item.reason}</p>
+            <div className="kd-bar">
+              <button type="button" onClick={() => onManage(item.id)}>
+                К публикации
+              </button>
+            </div>
           </div>
         ) : (
           <PortalLink
@@ -329,10 +351,14 @@ export function Editorial({
           </PortalLink>
         ),
       )}
-      {limit === 20 && (
+      {(skip > 0 || data.length > limit) && (
         <div className="kd-bar">
-          {skip > 0 && <button onClick={() => setSkip(skip - 20)}>Назад</button>}
-          {data.length > 20 && <button onClick={() => setSkip(skip + 20)}>Дальше</button>}
+          {skip > 0 && <button onClick={() => setSkip(skip - limit)}>Назад</button>}
+          {data.length > limit && (
+            <button onClick={() => setSkip(skip + limit)}>
+              {filter === 'all' ? 'Ещё статьи и новости' : 'Дальше'}
+            </button>
+          )}
         </div>
       )}
     </section>

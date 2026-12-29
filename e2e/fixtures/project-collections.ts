@@ -15,6 +15,15 @@ const origin = 'http://127.0.0.1:4612';
 const accountId = '20000000-0000-4000-8000-000000000001';
 const workspaceId = '10000000-0000-4000-8000-000000000001';
 const timestamp = '2026-10-30T12:00:00.000Z';
+const article = {
+  id: '40000000-0000-4000-8000-000000000001',
+  kind: 'article',
+  title: 'Как распознать светодиод',
+  summary: 'Первые шаги в электронике',
+  authorName: 'Автор схем',
+  date: timestamp,
+  featured: false,
+};
 
 type HomeProjectList = Extract<Awaited<ReturnType<typeof api.listProjects>>, { ok: true }>['data'];
 type HomeKnowledgeList = Extract<
@@ -39,6 +48,7 @@ export interface ProjectCollectionsOptions {
   holding?: readonly string[];
   longContent?: boolean;
   emptyProjects?: boolean;
+  withArticle?: boolean;
 }
 
 export type CollectionOperation = 'list' | 'holding' | 'toggle' | 'create';
@@ -295,6 +305,15 @@ export async function createProjectCollectionsFixture(page: Page) {
         const response: HomeKnowledgeList = { items: [], nextOffset: null };
         return reply(response);
       }
+      if (entry === 'home' && path === '/api/knowledge-desk/feed' && url.search === '?filter=all')
+        return reply({ items: options.withArticle ? [article] : [], canWrite: false });
+      if (
+        entry === 'home' &&
+        options.withArticle &&
+        path === '/api/knowledge-desk/item' &&
+        url.search === '?id=' + article.id
+      )
+        return reply({ ...article, body: 'Две стрелки наружу обозначают излучение света.' });
       if (path === '/api/projects' && entry === 'projects')
         return reply({
           items: options.emptyProjects

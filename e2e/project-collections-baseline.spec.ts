@@ -325,3 +325,16 @@ for (const width of [1440, 1024, 390, 320]) {
     });
   }
 }
+
+test('Home opens the exact Knowledge article when no courses exist', async ({
+  page,
+  collectionApp,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await collectionApp.openHome({ withArticle: true });
+  await page.getByRole('heading', { name: 'Новое в знаниях' }).scrollIntoViewIfNeeded();
+  await page.getByRole('link', { name: /Как распознать светодиод/ }).click();
+  await expect(page).toHaveURL(/#\/knowledge\/post-40000000-0000-4000-8000-000000000001$/);
+  await expect(page.getByRole('heading', { name: 'Как распознать светодиод' })).toBeVisible();
+  await expect(page.getByText('Две стрелки наружу обозначают излучение света.')).toBeVisible();
+});

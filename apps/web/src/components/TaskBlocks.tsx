@@ -25,12 +25,17 @@ function safeHref(value: string): string | null {
   }
 }
 
-function catalogueMedia(value: string | undefined): value is string {
+function catalogueMedia(
+  value: string | undefined,
+  role: 'image' | 'file',
+  hash: string,
+): value is string {
+  const match =
+    /^\/api\/(catalogue\/courses|gallery\/knowledge)\/[0-9a-f-]{36}\/versions\/[0-9a-f-]{36}\/pins\/[0-9a-f-]{36}\/(image|file)\/([0-9a-f]{64})(\?review=1)?$/.exec(
+      value ?? '',
+    );
   return (
-    typeof value === 'string' &&
-    /^\/api\/(?:catalogue\/courses|gallery\/knowledge)\/[0-9a-f-]{36}\/versions\/[0-9a-f-]{36}\/pins\/[0-9a-f-]{36}\/(?:image|file|sample)\/[0-9a-f]{64}$/.test(
-      value,
-    )
+    match?.[2] === role && match[3] === hash && (!match[4] || match[1] === 'gallery/knowledge')
   );
 }
 
@@ -83,7 +88,7 @@ function TaskFile({
   const src =
     block.src?.startsWith('/api/learning/activities/') === true ||
     block.src?.startsWith('/api/class-join/course-runs/') === true ||
-    catalogueMedia(block.src) ||
+    catalogueMedia(block.src, 'file', block.contentHash) ||
     runMedia(block.src, 'file', block.contentHash)
       ? block.src
       : `/api/assignments/task-files/${encodeURIComponent(block.contentHash)}`;
@@ -194,7 +199,7 @@ function TaskImage({
   const src =
     block.src?.startsWith('/api/learning/activities/') === true ||
     block.src?.startsWith('/api/class-join/course-runs/') === true ||
-    catalogueMedia(block.src) ||
+    catalogueMedia(block.src, 'image', block.contentHash) ||
     runMedia(block.src, 'image', block.contentHash)
       ? block.src
       : `/api/assignments/task-images/${encodeURIComponent(block.contentHash)}`;

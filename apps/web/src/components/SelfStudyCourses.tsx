@@ -206,6 +206,24 @@ export function KnowledgeReader({
       title.current?.focus();
     }
   }
+  if (!lesson && hasUpdate)
+    return (
+      <section className="study-update">
+        <p>
+          Прежняя версия курса снята с публикации. Ваши отметки сохранены в истории. В исправленной
+          версии чтение начнётся с первого урока.
+        </p>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={saving}
+          onClick={() => void start(true)}
+        >
+          Перейти к версии {study.latestNumber}
+        </button>
+        {error && <p role="alert">{error}</p>}
+      </section>
+    );
   if (!lesson) return <p>В опубликованной версии нет доступных уроков.</p>;
   const previous = lessons[index - 1],
     next = lessons[index + 1];

@@ -1,12 +1,18 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { configureProductionLibrary } from '../electronics/production-manifest-adapter';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, expect, vi } from 'vitest';
+import { AdminPage } from '../admin/AdminPage';
 import { KnowledgePublications } from '../admin/KnowledgePublications';
 import { adminSectionFromLocation } from '../admin/admin-navigation';
 import { ArticleBody, PostPage } from './knowledge-editorial';
 import { electronicsStory } from './electronics-story';
 import { available, type Entry } from './knowledge-desk';
+import { requestPortalNavigation } from '../creator-portal/portal-navigation-guard';
+import { KnowledgeReader } from '../components/SelfStudyCourses';
+import { selfStudy } from './self-study';
 import * as transport from '../api-call';
 
 let host: HTMLDivElement, root: Root;
@@ -40,6 +46,12 @@ it('has a direct admin route, protects locked work and does not approve withdraw
   ).not.toContain('publish');
 });
 it('previews and saves the real electronics story without publishing it', async () => {
+  configureProductionLibrary(
+    JSON.parse(
+      readFileSync('apps/web/public/assets/electronics/component-database/catalog.json', 'utf8'),
+    ),
+  );
+  await import('./knowledge-circuit');
   const api = vi
     .spyOn(transport, 'call')
     .mockResolvedValue({ ok: true, status: 200, data: { items: [] } });
@@ -50,11 +62,68 @@ it('previews and saves the real electronics story without publishing it', async 
   await click('Новая статья');
   await click('Вставить статью о схемах ASA Lab');
   await click('Предпросмотр');
-  expect(host.querySelectorAll('tbody .kd-symbol svg')).toHaveLength(10);
-  expect(host.querySelectorAll('.kd-story a')).toHaveLength(6);
+  expect(host.querySelectorAll('tbody .kd-symbol svg')).toHaveLength(11);
+  const sources = Array.from(host.querySelectorAll('.kd-story a'), (a) => a.getAttribute('href'));
+  expect(sources).toHaveLength(15);
+  for (const standard of ['2.730-73', '2.755-87', '2.721-74', '2.722-68', '2.736-68', '2.741-68']) {
+    expect(sources).toContain('https://normadocs.ru/gost_' + standard);
+  }
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+  const symbols = Array.from(host.querySelectorAll('tbody tr'), (row) => [
+    row.querySelector('.kd-symbol')?.textContent,
+    row.querySelector('[data-symbol]')?.getAttribute('data-symbol'),
+    row.querySelector('[data-part]')?.getAttribute('data-part'),
+  ]);
+  expect(symbols).toEqual([
+    ['GB1', 'GB', 'battery-3v'],
+    ['R1', 'R', 'resistor-axial'],
+    ['C1', 'C', 'electrolytic-capacitor'],
+    ['VD1', 'VD', 'diode-do41'],
+    ['HL1', 'HL', 'led-5mm'],
+    ['SA1', 'SA', 'switch-spst'],
+    ['SB1', 'SB', 'button-tactile-6mm'],
+    ['M1', 'M', 'dc-motor'],
+    ['G1', 'G', 'signal-generator'],
+    ['BQ1', 'BQ', 'piezo-disc'],
+    ['HA1', 'HA', 'piezo-passive-buzzer'],
+  ]);
+  expect(host.querySelector('tbody [data-symbol="HL"] circle')).toBeTruthy();
+  expect(host.querySelector('tbody [data-symbol="VD"] circle')).toBeNull();
+  expect(host.querySelectorAll('.kd-board [data-wire]')).toHaveLength(4);
+  expect(host.querySelectorAll('.kd-board [data-part]')).toHaveLength(4);
+  const lamp = () =>
+    host.querySelector('.kd-board [data-part="led-5mm"] image')?.getAttribute('href');
+  expect(lamp()).toContain('led_red_i000.svg');
+  await click('3');
+  expect(host.textContent).toContain('HL1 · Анод');
   await click('Замкнуть SA1');
   expect(host.textContent).toContain('HL1 светится');
+  expect(lamp()).not.toContain('led_red_i000.svg');
+  const current = () =>
+    Number(
+      host
+        .querySelector('.kd-meter')
+        ?.textContent?.match(/([\d,]+) мА/)?.[1]
+        ?.replace(',', '.'),
+    );
+  const before = current();
+  const select = host.querySelector('select')!;
+  await act(async () => {
+    select.value = '680';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(current()).toBeGreaterThan(0);
+  expect(current()).toBeLessThan(before);
+  await click('Схема');
+  expect(host.querySelector('.kd-bench svg')?.textContent).toContain('680 Ом');
+  const outline = () => host.querySelectorAll('.kd-bench [data-symbol="HL"] circle');
+  expect(outline()).toHaveLength(1);
+  expect(outline()[0]?.getAttribute('fill')).toBe('#ffb5a8');
   await click('Разомкнуть SA1');
+  expect(outline()).toHaveLength(1);
+  expect(outline()[0]?.getAttribute('fill')).toBe('none');
   expect(host.textContent).toContain('Тока нет');
   await click('Сохранить черновик');
   const writes = api.mock.calls.filter(([, init]) => init?.method === 'POST');
@@ -93,4 +162,176 @@ it('reads a news page and submits a reason without an author identity', async ()
     body: JSON.stringify({ id: 'post', reason: 'В схеме ошибка' }),
   });
   expect(host.textContent).toContain('Жалоба отправлена');
+});
+
+it('protects the draft on tab/route changes and keeps the text after losing author rights', async () => {
+  const denied = vi.fn(),
+    leave = vi.fn();
+  const api = vi
+    .spyOn(transport, 'call')
+    .mockResolvedValue({ ok: true, status: 200, data: { items: [], canWrite: true } });
+  await act(async () =>
+    root.render(createElement(KnowledgePublications, { mine: true, onAccessDenied: denied })),
+  );
+  await click('Новая статья');
+  await click('Вставить статью о схемах ASA Lab');
+  vi.spyOn(window, 'confirm').mockReturnValue(false);
+  requestPortalNavigation(() => true, leave);
+  expect(leave).not.toHaveBeenCalled();
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+  let resolve!: () => void;
+  api.mockImplementationOnce(
+    () =>
+      new Promise((r) => {
+        resolve = () =>
+          r({ ok: false, status: 403, error: { code: 'forbidden', message: 'Нет доступа' } });
+      }),
+  );
+  await click('Сохранить черновик');
+  expect(host.querySelector('input')?.readOnly).toBe(true);
+  await act(async () => resolve());
+  expect(denied).not.toHaveBeenCalled();
+  expect(host.querySelector('input')?.value).toBe(electronicsStory.title);
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('права автора');
+  vi.mocked(window.confirm).mockReturnValue(true);
+  await click('‹ Назад');
+  requestPortalNavigation(() => true, leave);
+  expect(leave).toHaveBeenCalledOnce();
+});
+it('opens an author decision directly even if a different publication would be first', async () => {
+  const call = vi
+    .spyOn(transport, 'call')
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: {
+        canWrite: true,
+        items: [
+          {
+            id: 'course-id',
+            kind: 'course',
+            state: 'revision',
+            title: 'Физика',
+            date: '2026-01-01',
+            revision: 2,
+            isAuthor: true,
+          },
+        ],
+      },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { revision: 2, reports: [], history: [] },
+    });
+  await act(async () =>
+    root.render(
+      createElement(KnowledgePublications, {
+        mine: true,
+        openId: 'course-id',
+        onAccessDenied: vi.fn(),
+      }),
+    ),
+  );
+  expect(call.mock.calls[0]![0]).toContain('id=course-id');
+  expect(host.querySelector('a')?.getAttribute('href')).toBe(
+    '/#/challenges?view=courses&course=course-id',
+  );
+  expect(host.textContent).toContain('новую версию');
+});
+it('offers a deliberate switch when an older edition has been withdrawn', async () => {
+  const onReload = vi.fn();
+  const start = vi
+    .spyOn(selfStudy, 'start')
+    .mockResolvedValue({ ok: true, status: 200, data: { lastLessonId: null, readLessonIds: [] } });
+  await act(async () =>
+    root.render(
+      createElement(KnowledgeReader, {
+        courseId: 'test',
+        onReload,
+        course: {
+          versionNumber: 1,
+          versionId: 'v1',
+          title: 'Исправленная версия',
+          publishedAt: '2026-01-01',
+          summary: null,
+          sections: [],
+          study: {
+            latestId: 'v2',
+            latestNumber: 2,
+            enrolled: true,
+            canEnroll: true,
+            enrollmentOpen: false,
+            readableIds: [],
+            readLessonIds: [],
+            lastLessonId: null,
+          },
+        },
+      }),
+    ),
+  );
+  expect(start).not.toHaveBeenCalled();
+  await click('Перейти к версии 2');
+  expect(start).toHaveBeenCalledWith('test', 'v2', 'v1');
+  expect(onReload).toHaveBeenCalledOnce();
+});
+
+it('keeps the admin draft when a change to school scope is cancelled', async () => {
+  vi.spyOn(transport, 'call').mockResolvedValue({ ok: true, status: 200, data: { items: [] } });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const onNavigate = vi.fn((_section: string, approve?: () => void) =>
+    requestPortalNavigation(
+      () => true,
+      () => approve?.(),
+    ),
+  );
+  await act(async () =>
+    root.render(
+      createElement(AdminPage, {
+        access: {
+          kind: 'granted',
+          profile: {
+            administrator: true,
+            accountId: 'user',
+            displayName: 'Редактор',
+            principalId: 'principal',
+            activeWorkspaceId: 'school',
+            scopes: [
+              {
+                kind: 'platform',
+                id: null,
+                role: 'platform_admin',
+                title: 'Платформа',
+                permissions: ['administration.open'],
+              },
+              {
+                kind: 'organization',
+                id: 'school',
+                title: 'Школа',
+                role: 'owner',
+                permissions: ['administration.open'],
+              },
+            ],
+          },
+        },
+        section: 'knowledge',
+        onNavigate,
+        onAccessDenied: vi.fn(),
+        onBack: vi.fn(),
+        onRetry: vi.fn(),
+      }),
+    ),
+  );
+  await click('Новая статья');
+  await click('Вставить статью о схемах ASA Lab');
+  const picker = host.querySelector<HTMLSelectElement>('.admin-scope-select select')!;
+  await act(async () => {
+    picker.selectedIndex = 1;
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(picker.selectedIndex).toBe(0);
+  expect(host.querySelector<HTMLInputElement>('.kd-form input')?.value).toBe(
+    electronicsStory.title,
+  );
 });

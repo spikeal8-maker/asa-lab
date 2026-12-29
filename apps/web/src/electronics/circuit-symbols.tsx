@@ -9,10 +9,12 @@ export function symbolOf({ component: c, pins }: Row) {
 
   if (c.componentTypeId?.startsWith('diode-')) return 'VD';
   if (c.kind === 'resistor') return 'R';
-  if (c.componentTypeId?.startsWith('capacitor')) return 'C';
+  if (c.componentTypeId === 'electrolytic-capacitor' || c.componentTypeId?.startsWith('capacitor'))
+    return 'C';
   if (c.kind === 'led' && pins.some((p) => p.pin === 'anode')) return 'HL';
   if (c.kind === 'button' && pins[0]!.pin.slice(0, 4) !== pins[1]!.pin.slice(0, 4)) return 'SB';
   if (c.componentTypeId === 'switch-spst') return 'SA';
+  if (c.componentTypeId === 'piezo-passive-buzzer') return 'HA';
   if (c.kind === 'piezo') return 'BQ';
   return '';
 }
@@ -57,55 +59,120 @@ export function branches(rows: Layout['rows']) {
   }
   return paths;
 }
+// The symbol uses the two branch ends at x = ±30. Keep lettering upright
+// independently of which terminal the layout visits first.
 export function CircuitSymbol({
   kind,
   closed,
   vertical,
+  leadingPin,
+  electrolytic,
+  lit,
 }: {
   kind: string;
   closed: boolean;
   vertical?: boolean;
+  leadingPin?: string;
+  electrolytic?: boolean;
+  lit?: boolean;
 }) {
+  const reverse =
+    kind === 'G'
+      ? leadingPin === 'signal'
+      : /^(BAT-|negative|ground|cathode|minus|K|-)$/.test(leadingPin ?? '');
+  const orient = vertical
+    ? reverse
+      ? 'rotate(-90)'
+      : 'rotate(90)'
+    : reverse
+      ? 'scale(-1 1)'
+      : undefined;
+  const upright = vertical ? (reverse ? 'rotate(90)' : 'rotate(-90)') : orient;
+  return (
+    <g transform={orient} data-symbol={kind}>
+      {symbolPaths(kind, closed, upright, electrolytic, lit)}
+    </g>
+  );
+}
+
+function symbolPaths(
+  kind: string,
+  closed: boolean,
+  upright?: string,
+  electrolytic?: boolean,
+  lit?: boolean,
+) {
   switch (kind) {
     case 'GB':
-      return <path d="M-30 0H-5M-5 -16V16M5 -9V9M5 0H30M-18 -10h8m-4 -4v8" />;
+      return (
+        <>
+          <path d="M-30 0H-4M-4 -16V16M4 0H30M-18 -10h8m-4 -4v8" />
+          <path strokeWidth="4" d="M4 -8V8" />
+        </>
+      );
     case 'R':
       return <path d="M-30 0H-17V-7H17V7H-17V0M17 0H30" />;
     case 'C':
-      return <path d="M-30 0H-4M-4 -14V14M4 -14V14M4 0H30" />;
+      // ГОСТ 2.728-74, table 4. The positive foil is drawn as a hollow plate.
+      return electrolytic ? (
+        <path d="M-30 0H-8M-8 -14H-3V14H-8ZM4 -14V14M4 0H30M-21 -10h8m-4 -4v8" />
+      ) : (
+        <path d="M-30 0H-4M-4 -14V14M4 -14V14M4 0H30" />
+      );
     case 'HL':
     case 'VD':
+      // ГОСТ 2.730-73, table 5. ASA also encloses the indicator in a circle.
       return (
         <>
-          <path d="M-30 0H-11V-12L10 0 -11 12V0M10 -12V12M10 0H30" />
-          {kind === 'HL' && <path d="M0 -12l9 -9h-5m5 0v5M9 -12l9 -9h-5m5 0v5" />}
+          {kind === 'HL' && (
+            <>
+              <circle r="15" fill={lit ? '#ffb5a8' : 'none'} />
+              <path d="M5 -17L12 -24M8 -24H12V-20M15 -11L22 -18M18 -18H22V-14" />
+            </>
+          )}
+          <path d="M-30 0H-8M-8 -9L8 0 -8 9ZM8 -9V9M8 0H30" />
         </>
       );
     case 'SA':
     case 'SB':
+      // ГОСТ 2.755-87, table 3 and 2.721-74, table 6, 13е.
       return (
         <>
-          <path d="M-30 0H-13M13 0H30" />
-          <circle cx="-11" r="2" />
-          <circle cx="11" r="2" />
-          <path d={closed ? 'M-11 0H11' : 'M-11 0L10 -11'} />
-          {kind === 'SB' && <path d="M0 -6V-18m-6 0h12" />}
-        </>
-      );
-    case 'BQ':
-      return <path d="M-30 0H-6V-13H6V13H-6V0M6 0H30M-14 -15V15M14 -15V15" />;
-    default:
-      return (
-        <>
-          <path d="M-30 0H-16M16 0H30" />
-          <circle r="16" />
-          {kind === 'M' ? (
-            <path transform={vertical ? 'rotate(-90)' : undefined} d="M-7 7V-7L0 3 7 -7V7" />
-          ) : (
-            <path d="M-12 0Q-6 -15 0 0T12 0" />
+          <path d="M-30 0H-12M12 0H30M9 -3L15 3M9 3L15 -3" />
+          <path d={closed ? 'M-12 0H12' : 'M-12 0L12 -12'} />
+          {kind === 'SB' && (
+            <g transform={closed ? 'translate(0 6)' : undefined}>
+              <path d="M-8 -17V-21H8V-17" />
+              <path d="M0 -21V-6" strokeDasharray="3 3" />
+            </g>
           )}
         </>
       );
+    case 'BQ':
+      // ГОСТ 2.736-68, table 1. Each lead stops at its electrode.
+      return <path d="M-30 0H-10M-10 -12V12M-4 -12H4V12H-4ZM10 -12V12M10 0H30" />;
+    case 'HA':
+      // ГОСТ 2.741-68, table 4, item 4. The two leads meet the arc.
+      return <path d="M-15 -21H15A15 15 0 0 1 -15 -21ZM-30 0H-9V-9M9 -9V0H30" />;
+    case 'M':
+      // ГОСТ 2.722-68, table 1, items 12 and 13. Brushed DC motor.
+      return (
+        <>
+          <path d="M-30 0H-21M-21 -3H-15V3H-21ZM15 -3H21V3H15ZM21 0H30" />
+          <circle r="15" />
+          <path transform={upright} d="M-6 4V-8L0 1 6 -8V4M-6 8H6" />
+        </>
+      );
+    case 'G':
+      // ГОСТ 2.737-68, table 1. Route the simulator's additional COM lead below.
+      return (
+        <>
+          <path d="M-30 0H-21V20H0V13M-13 -13H13V13H-13ZM13 0H30" />
+          <path transform={upright} d="M6 -5A7 8 0 1 0 6 5V0H0" />
+        </>
+      );
+    default:
+      return null;
   }
 }
 
