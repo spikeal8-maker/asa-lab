@@ -1,5 +1,14 @@
 import {
+  ARDUINO_INDICATOR_ON_VOLTS,
+  FAST_PHASE_MICROSECONDS,
+  confirmPulse,
+  earliestHeldChange,
   filledOpticalPhase,
+  heldValue,
+  holdsVisibleValue,
+  sampleShortPulse,
+  type HeldHistory,
+  type HeldPresentationSample,
   PulseLayout,
   shouldHoldPulse,
   type OpticalPulse,
@@ -22,11 +31,6 @@ import type { SolveResult } from '../api';
 // A complete observation can be 25 ms apart. Two distinct phases must each fit
 // the available cadence; the monitor's frame rate cannot restore omitted states.
 export const LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS = 25_000;
-// Optical averaging is separate from the complete-observation producer cadence.
-// A 20 ms held phase is visible at 60 Hz; genuinely sub-frame cycles retain
-// their integrated brightness from actual complete electrical history.
-const FAST_PHASE_MICROSECONDS = 16_667;
-const ARDUINO_INDICATOR_ON_VOLTS = 2.5;
 // Two complete cycles plus the current phase, including near the cadence limit.
 const HISTORY_MICROSECONDS = 5 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS;
 const MAX_HISTORY_SAMPLES = 513;
@@ -87,68 +91,6 @@ export function sameOpticalFrame(left: LedPresentationFrame, right: LedPresentat
     left.arduinoLStates.size === right.arduinoLStates.size &&
     [...left.arduinoLStates].every(([id, value]) => right.arduinoLStates.get(id) === value)
   );
-}
-
-type HeldPresentationSample = ElectronicsLedTemporalSample | ElectronicsArduinoIndicatorSample;
-
-interface HeldHistory<T extends HeldPresentationSample> {
-  readonly samples: readonly T[];
-  readonly completeSince: number;
-}
-
-function heldValue(sample: HeldPresentationSample): number {
-  return 'voltage' in sample ? sample.voltage : sample.brightness;
-}
-
-function opticalLevel(sample: HeldPresentationSample): number {
-  return 'voltage' in sample
-    ? Number(sample.voltage >= ARDUINO_INDICATOR_ON_VOLTS)
-    : Math.round(sample.brightness);
-}
-
-// Both external LEDs and the board indicator can be the only output
-// that changed twice between two display opportunities.
-function earliestHeldChange(
-  samples: readonly HeldPresentationSample[],
-  shown: number,
-  cursor: number,
-  target: number,
-  earliest: number,
-): number {
-  let phase = samples[0]!;
-  let level = opticalLevel(phase);
-  for (const sample of samples) {
-    if (sample.atMicroseconds > target) break;
-    const next = opticalLevel(sample);
-    if (next > 0 === level > 0) continue;
-    const start = phase.atMicroseconds;
-    if (
-      start > cursor &&
-      start < earliest &&
-      sample.atMicroseconds - start >= FAST_PHASE_MICROSECONDS &&
-      level !== shown
-    )
-      return start;
-    phase = sample;
-    level = next;
-  }
-  return earliest;
-}
-
-function holdsVisibleValue(
-  { samples, completeSince }: HeldHistory<HeldPresentationSample>,
-  start: number,
-  end: number,
-): boolean {
-  if (completeSince > start || samples.at(-1)!.atMicroseconds < end) return false;
-  let initial: number | undefined;
-  for (const sample of samples) {
-    if (sample.atMicroseconds >= end) break;
-    const value = opticalLevel(sample);
-    if (sample.atMicroseconds <= start) initial = value;
-    else if (value !== initial) return false;
-  }
-  return initial !== undefined;
 }
 
 function sameState(left: HeldPresentationSample, right: HeldPresentationSample) {
@@ -334,8 +276,7 @@ export class LedTemporalPresentation {
   private firstRafAfterCommit: number | null = null;
   private paintDeferred = false;
   private opticalTransitions: 0 | 1 | 2 = 0;
-  private pulse: (OpticalPulse & { rawSkew?: number }) | null = null;
-  private paintTail: number | null = null;
+  private pulse: OpticalPulse | null = null;
 
   /** Reanchor only this host adapter; pending frames retain their original ACK. */
   setPlaybackRate(rate: number, wallMicroseconds: number): void {
@@ -449,7 +390,6 @@ export class LedTemporalPresentation {
     this.paintDeferred = false;
     this.opticalTransitions = 0;
     this.pulse = null;
-    this.paintTail = null;
     this.g++;
   }
 
@@ -768,7 +708,6 @@ export class LedTemporalPresentation {
     this.rafStarted = wallMicroseconds;
     if (this.j && this.firstRafAfterCommit === null) this.firstRafAfterCommit = wallMicroseconds;
     if (this.h === this.elapsedAckSlot) {
-      this.paintTail = null;
       this.pulse = this.j && this.shortPulseAt(this.j.atMicroseconds, wallMicroseconds);
       return null;
     }
@@ -888,70 +827,22 @@ export class LedTemporalPresentation {
     this.elapsedFrame = null;
   }
 
-  // For pulses just above one refresh, a delayed receipt can repeatedly
-  // give the extra frame to the same level. Compare actual display times
-  // with the solved edge times. Never count an out-of-RAF commit as visible
-  // before its reserved refresh.
   private shortPulseAt(cursor: number, wall: number) {
     if (this.c.size !== 1 || !this.b.size || this.displays.size || this.pacingChanged || this.l)
       return null;
     const indicator = this.c.values().next().value!;
-    const { samples } = indicator;
-    let i = samples.length - 1;
-    while (i >= 0 && samples[i]!.atMicroseconds > cursor) i--;
-    if (i < 0) return null;
-    const high = samples[i]!.voltage >= ARDUINO_INDICATOR_ON_VOLTS;
-    while (i > 0 && samples[i - 1]!.voltage >= ARDUINO_INDICATOR_ON_VOLTS === high) i--;
-    const edge = samples[i]!.atMicroseconds;
-    if (!i || edge <= indicator.completeSince) return null;
-    const start = { edge, wall, high, skew: 0, visible: 0, duration: 0 };
-    const last = this.pulse;
-    if (!last || last.high === high) return start;
-    const duration = edge - last.edge;
-    const visible = wall - last.wall;
-    if (
-      duration < FAST_PHASE_MICROSECONDS ||
-      duration >= 2 * FAST_PHASE_MICROSECONDS ||
-      visible <= 0 ||
-      visible > 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS ||
-      !holdsVisibleValue(indicator, last.edge, edge)
-    )
-      return start;
-    for (const history of this.b.values())
-      if (
-        !holdsVisibleValue(history, last.edge, edge) ||
-        (cursor > edge && !holdsVisibleValue(history, edge, cursor))
-      )
-        return start;
-    const skew = last.skew + (last.high ? 1 : -1) * (visible - duration);
-    return {
-      edge,
+    return sampleShortPulse(
+      indicator,
+      this.b.values(),
+      this.pulse,
+      cursor,
       wall,
-      high,
-      visible,
-      duration,
-      rawSkew: skew,
-      skew: Math.max(-2 * FAST_PHASE_MICROSECONDS, Math.min(2 * FAST_PHASE_MICROSECONDS, skew)),
-    };
+      LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS,
+    );
   }
 
-  // A commit between frames and a synchronous one have different mount
-  // times. Compare both levels at the same verified post-render boundary.
   confirmVisiblePulse(frame: LedPresentationFrame, wall: number): void {
-    const pulse = this.pulse;
-    if (!pulse || this.paintTail !== null || frame !== this.j || this.h !== this.i) return;
-    const tail = wall - pulse.wall;
-    if (!(tail >= 0 && tail < FAST_PHASE_MICROSECONDS)) return;
-    this.paintTail = tail;
-    pulse.wall = wall;
-    if (!pulse.duration) return;
-    pulse.visible += tail;
-    // A paint can bring the provisional error back inside the two-frame cap.
-    const skew = (pulse.rawSkew ?? pulse.skew) + (pulse.high ? -tail : tail);
-    pulse.skew = Math.max(
-      -2 * FAST_PHASE_MICROSECONDS,
-      Math.min(2 * FAST_PHASE_MICROSECONDS, skew),
-    );
+    if (this.pulse && frame === this.j && this.h === this.i) confirmPulse(this.pulse, wall);
   }
 
   private balanceShortPulse(target: number, wall: number, betweenFrames: boolean): boolean {
@@ -960,7 +851,7 @@ export class LedTemporalPresentation {
     // A between-frame offer can mount now but will only be seen on the next refresh.
     // Charge that wait to the visibility estimate alone, never to the electrical cursor.
     const wait =
-      betweenFrames && this.paintTail !== null && this.rafStarted !== null
+      betweenFrames && last.paintTail !== undefined && this.rafStarted !== null
         ? Math.max(0, this.rafStarted + FAST_PHASE_MICROSECONDS - wall)
         : 0;
     const next = this.shortPulseAt(target, wall + wait);
@@ -982,7 +873,7 @@ export class LedTemporalPresentation {
         this.e.w +
         this.e.m -
         next.edge +
-        (this.i === this.elapsedAckSlot ? 0 : (this.paintTail ?? 0)),
+        (this.i === this.elapsedAckSlot ? 0 : (last.paintTail ?? 0)),
       frame: FAST_PHASE_MICROSECONDS,
     });
   }
@@ -1217,7 +1108,6 @@ export class LedTemporalPresentation {
   }
 
   private recordPulse(frame: LedPresentationFrame, wall: number) {
-    this.paintTail = null;
     this.pulse = this.shortPulseAt(frame.atMicroseconds, wall);
     this.layout.record(this.pulse, wall - (this.rafStarted ?? wall), FAST_PHASE_MICROSECONDS);
   }

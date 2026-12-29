@@ -15,6 +15,7 @@ import {
 } from '@asa-lab/electronics/engine';
 import type { SolveResult } from '../../api';
 import { ArduinoHostWake } from '../simulation-pacing';
+import { confirmPulse, sampleShortPulse } from '../led-pulse-balance';
 import {
   LedTemporalPresentation,
   ELECTRONICS_CLASSROOM_PACE,
@@ -1042,6 +1043,32 @@ describe('one early elapsed optical phase', () => {
       expect(Math.abs(active / (shown[20]! - shown[0]!) - 0.5)).toBeLessThan(0.05);
     },
   );
+
+  it.each([false, true])('caps cumulative skew only after the actual render (HIGH=%s)', (high) => {
+    const sign = high ? 1 : -1;
+    const indicator = {
+      completeSince: 0,
+      samples: [
+        { atMicroseconds: 1, voltage: high ? 0 : 5 },
+        { atMicroseconds: 20_001, voltage: high ? 5 : 0 },
+      ],
+    };
+    const previous = {
+      edge: 1,
+      wall: 30_000,
+      high: !high,
+      skew: sign * 30_000,
+      visible: 0,
+      duration: 0,
+    };
+    const pulse = sampleShortPulse(indicator, [], previous, 20_001, 40_000, 25_000)!;
+    expect(pulse.skew).toBe(sign * 33_334);
+    confirmPulse(pulse, 48_000);
+    expect(pulse.skew).toBe(sign * 32_000);
+    expect(pulse.visible).toBe(18_000);
+    confirmPulse(pulse, 51_000);
+    expect(pulse.skew).toBe(sign * 32_000);
+  });
 
   it('keeps a late 20 ms edge after a slow synchronous SVG commit', () => {
     const presenter = withDarkFrame();
