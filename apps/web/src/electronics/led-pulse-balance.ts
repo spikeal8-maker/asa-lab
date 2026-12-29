@@ -242,11 +242,26 @@ export function shouldHoldPulse({
     !betweenFrames && !elapsedAck && loss > 0 && short
       ? Math.max(frame / 2, frame - 2 * loss)
       : next.duration;
+  const skew = (last.high ? next.skew : -next.skew) + cost;
+  // Near two refreshes per phase, two equally short levels cancel in
+  // signed skew. Consider a spare refresh only if it brings both the
+  // phase and the whole cycle closer to their solved lengths. A long
+  // preceding level must still allow catch-up unless duty also improves.
+  const phaseDeficit = next.duration - next.visible - cost;
+  const cycleDeficit = phaseDeficit + last.duration - last.visible;
+  // A commit time alone cannot establish that the previous phase was
+  // actually short. Wait for its post-render observation before balancing.
+  const balanceCycle =
+    last.paintTail !== undefined &&
+    Math.min(last.duration, next.duration) >= 1.5 * frame &&
+    phaseDeficit > frame / 2 &&
+    cycleDeficit > frame / 2 &&
+    (last.visible < last.duration || skew < -frame / 2);
   return (
     next.visible > 0 &&
     next.visible + cost < next.duration &&
     next.visible + last.visible <= next.duration + last.duration &&
     lateness + (early ? 0 : reserve) < frame + recovery &&
-    (last.high ? next.skew : -next.skew) + cost < -threshold
+    (skew < -threshold || balanceCycle)
   );
 }

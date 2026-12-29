@@ -946,8 +946,16 @@ export class LedTemporalPresentation {
     // An inter-frame ACK reserves the next refresh without a synchronous
     // mount there. Its measured post-RAF paint still uses part of that slot.
     // Charge it once, separately from any synchronous layout in this phase.
-    const firstCost =
+    const slotCost =
       (this.i === this.elapsedAckSlot ? 0 : this.layout.last) + (this.pulse?.paintTail ?? 0);
+    // Beyond the short-pulse history window a steady level can still have
+    // an expensive SVG mount. Use its cost only after a synchronous commit
+    // and a real post-render witness. A reserved RAF omits the mount itself.
+    const measuredSteadySlot =
+      to - from > HISTORY_MICROSECONDS &&
+      this.i !== this.elapsedAckSlot &&
+      this.pulse?.paintTail !== undefined;
+    const lateBy = wall - transitionWall;
     if (
       path === 'raf' &&
       established &&
@@ -955,10 +963,10 @@ export class LedTemporalPresentation {
       to - from > 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
       mounted + FAST_PHASE_MICROSECONDS < to - from &&
       mounted + 2 * FAST_PHASE_MICROSECONDS >= to - from &&
-      // A late first refresh leaves less than a full interval for mounting
-      // the next SVG. Split only the remaining budget between the two slots.
-      wall - transitionWall <
-        (first ? (FAST_PHASE_MICROSECONDS - firstCost) / 2 : FAST_PHASE_MICROSECONDS / 3)
+      // Keep the steady hold limit and only split the remaining time
+      // between two refreshes if the next mount also fits.
+      (first || lateBy < FAST_PHASE_MICROSECONDS / 3) &&
+      (!(first || measuredSteadySlot) || lateBy < (FAST_PHASE_MICROSECONDS - slotCost) / 2)
     )
       return true;
     if (path === 'raf' && first) return false;

@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 const checker = fileURLToPath(new URL('./public-electronics-emitted-graph.mjs', import.meta.url));
 const entry = 'src/projects-public/ElectronicsPublicationScene.tsx';
 
-test('canonical Worker admission lists the exact Arduino clock and stable-loop helpers', () => {
+test('canonical Worker admission lists the exact Arduino clock, expression and text helpers', () => {
   const admission = JSON.parse(
     readFileSync(new URL('./public-electronics-worker-modules.json', import.meta.url), 'utf8'),
   );
@@ -21,9 +21,12 @@ test('canonical Worker admission lists the exact Arduino clock and stable-loop h
   assert.ok(admission.modules.includes('contexts/electronics/domain/arduino-clock-admission.ts'));
   assert.ok(admission.modules.includes('contexts/electronics/domain/arduino-stable-loop.ts'));
   assert.ok(admission.modules.includes('contexts/electronics/domain/arduino-program-runtime.ts'));
+  assert.ok(admission.modules.includes('contexts/electronics/domain/arduino-expressions.ts'));
+  assert.ok(admission.modules.includes('contexts/electronics/domain/arduino-text.ts'));
   assert.equal(new Set(admission.modules).size, admission.modules.length);
   for (const forbidden of [
     'apps/web/src/electronics/ArduinoCodePanel.tsx',
+    'apps/web/src/electronics/ArduinoBlocksEditor.tsx',
     'apps/web/src/electronics/use-electronics-workbench.ts',
     'contexts/electronics/domain/unapproved-runtime.ts',
   ])
