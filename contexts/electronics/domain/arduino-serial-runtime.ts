@@ -21,6 +21,8 @@ export interface ArduinoSerialState {
   readonly begun: boolean;
   readonly baudRate?: number | undefined;
   readonly nextTxSequence: number;
+  /** Incomplete UTF-8 suffix from one or more byte-sized Serial.print calls. */
+  readonly txPrefix?: string | undefined;
   readonly tx: readonly ArduinoSerialTxEntry[];
   readonly nextRxSequence?: number | undefined;
   readonly rx?: readonly ArduinoSerialRxEntry[] | undefined;
@@ -35,6 +37,11 @@ export function isArduinoSerialState(value: unknown): value is ArduinoSerialStat
   const state = value as Partial<ArduinoSerialState>;
   if (
     state.version !== 1 ||
+    (state.txPrefix !== undefined &&
+      (typeof state.txPrefix !== 'string' ||
+        !/^(?:[\xc2-\xdf]|[\xe0-\xef][\x80-\xbf]?|[\xf0-\xf4][\x80-\xbf]{0,2})$/.test(
+          state.txPrefix,
+        ))) ||
     typeof state.begun !== 'boolean' ||
     !Number.isSafeInteger(state.nextTxSequence) ||
     (state.nextTxSequence ?? -1) < 0 ||
@@ -118,6 +125,10 @@ export function appendArduinoSerialTx(
     throw new RangeError('Serial TX timestamp must be a non-negative canonical microsecond.');
   if (!state.begun) return state;
 
+  if (state.txPrefix && (text || newline)) {
+    text = '\ufffd' + text;
+    state = { ...state, txPrefix: undefined };
+  }
   const payload = newline
     ? `${text.slice(0, ARDUINO_SERIAL_TX_TEXT_LIMIT - 1)}\n`
     : text.slice(0, ARDUINO_SERIAL_TX_TEXT_LIMIT);
@@ -130,6 +141,29 @@ export function appendArduinoSerialTx(
   if (tx.length > ARDUINO_SERIAL_TX_HISTORY_LIMIT)
     tx.splice(0, tx.length - ARDUINO_SERIAL_TX_HISTORY_LIMIT);
   return { ...state, nextTxSequence: state.nextTxSequence + 1, tx };
+}
+
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+
+export function appendArduinoSerialBytes(
+  state: ArduinoSerialState,
+  atMicroseconds: number,
+  bytes: string,
+  newline: boolean,
+): ArduinoSerialState {
+  if (!isArduinoSerialState(state)) throw new TypeError('Invalid Arduino Serial state.');
+  if (!state.begun) return state;
+  const all = (state.txPrefix ?? '') + bytes;
+  // Only a trailing incomplete code point can be completed by the next print.
+  const prefix = newline
+    ? ''
+    : (/(?:[\xc2-\xdf]|[\xe0-\xef][\x80-\xbf]?|[\xf0-\xf4][\x80-\xbf]{0,2})$/.exec(all)?.[0] ?? '');
+  const complete = all.slice(0, all.length - prefix.length);
+  const text = decoder.decode(Uint8Array.from(complete, (c) => c.charCodeAt(0)));
+  const current = state.txPrefix ? { ...state, txPrefix: undefined } : state;
+  const next =
+    prefix && !text ? current : appendArduinoSerialTx(current, atMicroseconds, text, newline);
+  return prefix ? { ...next, txPrefix: prefix } : next;
 }
 
 function utf8Bytes(text: string): readonly number[] {
@@ -199,18 +233,18 @@ export function splitArduinoSerialArguments(source: string): readonly string[] {
   const parts: string[] = [];
   let start = 0;
   let depth = 0;
-  let quote = false;
+  let quote = '';
   let escaped = false;
   for (let index = 0; index < source.length; index += 1) {
     const character = source[index] ?? '';
     if (quote) {
       if (escaped) escaped = false;
       else if (character === '\\') escaped = true;
-      else if (character === '"') quote = false;
+      else if (character === quote) quote = '';
       continue;
     }
-    if (character === '"') {
-      quote = true;
+    if (character === '"' || character === "'") {
+      quote = character;
       continue;
     }
     if (character === '(') depth += 1;
@@ -245,6 +279,7 @@ export function parseArduinoSerialStringLiteral(source: string): string | null {
       r: '\r',
       t: '\t',
       '"': '"',
+      "'": "'",
       '\\': '\\',
     };
     if (!Object.hasOwn(replacements, escaped))

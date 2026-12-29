@@ -2499,6 +2499,45 @@ describe('mounted workbench LED temporal display', () => {
     },
   );
 
+  it.each(['running', 'stop', 'restart'])(
+    'keeps the first two LED refreshes clear of the toolbar after an early ACK (%s)',
+    async (action) => {
+      const idle = vi.fn<typeof requestIdleCallback>(() => 42);
+      const cancel = vi.fn();
+      vi.stubGlobal('requestIdleCallback', idle);
+      vi.stubGlobal('cancelIdleCallback', cancel);
+      await mount();
+      await act(async () => workbench.toggleSimulation());
+      const dark = { atMicroseconds: 0, brightness: 0, current: 0 };
+      const lit = { atMicroseconds: 2, brightness: 80, current: 0.01 };
+      const input = worker().start.mock.calls[0]![1] as SchematicDocument;
+      await act(async () => worker().callbacks!.onPreflightAssets!(observed([lit]).result, input));
+      await receive(observed([dark]), true);
+      await loadMountedImages();
+      await frame(9);
+      await tick(2);
+      await receive(observed([dark, lit, { ...lit, atMicroseconds: 1000 }]));
+      await frame(5);
+      await loadMountedImages();
+      await frame(5);
+      assertCommitted(80, 'lit');
+      await tick(5);
+      expect(workbench.simulationStatus).toBe('starting');
+      expect(workbench.simulationRunning).toBe(true);
+      expect(workbench.simulationTimeMs).toBe(1);
+      expect(idle).not.toHaveBeenCalled();
+      await frame(24);
+      expect(idle).toHaveBeenCalledTimes(1);
+      const [publish, options] = idle.mock.calls[0]!;
+      expect(options?.timeout).toBe(50);
+      if (action === 'stop') await act(async () => workbench.toggleSimulation());
+      if (action === 'restart') await act(async () => worker().callbacks!.onGenerationPending!());
+      if (action !== 'running') expect(cancel).toHaveBeenCalledWith(42);
+      await act(async () => publish({ didTimeout: false, timeRemaining: () => 12 }));
+      expect(workbench.simulationStatus === 'running').toBe(action === 'running');
+    },
+  );
+
   it('finishes the deferred startup status when Suspense temporarily hides the first LED frame', async () => {
     const scene = () => createElement(Suspense, { fallback: 'pending' }, createElement(Probe));
     await act(async () => root.render(scene()));

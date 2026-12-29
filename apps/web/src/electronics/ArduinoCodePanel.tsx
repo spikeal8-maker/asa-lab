@@ -1,13 +1,11 @@
 import { MobileCodeHandle } from './MobileCodeHandle';
-import { activeArduinoGraph } from './arduino-pin-inputs';
-import { ARDUINO_DIGITAL_PIN_OPTIONS } from './arduino-block-schema';
-import { arduinoPinSetup } from './arduino-output-pins';
+import type { ArduinoWorkspaceHandle } from './ArduinoBlocksEditor';
+import type { ArduinoBlockCategory } from './arduino-blocks';
 import {
-  ARDUINO_SCRATCH_THEME,
-  ARDUINO_WORKSPACE_PLUGINS,
-  configureArduinoPaletteScroll,
-  configureArduinoConnections,
-} from './arduino-block-ui';
+  readArduinoProgramState,
+  type ArduinoCodeMode,
+  type ArduinoProgramState,
+} from './arduino-program-state';
 import {
   useCallback,
   useEffect,
@@ -20,37 +18,14 @@ import {
   type PointerEvent,
   type CSSProperties,
   type ReactNode,
-  type MutableRefObject,
   type Ref,
 } from 'react';
-import { createPortal } from 'react-dom';
-import * as ScratchBlocks from 'scratch-blocks';
 import {
   analyseArduinoSourceSupport,
   arduinoSourceHasUnsupportedFeatures,
   type ArduinoSourceSupportDiagnostic,
 } from '@asa-lab/electronics';
-import scratchSpritesUrl from '../../node_modules/scratch-blocks/media/sprites.png?url';
-import scratchZoomInUrl from '../../node_modules/scratch-blocks/media/zoom-in.svg?url';
-import scratchZoomOutUrl from '../../node_modules/scratch-blocks/media/zoom-out.svg?url';
-import scratchZoomResetUrl from '../../node_modules/scratch-blocks/media/zoom-reset.svg?url';
 import type { ProductionStateValue, SchematicComponent } from '../api';
-import {
-  ARDUINO_CREATE_VARIABLE_CALLBACK,
-  applyArduinoBlockDefaults,
-  arduinoDeleteVariableCallback,
-  arduinoRenameVariableCallback,
-  createDefaultArduinoBlocks,
-  generateArduinoCode,
-  migrateLegacyArduinoWorkspaceState,
-  readArduinoProgramState,
-  registerArduinoBlocks,
-  toolboxForCategory,
-  type ArduinoBlockCategory,
-  type ArduinoCodeMode,
-  type ArduinoProgramState,
-  type ArduinoVariableChoice,
-} from './arduino-blocks';
 import {
   arduinoCompletionsAt,
   insertArduinoCompletion,
@@ -67,6 +42,29 @@ import {
   type ArduinoSnippetDropTarget,
 } from './arduino-command-reference';
 import type { ElectronicsWorkbenchController } from './use-electronics-workbench';
+
+type BlocksEditor = typeof import('./ArduinoBlocksEditor');
+let loadedBlocks: BlocksEditor | undefined;
+let pendingBlocks: Promise<BlocksEditor> | undefined;
+
+function loadBlocksEditor(): Promise<BlocksEditor> {
+  return (pendingBlocks ??= import('./ArduinoBlocksEditor').then(
+    (editor) => {
+      loadedBlocks = editor;
+      return editor;
+    },
+    (error: unknown) => {
+      pendingBlocks = undefined;
+      throw error;
+    },
+  ));
+}
+
+export async function warmArduinoBlocks(
+  properties: SchematicComponent['stateProperties'],
+): Promise<void> {
+  if (readArduinoProgramState(properties).mode !== 'text') await loadBlocksEditor();
+}
 
 const CATEGORY_ITEMS: readonly {
   id: ArduinoBlockCategory;
@@ -131,90 +129,6 @@ function initialArduinoAutocomplete(): boolean {
 function responsiveFlyoutScale(flyoutWidth: number, userScale: number): number {
   const fittedBase = Math.min(0.75, Math.max(0.45, (0.675 * flyoutWidth) / 330));
   return Math.min(1.18, Math.max(0.42, fittedBase * ARDUINO_PALETTE_VISUAL_BASELINE * userScale));
-}
-
-type ArduinoBlockContextMenu = {
-  readonly blockId: string;
-  readonly x: number;
-  readonly y: number;
-  readonly blockCount: number;
-};
-
-type ArduinoVariablePrompt = {
-  readonly title: string;
-  readonly message: string;
-  readonly value: string;
-  readonly submitLabel: string;
-};
-
-type ArduinoVariablePromptCallback = (
-  variableName: string,
-  additionalVariables: string[],
-  options?: { scope?: string; isCloud?: boolean },
-) => void;
-
-function arduinoVariableChoices(
-  workspace: ScratchBlocks.Workspace,
-): readonly ArduinoVariableChoice[] {
-  return workspace
-    .getVariablesOfType(ScratchBlocks.SCALAR_VARIABLE_TYPE)
-    .map((variable) => ({ id: variable.getId(), name: variable.getName() }))
-    .sort((left, right) =>
-      left.name === right.name ? 0 : left.name.toLowerCase() < right.name.toLowerCase() ? -1 : 1,
-    );
-}
-
-function blockStackCount(block: ScratchBlocks.Block): number {
-  return block.getDescendants(false).filter((descendant) => !descendant.isShadow()).length;
-}
-
-function applyScratchMediaAssets(host: HTMLElement): void {
-  const setImage = (selector: string, url: string): void => {
-    for (const image of host.querySelectorAll<SVGImageElement>(selector)) {
-      image.setAttribute('href', url);
-      image.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', url);
-    }
-  };
-  setImage('.blocklyZoomIn image', scratchZoomInUrl);
-  setImage('.blocklyZoomOut image', scratchZoomOutUrl);
-  setImage('.blocklyZoomReset image', scratchZoomResetUrl);
-  setImage('.blocklyTrash image', scratchSpritesUrl);
-}
-
-function keepWorkspaceClearOfFlyout(
-  workspace: ScratchBlocks.WorkspaceSvg,
-  flyoutWidth: number,
-): void {
-  const blocks = workspace.getTopBlocks(false);
-  if (blocks.length === 0) return;
-  const left = Math.min(...blocks.map((block) => block.getRelativeToSurfaceXY().x));
-  const target = flyoutWidth / workspace.scale + 42;
-  if (left >= target) return;
-  const shift = target - left;
-  for (const block of blocks) block.moveBy(shift, 0);
-}
-
-function centerArduinoProgram(workspace: ScratchBlocks.WorkspaceSvg): void {
-  workspace.markFocused();
-  workspace.beginCanvasTransition();
-  workspace.setScale(workspace.options.zoomOptions.startScale);
-
-  const blocks = workspace.getTopBlocks(false);
-  if (blocks.length === 0) {
-    workspace.scrollCenter();
-  } else {
-    const bounds = workspace.getBlocksBoundingBox();
-    const metrics = workspace.getMetrics();
-    const flyoutWidth = workspace.getFlyout()?.getWidth() ?? 0;
-    const centreX = ((bounds.left + bounds.right) / 2) * workspace.scale;
-    const centreY = ((bounds.top + bounds.bottom) / 2) * workspace.scale;
-    workspace.scroll(
-      -(centreX - metrics.viewWidth / 2) + flyoutWidth / 2,
-      -(centreY - metrics.viewHeight / 2),
-    );
-  }
-
-  window.setTimeout(() => workspace.endCanvasTransition(), 500);
 }
 
 function HorizontalResizeHandle({
@@ -299,40 +213,6 @@ const MODE_LABELS: Record<ArduinoCodeMode, string> = {
   text: 'Текст',
 };
 
-function withSavedArduinoWorkspace<T>(
-  json: string,
-  read: (workspace: ScratchBlocks.Workspace) => T,
-): T {
-  registerArduinoBlocks();
-  const workspace = new ScratchBlocks.Workspace();
-  try {
-    loadSavedArduinoWorkspace(json, workspace);
-    applyArduinoBlockDefaults(workspace);
-    return read(workspace);
-  } finally {
-    workspace.dispose();
-  }
-}
-
-function loadSavedArduinoWorkspace(json: string, workspace: ScratchBlocks.Workspace): void {
-  const state = JSON.parse(json);
-  if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error();
-  const migrated = migrateLegacyArduinoWorkspaceState(state);
-  const { Events, utils } = ScratchBlocks;
-  const group = Events.getGroup();
-  const recordUndo = Events.getRecordUndo();
-  try {
-    ScratchBlocks.serialization.workspaces.load(migrated, workspace);
-  } catch (error) {
-    // Blockly's loader only restores these on success.
-    Events.setGroup(group);
-    Events.setRecordUndo(recordUndo);
-    utils.dom.stopTextWidthCache();
-    if (workspace instanceof ScratchBlocks.WorkspaceSvg) workspace.setResizesEnabled(true);
-    throw error;
-  }
-}
-
 function isArduino(component: SchematicComponent): boolean {
   return component.componentTypeId === 'arduino-uno' || component.variantId === 'arduino-uno';
 }
@@ -377,476 +257,6 @@ function ChevronDown(): JSX.Element {
   );
 }
 
-type ArduinoWorkspaceHandle = {
-  readonly workspace: ScratchBlocks.Workspace | null;
-  flushPendingPublication: () => void;
-};
-
-function resizeVisibleArduinoWorkspace(
-  workspace: ScratchBlocks.WorkspaceSvg,
-  host: HTMLElement,
-): void {
-  // A retained editor can be in a hidden tab. Resizing it to zero clamps the
-  // native scroll position and loses the learner's view on the next reveal.
-  if (host.clientWidth > 0 && host.clientHeight > 0) ScratchBlocks.svgResize(workspace);
-}
-
-export function ScratchWorkspace({
-  initialWorkspace,
-  initialize = false,
-  inputPins,
-  programWorkspaceRef,
-  category,
-  flyoutWidth,
-  paletteScale,
-  onChange,
-  onError,
-}: {
-  initialWorkspace: string;
-  initialize?: boolean;
-  inputPins: readonly string[];
-  programWorkspaceRef: MutableRefObject<ArduinoWorkspaceHandle | null>;
-  category: ArduinoBlockCategory;
-  flyoutWidth: number;
-  paletteScale: number;
-  onChange: (workspaceJson: string, source: string) => void;
-  onError?: (message: string) => void;
-}): JSX.Element {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const workspaceRef = useRef<ScratchBlocks.WorkspaceSvg | null>(null);
-  const changeRef = useRef(onChange);
-  const flyoutWidthRef = useRef(flyoutWidth);
-  const paletteScaleRef = useRef(paletteScale);
-  const categoryRef = useRef(category);
-  const inputPinsRef = useRef(inputPins);
-  const refreshToolboxRef = useRef<(() => void) | null>(null);
-  const variablePromptCallbackRef = useRef<ArduinoVariablePromptCallback | null>(null);
-  const [blockContextMenu, setBlockContextMenu] = useState<ArduinoBlockContextMenu | null>(null);
-  const [variablePrompt, setVariablePrompt] = useState<ArduinoVariablePrompt | null>(null);
-  changeRef.current = onChange;
-  flyoutWidthRef.current = flyoutWidth;
-  paletteScaleRef.current = paletteScale;
-  categoryRef.current = category;
-  inputPinsRef.current = inputPins;
-
-  useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
-    registerArduinoBlocks();
-    const workspace = ScratchBlocks.inject(host, {
-      // Scratch creates image hrefs synchronously inside inject. Vite preserves
-      // the four pinned vendor filenames together; configure their local base
-      // before creation, rather than relying on the later DOM refresh.
-      media: new URL('.', new URL(scratchZoomInUrl, document.baseURI)).href,
-      toolbox: toolboxForCategory(category, [], paletteScale),
-      scratchTheme: ScratchBlocks.ScratchBlocksTheme.CLASSIC,
-      theme: ARDUINO_SCRATCH_THEME,
-      trashcan: true,
-      sounds: false,
-      plugins: ARDUINO_WORKSPACE_PLUGINS,
-      scrollbars: true,
-      zoom: {
-        controls: true,
-        wheel: true,
-        startScale: host.clientWidth <= 600 ? 0.62 : 0.86,
-        maxScale: 1.5,
-        minScale: 0.16,
-        scaleSpeed: 1.1,
-      },
-      move: { scrollbars: true, drag: true, wheel: true },
-    });
-    configureArduinoConnections(workspace);
-    const flyout = workspace.getFlyout() as
-      | (ScratchBlocks.VerticalFlyout & {
-          getWidth: () => number;
-          getFlyoutScale: () => number;
-          reflow: () => void;
-        })
-      | null;
-    if (flyout) {
-      Object.defineProperty(flyout, 'getWidth', {
-        configurable: true,
-        value: () => flyoutWidthRef.current,
-      });
-      Object.defineProperty(flyout, 'getFlyoutScale', {
-        configurable: true,
-        value: () => paletteScaleRef.current,
-      });
-      flyout.getWorkspace().setScale(paletteScaleRef.current);
-      flyout.reflow();
-    }
-    configureArduinoPaletteScroll(workspace);
-    workspaceRef.current = workspace;
-    document.documentElement.classList.add('arduino-block-editor-active');
-
-    const refreshToolbox = (): void => {
-      const variables = arduinoVariableChoices(workspace);
-      for (const variable of variables) {
-        workspace.registerButtonCallback(arduinoRenameVariableCallback(variable.id), () => {
-          const current = workspace.getVariableMap().getVariableById(variable.id);
-          if (current) {
-            ScratchBlocks.ScratchVariables.renameVariable(
-              workspace,
-              current as Parameters<typeof ScratchBlocks.ScratchVariables.renameVariable>[1],
-            );
-          }
-        });
-        workspace.registerButtonCallback(arduinoDeleteVariableCallback(variable.id), () => {
-          const current = workspace.getVariableMap().getVariableById(variable.id);
-          if (current) ScratchBlocks.Variables.deleteVariable(workspace, current);
-        });
-      }
-      workspace.updateToolbox(
-        toolboxForCategory(categoryRef.current, variables, paletteScaleRef.current),
-      );
-      workspace.getFlyout()?.reflow();
-      resizeVisibleArduinoWorkspace(workspace, host);
-    };
-    refreshToolboxRef.current = refreshToolbox;
-
-    ScratchBlocks.ScratchVariables.setPromptHandler((message, defaultValue, callback, title) => {
-      variablePromptCallbackRef.current = callback;
-      setVariablePrompt({
-        title: title || 'Переменная',
-        message,
-        value: defaultValue,
-        submitLabel: defaultValue.trim() ? 'Сохранить' : 'Создать',
-      });
-    });
-    workspace.registerButtonCallback(ARDUINO_CREATE_VARIABLE_CALLBACK, (button) => {
-      window.requestAnimationFrame(() => {
-        window.setTimeout(() => {
-          ScratchBlocks.ScratchVariables.createVariable(
-            button.getTargetWorkspace(),
-            undefined,
-            ScratchBlocks.SCALAR_VARIABLE_TYPE,
-          );
-        }, 0);
-      });
-    });
-
-    let usableWorkspace = true;
-    // Blockly queues load events, so attaching the listener later is insufficient.
-    ScratchBlocks.Events.disable();
-    try {
-      if (initialize) {
-        createDefaultArduinoBlocks(workspace);
-      } else if (initialWorkspace) {
-        loadSavedArduinoWorkspace(initialWorkspace, workspace);
-      }
-      applyArduinoBlockDefaults(workspace);
-      refreshToolbox();
-      // Loaded coordinates are saved user data.
-      if (initialize) keepWorkspaceClearOfFlyout(workspace, flyoutWidthRef.current);
-    } catch {
-      usableWorkspace = false;
-      workspace.clear();
-      onError?.('Блоки повреждены. Код сохранён.');
-    } finally {
-      ScratchBlocks.Events.enable();
-    }
-
-    const handleZoomReset = (event: Event): void => {
-      if (!(event.target instanceof Element) || !event.target.closest('.blocklyZoomReset')) return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      centerArduinoProgram(workspace);
-    };
-    host.addEventListener('pointerdown', handleZoomReset, true);
-
-    const openBlockContextMenu = (event: globalThis.PointerEvent | MouseEvent): boolean => {
-      const target = event.target instanceof Element ? event.target : null;
-      const blockElement = target?.closest<SVGGElement>('.blocklyDraggable[data-id]');
-      if (!blockElement || blockElement.closest('.blocklyFlyout')) return false;
-      const blockId = blockElement.dataset['id'];
-      const block = blockId ? workspace.getBlockById(blockId) : null;
-      if (!block || block.isInFlyout || !block.isDeletable()) return false;
-      workspace.cancelCurrentGesture();
-      ScratchBlocks.hideChaff();
-      setBlockContextMenu({
-        blockId: block.id,
-        x: Math.max(8, Math.min(window.innerWidth - 230, event.clientX)),
-        y: Math.max(8, Math.min(window.innerHeight - 116, event.clientY)),
-        blockCount: blockStackCount(block),
-      });
-      return true;
-    };
-
-    const handleRightPointerDown = (event: globalThis.PointerEvent): void => {
-      if (event.button !== 2 || !openBlockContextMenu(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-    };
-    const handleContextMenu = (event: MouseEvent): void => {
-      if (!openBlockContextMenu(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-    };
-    const closeFloatingUi = (event: globalThis.PointerEvent): void => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('.arduino-block-context-menu, .arduino-variable-dialog')) return;
-      setBlockContextMenu(null);
-    };
-    const closeWithEscape = (event: globalThis.KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      setBlockContextMenu(null);
-      if (variablePromptCallbackRef.current) {
-        variablePromptCallbackRef.current('', []);
-        variablePromptCallbackRef.current = null;
-        setVariablePrompt(null);
-      }
-    };
-    host.addEventListener('pointerdown', handleRightPointerDown, true);
-    host.addEventListener('contextmenu', handleContextMenu, true);
-    window.addEventListener('pointerdown', closeFloatingUi, true);
-    window.addEventListener('keydown', closeWithEscape, true);
-
-    let fittedScale: number | undefined;
-    const fitSavedProgram = () => {
-      if (
-        !initialWorkspace ||
-        !workspace.rendered ||
-        (fittedScale !== undefined && workspace.scale !== fittedScale)
-      )
-        return;
-      if (host.clientWidth > 0 && host.clientHeight > 0) {
-        // Saved block positions are user data. Fit the view, never move the blocks.
-        const bounds = workspace.getBlocksBoundingBox();
-        const width = host.clientWidth - flyoutWidthRef.current - 86;
-        const height = host.clientHeight - 24;
-        if (width > 80 && height > 80 && bounds.right > bounds.left && bounds.bottom > bounds.top) {
-          const fit = Math.max(
-            0.16,
-            Math.min(
-              workspace.options.zoomOptions.startScale,
-              width / (bounds.right - bounds.left),
-              height / (bounds.bottom - bounds.top),
-            ),
-          );
-          workspace.setScale(fit);
-          fittedScale = workspace.scale;
-          workspace.scroll(flyoutWidthRef.current + 8 - bounds.left * fit, 8 - bounds.top * fit);
-        }
-      }
-    };
-    const assetFrame = window.requestAnimationFrame(() => {
-      applyScratchMediaAssets(host);
-      resizeVisibleArduinoWorkspace(workspace, host);
-      fitSavedProgram();
-    });
-
-    const originalBlockOpacity = new Map<SVGElement, string>();
-    const draggedBlocks = new Set<string>();
-    const updateBlockActivity = (): void => {
-      const { active } = activeArduinoGraph(workspace);
-      for (const block of workspace.getAllBlocks(false)) {
-        const svg = block.getSvgRoot();
-        if (!svg) continue;
-        if (!originalBlockOpacity.has(svg)) originalBlockOpacity.set(svg, svg.style.opacity);
-        const parent = block.getParent();
-        const inactiveRoot = !active.has(block) && (!parent || active.has(parent));
-        svg.style.opacity =
-          inactiveRoot && !draggedBlocks.has(block.id) ? '0.45' : originalBlockOpacity.get(svg)!;
-      }
-    };
-    const serialize = (): string =>
-      JSON.stringify(ScratchBlocks.serialization.workspaces.save(workspace));
-    // Compare the live serialization, which may normalize the original saved bytes.
-    // The host can flush an edit before Blockly dispatches its queued change event.
-    let lastWorkspace = initialize ? '' : serialize();
-    const publish = (): void => {
-      updateBlockActivity();
-      const nextWorkspace = serialize();
-      if (nextWorkspace === lastWorkspace) return;
-      const source = generateArduinoCode(workspace, inputPinsRef.current);
-      usableWorkspace = true;
-      lastWorkspace = nextWorkspace;
-      changeRef.current(nextWorkspace, source);
-    };
-    programWorkspaceRef.current = {
-      get workspace() {
-        return usableWorkspace ? workspace : null;
-      },
-      flushPendingPublication: publish,
-    };
-    if (initialize && usableWorkspace) publish();
-    else updateBlockActivity();
-    const listener = (event: ScratchBlocks.Events.Abstract): void => {
-      if (event.type === ScratchBlocks.Events.BLOCK_DRAG) {
-        const drag = event as ScratchBlocks.Events.BlockDrag;
-        draggedBlocks.clear();
-        if (drag.isStart) {
-          for (const block of drag.blocks ?? []) draggedBlocks.add(block.id);
-          if (drag.blockId) draggedBlocks.add(drag.blockId);
-        }
-        updateBlockActivity();
-        return;
-      }
-      if (event.isUiEvent || event.type === ScratchBlocks.Events.FINISHED_LOADING) return;
-      if (
-        event.type === ScratchBlocks.Events.VAR_CREATE ||
-        event.type === ScratchBlocks.Events.VAR_DELETE ||
-        event.type === ScratchBlocks.Events.VAR_RENAME
-      ) {
-        window.requestAnimationFrame(refreshToolbox);
-      }
-      publish();
-    };
-    workspace.addChangeListener(listener);
-    const resizeObserver = new ResizeObserver(() => {
-      resizeVisibleArduinoWorkspace(workspace, host);
-      if (fittedScale !== undefined) fitSavedProgram();
-    });
-    resizeObserver.observe(host);
-    return () => {
-      window.cancelAnimationFrame(assetFrame);
-      resizeObserver.disconnect();
-      host.removeEventListener('pointerdown', handleZoomReset, true);
-      host.removeEventListener('pointerdown', handleRightPointerDown, true);
-      host.removeEventListener('contextmenu', handleContextMenu, true);
-      window.removeEventListener('pointerdown', closeFloatingUi, true);
-      window.removeEventListener('keydown', closeWithEscape, true);
-      workspace.removeChangeListener(listener);
-      for (const [svg, opacity] of originalBlockOpacity) svg.style.opacity = opacity;
-      workspace.dispose();
-      workspaceRef.current = null;
-      programWorkspaceRef.current = null;
-      refreshToolboxRef.current = null;
-      document.documentElement.classList.remove('arduino-block-editor-active');
-      variablePromptCallbackRef.current = null;
-    };
-    // A board switch remounts this component by key. Loading a new serialised
-    // workspace into a live one would otherwise become an editable undo step.
-  }, []);
-
-  useEffect(() => {
-    refreshToolboxRef.current?.();
-  }, [category]);
-
-  useEffect(() => {
-    const workspace = workspaceRef.current;
-    const host = hostRef.current;
-    if (!workspace || !host) return;
-    workspace.getFlyout()?.reflow();
-    resizeVisibleArduinoWorkspace(workspace, host);
-  }, [flyoutWidth]);
-
-  useEffect(() => {
-    const workspace = workspaceRef.current;
-    const flyout = workspace?.getFlyout();
-    if (!workspace || !flyout) return;
-    flyout.getWorkspace().setScale(paletteScale);
-    refreshToolboxRef.current?.();
-  }, [paletteScale]);
-
-  function closeVariablePrompt(value: string): void {
-    const callback = variablePromptCallbackRef.current;
-    variablePromptCallbackRef.current = null;
-    setVariablePrompt(null);
-    callback?.(value.trim(), []);
-  }
-
-  function duplicateBlockStack(): void {
-    const workspace = workspaceRef.current;
-    const block = blockContextMenu && workspace?.getBlockById(blockContextMenu.blockId);
-    setBlockContextMenu(null);
-    if (!workspace || !block) return;
-    workspace.cancelCurrentGesture();
-    const data = block.toCopyData(true);
-    if (!data) return;
-    ScratchBlocks.Events.setGroup(true);
-    try {
-      ScratchBlocks.clipboard.paste(data, workspace);
-    } finally {
-      ScratchBlocks.Events.setGroup(false);
-    }
-  }
-
-  function deleteBlockStack(): void {
-    const workspace = workspaceRef.current;
-    const block = blockContextMenu && workspace?.getBlockById(blockContextMenu.blockId);
-    setBlockContextMenu(null);
-    if (!workspace || !block) return;
-    workspace.cancelCurrentGesture();
-    ScratchBlocks.Events.setGroup(true);
-    try {
-      block.dispose(false, true);
-    } finally {
-      ScratchBlocks.Events.setGroup(false);
-    }
-  }
-
-  return (
-    <>
-      <div className="arduino-scratch-host" ref={hostRef} data-testid="arduino-block-workspace" />
-      {blockContextMenu
-        ? createPortal(
-            <div
-              className="arduino-block-context-menu"
-              role="menu"
-              aria-label="Действия с блоками"
-              style={{ left: blockContextMenu.x, top: blockContextMenu.y }}
-            >
-              <button type="button" role="menuitem" onClick={duplicateBlockStack}>
-                {blockContextMenu.blockCount === 1
-                  ? 'Копировать блок'
-                  : `Копировать ${blockContextMenu.blockCount} блоков`}
-              </button>
-              <button type="button" role="menuitem" className="danger" onClick={deleteBlockStack}>
-                {blockContextMenu.blockCount === 1
-                  ? 'Удалить блок'
-                  : `Удалить ${blockContextMenu.blockCount} блоков`}
-              </button>
-            </div>,
-            document.body,
-          )
-        : null}
-      {variablePrompt
-        ? createPortal(
-            <div className="arduino-variable-dialog-backdrop" role="presentation">
-              <form
-                className="arduino-variable-dialog"
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="arduino-variable-dialog-title"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  closeVariablePrompt(variablePrompt.value);
-                }}
-              >
-                <strong id="arduino-variable-dialog-title">{variablePrompt.title}</strong>
-                <label>
-                  <span>{variablePrompt.message}</span>
-                  <input
-                    autoFocus
-                    value={variablePrompt.value}
-                    onChange={(event) =>
-                      setVariablePrompt((current) =>
-                        current ? { ...current, value: event.target.value } : current,
-                      )
-                    }
-                  />
-                </label>
-                <div>
-                  <button type="button" onClick={() => closeVariablePrompt('')}>
-                    Отмена
-                  </button>
-                  <button type="submit" disabled={!variablePrompt.value.trim()}>
-                    {variablePrompt.submitLabel}
-                  </button>
-                </div>
-              </form>
-            </div>,
-            document.body,
-          )
-        : null}
-    </>
-  );
-}
-
 function highlightedLine(tokens: readonly ArduinoSourceToken[], lineIndex: number): ReactNode {
   return (
     <span className="arduino-code-line" key={lineIndex}>
@@ -887,8 +297,17 @@ function ArduinoSourceEditor({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const highlightRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
-  const lines = source.split('\n');
-  const highlightedLines = useMemo(() => tokenizeArduinoSource(source), [source]);
+  const highlightedLines = useMemo(
+    () => tokenizeArduinoSource(source).map(highlightedLine),
+    [source],
+  );
+  const lineNumbers = useMemo(
+    () =>
+      Array.from({ length: highlightedLines.length }, (_, index) => (
+        <span key={index}>{index + 1}</span>
+      )),
+    [highlightedLines.length],
+  );
   const supportDiagnostics = useMemo(() => analyseArduinoSourceSupport(source), [source]);
   const unsupportedCount = supportDiagnostics.filter(
     (diagnostic) => diagnostic.status === 'unsupported',
@@ -1000,7 +419,9 @@ function ArduinoSourceEditor({
   }
 
   function handleEditorKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
-    if (!completion) return;
+    // IME confirmation belongs to the keyboard. Some mobile browsers clear
+    // isComposing on the final Enter but still report the IME key code.
+    if (!completion || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       setCompletionDismissed(true);
@@ -1032,18 +453,19 @@ function ArduinoSourceEditor({
       ref={editorRef}
     >
       <div className="arduino-code-gutter" ref={gutterRef} aria-hidden="true">
-        {lines.map((_, index) => (
-          <span key={index}>{index + 1}</span>
-        ))}
+        {lineNumbers}
       </div>
       <pre className="arduino-code-highlight" ref={highlightRef} aria-hidden="true">
-        {highlightedLines.map(highlightedLine)}
+        {highlightedLines}
       </pre>
       <textarea
         ref={textareaRef}
         value={source}
         readOnly={readOnly}
         spellCheck={false}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
         aria-invalid={unsupportedCount > 0}
         aria-label={readOnly ? 'Сгенерированный код Arduino' : 'Код Arduino C++'}
         aria-describedby="arduino-source-editor-status arduino-source-diagnostics"
@@ -1088,7 +510,7 @@ function ArduinoSourceEditor({
           aria-hidden="true"
         >
           <span>
-            {snippetDropTarget.lineIndex < lines.length
+            {snippetDropTarget.lineIndex < highlightedLines.length
               ? `Вставить перед строкой ${snippetDropTarget.lineIndex + 1}`
               : `Добавить строку ${snippetDropTarget.lineIndex + 1}`}
           </span>
@@ -1261,39 +683,22 @@ export function ArduinoCodePanel({
   const programWorkspaceRef = useRef<ArduinoWorkspaceHandle | null>(null);
   const hasSavedWorkspace =
     typeof selectedBoard?.stateProperties?.['arduinoWorkspace'] === 'string';
+  // A host can request the first block before the lazy workspace has loaded
+  // or before its initial fit. Coalesce such requests for this board only.
+  const pendingReveal = useRef<string | null>(null);
+  const revealProgramStart = useCallback(() => {
+    pendingReveal.current =
+      programRef.current.mode !== 'text' && !programWorkspaceRef.current?.revealProgramStart()
+        ? boardId
+        : null;
+  }, [boardId]);
   useImperativeHandle(
     programHandleRef,
     () => ({
       flushPendingPublication: () => programWorkspaceRef.current?.flushPendingPublication(),
-      revealProgramStart: () => {
-        const workspace = programWorkspaceRef.current?.workspace as
-          ScratchBlocks.WorkspaceSvg | undefined;
-        if (!workspace?.rendered) return;
-        const host = workspace.getInjectionDiv();
-        if (host.clientWidth <= 0 || host.clientHeight <= 0) return;
-        ScratchBlocks.svgResize(workspace);
-        const first = workspace.getTopBlocks(true)[0];
-        if (!first) return;
-        const hostBounds = host.getBoundingClientRect();
-        let clipLeft = hostBounds.left;
-        let clipTop = hostBounds.top;
-        for (let ancestor = host.parentElement; ancestor; ancestor = ancestor.parentElement) {
-          const style = window.getComputedStyle(ancestor);
-          const bounds = ancestor.getBoundingClientRect();
-          if (style.overflowX !== 'visible') clipLeft = Math.max(clipLeft, bounds.left);
-          if (style.overflowY !== 'visible') clipTop = Math.max(clipTop, bounds.top);
-        }
-        const leftInset = Math.max(0, clipLeft - hostBounds.left);
-        const topInset = Math.max(0, clipTop - hostBounds.top);
-        const flyoutWidth = workspace.getFlyout()?.getWidth() ?? 0;
-        const position = first.getRelativeToSurfaceXY();
-        workspace.scroll(
-          Math.max(leftInset, flyoutWidth) + 16 - position.x * workspace.scale,
-          topInset + 18 - position.y * workspace.scale,
-        );
-      },
+      revealProgramStart,
     }),
-    [],
+    [revealProgramStart],
   );
   const sourceCursorRef = useRef(program.source.length);
   const [category, setCategory] = useState<ArduinoBlockCategory>('output');
@@ -1304,6 +709,27 @@ export function ArduinoCodePanel({
   );
   const [commandReferenceOpen, setCommandReferenceOpen] = useState(false);
   const [pendingMode, setPendingMode] = useState<ArduinoCodeMode | null>(null);
+  const [blocks, setBlocks] = useState(() => loadedBlocks);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const needsBlocks =
+    Boolean(selectedBoard) &&
+    (program.mode !== 'text' || (pendingMode !== null && pendingMode !== 'text'));
+  useEffect(() => {
+    if (!needsBlocks || blocks || loadFailed) return;
+    let active = true;
+    void loadBlocksEditor().then(
+      (editor) => {
+        if (active) setBlocks(editor);
+      },
+      () => {
+        if (active) setLoadFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [needsBlocks, blocks, loadFailed]);
+  const ScratchWorkspace = blocks?.ScratchWorkspace;
   const modeMenuRef = useRef<HTMLDetailsElement>(null);
   const inputSettingsButtonRef = useRef<HTMLButtonElement>(null);
   const [inputSettings, setInputSettings] = useState<{
@@ -1313,6 +739,7 @@ export function ArduinoCodePanel({
   } | null>(null);
 
   const activateBoard = useCallback((board: SchematicComponent): void => {
+    pendingReveal.current = null;
     const nextProgram = readArduinoProgramState(board.stateProperties);
     programRef.current = nextProgram;
     sourceCursorRef.current = nextProgram.source.length;
@@ -1338,7 +765,19 @@ export function ArduinoCodePanel({
   useEffect(() => {
     if (!selectedBoard || selectedBoard.id !== boardId) return;
     const next = readArduinoProgramState(selectedBoard.stateProperties);
-    if (JSON.stringify(next) === JSON.stringify(programRef.current)) return;
+    // A block diagram may be much larger than the source. Never stringify it
+    // twice for each text edit or Serial toggle.
+    const current = programRef.current;
+    if (
+      next.source === current.source &&
+      next.mode === current.mode &&
+      next.workspaceJson === current.workspaceJson &&
+      next.serialOpen === current.serialOpen &&
+      next.baudRate === current.baudRate &&
+      next.inputPins.length === current.inputPins.length &&
+      next.inputPins.every((pin, index) => pin === current.inputPins[index])
+    )
+      return;
     programRef.current = next;
     setProgram(next);
   }, [boardId, selectedBoard]);
@@ -1360,6 +799,7 @@ export function ArduinoCodePanel({
   }, [autocompleteEnabled]);
 
   useEffect(() => {
+    if (program.mode === 'text') pendingReveal.current = null;
     if (program.mode === 'blocks' && commandReferenceOpen) setCommandReferenceOpen(false);
   }, [commandReferenceOpen, program.mode]);
 
@@ -1380,6 +820,16 @@ export function ArduinoCodePanel({
     c.updateArduinoProgram(selectedBoard.id, properties);
   }
 
+  function setSerialOpen(serialOpen: boolean): void {
+    if (!selectedBoard) return;
+    const next = { ...programRef.current, serialOpen };
+    programRef.current = next;
+    setProgram(next);
+    // Opening the monitor is not an edit to the program. In particular, do
+    // not materialise implied mode, baud rate or Blink in legacy documents.
+    c.updateArduinoProgram(selectedBoard.id, { arduinoSerialOpen: serialOpen });
+  }
+
   function updateProgram(patch: Partial<ArduinoProgramState>): void {
     // A pending block edit is its own Undo step; commit it before the atomic
     // input-settings/source change, so Undo does not leave stale live blocks.
@@ -1387,7 +837,8 @@ export function ArduinoCodePanel({
       programWorkspaceRef.current?.flushPendingPublication();
     }
     let next = { ...programRef.current, ...patch };
-    if (patch.inputPins && next.mode !== 'text') {
+    if (patch.inputPins && next.mode !== 'text' && blocks) {
+      const { generateArduinoCode, withSavedArduinoWorkspace } = blocks;
       const handle = programWorkspaceRef.current;
       const live = handle?.workspace;
       if (live) {
@@ -1417,7 +868,8 @@ export function ArduinoCodePanel({
 
   function openInputSettings(): void {
     // Source-only C++ never consumes the block generator's input-pin settings.
-    if (programRef.current.mode === 'text') return;
+    if (programRef.current.mode === 'text' || !blocks) return;
+    const { arduinoPinSetup, activeArduinoGraph, withSavedArduinoWorkspace } = blocks;
     const current = programRef.current;
     const handle = programWorkspaceRef.current;
     const live = handle?.workspace;
@@ -1451,7 +903,7 @@ export function ArduinoCodePanel({
   }
 
   function confirmModeChange(): void {
-    if (!pendingMode) return;
+    if (!pendingMode || (pendingMode !== 'text' && !blocks)) return;
     if (pendingMode !== 'text' && !hasSavedWorkspace) {
       initializeOnConvertRef.current = selectedBoard?.id;
     }
@@ -1491,6 +943,14 @@ export function ArduinoCodePanel({
     sourceCursorRef.current = insertion.cursor;
     updateProgram({ source: insertion.source });
   }
+
+  const blockStatus = loadFailed ? (
+    <button type="button" onClick={() => setLoadFailed(false)}>
+      Не удалось загрузить блоки. Повторить
+    </button>
+  ) : (
+    <span role="status">Открываем блоки…</span>
+  );
 
   if (!selectedBoard) {
     return (
@@ -1563,13 +1023,19 @@ export function ArduinoCodePanel({
                 type="button"
                 key={mode}
                 className={program.mode === mode ? 'active' : ''}
+                disabled={!blocks && program.mode !== 'text' && mode !== 'text'}
                 onClick={() => chooseMode(mode)}
               >
                 {MODE_LABELS[mode]}
               </button>
             ))}
             {program.mode !== 'text' ? (
-              <button type="button" ref={inputSettingsButtonRef} onClick={openInputSettings}>
+              <button
+                type="button"
+                ref={inputSettingsButtonRef}
+                disabled={!blocks}
+                onClick={openInputSettings}
+              >
                 Настройки блоков
               </button>
             ) : null}
@@ -1689,7 +1155,12 @@ export function ArduinoCodePanel({
           onClose={() => setCommandReferenceOpen(false)}
           onInsert={appendCommandSnippet}
         />
-        {program.mode !== 'text' ? (
+        {program.mode !== 'text' && !ScratchWorkspace ? (
+          <div className="arduino-block-editor" style={{ display: 'grid', placeItems: 'center' }}>
+            {blockStatus}
+          </div>
+        ) : null}
+        {program.mode !== 'text' && ScratchWorkspace && selectedBoard.id === boardId ? (
           <div
             className="arduino-block-editor"
             data-palette={collapsiblePalette ? (showPalette ? 'open' : 'closed') : undefined}
@@ -1717,6 +1188,9 @@ export function ArduinoCodePanel({
               }
               inputPins={program.inputPins}
               programWorkspaceRef={programWorkspaceRef}
+              onLayoutReady={() => {
+                if (pendingReveal.current === boardId) revealProgramStart();
+              }}
               category={category}
               flyoutWidth={showPalette ? flyoutWidth : 0}
               paletteScale={effectivePaletteScale}
@@ -1795,10 +1269,10 @@ export function ArduinoCodePanel({
         running={c.simulationRunning}
         boardId={selectedBoard.id}
         serial={c.arduinoSerialByBoard[selectedBoard.id]}
-        onOpenChange={(serialOpen) => updateProgram({ serialOpen })}
+        onOpenChange={setSerialOpen}
         onSend={c.sendArduinoSerialRx}
       />
-      {inputSettings && program.mode !== 'text' ? (
+      {inputSettings && blocks && program.mode !== 'text' ? (
         <div className="arduino-confirm-backdrop" role="presentation">
           <section
             className="arduino-confirm-dialog"
@@ -1851,7 +1325,7 @@ export function ArduinoCodePanel({
             ) : null}
             <fieldset className="arduino-input-pins">
               <legend>Входные порты</legend>
-              {ARDUINO_DIGITAL_PIN_OPTIONS.map(([, pin]) => {
+              {blocks.ARDUINO_DIGITAL_PIN_OPTIONS.map(([, pin]) => {
                 const inferred = inputSettings.inferred.has(pin!);
                 return (
                   <label
@@ -1924,9 +1398,13 @@ export function ArduinoCodePanel({
                   : 'Перейти к редактору блоков? Сохранённых блоков нет. Текущий текстовый код будет заменён стартовым примером. Текст не преобразуется в блоки.'}
             </p>
             <footer>
-              <button type="button" className="primary" onClick={confirmModeChange}>
-                Продолжить
-              </button>
+              {pendingMode !== 'text' && !blocks ? (
+                blockStatus
+              ) : (
+                <button type="button" className="primary" onClick={confirmModeChange}>
+                  Продолжить
+                </button>
+              )}
               <button type="button" onClick={() => setPendingMode(null)}>
                 Отмена
               </button>

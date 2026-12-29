@@ -1,4 +1,5 @@
 import {
+  ARDUINO_LANGUAGE_FEATURE_SUPPORT,
   arduinoTextCommandSupport,
   type ArduinoSupportStatus,
   type ArduinoTextCommand,
@@ -399,6 +400,28 @@ export const ARDUINO_COMPLETIONS: readonly ArduinoCompletion[] = Object.values(
   support: arduinoTextCommandSupport(completion.label).status,
 }));
 
+// Type keywords are not API calls. Keep the command registry exhaustive and
+// offer keyword insertions without adding parentheses or ending the line.
+const SOURCE_COMPLETIONS: readonly ArduinoCompletion[] = [
+  ...ARDUINO_COMPLETIONS,
+  {
+    label: 'char',
+    detail: 'Один байт со знаком от −128 до 127',
+    insertText: 'char',
+    example: "char marker = 'A';",
+    lineComplete: false,
+    support: ARDUINO_LANGUAGE_FEATURE_SUPPORT['type-char'].status,
+  },
+  {
+    label: 'String',
+    detail: 'Строка до 1024 байт UTF-8',
+    insertText: 'String',
+    example: 'String label = "Pin " + String(13);',
+    lineComplete: false,
+    support: ARDUINO_LANGUAGE_FEATURE_SUPPORT['type-text'].status,
+  },
+];
+
 function identifierKind(identifier: string): ArduinoSourceTokenKind {
   if (KEYWORDS.has(identifier)) return 'keyword';
   if (TYPES.has(identifier)) return 'type';
@@ -491,7 +514,7 @@ export function arduinoCompletionsAt(
   const match = /(?<![\w.])(?:(?:Serial|Servo)\.)?[A-Za-z_]\w*$/i.exec(beforeCursor);
   if (!match || match[0].length < 2) return null;
   const prefix = match[0].toLowerCase();
-  const items = ARDUINO_COMPLETIONS.filter((item) =>
+  const items = SOURCE_COMPLETIONS.filter((item) =>
     item.label.toLowerCase().startsWith(prefix),
   ).slice(0, limit);
   return items.length > 0 ? { from: cursor - match[0].length, items } : null;

@@ -46,18 +46,26 @@ describe('Arduino check copy preserves the published before behavior', () => {
     expect(JSON.stringify(withoutCopy(actual))).toBe(JSON.stringify(withoutCopy(baseline)));
   });
 
-  it('retains every registry key and support status', () => {
-    // The historical snapshot predates the GPIO multiplexing block.
+  it('preserves the registry except for the verified GPIO scan and text types', () => {
     const { asa_scan_digits, ...originalBlocks } = ARDUINO_BLOCK_SUPPORT;
     expect(asa_scan_digits.status).toBe('supported');
+    const { 'type-char': character, ...language } = ARDUINO_LANGUAGE_FEATURE_SUPPORT;
+    expect(character.status).toBe('limited');
+    expect(language['type-text'].status).toBe('limited');
+    const baseline = before.registries as { language: Record<string, { status: string }> };
+    expect(baseline.language['type-text']?.status).toBe('unsupported');
+    expect(baseline.language).not.toHaveProperty('type-char');
     expect(
-      JSON.stringify(
-        withoutCopy({
-          blocks: originalBlocks,
-          commands: ARDUINO_TEXT_COMMAND_SUPPORT,
-          language: ARDUINO_LANGUAGE_FEATURE_SUPPORT,
-        }),
-      ),
-    ).toBe(JSON.stringify(withoutCopy(before.registries)));
+      withoutCopy({
+        blocks: originalBlocks,
+        commands: ARDUINO_TEXT_COMMAND_SUPPORT,
+        language,
+      }),
+    ).toStrictEqual(
+      withoutCopy({
+        ...baseline,
+        language: { ...baseline.language, 'type-text': { status: 'limited' } },
+      }),
+    );
   });
 });

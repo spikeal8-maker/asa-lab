@@ -4,16 +4,28 @@ import { captureDeviceModelDefinition } from './models/device-model.js';
  * Signed overflow and non-finite results are explicit simulation faults, not UB emulation.
  */
 export type ArduinoNumericType =
-  'bool' | 'byte' | 'int' | 'unsigned int' | 'long' | 'unsigned long' | 'float' | 'double';
+  'bool' | 'char' | 'byte' | 'int' | 'unsigned int' | 'long' | 'unsigned long' | 'float' | 'double';
 export interface ArduinoValue {
   readonly type: ArduinoNumericType;
   readonly value: number;
 }
-export interface ArduinoBinding {
-  readonly type: ArduinoNumericType;
-  readonly constant: boolean;
-  readonly value: number | null;
+export const STRING_BYTE_LIMIT = 1024;
+export function isByteString(value: unknown): value is string {
+  return (
+    typeof value === 'string' && value.length <= STRING_BYTE_LIMIT && !/[\u0100-\uffff]/.test(value)
+  );
 }
+export type ArduinoBinding =
+  | {
+      readonly type: 'String';
+      readonly constant: boolean;
+      readonly value: string;
+    }
+  | {
+      readonly type: ArduinoNumericType;
+      readonly constant: boolean;
+      readonly value: number | null;
+    };
 export type ArduinoScope = Map<string, ArduinoBinding>;
 export type ArduinoScopeSnapshot = Readonly<Record<string, ArduinoBinding>>;
 
@@ -31,6 +43,7 @@ const integerProfile = (bits: number, signed: boolean) => {
 };
 const integers = Object.freeze({
   bool: integerProfile(1, false),
+  char: integerProfile(8, true),
   byte: integerProfile(8, false),
   int: integerProfile(16, true),
   'unsigned int': integerProfile(16, false),
@@ -98,7 +111,7 @@ export function convertValue(
 }
 
 export function promotedType(type: ArduinoNumericType): ArduinoNumericType {
-  return type === 'bool' || type === 'byte' ? 'int' : type;
+  return type === 'bool' || type === 'char' || type === 'byte' ? 'int' : type;
 }
 
 export function commonType(a: ArduinoNumericType, b: ArduinoNumericType): ArduinoNumericType {
@@ -243,6 +256,7 @@ export function readBinding(
   validateOnly: boolean,
 ): ArduinoValue {
   const binding = bindingFor(scopes, name);
+  if (binding.type === 'String') throw new SyntaxError('Ожидалось число вместо String.');
   if (validateOnly) return zeroValue(binding.type);
   if (binding.value === null)
     throw new ArduinoArithmeticError(`Переменная «${name}» прочитана до присваивания.`);
@@ -256,6 +270,7 @@ export function assignBinding(
   validateOnly: boolean,
 ): void {
   const binding = bindingFor(scopes, name);
+  if (binding.type === 'String') throw new SyntaxError('Нельзя записать число в String.');
   if (binding.constant) throw new SyntaxError(`Нельзя изменять const «${name}».`);
   const scope = [...scopes].reverse().find((entry) => entry.has(name))!;
   scope.set(name, { ...binding, value: convertValue(value, binding.type, validateOnly).value });
@@ -270,9 +285,9 @@ export function serializeScopes(scopes: readonly ArduinoScope[]): readonly Ardui
 export function scopeNumbers(scopes: readonly ArduinoScope[]): Readonly<Record<string, number>> {
   return Object.fromEntries(
     [...new Map(scopes.flatMap((scope) => [...scope]))]
-      .filter(([, binding]) => binding.value !== null)
+      .filter(([, binding]) => typeof binding.value === 'number')
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([name, binding]) => [name, binding.value!]),
+      .map(([name, binding]) => [name, binding.value as number]),
   );
 }
 
@@ -289,6 +304,7 @@ export function validScopes(value: unknown): value is readonly ArduinoScopeSnaps
         Object.entries(scope).every(([name, binding]) => {
           if (!/^[A-Za-z_]\w*$/.test(name) || !binding || typeof binding !== 'object') return false;
           const b = binding as ArduinoBinding;
+          if (b.type === 'String') return typeof b.constant === 'boolean' && isByteString(b.value);
           if (!ARDUINO_NUMERIC_TYPES.includes(b.type) || typeof b.constant !== 'boolean')
             return false;
           if (b.value === null) return !b.constant;

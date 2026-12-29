@@ -902,6 +902,49 @@ describe('Electronics canonical timed engine facade', () => {
     }
   });
 
+  it('reuses only immutable scan rows and rechecks every recombined frame', () => {
+    const doc = rawDisplayCircuit();
+    const topology = simulation.compileCircuit(doc);
+    const options = { simulationTimeMs: 5 };
+    const { components, controllerState, transientState } = simulation.analyseCircuit(doc, options);
+    const borrowed = { components, controllerState, transientState };
+    const frame = structuredClone(borrowed);
+    const verify = simulation.createPrivatePassiveScanVerifier();
+    const check = (sample: typeof frame) => {
+      const expected = simulation.verifyComponentCurrents(doc, topology, sample, options);
+      const quality = verify(doc, topology, sample, options);
+      expect(quality).toStrictEqual(expected);
+      return quality;
+    };
+    expect(check(frame).passed).toBe(true);
+    const display = frame.components.find((row) => row.componentId === 'display')!;
+    expect(Object.isFrozen(display)).toBe(true);
+    expect(Object.isFrozen(display.branchCurrents)).toBe(true);
+    expect(Object.isFrozen(display.terminalVoltages)).toBe(true);
+    expect(check(frame).passed).toBe(true);
+
+    const changeDisplay = (value: number) => ({
+      ...frame,
+      components: frame.components.map((row) =>
+        row === display ? { ...row, branchCurrents: { ...row.branchCurrents, a: value } } : row,
+      ),
+    });
+    const damaged = check(changeDisplay(display.branchCurrents!.a! + 0.1));
+    expect(damaged.maxKclResidualAmp).toBeGreaterThan(damaged.kclToleranceAmp);
+    expect(damaged.passed).toBe(false);
+    expect(check(changeDisplay(Number.NaN)).finite).toBe(false);
+    const changed = structuredClone(frame.controllerState!);
+    Object.assign(changed, { simulationTimeMs: Number.NaN });
+    expect(check({ ...frame, controllerState: changed }).finite).toBe(false);
+    expect(check(frame).passed).toBe(true);
+
+    const publicCheck = () =>
+      simulation.verifyPassiveScanCurrents(doc, topology, borrowed, options);
+    expect(publicCheck().passed).toBe(true);
+    Object.assign(components.at(-1)!, { current: Number.NaN });
+    expect(publicCheck().finite).toBe(false);
+  });
+
   it('rejects non-finite node, display and pin readings even at the tail of a scan', () => {
     const doc = rawDisplayCircuit();
     const topology = simulation.compileCircuit(doc);
