@@ -1,4 +1,4 @@
-import { basis, bodyRotation, bodyExtents, rotationAngles, tilted } from './world-tilt.js';
+import { basis, bodyRotation, bodyExtents, tilted } from './world-tilt.js';
 import type {
   RoboticsPose,
   RoboticsPoint,
@@ -210,8 +210,59 @@ function surfaceAt(part: Part, x: number, y: number) {
   return { height: high, normal, low };
 }
 
-// The same chassis envelope decides overhead clearance and start collisions.
+// Nominal clearance used when choosing a road rather than the floor below.
 const chassisHeight = 0.08;
+
+// The elevated part of a stepped course can have a traversable gap below it.
+// Starts are stored as XY only: prefer the uphill route when the ramp toe
+// actually meets a solid lower deck. Keep the floor under a detached bridge.
+function rampEnd(ramp: RoboticsRectObstacle, sign: 1 | -1) {
+  const angle = ramp.headingRadians ?? 0;
+  return {
+    x: ramp.xMeters + ramp.widthMeters / 2 - (sign * Math.sin(angle) * ramp.heightMeters) / 2,
+    y: ramp.yMeters + ramp.heightMeters / 2 + (sign * Math.cos(angle) * ramp.heightMeters) / 2,
+  };
+}
+function continuesDeck(walls: readonly RoboticsRectObstacle[], ramp: RoboticsRectObstacle) {
+  const base = ramp.baseHeightMeters ?? 0;
+  if (!base || ramp.appearance?.variantId !== 'ramp-30' || tilted(ramp)) return false;
+  const { x, y } = rampEnd(ramp, -1);
+  return walls.some((wall) => {
+    if (wall === ramp || wall.appearance?.variantId !== 'platform-30') return false;
+    const support = surfaceAt(terrainParts(wall)[0]!, x, y);
+    return !!support && support.low <= epsilon && Math.abs(support.height - base) <= epsilon;
+  });
+}
+
+// Only a ramp crest meeting the deck at the same elevation is an approach.
+// A disconnected raised platform is a ceiling for robots passing below it.
+function joinedRoad(walls: readonly RoboticsRectObstacle[], deck: RoboticsRectObstacle) {
+  if (deck.appearance?.variantId !== 'platform-30') return continuesDeck(walls, deck);
+  if (tilted(deck)) return false;
+  const height = (deck.baseHeightMeters ?? 0) + (deck.verticalHeightMeters ?? 0.1);
+  return walls.some((ramp) => {
+    if (ramp.appearance?.variantId !== 'ramp-30' || tilted(ramp)) return false;
+    const base = ramp.baseHeightMeters ?? 0;
+    const crest = base + (ramp.verticalHeightMeters ?? 0.1);
+    if (Math.abs(crest - height) > epsilon) return false;
+    const { x, y } = rampEnd(ramp, 1);
+    return (
+      !!surfaceAt(terrainParts(deck)[0]!, x, y) &&
+      (base < chassisHeight || continuesDeck(walls, ramp))
+    );
+  });
+}
+
+export function overheadPlatform(
+  walls: readonly RoboticsRectObstacle[],
+  deck: RoboticsRectObstacle,
+) {
+  return (
+    (deck.baseHeightMeters ?? 0) >= chassisHeight - epsilon &&
+    terrainParts(deck).some((part) => part.road) &&
+    !joinedRoad(walls, deck)
+  );
+}
 
 export function roadSurface(
   walls: readonly RoboticsRectObstacle[],
@@ -219,6 +270,7 @@ export function roadSurface(
   y: number,
   reference = 0,
 ) {
+  let surfaceId: string | null = null;
   let height = 0,
     normal = point(0, 0, 1);
   for (const wall of walls)
@@ -236,11 +288,30 @@ export function roadSurface(
           Math.abs(dot(hit.normal, up)) < epsilon
         )
           continue;
-      } else if (hit.height > reference + 0.065 + epsilon) continue;
+      } else if (hit.low >= reference + chassisHeight - epsilon && !joinedRoad(walls, wall)) {
+        // The underside determines clearance. A solid deck has no route underneath,
+        // regardless of the total height gained along its approach.
+        continue;
+      }
       height = hit.height;
       normal = hit.normal;
+      surfaceId = wall.id;
     }
-  return { height, normal };
+  return { height, normal, surfaceId };
+}
+
+/** A top-down tool sees the upper deck, even when the chassis can pass below it. */
+export function surfaceAtPoint(walls: readonly RoboticsRectObstacle[], position: RoboticsPoint) {
+  return roadSurface(walls, position.xMeters, position.yMeters, Infinity).surfaceId;
+}
+
+/** Older drawings had no support and followed the height of every obstacle. */
+export function markObstacles(
+  walls: readonly RoboticsRectObstacle[],
+  mark: { readonly surfaceId?: string | null | undefined },
+) {
+  if (mark.surfaceId === undefined) return walls;
+  return mark.surfaceId === null ? [] : walls.filter((wall) => wall.id === mark.surfaceId);
 }
 
 export function terrainHeight(
@@ -372,15 +443,15 @@ function* contactBands(walls: readonly RoboticsRectObstacle[], load: Load) {
         'kind' in load
           ? solidBand(part, (body ??= loadSolid(load)))
           : sphereBand(part, load.xMeters, load.yMeters, load.radiusMeters);
-      if (band) yield { ...band, part };
+      if (band) yield { ...band, part, wall };
     }
 }
 export function terrainBottom(walls: readonly RoboticsRectObstacle[], load: Load) {
   let height = 0;
-  for (const { part, high, low } of contactBands(walls, load)) {
+  for (const { part, high, low, wall } of contactBands(walls, load)) {
     if (!part.road || high <= height) continue;
     // Do not lift an object that fits under a raised bridge.
-    if (low > epsilon) continue;
+    if (low > epsilon && !joinedRoad(walls, wall)) continue;
     height = high;
   }
   return height;
@@ -427,30 +498,6 @@ export function restartBottom(walls: readonly RoboticsRectObstacle[], load: Load
     if (Math.abs(contact - bottom) <= tolerance) result = contact;
   }
   return result;
-}
-
-export function tiltedWallCollision(
-  walls: readonly RoboticsRectObstacle[],
-  pose: { x: number; y: number; halfX: number; halfY: number; angle: number },
-) {
-  const fixed = walls.filter(tilted);
-  if (!fixed.length) return;
-  const pose3d = roadFrame(
-    walls,
-    { xMeters: pose.x, yMeters: pose.y, headingRadians: pose.angle },
-    chassisHeight / 2,
-  );
-  const load = {
-    kind: 'box' as const,
-    xMeters: pose.x,
-    yMeters: pose.y,
-    ...rotationAngles(pose3d.rotation),
-    widthMeters: pose.halfX * 2,
-    depthMeters: pose.halfY * 2,
-    heightMeters: chassisHeight,
-  };
-  const bottom = pose3d.centerZMeters - bodyExtents(load).z;
-  return fixed.find((w) => intersectsTerrain([w], load, bottom));
 }
 
 // Align all wheel contact points to the plane through the axle without

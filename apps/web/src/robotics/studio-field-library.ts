@@ -1,4 +1,5 @@
 import {
+  surfaceAtPoint,
   type RoboticsWorldDocument,
   type RoboticsFloorMark,
   type RoboticsCourseMark,
@@ -22,6 +23,25 @@ const point = (p: number[]): RoboticsPoint => ({ xMeters: p[0]!, yMeters: p[1]! 
 const bounded = (value: number, limit: number) => Math.min(limit, Math.max(0, value));
 const items = new Map(FIELD_CATALOG.map((item) => [item.id, item]));
 
+// The old export simplified the B1 and H1 approaches. Recreate the Studio sample
+// intervals in field coordinates (H1 also exists as a cropped training course).
+function campusPath(points: RoboticsPoint[]) {
+  if (points.length <= 2) return points;
+  const start = points[0]!;
+  const end = points[points.length - 1]!;
+  const length = end.yMeters - start.yMeters;
+  const count = Math.abs(length - 3.3) < 1e-6 ? 160 : Math.abs(length - 1.65) < 1e-6 ? 80 : 0;
+  if (!count || start.xMeters !== end.xMeters) return points;
+  const amplitude = count === 160 ? 0.18 : 0.065;
+  return Array.from({ length: count + 1 }, (_, step) => {
+    const t = step / count;
+    return {
+      xMeters: start.xMeters + amplitude * Math.sin(2 * Math.PI * t) * Math.sin(Math.PI * t) ** 2,
+      yMeters: start.yMeters + length * t,
+    };
+  });
+}
+
 /** The exporter has already reflected Z and shifted the origin to the near left corner.
  * All references are converted to native, independently editable Lab document objects.
  */
@@ -29,6 +49,7 @@ export function studioScene(
   template: StudioField,
 ): Pick<RoboticsWorldDocument, 'field' | 'initialPose'> {
   const { width: widthMeters, depth: heightMeters } = template;
+  const campus = template.id === 'campus-v24' || template.id === 'campus-levels-v24';
   const obstacles: RoboticsRectObstacle[] = [],
     balls: RoboticsBall[] = [],
     bodies: RoboticsBody[] = [];
@@ -42,6 +63,9 @@ export function studioScene(
       xMeters: points.reduce((sum, p) => sum + p.xMeters, 0) / points.length,
       yMeters: points.reduce((sum, p) => sum + p.yMeters, 0) / points.length,
     };
+    // Each ramp and deck has its own straight centre line. The approach,
+    // station outlines and the route beneath a moved bridge stay on the floor.
+    const surfaceId = campus && points.length === 2 ? surfaceAtPoint(obstacles, groupPivot) : null;
     let start = first;
     for (const end of points.slice(1)) {
       if (Math.hypot(end.xMeters - start.xMeters, end.yMeters - start.yMeters) < 0.001) continue;
@@ -55,6 +79,7 @@ export function studioScene(
         widthMeters: width,
         groupId,
         groupPivot,
+        ...(campus ? { surfaceId } : {}),
       });
       start = end;
     }
@@ -127,7 +152,8 @@ export function studioScene(
     }
   }
   for (const [n, line] of template.strokes.entries()) {
-    stroke('Разметка ' + (n + 1), line.points.map(point), line.color, line.width);
+    const points = line.points.map(point);
+    stroke('Разметка ' + (n + 1), campus ? campusPath(points) : points, line.color, line.width);
   }
   for (const [n, text] of template.texts.entries()) {
     const position = point(text.position);
@@ -152,6 +178,8 @@ export function studioScene(
       widthMeters,
       heightMeters,
       templateLabel: template.label,
+      // Studio's start lock only applies during playback, already guarded by the editor.
+      ...(campus ? { border: true, checkpointOrder: true } : {}),
       ...(template.id === 'line-network' || template.id.includes('arm-')
         ? { checkpointOrder: false }
         : {}),
