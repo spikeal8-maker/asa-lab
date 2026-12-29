@@ -3056,7 +3056,9 @@ function advanceRuntime(
     compatible ? previous.servo : undefined,
     servoDeclarations,
   );
-  if (clocked && compatible && pulseWait && pulseInputSample)
+  // The direct solver re-enters with an input reader at a waveform boundary.
+  // The instruction scheduler explicitly marks the corresponding samples.
+  if (compatible && pulseWait && (clocked ? pulseInputSample : readInputs))
     wakeForeground(microsecondsFromMilliseconds(targetTimeMs));
   let rng = compatible ? previous.randomState : undefined;
   let phase: ArduinoRuntimeState['phase'] = compatible ? previous.phase : 'setup';

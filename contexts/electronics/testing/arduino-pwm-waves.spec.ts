@@ -305,6 +305,34 @@ describe('Uno pins on the common electrical clock', () => {
     );
     expect(checked(through(doc, 5200, undefined, [], 1)).variables.width).toBe(1024);
   });
+  it.each([
+    ['HIGH', 1024],
+    ['LOW', 1017],
+  ] as const)(
+    'measures a %s pulse through D9 to D2 without a separate interrupt handler',
+    (level, expected) => {
+      const doc = feedback(
+        `unsigned long width=0;void setup(){analogWrite(9,128);width=pulseIn(2,${level},5000);}void loop(){delay(100);}`,
+      );
+      const full = analyseCircuit(doc, { simulationTimeMs: 5.2 });
+      const mid = analyseCircuit(doc, { simulationTimeMs: 1.2 });
+      const restored = analyseCircuit(doc, {
+        simulationTimeMs: 5.2,
+        ...JSON.parse(
+          JSON.stringify({
+            controllerState: mid.controllerState,
+            transientState: mid.transientState,
+          }),
+        ),
+      });
+      expect(checked(through(doc, 5200)).variables.width).toBe(expected);
+      for (const result of [full, restored]) {
+        expect(result.solved).toBe(true);
+        expect(result.quality.passed).toBe(true);
+        expect(result.controllerState!.boards[0]!.runtime.variables.width).toBe(expected);
+      }
+    },
+  );
   it('integrates LED on and off intervals at the same boundaries across JSON pauses', () => {
     const doc = circuit(
       [
