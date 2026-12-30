@@ -300,7 +300,7 @@
         },
         "module_key": {
           "type": "enum",
-          "values": ["electronics", "three-d", "chess", "checkers", "blocks"]
+          "values": ["electronics", "three-d", "chess", "checkers", "blocks", "robotics", "cad"]
         },
         "network_kind": {
           "type": "enum",
