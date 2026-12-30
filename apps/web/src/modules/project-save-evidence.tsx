@@ -18,7 +18,7 @@ const EditorOpened = createContext<(() => void) | null>(null);
 async function sendEditorOpen(projectId: string): Promise<void> {
   try {
     // A best-effort receipt must not invalidate shared project reads or delay editing.
-    await fetchWithSessionRefresh(
+    const receipt = await fetchWithSessionRefresh(
       '/api/projects/' + encodeURIComponent(projectId) + '/editor-opened',
       {
         method: 'POST',
@@ -28,6 +28,8 @@ async function sendEditorOpen(projectId: string): Promise<void> {
         signal: AbortSignal.timeout(6000),
       },
     );
+    // Finish the small response in the background, including empty replies.
+    await receipt.arrayBuffer();
   } catch {
     // Do not queue a receipt for replay under a different account.
   }
