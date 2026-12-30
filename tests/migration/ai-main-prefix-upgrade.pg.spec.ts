@@ -203,7 +203,7 @@ async function legacySnapshot(db: pg.Pool) {
     accounts: [],
     profiles: [],
     principals: [],
-    classrooms: [],
+    classrooms: ['standard_student_access'],
     classroom_student_seats: [],
     learner_identity_links: [],
     ai_assistant_threads: ['owner_principal_id', 'archived_at', 'next_message_ordinal'],
@@ -892,6 +892,11 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
         })),
       );
       expect(await legacySnapshot(db)).toEqual(before);
+      // 0395 preserves every existing classroom's rules until an explicit teacher choice.
+      expect(before.classrooms!.length).toBeGreaterThan(0);
+      expect(
+        (await db.query('SELECT standard_student_access FROM public.classrooms')).rows,
+      ).toEqual(before.classrooms!.map(() => ({ standard_student_access: false })));
       // Public editions predating the enrollment switch retain free enrollment.
       expect(
         (await db.query('SELECT id FROM courses WHERE enrollment_open IS DISTINCT FROM true')).rows,

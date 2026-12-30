@@ -995,6 +995,7 @@ async function preservedData(pool: pg.Pool) {
             : [];
     if (table === 'courses' || table === 'learning_activities') addedColumns.push('trashed_at');
     if (table === 'courses') addedColumns.push('enrollment_open');
+    if (table === 'classrooms') addedColumns.push('standard_student_access');
     result[table] = (
       await pool.query(
         `SELECT to_jsonb(snapshot_row) - $1::text[] AS value
@@ -1422,6 +1423,11 @@ describe('joint AI, Courses, Portal and Projects supported-prefix upgrade', () =
         })),
       );
       expect(await preservedData(pool)).toEqual(before);
+      // 0395 preserves every existing classroom's rules until an explicit teacher choice.
+      expect(before.classrooms!.length).toBeGreaterThan(0);
+      expect(
+        (await pool.query('SELECT standard_student_access FROM public.classrooms')).rows,
+      ).toEqual(before.classrooms!.map(() => ({ standard_student_access: false })));
       // Public editions predating the enrollment switch retain free enrollment.
       expect(
         (await pool.query('SELECT id FROM courses WHERE enrollment_open IS DISTINCT FROM true'))

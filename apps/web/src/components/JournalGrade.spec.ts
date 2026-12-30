@@ -14,6 +14,15 @@ it('provides a distinct drawing and a text alternative for every symbolic grade'
     expect(new Set(values).size).toBe(5);
   }
 });
+it('keeps compact icons inside their labelled cells without duplicating text outside the scroll area', () => {
+  for (const preset of ['smileys', 'symbols'] as const) {
+    const compact = renderToStaticMarkup(
+      createElement(GradeMark, { preset, value: 3, compact: true }),
+    );
+    expect(compact).toContain('data-grade-level="3"');
+    expect(compact).not.toContain('sr-only');
+  }
+});
 it('keeps zero, withdrawals and unknown scales distinct', () => {
   expect(renderToStaticMarkup(createElement(GradeMark, { preset: 'five', value: 0 }))).toBe('0');
   expect(renderToStaticMarkup(createElement(GradeMark, { preset: 'symbols', value: null }))).toBe(

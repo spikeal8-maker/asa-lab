@@ -67,6 +67,7 @@ export function GradeMark({
         data-grade-kind={preset}
         data-grade-level={value}
       >
+        {compact ? <desc>{label}</desc> : null}
         {preset === 'smileys' ? (
           <>
             <circle cx="12" cy="12" r="10.6" fill={level.fill} />
@@ -91,11 +92,14 @@ export function GradeMark({
           </>
         )}
       </svg>
-      <span className="sr-only">
-        {label}
-        {compact ? '' : ' —'}
-      </span>
-      {compact ? null : <span> уровень {value} из 5</span>}
+      {/* Compact cells already name the grade on the button. An absolutely
+          positioned duplicate can escape the journal's horizontal scroll area. */}
+      {compact ? null : (
+        <>
+          <span className="sr-only">{label} —</span>
+          <span> уровень {value} из 5</span>
+        </>
+      )}
     </>
   );
 }
