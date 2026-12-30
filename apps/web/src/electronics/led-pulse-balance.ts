@@ -112,6 +112,7 @@ export interface OpticalPulse {
   readonly rawSkew?: number;
   paintTail?: number;
   missedRefreshGap?: number;
+  coveredAtRefresh?: boolean;
 }
 
 // For pulses just above one refresh, a delayed receipt can repeatedly
@@ -250,8 +251,15 @@ export function shouldHoldPulse({
   const tail = last.paintTail;
   const closeToTwoFrames =
     tail !== undefined && Math.min(last.duration, next.duration) >= 1.5 * frame;
+  // A solved edge can also be held on purpose. If switching now already
+  // corrects an overlong level, do not compensate that slot a second time.
+  const balancedNow =
+    last.coveredAtRefresh &&
+    (last.high ? last.skew : -last.skew) > frame / 2 &&
+    Math.abs(skew) < frame / 2;
   const clipped =
     closeToTwoFrames &&
+    !balancedNow &&
     last.missedRefreshGap !== undefined &&
     last.missedRefreshGap > frame + tail + cost &&
     last.visible >= last.duration &&

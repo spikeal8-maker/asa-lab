@@ -271,6 +271,7 @@ export class LedTemporalPresentation {
   private elapsedAckSlot = -1;
   private rafStarted: number | null = null;
   private heldSlot = -1;
+  private heldHorizon = 0;
   private heldUntil = 0;
   private layout = new PulseLayout();
   private measuringLayout = false;
@@ -381,6 +382,7 @@ export class LedTemporalPresentation {
     this.elapsedAckSlot = -1;
     this.rafStarted = null;
     this.heldSlot = -1;
+    this.heldHorizon = 0;
     this.layout = new PulseLayout();
     this.measuringLayout = false;
     this.k = null;
@@ -856,8 +858,10 @@ export class LedTemporalPresentation {
       this.h === this.i &&
       this.heldSlot === this.h - 1 &&
       this.heldUntil >= this.e.w - this.e.m + pulse.edge
-    )
+    ) {
       pulse.missedRefreshGap = this.rafStarted - this.heldUntil;
+      pulse.coveredAtRefresh = this.heldHorizon >= pulse.edge;
+    }
     return pulse;
   }
 
@@ -1159,6 +1163,7 @@ export class LedTemporalPresentation {
     if (this.i !== this.h) {
       if (this.j && !this.k && this.rafStarted !== null && wall >= this.rafStarted) {
         this.heldSlot = this.h;
+        this.heldHorizon = this.a ?? 0;
         this.heldUntil = wall;
       }
       return;

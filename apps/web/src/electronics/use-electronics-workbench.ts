@@ -973,7 +973,11 @@ export function useElectronicsWorkbenchHost(
         latestResultDocument === runtimeDocumentRef.current &&
         nativePreparationSource === nativePreparationSourceRef.current &&
         window.document.visibilityState === 'visible';
-      const ownsFrame = () => canAcknowledge() && nativeOpticalPresentation.hasRenderWitness();
+      const ownsFrame = () =>
+        canAcknowledge() &&
+        (nativeOpticalPresentation.hasRenderWitness() ||
+          (displayed?.frame.atMicroseconds === 0 &&
+            nativeOpticalPresentation.hasMountedDarkOrigin()));
       if (!result || !displayed || pending || publishing || !canAcknowledge()) return;
       if (!ownsFrame()) {
         elapsedWaitingForWitness = true;

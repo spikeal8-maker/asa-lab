@@ -243,6 +243,41 @@ describe('mounted vector render witness', () => {
     return { value: { ...previous, ledAssets }, active };
   }
 
+  it('only yields a fully mounted dark origin before a render opportunity', () => {
+    const port = new NativeOpticalPresentation();
+    const { value, active } = mounted();
+    const frame = {
+      ...value.frame,
+      atMicroseconds: 0,
+      brightness: new Map([
+        ['red', 0],
+        ['green', 0],
+      ]),
+      arduinoLStates: new Map([['uno', false]]),
+    };
+    const origin = { ...value, frame };
+    port.setObservation(origin, true);
+    expect(port.hasMountedDarkOrigin()).toBe(false);
+    port.commit(origin);
+    expect(port.hasMountedDarkOrigin()).toBe(true);
+    expect(port.hasRenderWitness()).toBe(false);
+    active.mockReturnValue(false);
+    expect(port.hasMountedDarkOrigin()).toBe(false);
+    active.mockReturnValue(true);
+    for (const change of [
+      { atMicroseconds: 1 },
+      { brightness: value.frame.brightness },
+      { arduinoLStates: value.frame.arduinoLStates },
+      { arduinoLStates: new Map<string, boolean>() },
+      { brightness: new Map([['green', 0]]) },
+    ]) {
+      port.setObservation({ ...origin, frame: { ...frame, ...change } });
+      expect(port.hasMountedDarkOrigin()).toBe(false);
+    }
+    port.setObservation(null);
+    expect(port.hasMountedDarkOrigin()).toBe(false);
+  });
+
   it('requires a post-RAF task and the same active mounted vector', () => {
     vi.useFakeTimers();
     try {

@@ -120,6 +120,25 @@ it.each([28, 30])(
   },
 );
 
+it('protects a covered edge if the next transition would overcorrect the exposure', () => {
+  const { presenter, accept, frame } = blink(30);
+  accept(2, 10_000);
+  const high = presenter.prepareElapsedFrame(10_000)!;
+  expect(presenter.acknowledgeFrame(high, 10_500, true)).toBe(true);
+  expect(frame(26_000, 27_300)).toBe(true);
+  // LOW was already solved. The current refresh began just before its edge.
+  accept(30_004, 29_600);
+  expect(frame(29_800, 31_400)).toBe(true);
+  const low = presenter.prepareElapsedFrame(32_700)!;
+  expect(presenter.acknowledgeFrame(low, 33_200, true)).toBe(true);
+  expect(frame(57_600, 60_100)).toBe(false);
+  accept(60_007, 62_800);
+  expect(presenter.prepareElapsedFrame(62_800)).toBeNull();
+  expect(frame(70_500, 70_900)).toBe(false);
+  expect(frame(79_900, 81_000)).toBe(true);
+  expect(presenter.presentedMicroseconds).toBe(60_007);
+});
+
 it.each([29_900, 30_003])(
   'keeps the normal deadline when the previous slot ended at %i µs before LOW',
   (end) => {
@@ -166,6 +185,15 @@ it.each([false, true])('uses a missed slot only inside the measured deadline (HI
     frame: 16_667,
   };
   expect(shouldHoldPulse(proposal)).toBe(true);
+  const covered = { ...proposal.last, coveredAtRefresh: true };
+  expect(shouldHoldPulse({ ...proposal, last: covered })).toBe(false);
+  expect(
+    shouldHoldPulse({
+      ...proposal,
+      last: { ...covered, skew: high ? 2_800 : -2_800 },
+      next: { ...proposal.next, skew: high ? -16_900 : 16_900 },
+    }),
+  ).toBe(true);
   expect(shouldHoldPulse({ ...proposal, lateness: 14_167 })).toBe(false);
   expect(shouldHoldPulse({ ...proposal, cost: 7_000 })).toBe(false);
   expect(

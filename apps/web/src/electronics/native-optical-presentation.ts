@@ -178,6 +178,25 @@ export class NativeOpticalPresentation {
     );
   }
 
+  // An all-dark time-zero baseline has no elapsed phase to preserve. Only
+  // a committed, still active vector may yield its slot to the first edge.
+  // This eligibility does not count as a paint or acknowledge the new frame.
+  hasMountedDarkOrigin(): boolean {
+    const { committed } = this.snapshot;
+    if (!committed || window.document.visibilityState !== 'visible') return false;
+    const { frame, ledAssets } = committed;
+    return (
+      frame.atMicroseconds === 0 &&
+      ledAssets.size > 0 &&
+      ledAssets.size === frame.brightness.size &&
+      !frame.sevenSegmentBrightness?.size &&
+      frame.arduinoLStates.size === 1 &&
+      [...frame.arduinoLStates.values()].every((active) => !active) &&
+      [...ledAssets.keys()].every((id) => frame.brightness.get(id) === 0) &&
+      this.mountedVector(committed)
+    );
+  }
+
   hasRenderWitness(): boolean {
     return (
       this.witnessedObservation !== null &&
