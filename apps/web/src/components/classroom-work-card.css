@@ -267,8 +267,14 @@ li.classroom-work-card > .classroom-work-card-editor {
   align-self: flex-end;
   align-items: center;
   gap: 3px;
-  line-height: 16px;
-  font-size: 11px;
+  /* Keep the same compact metrics when system-ui resolves to a wide Linux face. */
+  font:
+    500 11px/16px 'Segoe UI',
+    Arial,
+    'Liberation Sans',
+    sans-serif;
+  letter-spacing: normal;
+  white-space: nowrap;
 }
 .classroom-work-card-edit-label svg {
   filter: drop-shadow(0 0 1px white) drop-shadow(0 0 1px white);

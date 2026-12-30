@@ -244,12 +244,13 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
           brokenWords,
           overlap,
           actionHeight: actionBox.height,
-          compact:
-            label.height <= 17 &&
-            label.width <= 86 &&
-            status.getBoundingClientRect().height <= 14 &&
-            transparent(status) &&
-            transparent(action),
+          compact: {
+            labelHeight: label.height,
+            labelWidth: label.width,
+            statusHeight: status.getBoundingClientRect().height,
+            plainStatus: transparent(status),
+            plainAction: transparent(action),
+          },
           actionOverPreview:
             actionBox.left >= picture.left &&
             actionBox.right < picture.right &&
@@ -275,7 +276,13 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
       expect(geometry.actionWithinViewport, `Open action visible at ${width}px`).toBe(true);
       expect(geometry.documentWithinViewport, `No page overflow at ${width}px`).toBe(true);
       expect(geometry.actionOverPreview, `Editor on preview at ${width}px`).toBe(true);
-      expect(geometry.compact, `Compact editor label and status at ${width}px`).toBe(true);
+      const compact = geometry.compact;
+      const compactMessage = `Editor and status at ${width}px ${JSON.stringify(compact)}`;
+      expect(compact.labelHeight, compactMessage).toBeLessThanOrEqual(17);
+      expect(compact.labelWidth, compactMessage).toBeLessThanOrEqual(86);
+      expect(compact.statusHeight, compactMessage).toBeLessThanOrEqual(14);
+      expect(compact.plainStatus, compactMessage).toBe(true);
+      expect(compact.plainAction, compactMessage).toBe(true);
       expect(geometry.badgeOverPreview, `Status on preview at ${width}px`).toBe(true);
       expect(geometry.metricsFit, `Metrics fit at ${width}px`).toBe(true);
       expect(geometry.actionHeight).toBeGreaterThanOrEqual(width <= 600 ? 44 : 32);
