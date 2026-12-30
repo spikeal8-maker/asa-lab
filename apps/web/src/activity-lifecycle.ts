@@ -121,10 +121,21 @@ export function trackInputActivity(projectId: string, api: ActivityTransport, id
         if (!accepted && current === session) close();
       });
   }, 30_000);
+  // A tab switch can end a successful interval within seconds. Allow fresh
+  // input on return, retaining the retry delay for denied/pending starts and
+  // the existing page navigation (BFCache) rate limit.
+  let resumeAfterSwitch = false;
   const visibility = (): void => {
-    if (document.visibilityState !== 'visible') close();
+    if (document.visibilityState !== 'visible') {
+      resumeAfterSwitch = !suspended && current?.accepted === true;
+      close();
+    } else {
+      if (resumeAfterSwitch && !suspended) lastAttempt = -Infinity;
+      resumeAfterSwitch = false;
+    }
   };
   const pagehide = (): void => {
+    resumeAfterSwitch = false;
     suspended = true;
     close();
   };

@@ -7,6 +7,7 @@ export const ANALYTICS_MODULES = [
   'checkers',
   'blocks',
   'robotics',
+  'cad',
 ] as const;
 export const QUALITY_COUNTERS = [
   'attempted',
@@ -32,6 +33,7 @@ const ROUTES = [
   'editor.checkers',
   'editor.blocks',
   'editor.robotics',
+  'editor.cad',
   'games',
   'classes',
   'learning',

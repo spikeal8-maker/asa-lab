@@ -32,7 +32,10 @@ type Scores = {
 };
 type Game = 'chess' | 'checkers' | 'schulte' | 'memory' | 'chess-bots' | 'checkers-bots';
 const names = { platform: 'Платформа', classroom: 'Класс', school: 'Школа' };
-export function useCircles(game: 'chess' | 'checkers' = 'chess', enabled = true) {
+export function useCircles(
+  game: 'chess' | 'checkers' | 'schulte' | 'memory' = 'chess',
+  enabled = true,
+) {
   const [unavailable, setUnavailable] = useState(false);
   const [scopes, setScopes] = useState<ChessNetworkScope[]>([]);
   const [scope, setScope] = useState<ChessNetworkScope>();
@@ -42,7 +45,7 @@ export function useCircles(game: 'chess' | 'checkers' = 'chess', enabled = true)
     if (!enabled) return;
     const controller = new AbortController();
     const refresh = () => retry((n) => n + 1);
-    void call<ChessNetworkAccess>('/api/games/' + game + '/access', {
+    void call<Pick<ChessNetworkAccess, 'allowed' | 'scopes'>>('/api/games/' + game + '/access', {
       cache: 'no-store',
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
     }).then((result) => {

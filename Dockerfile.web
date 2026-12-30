@@ -12,8 +12,6 @@ ADD --checksum=sha256:ec053d2324e943ca41c040ef5fdd4e7dea2466ac490eccf21115995a94
 RUN tar -xzf /tmp/editor.tar.gz --strip-components=1
 RUN --mount=type=cache,id=asa-cad-npm,target=/root/.npm npm --prefix vendor/toubkal ci --no-audit --no-fund
 RUN npm run build:asa
-COPY docker/web/verify-cad.mjs /tmp/verify-cad.mjs
-RUN node /tmp/verify-cad.mjs "$ASA_CAD_SOURCE_REVISION"
 
 FROM ${NODE_IMAGE} AS build
 
@@ -37,6 +35,13 @@ ENV VITE_ASA_BLOCKS_PREVIEW="${ASA_BLOCKS_PREVIEW}"
 ENV VITE_ASA_BLOCKS_RUNTIME_ORIGIN="${ASA_BLOCKS_RUNTIME_ORIGIN}"
 RUN NX_SKIP_NX_CACHE=true pnpm nx run web:build --skip-nx-cache
 
+# Keep both builds parallel. Attach the portal's hashed activity entry to
+# the hosted CAD document only after both build outputs are available.
+FROM cad-editor AS cad-ready
+COPY --from=build /workspace/apps/web/dist/.vite/manifest.json /tmp/web-manifest.json
+COPY docker/web/verify-cad.mjs /tmp/verify-cad.mjs
+RUN node /tmp/verify-cad.mjs "$ASA_CAD_SOURCE_REVISION" /tmp/web-manifest.json
+
 # Export encrypted symbols from the identical build used by runtime below.
 FROM scratch AS web-symbols
 COPY --from=build /workspace/apps/web/private-symbols /
@@ -54,7 +59,7 @@ RUN setcap -r /usr/bin/caddy
 COPY docker/web/Caddyfile /etc/caddy/Caddyfile
 COPY --chmod=0555 docker/web/start.sh /usr/local/bin/asa-web-start
 COPY --from=build /workspace/apps/web/dist /srv
-COPY --from=cad-editor /cad-source/dist/asa /srv/cad
+COPY --from=cad-ready /cad-source/dist/asa /srv/cad
 COPY --from=build /workspace/apps/web/private-symbols /usr/share/asa-web-symbols
 
 USER 65534:65534

@@ -15,6 +15,8 @@ export interface ParticipantSettings {
   periodDays: 7 | 30 | 90;
   revision: number;
   factors: Record<ParticipantFactor, boolean>;
+  /** Older servers calculate an equal contribution from each selected factor. */
+  weights?: Record<ParticipantFactor, number>;
 }
 export interface ParticipantMetrics {
   seatId: string;

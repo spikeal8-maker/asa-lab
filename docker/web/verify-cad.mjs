@@ -1,4 +1,5 @@
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import process from 'node:process';
 
 // Read exactly the payload that will be copied to /srv/cad. Keep the public
 // manifest, shell and both lazy entry points in the same atomic web release.
@@ -29,7 +30,22 @@ for (const kernel of ['opencascade.full.', 'planegcs.']) {
   const name = wasm.find((file) => file.startsWith(kernel) && file.endsWith('.wasm'));
   if (!name || !(await stat(dir + 'wasm/' + name)).size) throw Error('Missing kernel ' + kernel);
 }
-await writeFile(dir + 'index.html', html);
+// The hosted editor runs in its own document. Resolve only the expected
+// same-origin module from this build; the chooser and preview never load it.
+const web = JSON.parse(await readFile(process.argv[3], 'utf8'));
+const entry = web['src/modules/cad-editor-activity.ts'];
+if (
+  entry?.isEntry !== true ||
+  !/^assets\/cad-editor-activity-[a-zA-Z0-9_-]{8,16}\.js$/.test(entry.file)
+)
+  throw Error('Missing ASA-CAD editor activity entry');
+await writeFile(
+  dir + 'index.html',
+  html.replace(
+    '<base href="/cad/">',
+    `<base href="/cad/"><script type="module" src="/${entry.file}"></script>`,
+  ),
+);
 await writeFile(
   dir + 'asa-cad-release.json',
   JSON.stringify({ ...manifest, sourceRevision: revision }),

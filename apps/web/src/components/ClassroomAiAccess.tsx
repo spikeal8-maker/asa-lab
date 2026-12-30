@@ -16,10 +16,14 @@ const UNCONFIRMED_SAVE =
 export function ClassroomAiAccess({
   classroomId,
   readOnly = false,
+  ratingVersion = 0,
 }: {
   classroomId: string;
   readOnly?: boolean;
+  ratingVersion?: number;
 }) {
+  const [ratedVersion, setRatedVersion] = useState(ratingVersion);
+  const [failedVersion, setFailedVersion] = useState<number | null>(null);
   const [settings, setSettings] = useState<AccessSettings | null>(null);
   const [mode, setMode] = useState<AccessSettings['mode']>('deny');
   const [minimum, setMinimum] = useState('50');
@@ -57,6 +61,7 @@ export function ClassroomAiAccess({
       setError(INVALID_SETTINGS);
       return;
     }
+    setFailedVersion(null);
     setSettings(response.data);
     setMode(response.data.mode);
     setMinimum(String(response.data.minimumRating));
@@ -74,6 +79,38 @@ export function ClassroomAiAccess({
       generation.current += 1;
     };
   }, [load]);
+
+  // Refresh only the server's admission decisions. Keep unsaved class and
+  // student overrides and never advance the revision of an open draft.
+  useEffect(() => {
+    if (
+      !settings ||
+      busy ||
+      loading ||
+      ratedVersion === ratingVersion ||
+      failedVersion === ratingVersion
+    )
+      return;
+    let active = true;
+    const current = generation.current;
+    void call<unknown>(path).then((response) => {
+      if (!active || current !== generation.current) return;
+      if (
+        !response.ok ||
+        !isClassroomAccessSettings(response.data, classroomId) ||
+        response.data.revision !== settings.revision ||
+        response.data.readOnly !== settings.readOnly
+      ) {
+        setFailedVersion(ratingVersion);
+        return;
+      }
+      setSettings({ ...settings, students: response.data.students });
+      setRatedVersion(ratingVersion);
+    });
+    return () => {
+      active = false;
+    };
+  }, [busy, classroomId, failedVersion, loading, path, ratedVersion, ratingVersion, settings]);
 
   const disabled = readOnly || settings?.readOnly || busy || loading || retry !== null;
   async function save(input: Mutation) {
@@ -185,7 +222,20 @@ export function ClassroomAiAccess({
               запрещает новые сообщения. Уже начатый ответ может завершиться; собственная история
               сохраняется.
             </p>
-            {settings.students.length > 0 ? (
+            {failedVersion === ratingVersion ? (
+              <p role="status">
+                Не удалось обновить рейтинг.{' '}
+                <button
+                  type="button"
+                  disabled={busy || loading}
+                  onClick={() => setFailedVersion(null)}
+                >
+                  Повторить обновление
+                </button>
+              </p>
+            ) : ratedVersion !== ratingVersion ? (
+              <p role="status">Обновляем рейтинг учеников…</p>
+            ) : settings.students.length > 0 ? (
               <>
                 <label>
                   Поиск ученика

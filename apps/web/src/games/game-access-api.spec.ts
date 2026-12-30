@@ -19,6 +19,33 @@ describe('server game admission adapter', () => {
       error: { code: 'admission_unavailable' },
     });
   });
+  it('requires all four entries and refuses malformed game-specific rules', async () => {
+    const yes = { granted: true, reason: 'allowed', threshold: null };
+    const data = {
+      chess: yes,
+      checkers: yes,
+      schulte: yes,
+      memory: { granted: false, reason: 'rating_below_threshold', threshold: 50 },
+    };
+    vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data });
+    expect(await gameAccessApi.readCatalog()).toEqual({ ok: true, status: 200, data });
+    expect(call).toHaveBeenCalledWith('/api/games/access?game=all', { cache: 'no-store' });
+    vi.mocked(call).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { ...data, memory: undefined },
+    });
+    expect((await gameAccessApi.readCatalog()).ok).toBe(false);
+    const cls = { mode: 'allow', threshold: null, state: 'active', version: 1 };
+    for (const gameRules of [
+      { memory: { mode: 'deny', threshold: 20 } },
+      { chess: { mode: 'rating_threshold', threshold: 120 } },
+      { typo: { mode: 'deny', threshold: null } },
+    ]) {
+      vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data: { ...cls, gameRules } });
+      expect((await gameAccessApi.readPolicy('class')).ok).toBe(false);
+    }
+  });
   it('reads only the current server-derived game context with no cached class or Seat input', async () => {
     const data = { granted: false, reason: 'rating_below_threshold', threshold: 45.125 };
     vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data });

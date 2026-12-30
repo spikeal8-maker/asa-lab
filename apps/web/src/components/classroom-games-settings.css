@@ -86,3 +86,108 @@
   height: 22px;
   flex: 0 0 auto;
 }
+
+.classroom-games-settings--class .classroom-games-settings-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(108px, 210px) minmax(145px, 192px) 116px;
+  gap: 5px 12px;
+}
+.classroom-games-settings--class .classroom-games-settings-row > select {
+  width: 100%;
+}
+.classroom-games-settings--class .classroom-games-threshold {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+.classroom-settings-workspace
+  .class-settings-section
+  .classroom-games-settings--class
+  label.classroom-games-threshold
+  input[type='number'] {
+  width: 86px;
+  flex: 0 0 86px;
+}
+.classroom-games-settings--class .classroom-game-rules {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding-block: 4px;
+}
+.classroom-games-settings--class .classroom-game-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  grid-column: 1/-1;
+  min-height: var(--settings-control, 36px);
+}
+.classroom-games-settings--class .classroom-game-toggle input[type='checkbox'] {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+.classroom-games-settings--class .classroom-game-name-policy {
+  margin-block: 6px 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--settings-line, #d8e2e9);
+}
+.classroom-games-settings--class .classroom-network-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  border: 0;
+}
+.classroom-games-settings--class .classroom-network-settings .classroom-games-settings-row {
+  grid-template-columns: minmax(135px, 210px) minmax(155px, 192px) max-content;
+}
+.classroom-game-access-summary {
+  display: grid;
+  padding: 0;
+  gap: 5px;
+  list-style: none;
+  line-height: 1.45;
+  font-size: 13px;
+}
+.classroom-games-settings--seat .classroom-games-save {
+  margin-top: 10px;
+}
+@container class-settings (max-width: 555px) {
+  .classroom-games-settings--class .classroom-network-settings .classroom-games-settings-row {
+    grid-template-columns: minmax(85px, 1fr) minmax(160px, 54%);
+  }
+  .classroom-games-settings--class
+    .classroom-network-settings
+    .classroom-games-settings-row
+    button {
+    grid-column: 1/-1;
+    justify-self: start;
+  }
+}
+@container class-settings (max-width: 415px) {
+  .classroom-games-settings--class .classroom-games-settings-row {
+    grid-template-columns: minmax(85px, 1fr) minmax(160px, 54%);
+    gap: 4px 8px;
+  }
+  .classroom-games-settings--class .classroom-games-threshold {
+    grid-column: 2;
+  }
+  .classroom-games-settings--class .classroom-games-settings-row label {
+    overflow-wrap: normal;
+  }
+}
+@container class-settings (max-width: 256px) {
+  .classroom-games-settings--class .classroom-games-settings-row,
+  .classroom-games-settings--class .classroom-network-settings .classroom-games-settings-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .classroom-games-settings--class .classroom-games-threshold {
+    grid-column: 1;
+  }
+}

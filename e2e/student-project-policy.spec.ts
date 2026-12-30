@@ -166,9 +166,22 @@ test('teacher and platform approve the saved Seat work before its author publish
       .getByRole('button', { name: 'Настройки', exact: true })
       .click();
     const controls = page.getByRole('group', { name: 'Проекты класса', exact: true });
-    await expect(controls.getByLabel('Публикация проектов', { exact: true })).not.toBeChecked();
+    const publication = controls.getByLabel('Публикация проектов', { exact: true });
+    // With both protections off a new class permits requests. It still cannot
+    // skip either review, and an explicit teacher prohibition must persist.
+    await expect(publication).toBeChecked();
     await expect(controls.getByLabel('Скачивание проектов', { exact: true })).not.toBeChecked();
-    await controls.getByLabel('Публикация проектов', { exact: true }).check();
+    await publication.uncheck();
+    await controls.getByRole('button', { name: 'Сохранить разрешения', exact: true }).click();
+    await expectProjectPermissionSaved(page, controls);
+    await assertDirectDenied();
+    await page.reload();
+    await page
+      .getByRole('navigation', { name: 'Разделы класса' })
+      .getByRole('button', { name: 'Настройки', exact: true })
+      .click();
+    await expect(publication).not.toBeChecked();
+    await publication.check();
     await controls.getByRole('button', { name: 'Сохранить разрешения', exact: true }).click();
     await expectProjectPermissionSaved(page, controls);
     await assertDirectDenied();

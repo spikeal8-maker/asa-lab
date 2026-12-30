@@ -173,6 +173,7 @@ const expectedPending = [
   '0392', // 0392_publication_controls.sql
   '0393', // 0393_admin_publication_cleanup.sql
   '0394', // 0394_classroom_project_gallery.sql
+  '0395', // 0395_classroom_controls.sql
 ];
 
 interface Identity {
@@ -202,7 +203,7 @@ async function legacySnapshot(db: pg.Pool) {
     accounts: [],
     profiles: [],
     principals: [],
-    classrooms: [],
+    classrooms: ['standard_student_access'],
     classroom_student_seats: [],
     learner_identity_links: [],
     ai_assistant_threads: ['owner_principal_id', 'archived_at', 'next_message_ordinal'],
@@ -891,6 +892,11 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
         })),
       );
       expect(await legacySnapshot(db)).toEqual(before);
+      // 0395 preserves every existing classroom's rules until an explicit teacher choice.
+      expect(before.classrooms!.length).toBeGreaterThan(0);
+      expect(
+        (await db.query('SELECT standard_student_access FROM public.classrooms')).rows,
+      ).toEqual(before.classrooms!.map(() => ({ standard_student_access: false })));
       // Public editions predating the enrollment switch retain free enrollment.
       expect(
         (await db.query('SELECT id FROM courses WHERE enrollment_open IS DISTINCT FROM true')).rows,
@@ -1274,11 +1280,18 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
         await reader.query('BEGIN READ ONLY');
         await reader.query('SET LOCAL jit = on');
         // 0394 adds a login timestamp. This issued seat has never signed in.
-        // Every pre-existing roster and profile field must remain identical.
+        // 0395 makes equal weighting explicit, retaining the score and all
+        // pre-existing roster and profile fields from the installed prefix.
+        const weights = { projects: 1, logins: 1, days: 1, time: 1, grades: 1 };
         expect(await readPortal(reader)).toEqual({
           ...portalBefore,
+          roster: {
+            ...portalBefore.roster,
+            settings: { ...portalBefore.roster.settings, weights },
+          },
           profile: {
             ...portalBefore.profile,
+            settings: { ...portalBefore.profile.settings, weights },
             student: { ...portalBefore.profile.student, lastLoginAt: null },
           },
         });

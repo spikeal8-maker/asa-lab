@@ -45,11 +45,16 @@ async function seed(db: PGlite) {
     ).rows[0]!.id;
     return { id, seat, author };
   }
-  async function work(r: Awaited<ReturnType<typeof room>>, title: string, status = 'active') {
+  async function work(
+    r: Awaited<ReturnType<typeof room>>,
+    title: string,
+    status = 'active',
+    moduleKey = 'electronics',
+  ) {
     const id = randomUUID();
     await db.query(
-      "INSERT INTO projects(id,tenant_id,project_scope,module_key,title,status,owner_principal_id) VALUES($1,$2,'personal','electronics',$3,$4,$5)",
-      [id, teacher.tenantId, title, status, r.author],
+      "INSERT INTO projects(id,tenant_id,project_scope,module_key,title,status,owner_principal_id) VALUES($1,$2,'personal',$6,$3,$4,$5)",
+      [id, teacher.tenantId, title, status, r.author, moduleKey],
     );
     await db.query(
       "INSERT INTO project_drafts(project_id,tenant_id,document_json,updated_by_principal_id) VALUES($1,$2,'{}',$3)",
@@ -306,6 +311,71 @@ it('scopes the cross-class gallery, orders before paging and checks permission a
     await db.exec('SET ROLE asalab_app');
     expect(await f.gallery({ room: f.two.id })).toBeNull();
     expect(await f.gallery({ archive: true, sort: 'opens' })).toMatchObject({ total: 32 });
+  } finally {
+    await db.close();
+  }
+}, 90000);
+
+it('counts one editor visit across idle restarts and sums only active author time in all five editors', async () => {
+  const db = new PGlite();
+  try {
+    const f = await seed(db);
+    for (const moduleKey of ['electronics', 'three-d', 'cad', 'blocks', 'robotics']) {
+      const title = 'Проверка ' + moduleKey;
+      const projectId = await f.work(f.one, title, 'active', moduleKey);
+      const visitId = randomUUID();
+      const sessionId = randomUUID();
+      await db.exec('SET ROLE asalab_app');
+      const opened = (actor: string, id: string) =>
+        db.query('SELECT record_project_editor_open($1,$2,$3)', [actor, projectId, id]);
+      await opened(f.actor.principal_id, randomUUID());
+      await opened(f.one.author, visitId);
+      await opened(f.one.author, visitId);
+      const start = (session: string) =>
+        db.query(
+          "SELECT analytics_start_module_session($1,'student',NULL,$2,$3,NULL,$4,$5,NULL,'unknown',NULL)",
+          [session, f.one.author, f.one.seat, moduleKey, projectId],
+        );
+      await start(sessionId);
+      await db.exec('RESET ROLE');
+      // Reproduce a normal observed interval without waiting for wall time in CI.
+      await db.query(
+        "UPDATE product_module_sessions SET started_at=now()-interval '12 seconds',last_seen_at=now()-interval '12 seconds' WHERE id=$1",
+        [sessionId],
+      );
+      await db.exec('SET ROLE asalab_app');
+      const close = async (id: string) =>
+        (
+          await db.query<{ seconds: number }>(
+            "SELECT analytics_touch_module_session($1,'student',NULL,$2,true) AS seconds",
+            [id, f.one.author],
+          )
+        ).rows[0]!.seconds;
+      const seconds = await close(sessionId);
+      expect(seconds).toBeGreaterThanOrEqual(12);
+      expect(await close(sessionId)).toBe(0);
+      const resume = randomUUID();
+      await start(resume);
+      await db.exec('RESET ROLE');
+      await db.query(
+        "UPDATE product_module_sessions SET last_seen_at=now()-interval '3 minutes' WHERE id=$1",
+        [resume],
+      );
+      await db.exec('SET ROLE asalab_app');
+      expect(await close(resume)).toBe(0);
+      const usage = { openCount: 1, activeSeconds: seconds };
+      expect(await f.gallery({ room: f.one.id, search: title })).toMatchObject({
+        total: 1,
+        items: [{ id: projectId, moduleKey, usage }],
+      });
+      await db.exec('RESET ROLE');
+      const card = await db.query<{ v: unknown }>('SELECT project_card_usage($1,$2,$3) AS v', [
+        projectId,
+        f.teacher.tenantId,
+        f.one.author,
+      ]);
+      expect(card.rows[0]?.v).toEqual(usage);
+    }
   } finally {
     await db.close();
   }

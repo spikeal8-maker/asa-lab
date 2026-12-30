@@ -2,16 +2,20 @@ import { useEffect, useRef, useState } from 'react';
 import {
   journalApi,
   journalPresets,
-  journalAccessibleLabel,
   journalLevels,
   type JournalScale,
   type JournalPreset,
 } from '../classroom-journal-api';
+import { GradeMark } from './JournalGrade';
 
-export function JournalScaleSettings({ classroomId }: { classroomId: string }) {
-  return <Settings key={classroomId} classroomId={classroomId} />;
+interface ScaleProps {
+  classroomId: string;
+  readOnly?: boolean;
 }
-function Settings({ classroomId }: { classroomId: string }) {
+export function JournalScaleSettings(props: ScaleProps) {
+  return <Settings key={props.classroomId} {...props} />;
+}
+function Settings({ classroomId, readOnly = false }: ScaleProps) {
   const [scale, setScale] = useState<JournalScale | null>(null);
   const [preset, setPreset] = useState<JournalPreset>('five');
   const [archived, setArchived] = useState(false);
@@ -39,7 +43,7 @@ function Settings({ classroomId }: { classroomId: string }) {
     };
   }, [classroomId, reload]);
   async function save() {
-    if (!scale || busy || archived) return;
+    if (!scale || busy || archived || readOnly) return;
     const input = { preset, expectedRevision: scale.version };
     const payload = JSON.stringify(input);
     if (receipt.current?.payload !== payload)
@@ -57,12 +61,13 @@ function Settings({ classroomId }: { classroomId: string }) {
     } else setError(r.error.message);
   }
   return (
-    <fieldset className="learning-notification-settings" aria-label="Шкала ручного журнала">
+    <fieldset
+      className="learning-notification-settings class-journal-scale"
+      aria-label="Шкала ручного журнала"
+      disabled={readOnly}
+    >
       <legend>Шкала ручного журнала</legend>
-      <p>
-        Для новых столбцов. Прежние оценки сохраняют свою шкалу. Ноль — оценка, пустая ячейка —
-        отсутствие оценки.
-      </p>
+      <p>Выбор действует только на новые столбцы. Прежние оценки сохраняют свою шкалу.</p>
       {error ? (
         <p role="alert">
           {error}{' '}
@@ -70,6 +75,9 @@ function Settings({ classroomId }: { classroomId: string }) {
             disabled={busy}
             onClick={() => {
               receipt.current = null;
+              setScale(null);
+              setError('');
+              setSaved(false);
               setReload((n) => n + 1);
             }}
           >
@@ -94,17 +102,28 @@ function Settings({ classroomId }: { classroomId: string }) {
           ))}
         </select>
       </label>
-      {['smileys', 'symbols'].includes(preset) ? (
+      {scale ? (
+        <div className="class-journal-preview" aria-label="Пример шкалы" role="group">
+          {(preset === 'hundred' ? [0, 25, 50, 75, 100] : journalLevels(preset)).map((value) => (
+            <div key={value}>
+              <GradeMark preset={preset} value={value} size={32} compact />
+              {preset === 'smileys' || preset === 'symbols' ? <small>{value}</small> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {scale ? (
         <p>
-          От низшего к высшему:{' '}
-          {journalLevels(preset)
-            .map((v) => journalAccessibleLabel(preset, v))
-            .join(' → ')}
+          {preset === 'smileys' || preset === 'symbols'
+            ? 'В рейтинге уровень 1 даёт 0%, уровень 5 даёт 100%. Шаг между уровнями — 25 процентных пунктов.'
+            : preset === 'three_five'
+              ? 'Можно поставить 3, 4 или 5.'
+              : 'Ноль считается оценкой. Пустая ячейка означает, что оценки нет.'}
         </p>
       ) : null}
       <button
         className="btn-primary"
-        disabled={!scale || busy || archived}
+        disabled={!scale || busy || archived || scale.preset === preset}
         onClick={() => void save()}
       >
         {busy ? 'Сохраняем…' : 'Сохранить шкалу'}

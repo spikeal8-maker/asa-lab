@@ -17,7 +17,8 @@ import { hashSessionToken } from '@asa-lab/identity';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import {
-  currentSeatGamesAccess,
+  CLASSROOM_GAMES,
+  currentSeatGamesSnapshot,
   evaluateGamesAccess,
   isOfflineGame,
   type GamesAdmission,
@@ -48,9 +49,13 @@ export class GamesAccessController {
     @Req() request: FastifyRequest,
     @Query() query: Record<string, unknown>,
     @Res({ passthrough: true }) reply: FastifyReply,
-  ): Promise<GamesAdmission> {
+  ): Promise<GamesAdmission | Record<string, GamesAdmission>> {
     reply.header('cache-control', 'private, no-store');
-    if (Object.keys(query).some((key) => key !== 'game') || !isOfflineGame(query['game'])) {
+    const game = query['game'];
+    if (
+      Object.keys(query).some((key) => key !== 'game') ||
+      (game !== 'all' && !isOfflineGame(game))
+    ) {
       reject(400, 'invalid_game');
     }
     // Presence is deliberate: an invalid/empty/revoked Seat cookie must never
@@ -59,18 +64,25 @@ export class GamesAccessController {
       const token = request.cookies[STUDENT_SESSION_COOKIE];
       const seat = await this.seats.resolve(token);
       if (!seat || !token) reject(401, 'unauthorized');
-      return currentSeatGamesAccess(this.pool, seat, hashSessionToken(token), query['game']);
+      const policy = await currentSeatGamesSnapshot(this.pool, seat, hashSessionToken(token));
+      // One selected Seat and one class-rating snapshot for the whole catalogue.
+      return game === 'all'
+        ? Object.fromEntries(CLASSROOM_GAMES.map((key) => [key, evaluateGamesAccess(key, policy)]))
+        : evaluateGamesAccess(game, policy);
     }
     const actor = await this.account.resolve(request.cookies[SESSION_COOKIE]);
     if (!actor) reject(401, 'unauthorized');
     // Account-only offline play retains its own ACL and module availability.
     // No class/Seat can be selected through a query parameter or request body.
-    return { granted: true, reason: 'allowed', threshold: null };
+    const allowed: GamesAdmission = { granted: true, reason: 'allowed', threshold: null };
+    return game === 'all'
+      ? Object.fromEntries(CLASSROOM_GAMES.map((key) => [key, allowed]))
+      : allowed;
   }
 
   private async teacher(
     request: FastifyRequest,
-  ): Promise<{ principalId: string; tenantId: string }> {
+  ): Promise<{ principalId: string; accountId: string }> {
     if (Object.prototype.hasOwnProperty.call(request.cookies, STUDENT_SESSION_COOKIE)) {
       reject(403, 'teacher_context_required');
     }
@@ -79,7 +91,7 @@ export class GamesAccessController {
     if (!this.pool) reject(503, 'database_unavailable');
     // Roles are not inferred here. SQL verifies active Account, educator grant,
     // exact class membership, tenant and active class on every read/write.
-    return { principalId: actor.principalId, tenantId: actor.tenantId };
+    return { principalId: actor.principalId, accountId: actor.accountId };
   }
 
   private async policy(
@@ -97,13 +109,17 @@ export class GamesAccessController {
       await client.query(
         action === 'read' ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN',
       );
+      // An invited teacher may be using their own workspace. Resolve the
+      // requested class through its ACL, then recheck on each policy operation.
+      const resource = `WITH resource AS MATERIALIZED (
+        SELECT tenant_id FROM public.classroom_teacher_access($2,$3)
+      )`;
+      const subject = [actor.principalId, actor.accountId, classroomId, seatId];
       const result = await client.query<{ data: Record<string, unknown> | null }>(
         action === 'read'
-          ? 'SELECT public.classroom_games_policy_read($1,$2,$3,$4) AS data'
-          : 'SELECT public.classroom_games_policy_write($1,$2,$3,$4,$5,$6::jsonb) AS data',
-        action === 'read'
-          ? [actor.principalId, actor.tenantId, classroomId, seatId]
-          : [actor.principalId, actor.tenantId, classroomId, seatId, action, JSON.stringify(input)],
+          ? `${resource} SELECT public.classroom_games_policy_read($1,resource.tenant_id,$3,$4) AS data FROM resource`
+          : `${resource} SELECT public.classroom_games_policy_write($1,resource.tenant_id,$3,$4,$5,$6::jsonb) AS data FROM resource`,
+        action === 'read' ? subject : [...subject, action, JSON.stringify(input)],
       );
       const data = result.rows[0]?.data;
       if (!data || data['error'] === 'forbidden') reject(403, 'forbidden');
@@ -111,11 +127,22 @@ export class GamesAccessController {
       if (data['error']) reject(400, 'invalid_policy');
       if (seatId !== null) {
         const snapshot = await client.query<{ data: GamesPolicySnapshot | null }>(
-          'SELECT public.classroom_games_teacher_seat_snapshot($1,$2,$3,$4) AS data',
-          [actor.principalId, actor.tenantId, classroomId, seatId],
+          `${resource} SELECT public.classroom_games_teacher_seat_snapshot($1,resource.tenant_id,$3,$4) AS data FROM resource`,
+          subject,
         );
         await client.query('COMMIT');
-        return { ...data, admission: evaluateGamesAccess('chess', snapshot.rows[0]?.data ?? null) };
+        const policy = snapshot.rows[0]?.data ?? null;
+        return {
+          ...data,
+          admission: evaluateGamesAccess('chess', policy),
+          ...(data['gameRules']
+            ? {
+                admissions: Object.fromEntries(
+                  CLASSROOM_GAMES.map((game) => [game, evaluateGamesAccess(game, policy)]),
+                ),
+              }
+            : {}),
+        };
       }
       await client.query('COMMIT');
       return data;
@@ -145,7 +172,7 @@ export class GamesAccessController {
 
   @Put('classrooms/:classroomId/policy')
   putClass(@Req() req: FastifyRequest, @Param('classroomId') id: string, @Body() body: unknown) {
-    const shape = checkBodyShape(body, ['mode', 'threshold', 'expectedVersion']);
+    const shape = checkBodyShape(body, ['mode', 'threshold', 'expectedVersion', 'gameRules']);
     if (!shape.ok) reject(400, 'invalid_policy');
     return this.policy(req, id, null, 'class', shape.body);
   }
