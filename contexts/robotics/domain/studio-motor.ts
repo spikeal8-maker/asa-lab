@@ -1,9 +1,15 @@
+import type { CalibratedMotor, MotorCalibration } from './world-document.js';
 // Studio v29, drive model on/cK. These are teaching-kit parameters,
 // not bench measurements. Shared with the controller and example generator.
+export const STUDIO_DEAD_ZONE = 0.07;
 export const STUDIO_MOTION_RPM = { ev3: 160, round: 140, user: 200 } as const;
 
 export const stallTorque = (model: 'round' | 'user' | 'ev3') =>
   model === 'ev3' ? 0.4 : model === 'round' ? 0.035 : 0.1;
+
+export function nominalMotor(model: CalibratedMotor): MotorCalibration {
+  return { freeRpm: STUDIO_MOTION_RPM[model], stallMilliNm: stallTorque(model) * 1000 };
+}
 
 // The Studio tyre estimate is 2.5% of supported weight on wood.
 // Keep the controller's feed-forward and the ground model in the same units.
@@ -36,29 +42,35 @@ export function studioPowerForSpeed(
   radius: number,
   ideal: boolean,
   resistance: number,
+  profile?: MotorCalibration,
 ) {
   const voltageRatio = motorVoltage(supply);
+  // Commands are encoded in nominal RPM even on a custom gearbox. Physical
+  // speed feedback and the torque curve use the measured shaft instead.
   const rpm = STUDIO_MOTION_RPM[model];
+  const motor = !ideal && profile ? profile : nominalMotor(model);
+  const stall = motor.stallMilliNm / 1000;
   return (speed: number, limit: number, loadNm = 0) => {
     if (!speed) return 0;
-    const ratio = Math.abs(speed) / rpm;
+    const ratio = Math.abs(speed) / motor.freeRpm;
     const rollingLoad =
       rollingTorque(
         massPerMotor * 9.81,
         radius,
         resistance,
         (Math.abs(speed) * Math.PI * radius) / 30,
-      ) / stallTorque(model);
+      ) / stall;
     // Measured shaft torque includes rolling resistance. Use only its
     // excess, referred to one motor. Never add road resistance twice.
-    const extra = Math.max(0, (Math.sign(speed) * loadNm) / stallTorque(model) - rollingLoad);
+    const extra = Math.max(0, (Math.sign(speed) * loadNm) / stall - rollingLoad);
     const power =
       model === 'ev3'
         ? ratio + (ideal ? 0 : rollingLoad + extra)
         : ideal
           ? ratio / 0.55
           : voltageRatio
-            ? 0.07 + (0.93 * (ratio + rollingLoad + extra)) / voltageRatio
+            ? STUDIO_DEAD_ZONE +
+              ((1 - STUDIO_DEAD_ZONE) * (ratio + rollingLoad + extra)) / voltageRatio
             : 0;
     return Math.sign(speed) * Math.min(limit, power * rpm);
   };
@@ -80,7 +92,7 @@ export function studioMotorResponse(
   let speed = 0;
   return (command: number, seconds: number) => {
     if (ideal) return command * 0.55;
-    const duty = Math.max(0, (Math.abs(command) - 0.07) / 0.93);
+    const duty = Math.max(0, (Math.abs(command) - STUDIO_DEAD_ZONE) / (1 - STUDIO_DEAD_ZONE));
     // Drive response without road load. The contact step applies resistance
     // once, as torque, so a wheel off the ground can spin freely.
     const target = Math.sign(command) * duty * voltageRatio;

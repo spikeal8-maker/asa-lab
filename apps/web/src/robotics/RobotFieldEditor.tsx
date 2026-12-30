@@ -18,7 +18,6 @@ import {
 import { StudioMarkCard } from './StudioMarkCard';
 import type { FieldChange } from './studio-field-reset';
 import { snapFieldPoint } from './studio-field-snap';
-import { useFieldAudio } from './studio-field-audio';
 import { fieldTurn, fieldPivot } from './studio-field-handles';
 import { StudioFieldHandles } from './StudioFieldHandles';
 import { StudioTurnHandles } from './StudioTurnHandles';
@@ -36,7 +35,6 @@ import './studio-field.css';
 import './studio-field-cards.css';
 import { StudioFieldThumbnail } from './StudioFieldThumbnail';
 import { FieldPanelIcon } from './FieldPanelIcon';
-import { StudioFieldPad } from './StudioFieldPad';
 import { StudioIcon } from './StudioIcon';
 import {
   CatalogPreview,
@@ -756,6 +754,7 @@ export function RobotFieldEditor({
   onStudioAssemblyChange,
   onPush,
   studioMode = Boolean(studioAssembly),
+  audio,
   allowExport = true,
   state,
   distance,
@@ -789,6 +788,7 @@ export function RobotFieldEditor({
   onPush?: (() => void) | undefined;
   onStudioAssemblyChange?: (value: StudioAssemblyDocument) => boolean;
   studioMode?: boolean;
+  audio?: { enabled: boolean; setEnabled: (on: boolean) => void };
   studioFields?:
     | {
         saved: NonNullable<import('@asa-lab/robotics/document').StudioDriveProgram['savedFields']>;
@@ -1318,7 +1318,6 @@ export function RobotFieldEditor({
     setError(null);
     return true;
   }
-  const audio = useFieldAudio(state, active && studioMode && !observation && running, setError);
   const [moreObject, setMoreObject] = useState(false);
   useEffect(() => {
     if (!active || observation || running) {
@@ -3909,9 +3908,6 @@ export function RobotFieldEditor({
                 </span>
               </div>
             ) : null}
-            {active && studioMode && !drawingStroke && (!observation || running) && (
-              <StudioFieldPad running={running} />
-            )}
             {active && studioMode && !running && !observation && turnTool && (
               <div className="studio-finish-stroke studio-rotate-status" role="status">
                 <span>
@@ -4998,8 +4994,16 @@ export function RobotFieldEditor({
                         : undefined
                     }
                     onDrive={(physics) => commit({ ...world, physics })}
-                    sound={audio.enabled}
-                    onSound={audio.setEnabled}
+                    motorModel={
+                      studioAssembly &&
+                      (studioAssembly.selected === 'user' ||
+                        studioAssembly.selected === 'round' ||
+                        studioAssembly.selected === 'ev3')
+                        ? studioAssembly.selected
+                        : undefined
+                    }
+                    sound={audio?.enabled ?? false}
+                    onSound={(on) => audio?.setEnabled(on)}
                     onStart={(initialPose) => commit({ ...world, initialPose })}
                     onPlaceStart={() => {
                       chooseDrawingTool('select');

@@ -93,20 +93,7 @@ export async function checkFieldTools(p) {
       JSON.stringify(quality),
     );
   }
-  const pad = fieldArea.getByRole('button', { name: 'Экранные клавиши', exact: true });
-  await pad.click();
-  const handle = fieldArea.getByRole('button', {
-    name: 'Переместить экранные клавиши',
-    exact: true,
-  });
-  const initial = await handle.boundingBox();
-  await p.mouse.move(initial.x + 12, initial.y + 12);
-  await p.mouse.down();
-  await p.mouse.move(initial.x + 132, initial.y - 68, { steps: 6 });
-  await p.mouse.up();
-  assert.ok((await handle.boundingBox()).x > initial.x + 95);
-  await p.keyboard.press('Escape');
-  await handle.waitFor({ state: 'hidden' });
+  assert.equal(await fieldArea.locator('.studio-field-pad').count(), 0);
   await control('Следовать за роботом').click();
   const follow = fieldArea.locator('canvas[data-tracking=follow]').first();
   await follow.waitFor();
@@ -134,7 +121,7 @@ export async function checkFieldTools(p) {
     'rgba(0, 0, 0, 0)',
   );
   console.log(
-    'PASS single field toolbar 320–1440, movable keypad, chase orbit, pilot and transparent ruler',
+    'PASS single field toolbar 320–1440, no idle keypad, chase orbit, pilot and transparent ruler',
   );
   const input = p.getByLabel('Файл JSON поля', { exact: true });
   const cube = (id, xMeters) => ({
@@ -582,6 +569,18 @@ export async function checkFieldTools(p) {
   assert.equal(await drive.inputValue(), 'ideal');
   await drive.selectOption('realistic');
   await scope.getByLabel('Разброс пары, %').waitFor();
+  const stop = scope.getByLabel('Остановка моторов');
+  await stop.selectOption('coast');
+  assert.equal(await stop.inputValue(), 'coast');
+  await stop.selectOption('brake');
+  await group('Калибровка');
+  const idle = scope.getByLabel('Холостой ход, об/мин');
+  const original = await idle.inputValue();
+  await idle.fill('115');
+  await idle.press('Enter');
+  assert.equal(await idle.inputValue(), '115');
+  await scope.getByRole('button', { name: /Вернуть параметры/ }).click();
+  assert.equal(await idle.inputValue(), original);
   assert.ok(await scope.evaluate((el) => el.clientWidth === el.scrollWidth));
   console.log('PASS phone settings, separate sensor modes and drive choices');
 }

@@ -604,6 +604,8 @@ export function lessonSource(
 }
 
 interface Observations {
+  /** Standalone simple-editor programs only. Explicit setup/loop keep their own lifecycle. */
+  allowKeyBindings?: boolean;
   /** Imported empty loop() can latch outputs. A standalone motor switch also
    * needs to reach the wheels if the stack finishes before its first tick. */
   holdOutputs?: boolean | 'instant' | undefined;
@@ -616,6 +618,8 @@ interface Observations {
   mark: () => boolean;
   input: LessonInput;
   rpm: number;
+  /** Physical speed per unit duty for encoder plans only. */
+  measuredRpm?: number | undefined;
   powerForSpeed?: ((rpm: number, limit: number, loadNm: number) => number) | undefined;
   drive?: () => import('./studio-actuators.js').DriveSample | undefined;
   servo?: (degrees: number) => void;
@@ -683,9 +687,57 @@ function checkProgram(first?: Block, inside = false, inSwitch = false) {
     checkProgram(pick(node, 'ELSE'), inside, inSwitch);
   }
 }
+// A standalone list of key -> power bindings is a live controller. Compile
+// it once, leaving the saved blocks and the user's program IDs untouched.
+// Never repeat instructions with side effects, time or encoder targets.
+function keyboardLoop(start: Block): Block | undefined {
+  let drives = false;
+  function keys(b?: Block): boolean {
+    if (!b || !live(b)) return false;
+    if (b.type === 'lesson_key_pressed') return true;
+    if (b.type === 'lesson_logic_not') return keys(pick(b, 'VALUE'));
+    if (b.type.startsWith('lesson_compare_')) {
+      const a = pick(b, 'A'),
+        c = pick(b, 'B');
+      const constant = (v?: Block) => v?.type === 'asa_number' || v?.type === 'lesson_boolean';
+      return (constant(a) && keys(c)) || (constant(c) && keys(a));
+    }
+    return /^lesson_(logic|py)_(and|or)$/.test(b.type) && keys(pick(b, 'A')) && keys(pick(b, 'B'));
+  }
+  function bindings(first: Block | undefined, branch: boolean): boolean {
+    for (const b of chain(first)) {
+      if (b.type === 'asa_comment') continue;
+      if (b.type === 'lesson_if' || b.type === 'lesson_if_else') {
+        if (
+          !keys(pick(b, 'CONDITION')) ||
+          !bindings(pick(b, 'DO'), true) ||
+          !bindings(pick(b, 'ELSE'), true)
+        )
+          return false;
+        continue;
+      }
+      if (!branch) return false;
+      if (b.type === 'robot_stop' || b.type === 'robot_motor_stop') continue;
+      if (!/^robot_(motor|motors|turn|wheels)$/.test(b.type)) return false;
+      const inputs = b.type === 'robot_wheels' ? ['LEFT', 'RIGHT'] : ['SPEED'];
+      if (!inputs.every((key) => pick(b, key)?.type === 'asa_number')) return false;
+      drives = true;
+    }
+    return true;
+  }
+  // Reset both commands before dispatch so releasing one key cannot leave
+  // its wheel powered. The physics engine only receives the final pair.
+  return bindings(start, false) && drives
+    ? { type: 'robot_stop', next: { block: start } }
+    : undefined;
+}
+
 export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations) {
-  checkProgram(hat(ws, 'robot_start'));
-  checkProgram(hat(ws, 'robot_forever'));
+  const start = hat(ws, 'robot_start');
+  const forever = hat(ws, 'robot_forever');
+  checkProgram(start);
+  checkProgram(forever);
+  const bindings = obs.allowKeyBindings && start && !forever ? keyboardLoop(start) : undefined;
   const values = new Map<string, number>();
   const pins = studioPins(obs);
   // Seed the simulator per run so pause, reset and display frame rate do not
@@ -914,6 +966,7 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
     }
   }
   const rpm = (n: number) => (floor(n, -100, 100) * obs.rpm) / 100;
+  const encoderLimit = () => (power * (obs.measuredRpm ?? obs.rpm)) / 100;
   type Flow = 'break' | 'continue' | 'return' | undefined;
   function* run(first?: Block, inLoop = false): Generator<void, Flow> {
     // Count loop bodies as well as instructions so even nested empty repeats
@@ -939,7 +992,14 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           } else {
             const leftMotor = speedController('left'),
               rightMotor = speedController('right');
-            for (const pair of travel(type, amount, rpm(power), obs.chassis, feedback, () => now)) {
+            for (const pair of travel(
+              type,
+              amount,
+              type.endsWith('_s') ? rpm(power) : encoderLimit(),
+              obs.chassis,
+              feedback,
+              () => now,
+            )) {
               if (obs.powerForSpeed && !type.endsWith('_s')) {
                 left = leftMotor(pair[0]);
                 right = rightMotor(pair[1]);
@@ -1134,7 +1194,7 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           const motor = speedController(side);
           for (const speed of rotateWheel(
             v('ANGLE'),
-            rpm(power),
+            encoderLimit(),
             () => feedback()[side],
             () => now,
           )) {
@@ -1212,8 +1272,8 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
     return undefined;
   }
   function* main() {
-    yield* run(hat(ws, 'robot_start'));
-    const loop = hat(ws, 'robot_forever');
+    if (!bindings) yield* run(start);
+    const loop = bindings ?? forever;
     if (loop)
       while (true) {
         const before = programUs;

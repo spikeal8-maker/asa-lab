@@ -665,16 +665,27 @@ export function shortCommands(h: Hardware, cpp: boolean) {
   read('min(2, 5)', 'Меньшее число');
   read('max(2, 5)', 'Большее число');
   read('int(2.5)', 'Целая часть');
+  const onKey = h.arm ? action : 'drive(40)';
   const action2 = h.arm ? 'off()' : 'stop()';
   list.push([
     cpp
-      ? 'if (key("up")) {\n  ' + action + ';\n} else {\n  ' + action2 + ';\n}'
-      : 'if key("up"):\n    ' + action + '\nelse:\n    ' + action2,
-    'Выполнить при условии · иначе',
+      ? 'if (key("up")) {\n  ' + onKey + ';\n} else {\n  ' + action2 + ';\n}'
+      : 'if key("up"):\n    ' + onKey + '\nelse:\n    ' + action2,
+    h.arm
+      ? 'Выполнить при условии · иначе'
+      : 'Удерживайте ↑ на клавиатуре или пульте, чтобы ехать. Отпустите для остановки.',
   ]);
   list.push([
-    cpp ? 'while (key("up")) {\n  ' + action + ';\n}' : 'while key("up"):\n    ' + action,
-    'Повторять, пока нажата клавиша. Перед циклом добавьте wait(1), чтобы успеть нажать.',
+    !h.arm
+      ? cpp
+        ? 'while (true) {\n  if (key("up")) { drive(40); } else { stop(); }\n  wait(0.02);\n}'
+        : 'while True:\n    if key("up"):\n        drive(40)\n    else:\n        stop()\n    wait(0.02)'
+      : cpp
+        ? 'while (key("up")) {\n  ' + action + ';\n}'
+        : 'while key("up"):\n    ' + action,
+    h.arm
+      ? 'Повторять, пока нажата клавиша. Перед циклом добавьте wait(1), чтобы успеть нажать.'
+      : 'Проверять клавишу в цикле. Можно добавить другие условия.',
   ]);
   list.push([cpp ? '// Заметка' : '# Заметка', 'Комментарий']);
   return list;
@@ -780,6 +791,8 @@ export const blockHints: Partial<Record<Command, string>> = {
   lesson_reflectance: 'Отражённый свет от 0 до 1023. Чем темнее поверхность, тем меньше число.',
   lesson_motor_angle: 'Угол выбранного колеса в градусах с начала запуска.',
   lesson_motor_turns: 'Число оборотов выбранного колеса с начала запуска.',
+  lesson_key_pressed:
+    'Поставьте в условие «если». Запустите программу и удерживайте кнопку пульта или клавишу клавиатуры.',
   lesson_motor_rpm: 'Текущая скорость колеса в оборотах в минуту.',
   lesson_serial_print: 'Показывает число или показание датчика на мониторе под программой.',
   lesson_write: 'Отправляет текст на монитор под программой.',

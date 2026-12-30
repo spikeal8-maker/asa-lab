@@ -1,13 +1,7 @@
 import { useAnchoredMenu } from './studio-code-ui';
 import { connectedPorts, pusherAvailable, type LiveInstruments } from './studio-simple';
 import { ValuePad } from './StudioCommandBuilder';
-import {
-  shortCommands,
-  commandGroup,
-  commandArguments,
-  argumentRule,
-  keyLabel,
-} from './studio-actions';
+import { shortCommands, commandGroup, commandArguments, argumentRule } from './studio-actions';
 
 import type { ArmConfig, ArmPresetId } from './studio-arm-model.js';
 import {
@@ -35,69 +29,11 @@ import { sensorBlocks } from './studio-sensor-blocks';
 import './studio-program-tools.css';
 
 import { insertStudioCommand, studioCompletions } from './studio-command-library';
-function LiveKeys({ keys }: { keys: readonly string[] }) {
-  const held = useRef(new Map<number, string>());
-  const [pressed, setPressed] = useState<string[]>([]);
-  function change(id: number, key?: string) {
-    if (key) held.current.set(id, key);
-    else if (!held.current.delete(id)) return;
-    const detail = [...new Set(held.current.values())];
-    setPressed(detail);
-    window.dispatchEvent(new CustomEvent('studio-code-keys', { detail }));
-  }
-  useLayoutEffect(() => {
-    const map = held.current;
-    function clear() {
-      map.clear();
-      window.dispatchEvent(new CustomEvent('studio-code-keys', { detail: [] }));
-    }
-    function release() {
-      clear();
-      setPressed([]);
-    }
-    window.addEventListener('blur', release);
-    document.addEventListener('visibilitychange', release);
-    return () => {
-      window.removeEventListener('blur', release);
-      document.removeEventListener('visibilitychange', release);
-      clear();
-    };
-  }, [keys]);
-  return (
-    <div className="studio-live-keys" role="group" aria-label="Клавиши программы">
-      {keys.map((key) => (
-        <button
-          type="button"
-          key={key}
-          aria-pressed={pressed.includes(key)}
-          onContextMenu={(e) => e.preventDefault()}
-          onPointerDown={(e) => {
-            if (e.button !== 0) return;
-            e.preventDefault();
-            e.currentTarget.setPointerCapture(e.pointerId);
-            change(e.pointerId, key);
-          }}
-          onPointerUp={(e) => change(e.pointerId)}
-          onPointerCancel={(e) => change(e.pointerId)}
-          onLostPointerCapture={(e) => change(e.pointerId)}
-          onKeyDown={(e) => {
-            if (e.key === ' ' || e.key === 'Enter') {
-              e.preventDefault();
-              if (!e.repeat) change(-1, key);
-            }
-          }}
-          onKeyUp={(e) => {
-            if (e.key === ' ' || e.key === 'Enter') change(-1);
-          }}
-          onBlur={() => change(-1)}
-        >
-          {keyLabel(key)}
-        </button>
-      ))}
-    </div>
-  );
-}
 const blockCommands = [
+  [
+    'Клавиатура и пульт',
+    'Добавьте условие «Клавиша нажата» и команду мотора. При запуске появится пульт. Отдельное условие с мощностью мотора под «В начале» работает, пока клавиша нажата. В цикле добавьте «иначе → стоп» для остановки при отпускании.',
+  ],
   [
     'Как начать',
     'Нажмите на команду или перетащите её под «В начале». Внизу можно выбрать, куда добавить следующую команду.',
@@ -113,10 +49,6 @@ const blockCommands = [
   [
     'Условия',
     'Нажмите на сравнение и выберите «условие» внизу. Подставьте датчик в левую часть, а справа укажите порог.',
-  ],
-  [
-    'Клавиши',
-    'Для управления во время запуска поместите проверку клавиши под «Повторять всегда». Нужные кнопки появятся в мониторе.',
   ],
   [
     'Переменные',
@@ -148,7 +80,6 @@ export const StudioDrivePanel = forwardRef<
     readonly ev3?: boolean;
     readonly model?: 'user' | 'round' | 'ev3' | ArmPresetId | undefined;
     readonly arm?: ArmConfig | undefined;
-    readonly controls?: readonly string[] | undefined;
     readonly sendLesson?: (text: string) => boolean;
     readonly stepId?: string | undefined;
     readonly lessonOutput?: string | undefined;
@@ -178,7 +109,6 @@ export const StudioDrivePanel = forwardRef<
     stepId,
     lessonOutput,
     sendLesson,
-    controls,
     running,
     error,
     toolsHost,
@@ -346,7 +276,12 @@ export const StudioDrivePanel = forwardRef<
     phoneFont ? moreButton : fontButton,
     () => setFontOpen(false),
   );
-  const [monitorOpen, setMonitorOpen] = useState(false);
+  const [monitorOpen, showMonitor] = useState(false);
+  const automaticMonitor = useRef(false);
+  function setMonitorOpen(open: boolean) {
+    automaticMonitor.current = false;
+    showMonitor(open);
+  }
   const [fontSize, setFontSize] = useState(() => {
     try {
       const size = Number(localStorage.getItem('asa-lab:studio:font-size'));
@@ -579,14 +514,16 @@ export const StudioDrivePanel = forwardRef<
     if (
       launch &&
       hasSerial &&
-      (controls?.length ||
-        /\b(?:show|say|print|Serial\.print(?:ln)?)\s*\(/.test(
-          mode === 'blocks' ? generated : source,
-        ))
+      /\b(?:show|say|print|Serial\.print(?:ln)?)\s*\(/.test(mode === 'blocks' ? generated : source)
     ) {
-      setMonitorOpen(true);
+      if (!monitorOpen) {
+        automaticMonitor.current = true;
+        showMonitor(true);
+      }
+    } else if (launch && automaticMonitor.current) {
+      setMonitorOpen(false);
     }
-  }, [running, hasSerial, mode, generated, source, controls]);
+  }, [running, hasSerial, mode, generated, source, monitorOpen]);
   useImperativeHandle(
     ref,
     () => ({
@@ -1144,7 +1081,6 @@ export const StudioDrivePanel = forwardRef<
           className="studio-code-dock studio-example-serial"
         >
           {dockTitle('Монитор программы', () => setMonitorOpen(false))}
-          {monitorOpen && controls?.length ? <LiveKeys keys={controls} /> : null}
           <pre
             ref={monitor}
             role="log"
@@ -1157,9 +1093,7 @@ export const StudioDrivePanel = forwardRef<
             {lessonOutput !== undefined
               ? lessonOutput ||
                 (running
-                  ? controls?.length
-                    ? 'Удерживайте клавишу для управления.'
-                    : 'Жду вывод программы…'
+                  ? 'Жду вывод программы…'
                   : 'Добавьте «На монитор» или show(1) и запустите программу.')
               : serial?.tx?.length
                 ? serial.tx.map((entry) => entry.text).join('')

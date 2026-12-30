@@ -89,7 +89,8 @@ function transform(body: Body): SpatialTransform {
     spin: [a.x, a.y, a.z],
   };
 }
-type Snapshot = RoboticsMechanicalSnapshot & Pick<RoboticsWorldState, 'chassis' | 'movingIn3D'>;
+type Snapshot = RoboticsMechanicalSnapshot &
+  Pick<RoboticsWorldState, 'chassis' | 'movingIn3D' | 'contactAudio'>;
 
 // Coordinate frame shared with Studio: metres, seconds, kg, Z up. Only the
 // clock in world-runtime advances time. Each session owns its solver.
@@ -99,6 +100,10 @@ export function createSpatialPhysics(
   arm = false,
   assembly?: import('./studio-dynamics.js').DriveAssembly,
 ) {
+  let contactAudio: RoboticsWorldState['contactAudio'];
+  let impactJ = 0,
+    slideW = 0;
+  const approach: number[] = [];
   class ImpulseSolver extends GSSolver {
     override solve(dt: number, world: World) {
       // Cannon's GS solver clamps impulses before converting them to N.
@@ -119,7 +124,27 @@ export function createSpatialPhysics(
         for (const c of world.contacts)
           if (driveModel.treads.has(c.si) || driveModel.treads.has(c.sj))
             c.setSpookParams(18000, 3, dt);
+      // Measure approach before the solver removes the normal velocity.
+      // Resting weight and sustained pressure at a stop are not impacts.
+      for (let i = 0; i < world.contacts.length; i++) {
+        const c = world.contacts[i]!;
+        approach[i] = c.enabled ? c.getImpactVelocityAlongNormal() : 0;
+      }
       const iterations = super.solve(dt, world);
+      for (let i = 0; i < world.contacts.length; i++) {
+        const speed = approach[i]!,
+          force = world.contacts[i]!.multiplier;
+        if (speed > 0.06 && force > 0) impactJ += 0.5 * speed * force * dt;
+      }
+      // Only residual relative motion at the contact dissipates energy.
+      // A rolling ball's centre moves, while its contact patch stays still.
+      let sliding = 0;
+      for (const eq of world.frictionEquations) {
+        if (!eq.enabled || !eq.multiplier) continue;
+        const slip = eq.computeGW();
+        if (Math.abs(slip) > 0.025) sliding += Math.max(0, -slip * eq.multiplier);
+      }
+      slideW = Math.max(slideW, sliding);
       held?.joint.project(dt);
       manipulator?.project(dt);
       return iterations;
@@ -368,6 +393,7 @@ export function createSpatialPhysics(
       },
       ...(!arm ? { chassis: { ...c.spatial, centerZMeters: origin.z } } : {}),
       movingIn3D,
+      ...(contactAudio ? { contactAudio } : {}),
       bodies: bodies.map((spec) => {
         const body = objects.get(spec.id)!;
         const sample = record(body);
@@ -441,6 +467,7 @@ export function createSpatialPhysics(
               (0.18 * seconds) / Math.max(0.001, lever),
             ),
           );
+          if (speed > 0.06) impactJ += 0.5 * speed * impulse.length();
           body.applyImpulse(impulse);
           chassis.applyImpulse(impulse.negate(), offset);
         }
@@ -506,6 +533,19 @@ export function createSpatialPhysics(
           );
         }
       }
+      // Use physical time and a short peak hold, independent of RAF and
+      // solver subdivisions. Replace records so earlier snapshots stay immutable.
+      const atMicroseconds = Math.round(engine.time * 1e6);
+      if (
+        impactJ > 0.00002 &&
+        (!contactAudio?.impact ||
+          atMicroseconds - contactAudio.impact.atMicroseconds >= 45000 ||
+          impactJ > contactAudio.impact.energyJ)
+      )
+        contactAudio = { ...contactAudio, impact: { atMicroseconds, energyJ: impactJ } };
+      if (slideW > 0.001)
+        contactAudio = { ...contactAudio, slide: { atMicroseconds, powerW: slideW } };
+      impactJ = slideW = 0;
       return snapshot();
     },
   };

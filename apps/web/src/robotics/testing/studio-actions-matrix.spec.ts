@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   generateStudioSimple,
+  lessonKeys,
   createStudioBlockWorkspace,
   createStudioRoboticsProject,
   studioRobotGeometry,
@@ -65,6 +66,29 @@ function sample(type: Command) {
   statements.push(block('asa_wait'));
   ws.blocks.blocks[0]!.inputs = { DO: { block: stack(...statements) } };
   return parseStudioBlockWorkspace(ws);
+}
+
+function executeCard(ws: Workspace, h: Hardware, code: string) {
+  // The keyboard controller is intentionally continuous, including when
+  // inserted inside setup. Exercise the exact key chosen on each card.
+  if (!/^while (?:True:|\(true\))/.test(code)) return execute(ws, h);
+  const target = /key\("(\w+)"\)/.exec(code)?.[1];
+  const key = lessonKeys.find((k) => k.replace(/^(Arrow|Digit|Key)/, '').toLowerCase() === target);
+  expect(key).toBeDefined();
+  const keys = new Set<string>();
+  const run = createLessonMachine(ws, {
+    input: { keys },
+    rpm: 160,
+    mark: () => false,
+    reflection: () => 0,
+    distance: () => 0,
+  });
+  expect(run.step(0)).toMatchObject({ finished: false, leftRpm: 0, rightRpm: 0 });
+  keys.add(key!);
+  expect(run.step(0.02)).toMatchObject({ finished: false, leftRpm: 64, rightRpm: 64 });
+  keys.clear();
+  expect(run.step(0.02)).toMatchObject({ finished: false, leftRpm: 0, rightRpm: 0 });
+  return { out: [] };
 }
 
 function execute(ws: Workspace, h: Hardware, key = false) {
@@ -146,7 +170,7 @@ for (const model of ['user', 'round', 'ev3', 'arm']) {
       it.each(shortCommands(h, cpp))((cpp ? 'C++' : 'Python') + ' card %s', (code) => {
         const dep = /^(?:a \+=|show\(a\))/.test(code) ? (cpp ? 'int a = 1;\n' : 'a = 1\n') : '';
         const { text } = insertStudioCommand(source, cpp, dep + code, 0, 0);
-        const result = execute(parse(text, cpp), h);
+        const result = executeCard(parse(text, cpp), h, code);
         if (code.startsWith('show(')) expect(result.out).toHaveLength(1);
       });
     }
@@ -246,7 +270,7 @@ for (const cpp of [true, false]) {
           for (const [value] of arg.choices.options) {
             const changed =
               code.slice(0, arg.index) + value + code.slice(arg.index + arg.value.length);
-            const result = execute(parse(changed, cpp), h);
+            const result = executeCard(parse(changed, cpp), h, changed);
             if (changed.includes('key("1")'))
               expect(
                 commandArguments(h, changed).filter((a) => !a.choices && a.value === '1'),

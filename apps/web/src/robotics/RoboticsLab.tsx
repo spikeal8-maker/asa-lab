@@ -61,6 +61,8 @@ import { useLocalRoboticsProject } from './use-local-robotics-project';
 import type { RoboticsProjectController } from './use-robotics-project';
 import { lazy, Suspense } from 'react';
 import { StudioIcon } from './StudioIcon';
+import { StudioFieldPad } from './StudioFieldPad';
+import { useFieldAudio } from './studio-field-audio';
 import { RobotFieldEditor } from './RobotFieldEditor';
 import { RoboticsElectronicsToolbar } from './RoboticsElectronicsToolbar';
 import { saveWindows } from './studio-window-layout';
@@ -1291,6 +1293,8 @@ export function RoboticsWorkspace({
   const starting = running && controller.simulationStatus === 'starting';
   const paused = running && pace.phase === 'paused';
   const pausing = running && pace.phase === 'pausing';
+  const playing = running && !starting && !paused && !pausing && !haltReason;
+  const audio = useFieldAudio(worldState, simple && playing, controller.setNotice);
   const primaryLabel = !running ? 'Запустить' : starting ? 'Запускается…' : 'Остановить';
   const messages = [
     ...new Set(
@@ -1846,6 +1850,10 @@ export function RoboticsWorkspace({
     (section === 'program' || robotObserver || (simple && mobileField)) && observationViewport
       ? createPortal(content, observationViewport)
       : content;
+  const controls =
+    simple && playing && mechanicalRun.active && mechanicalRun.controls.length > 0 ? (
+      <StudioFieldPad key={section} keys={mechanicalRun.controls} />
+    ) : null;
   const contextTools = (
     <div className="studio-context-toolbar" role="group" aria-label="Инструменты раздела">
       <button
@@ -2173,6 +2181,9 @@ export function RoboticsWorkspace({
           } as CSSProperties
         }
       >
+        {section === 'field' && fieldViewport && controls
+          ? createPortal(controls, fieldViewport)
+          : controls}
         <div
           className="robotics-pane-choice"
           role="group"
@@ -2257,7 +2268,8 @@ export function RoboticsWorkspace({
               </>,
             )}
           <RobotFieldEditor
-            playing={running && !starting && !paused && !pausing && !haltReason}
+            audio={audio}
+            playing={playing}
             onReturn={returnToStart}
             onBuild={() => navigate('robot')}
             onServoPreview={previewServo}
@@ -2446,7 +2458,6 @@ export function RoboticsWorkspace({
                 ev3={selected === 'ev3'}
                 hasSerial
                 sendLesson={mechanicalRun.send}
-                controls={mechanicalRun.active ? mechanicalRun.controls : undefined}
                 stepId={mechanicalRun.stepId}
                 lessonOutput={mechanical ? mechanicalRun.output : undefined}
                 toolsHost={section === 'program' ? toolsHost : null}
@@ -2683,7 +2694,7 @@ export function RoboticsWorkspace({
               </>,
             )}
             <RobotFieldEditor
-              playing={running && !starting && !paused && !pausing && !haltReason}
+              playing={playing}
               studioMode
               observation
               compactDock

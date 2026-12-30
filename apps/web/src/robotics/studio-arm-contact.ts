@@ -1,9 +1,11 @@
 import {
   basis,
+  bodyExtents,
   bodyRotation,
   graspSurface,
   type RoboticsBody,
   type RoboticsBall,
+  type RoboticsObjectMaterial,
 } from '@asa-lab/robotics/world-document';
 import { createSpatialPhysics } from '@asa-lab/robotics/runtime';
 import { legacySealedTop } from './studio-field-library';
@@ -128,6 +130,39 @@ function canSeal(
         Math.abs(dy * c - dx * s) + 0.008 <= (face.depth * usable) / 2;
 }
 
+// Estimated local spring rates (N/m) under the 18 mm pads. These are
+// effective rates of the contact region, not bulk material constants.
+const surfaceRate: Record<RoboticsObjectMaterial, number> = {
+  foam: 1500,
+  felt: 2400,
+  paper: 3400,
+  rubber: 4800,
+  clay: 6500,
+  pvc: 22000,
+  plastic: 40000,
+  wood: 80000,
+  aluminium: 180000,
+  ceramic: 250000,
+};
+const padRate = 12000;
+const maxClamp = 3;
+
+function squeeze(span: number, gap: number, rate: number) {
+  // Both pad linings and the load compress in series. The servo cannot
+  // exceed 3 N per jaw, the mechanical end stop, or 10% local strain.
+  const stiffness = 1 / (2 / padRate + 1 / rate);
+  const compressionMeters = Math.max(
+    0,
+    Math.min(span - gap, span - 0.006, span * 0.1, maxClamp / stiffness),
+  );
+  const clampN = Math.min(maxClamp, stiffness * compressionMeters);
+  return {
+    clampN,
+    compressionMeters,
+    opening: Math.max(0, (span - compressionMeters - 0.006) / 0.06),
+  };
+}
+
 type Grip = NonNullable<RoboticsWorldState['grasp']>;
 export function armTable({ world }: RoboticsProject) {
   const spatial =
@@ -149,6 +184,7 @@ export function armTable({ world }: RoboticsProject) {
         id: string;
         tool: string;
         opening: number;
+        stiffness: number;
         points?: Patch[];
         dx: number;
         dy: number;
@@ -165,6 +201,7 @@ export function armTable({ world }: RoboticsProject) {
     { x: number; y: number; z: number; vx: number; vy: number; vz: number } | undefined;
   const falling = new Map<string, number>();
   let previousGap: number | undefined;
+  let unloading: { id: string; span: number } | undefined;
   return function update(
     state: RoboticsWorldState,
     arm: ArmConfig,
@@ -185,6 +222,7 @@ export function armTable({ world }: RoboticsProject) {
       previousTarget = undefined;
     }
     const gap = 0.006 + 0.06 * arm.gripper;
+    if (unloading && (arm.tool !== 'gripper' || gap >= unloading.span)) unloading = undefined;
     const rating = STUDIO_ARM_TOOLS.find((t) => t.id === arm.tool)!.maxMass * gravity;
     if (
       suction ? !vacuum : arm.tool !== 'gripper' || (previousGap !== undefined && gap > previousGap)
@@ -227,6 +265,7 @@ export function armTable({ world }: RoboticsProject) {
       const contact =
         arm.tool === 'gripper' &&
         !held &&
+        !unloading &&
         !dropped &&
         previousGap !== undefined &&
         (gap < previousGap || missed === body.id) &&
@@ -234,6 +273,9 @@ export function armTable({ world }: RoboticsProject) {
           ? jawContact(shape, face, body.xMeters, body.yMeters, px, py, yaw, tcp.y, z)
           : undefined;
       const friction = shape.contactFrictionCoefficient ?? 0.3;
+      const rate = surfaceRate[shape.appearance?.material ?? 'plastic'];
+      const span = held?.id === body.id ? held.opening : (contact?.span ?? 0);
+      const pads = span ? squeeze(span, gap, rate) : undefined;
       // A nominal 8 kPa pressure difference on a 16 mm cup, or two
       // 3 N pads limited by Coulomb friction. Limits are estimates.
       // A cup must support both the normal load and its overturning
@@ -242,10 +284,11 @@ export function armTable({ world }: RoboticsProject) {
       const vacuumForce = 8000 * Math.PI * 0.008 ** 2;
       const support = Math.min(
         rating,
-        suction ? (vacuumForce * 0.008) / (0.008 + eccentricity) : 2 * 3 * friction,
+        suction
+          ? (vacuumForce * 0.008) / (0.008 + eccentricity)
+          : 2 * (pads?.clampN ?? 0) * friction,
       );
       const weight = shape.massKg * gravity;
-      const span = contact?.span ?? 0;
       const closing =
         contact &&
         previousGap !== undefined &&
@@ -269,13 +312,16 @@ export function armTable({ world }: RoboticsProject) {
           forceN: support,
           requiredN: weight,
           overload,
-          ...(overload && !suction ? { opening: (span - 0.006) / 0.06 } : {}),
+          ...pads,
         };
         if (!overload)
           held = {
             id: body.id,
             tool: arm.tool,
             opening: span,
+            // Pad shear and the flexible suction skirt act in series with
+            // the object surface. Static sag under gravity is mg/k.
+            stiffness: 1 / (1 / (suction ? 1500 : 2400) + 1 / rate),
             ...(contact ? { points: contact.points } : {}),
             dx,
             dy,
@@ -335,7 +381,7 @@ export function armTable({ world }: RoboticsProject) {
               forceN: support,
               requiredN,
               overload: false,
-              ...(!suction ? { opening: (held.opening - 0.006) / 0.06 } : {}),
+              ...pads,
             };
             return {
               ...body,
@@ -349,7 +395,10 @@ export function armTable({ world }: RoboticsProject) {
           }
           // Retain the last free velocity and keep the peak visible until
           // the jaws reopen or the vacuum is turned off.
-          dropped = grasp = { massKg: shape.massKg, forceN: support, requiredN, overload: true };
+          const releasing = !suction && previousGap !== undefined && gap > previousGap;
+          if (spatial && !suction) unloading = { id: body.id, span: held.opening };
+          if (!releasing || blocked)
+            dropped = grasp = { massKg: shape.massKg, forceN: support, requiredN, overload: true };
         }
         held = undefined;
         previousTarget = undefined;
@@ -393,7 +442,6 @@ export function armTable({ world }: RoboticsProject) {
       };
     });
     if (!grasp.overload) missed = undefined;
-    previousGap = arm.tool === 'gripper' ? gap : undefined;
     let trail = state.trail;
     if (arm.tool === 'pen' && arm.toolActive && tcp.y <= 0.003 && tcp.y >= -0.006) {
       const last = trail.at(-1);
@@ -426,6 +474,7 @@ export function armTable({ world }: RoboticsProject) {
               z: (goal.elevationMeters ?? 0) + held.height,
               axis: yaw,
               span: held.opening,
+              stiffness: held.stiffness,
               ...(held.points ? { points: held.points } : {}),
               cup: suction,
             },
@@ -435,10 +484,25 @@ export function armTable({ world }: RoboticsProject) {
       .clone()
       .setFromAxisAngle(tcp.clone().set(0, 0, 1), a)
       .multiply(toolRotation.clone().set(0.5, -0.5, -0.5, 0.5));
-    const visible =
+    // Compression is internal to the elastic contact, while the collision
+    // mesh stays rigid. Keep the solver's pad faces at the undeformed skin
+    // to avoid a spurious impulse when pad collisions resume on release.
+    const contactOpening =
       grip.opening === undefined
+        ? unloading
+          ? (unloading.span - 0.006) / 0.06
+          : undefined
+        : grip.opening + (grip.compressionMeters ?? 0) / 0.06;
+    // At exact tangency solver roundoff can produce a new static friction
+    // constraint on the first free step. Leave 0.05 mm per side on the
+    // rigid proxy while elastic contact accounts for the real compression.
+    const clearance = grip.id || unloading ? 0.0001 : 0;
+    const visible =
+      contactOpening === undefined
         ? pose
-        : getManipulatorPose({ manipulator: { ...arm, gripper: grip.opening } });
+        : getManipulatorPose({
+            manipulator: { ...arm, gripper: Math.min(1, contactOpening + clearance / 0.06) },
+          });
     const parts =
       spatial && dt
         ? getAssemblyParts({ manipulator: arm }, visible)
@@ -518,6 +582,7 @@ export function armTable({ world }: RoboticsProject) {
     // A blocked part can slip out while the programmed TCP continues.
     // Release the constraints before the next substep and require reopening.
     if (hand && spatial?.releaseIfSeparated()) {
+      if (!hand.contact.cup) unloading = { id: hand.id, span: hand.contact.span };
       dropped = grasp = {
         massKg: grip.massKg,
         forceN: grip.forceN,
@@ -528,6 +593,44 @@ export function armTable({ world }: RoboticsProject) {
       previousTarget = undefined;
       missed = undefined;
     }
+    // A slipping load no longer follows the hand, but it can still block
+    // the jaws. Project its current bounds into the tool frame. Permit the
+    // servo to close as soon as the load clears the 58 × 18 mm pad strip.
+    if (unloading && result) {
+      const { id, span } = unloading;
+      const load = result.bodies?.find((b) => b.id === id) ?? result.balls.find((b) => b.id === id);
+      const shape = items.get(id);
+      if (shape && load?.spatial) {
+        const inverse = frame.clone().invert();
+        const local = tcp
+          .clone()
+          .set(load.xMeters - px, load.yMeters - py, load.spatial.centerZMeters - tcp.y)
+          .applyQuaternion(inverse);
+        const half =
+          'kind' in shape
+            ? bodyExtents(
+                shape,
+                inverse.multiply(frame.clone().fromArray(load.spatial.rotation)).toArray(),
+              )
+            : { x: shape.radiusMeters, y: shape.radiusMeters, z: shape.radiusMeters };
+        if (
+          local.y + half.y <= 0 ||
+          local.y - half.y >= 0.058 ||
+          Math.abs(local.x) >= span / 2 + half.x ||
+          Math.abs(local.z) >= halfPad + half.z
+        )
+          unloading = undefined;
+        else if (dropped)
+          grasp = {
+            ...dropped,
+            ...squeeze(span, gap, surfaceRate[shape.appearance?.material ?? 'plastic']),
+          };
+      } else unloading = undefined;
+    }
+    // The next command starts at the measured opening, not at a servo
+    // target that the load prevented the pads from reaching.
+    previousGap =
+      arm.tool === 'gripper' ? 0.006 + 0.06 * (grasp.opening ?? arm.gripper) : undefined;
     return {
       ...state,
       ...(result ?? (bodies ? { bodies } : {})),
