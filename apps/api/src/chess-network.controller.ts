@@ -317,6 +317,19 @@ export class ChessNetworkController {
     return this.run(() => this.service!.schulte(source, scope, token, steps, size, localMs, owner));
   }
 
+  @Get('schulte/access')
+  @Header('Cache-Control', 'private, no-store')
+  async schulteAccess(@Req() request: FastifyRequest) {
+    const source = await this.source(request);
+    return this.run(() => this.service!.trainingAccess(source, 'schulte'));
+  }
+  @Get('memory/access')
+  @Header('Cache-Control', 'private, no-store')
+  async memoryAccess(@Req() request: FastifyRequest) {
+    const source = await this.source(request);
+    return this.run(() => this.service!.trainingAccess(source, 'memory'));
+  }
+
   @Get('chess/access')
   @Header('Cache-Control', 'private, no-store')
   async access(@Req() request: FastifyRequest) {

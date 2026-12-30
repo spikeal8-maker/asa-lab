@@ -20,7 +20,7 @@ function writeManifest(value: unknown) {
   writeFileSync(join(cwd, 'release/manifest.json'), JSON.stringify(value));
 }
 function prepare() {
-  execFileSync(process.execPath, [script, revision], { cwd, stdio: 'pipe' });
+  execFileSync(process.execPath, [script, revision, 'web-manifest.json'], { cwd, stdio: 'pipe' });
 }
 
 beforeEach(() => {
@@ -28,6 +28,15 @@ beforeEach(() => {
   mkdirSync(join(cwd, 'release'));
   mkdirSync(output('wasm'), { recursive: true });
   writeManifest(manifest);
+  writeFileSync(
+    join(cwd, 'web-manifest.json'),
+    JSON.stringify({
+      'src/modules/cad-editor-activity.ts': {
+        isEntry: true,
+        file: 'assets/cad-editor-activity-a1b2c3d4.js',
+      },
+    }),
+  );
   writeFileSync(output('index.html'), '<base href="/"><script src="main.a1b2.js"></script>');
   for (const name of ['main.a1b2.js', 'preview.js', 'choose-editor.js']) {
     writeFileSync(output(name), 'void 0;');
@@ -40,11 +49,31 @@ afterEach(() => rmSync(cwd, { recursive: true, force: true }));
 
 it('serves the hosted editor, its preview and the matching source identity from web', () => {
   prepare();
-  expect(readFileSync(output('index.html'), 'utf8')).toContain('<base href="/cad/">');
+  const html = readFileSync(output('index.html'), 'utf8');
+  expect(html).toContain('<base href="/cad/">');
+  expect(
+    html.match(
+      /<script type="module" src="\/assets\/cad-editor-activity-a1b2c3d4\.js"><\/script>/g,
+    ),
+  ).toHaveLength(1);
+  expect(readFileSync(output('preview.js'), 'utf8')).not.toContain('cad-editor-activity');
   expect(JSON.parse(readFileSync(output('asa-cad-release.json'), 'utf8'))).toEqual({
     ...manifest,
     sourceRevision: revision,
   });
+});
+
+it('requires a valid same-origin CAD activity entry from the current web build', () => {
+  writeFileSync(
+    join(cwd, 'web-manifest.json'),
+    JSON.stringify({
+      'src/modules/cad-editor-activity.ts': {
+        isEntry: true,
+        file: 'https://other.invalid/script.js',
+      },
+    }),
+  );
+  expect(prepare).toThrow(/Missing ASA-CAD editor activity entry/);
 });
 
 it('refuses an editor with an incompatible document version', () => {

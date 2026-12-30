@@ -4,6 +4,7 @@ import {
   participantsApi,
   PARTICIPANT_FACTORS,
   type ParticipantSettings,
+  type ParticipantFactor,
   type ParticipantMetrics,
   type ParticipantProfile,
   type ParticipantGrades,
@@ -13,6 +14,7 @@ import {
 } from '../classroom-participants-api';
 import { newClientId } from '../client-id';
 import { journalRevisionLabel } from '../classroom-journal-api';
+import { GradeMark } from './JournalGrade';
 import { onSessionLoggedOut } from '../session-fetch';
 import { ParticipantAssignmentsList } from './ParticipantAssignmentsList';
 import { avatarFileError, createAvatarDataUrl } from '../creator-portal/avatar-file';
@@ -28,6 +30,31 @@ export const FACTOR_LABELS = {
   time: 'Активное время',
   grades: 'Оценки',
 };
+
+const equalWeights = { projects: 1, logins: 1, days: 1, time: 1, grades: 1 };
+
+function factorSummary(key: ParticipantFactor, days: number) {
+  switch (key) {
+    case 'projects':
+      return (
+        'До ' +
+        5 * Math.ceil(days / 7) +
+        ' новых работ. Архив входит в расчёт, игры и корзина исключены.'
+      );
+    case 'logins':
+      return 'Один успешный вход за день. Повторные входы ничего не добавляют.';
+    case 'days':
+      return 'Дни, когда ученик вносил изменения в проект.';
+    case 'time':
+      return (
+        'До ' +
+        days * 10 +
+        ' минут за период, максимум час в день. Учитывается работа с изменениями, без пересечений вкладок.'
+      );
+    case 'grades':
+      return 'Средний процент за задания и ручные оценки. Ноль учитывается, отозванная оценка исключается.';
+  }
+}
 export function ParticipantRating({
   metrics,
   settings,
@@ -42,13 +69,12 @@ export function ParticipantRating({
           ? 'Рейтинг выключен'
           : `Рейтинг ${metrics.score} · место ${metrics.rank}`}
       </summary>
-      <p>
-        За {settings.periodDays} дней. Среднее включённых факторов, 0–100. Это не школьная оценка.
-      </p>
+      <p>За {settings.periodDays} дней. Среднее с учётом веса каждого фактора, от 0 до 100.</p>
       <ul>
         {PARTICIPANT_FACTORS.filter((key) => settings.factors[key]).map((key) => (
           <li key={key}>
-            {FACTOR_LABELS[key]}: {Number(metrics.factors[key]).toFixed(1)} / 100{' '}
+            {FACTOR_LABELS[key]}: {Number(metrics.factors[key]).toFixed(1)} / 100 · вес{' '}
+            {settings.weights?.[key] ?? 1}{' '}
             <small>
               (
               {key === 'projects'
@@ -102,11 +128,12 @@ export function ClassroomRatingSettings({
     };
   }, [load]);
   async function save(): Promise<void> {
-    if (!settings || busy) return;
+    if (!settings || busy || readOnly) return;
     const input = {
       expectedRevision: settings.revision,
       periodDays: settings.periodDays,
       factors: settings.factors,
+      ...(settings.weights ? { weights: settings.weights } : {}),
     };
     const payload = JSON.stringify(input);
     if (receipt.current?.payload !== payload) receipt.current = { payload, id: newClientId() };
@@ -129,6 +156,11 @@ export function ClassroomRatingSettings({
       onSaved();
     } else setError(result.error.message);
   }
+  const weights = settings?.weights ?? equalWeights;
+  const total = PARTICIPANT_FACTORS.reduce(
+    (sum, key) => sum + (settings?.factors[key] ? weights[key] : 0),
+    0,
+  );
   return (
     <section className="participant-settings" aria-label="Настройки рейтинга">
       <h3>Рейтинг класса</h3>
@@ -143,77 +175,100 @@ export function ClassroomRatingSettings({
       ) : null}
       {settings ? (
         <>
-          <fieldset disabled={readOnly || busy}>
+          <fieldset className="class-settings-rating" disabled={readOnly || busy}>
             <legend className="sr-only">Факторы рейтинга</legend>
-            <label>
-              Период{' '}
-              <select
-                aria-label="Период рейтинга"
-                value={settings.periodDays}
-                onChange={(e) =>
-                  setSettings({ ...settings, periodDays: Number(e.target.value) as 7 | 30 | 90 })
-                }
+            <div className="class-settings-line">
+              <label>
+                Период{' '}
+                <select
+                  aria-label="Период рейтинга"
+                  value={settings.periodDays}
+                  onChange={(e) =>
+                    setSettings({ ...settings, periodDays: Number(e.target.value) as 7 | 30 | 90 })
+                  }
+                >
+                  {[7, 30, 90].map((days) => (
+                    <option key={days} value={days}>
+                      {days} дней
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!PARTICIPANT_FACTORS.some((key) => weights[key] !== 1)}
+                onClick={() => setSettings({ ...settings, weights: equalWeights })}
               >
-                {[7, 30, 90].map((days) => (
-                  <option key={days} value={days}>
-                    {days} дней
-                  </option>
-                ))}
-              </select>
-            </label>
+                Равные веса
+              </button>
+            </div>
+            <p>
+              Чем больше вес, тем сильнее фактор влияет на балл ученика. Доля пересчитывается сразу.
+            </p>
+            <div aria-hidden="true" className="class-factor-row class-factor-heading">
+              <span>Фактор</span>
+              <span>Вес</span>
+              <span>Доля</span>
+            </div>
             {PARTICIPANT_FACTORS.map((key) => (
-              <label key={key}>
-                <input
-                  type="checkbox"
-                  checked={settings.factors[key]}
+              <div className="class-factor-row" key={key}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={settings.factors[key]}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        factors: { ...settings.factors, [key]: e.target.checked },
+                      })
+                    }
+                  />
+                  <span>{FACTOR_LABELS[key]}</span>
+                </label>
+                <select
+                  aria-label={'Вес · ' + FACTOR_LABELS[key]}
+                  value={weights[key]}
+                  disabled={!settings.factors[key]}
                   onChange={(e) =>
                     setSettings({
                       ...settings,
-                      factors: { ...settings.factors, [key]: e.target.checked },
+                      weights: { ...weights, [key]: Number(e.currentTarget.value) },
                     })
                   }
-                />
-                {FACTOR_LABELS[key]}
-              </label>
+                >
+                  {Array.from({ length: 10 }, (_, i) => (
+                    <option key={i + 1} value={i + 1}>
+                      {i + 1}
+                    </option>
+                  ))}
+                </select>
+                <span className="class-factor-share">
+                  {settings.factors[key] && total > 0
+                    ? ((weights[key] * 100) / total).toLocaleString('ru-RU', {
+                        maximumFractionDigits: 1,
+                      }) + '%'
+                    : '—'}
+                </span>
+                <small>{factorSummary(key, settings.periodDays)}</small>
+              </div>
             ))}
           </fieldset>
-          <details>
-            <summary>Формула и пределы</summary>
-            <p>
-              Каждый фактор ограничен 0–100; балл — среднее только выбранных факторов, округлённое
-              до сотых. Без данных фактор равен 0. Равные баллы получают одинаковое место.
+          {total === 0 ? (
+            <p role="status">
+              Рейтинг выключен. Для доступа по рейтингу нужен хотя бы один фактор.
             </p>
-            <ul>
-              <li>
-                Проекты: новые работы без корзины и игр, максимум 5 × округлённое вверх число
-                недель. Архив учитывается.
-              </li>
-              <li>
-                Дни со входом: дни с успешным входом (UTC), максимум один вклад за день. Повторные
-                входы баллы не накапливают.
-              </li>
-              <li>Активные дни: дни с реальным изменением документа (UTC).</li>
-              <li>
-                Время: подтверждённые интервалы аналитики с реальным изменением документа внутри
-                интервала или в пределах 90 секунд от его границ, без пересечений вкладок; до часа в
-                день. 100 баллов за {settings.periodDays * 10} минут. Просто открытая вкладка баллы
-                не даёт.
-              </li>
-              <li>
-                Оценки: средний процент актуальных результатов по дате публикации и последних ручных
-                оценок по дате занятия в периоде. Шкала каждой ручной оценки закреплена: 0–5, 0–100,
-                3–5 или пять символов. Отзыв оценки исключает её; ноль учитывается.
-              </li>
-            </ul>
+          ) : (
             <p>
-              Активность до включения регистрации изменений документа не восстанавливается. Scratch
-              учитывается в проектах, активных днях и активном времени. Открытие редактора и
-              ожидание без изменения документа баллов за время не дают.
+              Каждый выбранный фактор даёт от 0 до 100 баллов. Баллы умножаются на веса,
+              складываются и делятся на сумму весов ({total}). Пустой фактор даёт 0. При одинаковом
+              балле место делится.
             </p>
-          </details>
-          {PARTICIPANT_FACTORS.every((key) => !settings.factors[key]) ? (
-            <p>Рейтинг выключен</p>
-          ) : null}
+          )}
+          <p>
+            Рейтинг класса — среднее баллов учеников, включая нули. Ученики без рейтинга в расчёт не
+            входят.
+          </p>
           <button
             type="button"
             className="btn-secondary"
@@ -1394,6 +1449,7 @@ export function ParticipantGradeHistory({
           dateLabel: column?.date ? lessonDateLabel(column.date) : momentLabel(grade.publishedAt),
           title: column?.category ?? 'Ручная оценка',
           value: journalRevisionLabel(column?.preset, grade.value),
+          grade: <GradeMark preset={column?.preset} value={grade.value} />,
           detail: grade.authorName,
         };
       }),
@@ -1403,6 +1459,7 @@ export function ParticipantGradeHistory({
         date: result.published_at,
         dateLabel: momentLabel(result.published_at),
         title: result.assignment_title,
+        grade: null,
         value:
           result.display_grade ??
           (result.raw_points === null
@@ -1474,7 +1531,7 @@ export function ParticipantGradeHistory({
                     <span>{token.title}</span>
                     <time dateTime={token.date}>{token.dateLabel}</time>
                   </div>
-                  <strong className="participant-grade-value">{token.value}</strong>
+                  <strong className="participant-grade-value">{token.grade ?? token.value}</strong>
                 </li>
               ))}
             </ul>
@@ -1551,7 +1608,6 @@ export function ParticipantGradeHistory({
           >
             {displayedGrades.map((grade) => {
               const column = data.journal.columns.find((c) => c.id === grade.columnId);
-              const value = journalRevisionLabel(column?.preset, grade.value);
               return (
                 <li
                   key={grade.id}
@@ -1564,7 +1620,9 @@ export function ParticipantGradeHistory({
                     ) : null}
                     <span>{column?.category}</span>
                   </div>
-                  <strong className="participant-grade-value">{value}</strong>
+                  <strong className="participant-grade-value">
+                    <GradeMark preset={column?.preset} value={grade.value} />
+                  </strong>
                   <small className="participant-grade-author">{grade.authorName}</small>
                   {!teacherProfile && !compact ? (
                     <button
@@ -1657,11 +1715,13 @@ export function ParticipantGradeHistory({
                 <div className="participant-history-heading">
                   <span>Версия {grade.revision}: </span>
                   <strong>
-                    {journalRevisionLabel(
-                      history.preset ??
-                        data?.journal.columns.find((column) => column.id === historyColumn)?.preset,
-                      grade.value,
-                    )}
+                    <GradeMark
+                      preset={
+                        history.preset ??
+                        data?.journal.columns.find((column) => column.id === historyColumn)?.preset
+                      }
+                      value={grade.value}
+                    />
                   </strong>
                 </div>
                 <div className="participant-history-meta">

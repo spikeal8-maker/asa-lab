@@ -69,6 +69,167 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     const service = new ChessNetworkService(pool);
     return { teacher, identity, classroomId, classroom, seat, source, service, admin };
   }
+  it('awards only mutually visible games and promotes the next pupil when access changes', async () => {
+    const f = await fixture();
+    const a = await f.seat('Checkers only');
+    const b = await f.seat('Both games');
+    const c = await f.seat('Third');
+    const d = await f.seat('Fourth');
+    await f.service.policy(
+      f.source,
+      f.classroomId,
+      { enabled: true, scope: 'classroom', expectedVersion: 0 },
+      randomUUID(),
+    );
+    const players = [];
+    for (const seat of [a, b, c, d])
+      players.push((await f.service.access(seat.source)).player.playerId);
+    await f.admin.query(
+      `INSERT INTO games.bot_wins(player_id,game,fingerprint,opponent,points,affiliations,circles)
+       SELECT id,g,'visible-'||g,'test',(5-n)::int,
+         jsonb_build_array(jsonb_build_object('classroomId',$2::text)),ARRAY['classroom']
+       FROM unnest($1::uuid[]) WITH ORDINALITY AS p(id,n)
+       CROSS JOIN unnest(ARRAY['chess','checkers']) g`,
+      [players, f.classroomId],
+    );
+    // Prime the shared snapshot before changing the discipline mask.
+    expect((await f.service.avatarHonors(a.source)).self.sort()).toEqual(['checkers', 'chess']);
+    const set = async (version: number, game: string, seat?: string) => {
+      const settings = seat
+        ? { override: 'allow' }
+        : {
+            mode: 'allow',
+            threshold: null,
+            gameRules: { [game]: { mode: 'deny', threshold: null } },
+          };
+      const result = await f.admin.query(
+        'SELECT classroom_games_policy_write($1,$2,$3,$4,$5,$6::jsonb) data',
+        [
+          f.identity['principal_id'],
+          f.teacher.tenantId,
+          f.classroomId,
+          seat ?? null,
+          seat ? 'seat' : 'class',
+          JSON.stringify({ ...settings, expectedVersion: version }),
+        ],
+      );
+      expect(result.rows[0]!['data']).toMatchObject({ version: version + 1 });
+    };
+    await set(0, 'chess');
+    for (const [i, pupil] of [b, c, d].entries()) await set(i + 1, 'chess', pupil.id);
+    expect((await f.service.avatarHonors(a.source)).self).toEqual(['checkers']);
+    const roster = await f.service.avatarHonors(f.source, f.classroomId);
+    expect(roster.seats[a.id]).toEqual(['checkers']);
+    expect(roster.seats[d.id]?.sort()).toEqual(['checkers-10', 'chess']);
+    const board = await f.service.champions(a.source, 'checkers-bots', 'classroom');
+    expect(board.self).toMatchObject({ rank: 1, honors: ['checkers'] });
+    expect(board.leaders[1]).toMatchObject({ rank: 2, honors: ['checkers'] });
+    expect(board.leaders[3]).toMatchObject({ rank: 4, honors: ['checkers-10'] });
+    expect((await f.service.avatarHonors(b.source)).self.sort()).toEqual(['checkers', 'chess']);
+    await set(4, 'checkers');
+    expect((await f.service.avatarHonors(a.source)).self).toEqual(['chess']);
+    expect((await f.service.avatarHonors(f.source, f.classroomId)).seats[a.id]).toEqual(['chess']);
+  }, 60_000);
+
+  it('keeps game-specific rules, scores and network scopes independent across all four games', async () => {
+    const f = await fixture();
+    const a = await f.seat('Several games');
+    const write = async (version: number, gameRules: unknown) => {
+      const row = await f.admin.query(
+        "SELECT classroom_games_policy_write($1,$2,$3,NULL,'class',$4::jsonb) data",
+        [
+          f.identity['principal_id'],
+          f.teacher.tenantId,
+          f.classroomId,
+          JSON.stringify({ mode: 'allow', threshold: null, expectedVersion: version, gameRules }),
+        ],
+      );
+      return row.rows[0]!['data'];
+    };
+    const locked = { mode: 'deny', threshold: null };
+    const byRating = { mode: 'rating_threshold', threshold: 100 };
+    for (const invalid of [
+      { other: locked },
+      { memory: { ...locked, unknown: true } },
+      { memory: { ...byRating, threshold: 101 } },
+      { memory: { ...byRating, threshold: '90' } },
+    ]) {
+      expect(await write(0, invalid)).toMatchObject({ error: 'invalid_policy' });
+    }
+    const rules = { chess: locked, schulte: byRating };
+    expect(await write(0, rules)).toMatchObject({ version: 1, gameRules: rules });
+    expect(await write(0, {})).toMatchObject({ error: 'version_conflict' });
+    await f.service.policy(
+      f.source,
+      f.classroomId,
+      { enabled: true, scope: 'classroom', expectedVersion: 0 },
+      randomUUID(),
+    );
+    const checkers = () =>
+      new PgChessNetworkRepository(clients().pool).transaction(a.source, (tx) =>
+        tx.query("SELECT games.checkers_read('access') data"),
+      );
+    expect((await f.service.access(a.source)).allowed).toBe(false);
+    expect(await checkers()).toMatchObject({ access: { allowed: true } });
+    expect(await f.service.trainingAccess(a.source, 'memory')).toEqual({
+      allowed: true,
+      scopes: ['classroom'],
+    });
+    expect(await f.service.trainingAccess(a.source, 'schulte')).toEqual({
+      allowed: false,
+      scopes: [],
+    });
+    await expect(f.service.schulte(a.source, 'classroom')).rejects.toMatchObject({
+      code: 'POLICY_DENIED',
+    });
+    await expect(f.service.memory(a.source, 'platform')).rejects.toMatchObject({
+      code: 'POLICY_DENIED',
+    });
+    await expect(f.service.memory(a.source, 'classroom')).resolves.toMatchObject({
+      token: expect.any(String),
+    });
+    await expect(f.service.champions(a.source, 'memory', 'classroom')).resolves.toMatchObject({
+      self: expect.any(Object),
+    });
+    const reversed = { checkers: locked, memory: locked };
+    expect(await write(1, reversed)).toMatchObject({ version: 2, gameRules: reversed });
+    expect(await checkers()).toMatchObject({ access: { allowed: false } });
+    expect((await f.service.access(a.source)).allowed).toBe(true);
+    await expect(f.service.memory(a.source, 'classroom')).rejects.toMatchObject({
+      code: 'POLICY_DENIED',
+    });
+    await expect(f.service.champions(a.source, 'memory', 'classroom')).rejects.toMatchObject({
+      code: 'POLICY_DENIED',
+    });
+    await expect(f.service.schulte(a.source, 'classroom')).resolves.toMatchObject({
+      token: expect.any(String),
+    });
+    await f.admin.query('UPDATE classrooms SET safe_mode_default=true WHERE id=$1', [
+      f.classroomId,
+    ]);
+    await f.admin.query('UPDATE classrooms SET safe_mode_default=false WHERE id=$1', [
+      f.classroomId,
+    ]);
+    expect(await checkers()).toMatchObject({ access: { allowed: false } });
+    await f.admin.query('UPDATE classroom_student_seats SET safe_mode=false WHERE id=$1', [a.id]);
+    expect(await checkers()).toMatchObject({ access: { allowed: true } });
+    expect(await f.service.trainingAccess(a.source, 'memory')).toEqual({
+      allowed: true,
+      scopes: ['classroom'],
+    });
+    await f.admin.query("SELECT classroom_games_policy_write($1,$2,$3,$4,'seat',$5::jsonb)", [
+      f.identity['principal_id'],
+      f.teacher.tenantId,
+      f.classroomId,
+      a.id,
+      JSON.stringify({ override: 'deny', expectedVersion: 2 }),
+    ]);
+    expect(await f.service.trainingAccess(a.source, 'memory')).toEqual({
+      allowed: false,
+      scopes: [],
+    });
+  }, 60_000);
+
   it('restricts the game query plan and budgets to each transaction, including rollback', async () => {
     const f = await fixture();
     const connection = await clients().pool.connect();

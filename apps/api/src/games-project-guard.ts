@@ -71,7 +71,16 @@ export const gamesProjectGuard: ProjectTransactionGuard = async (client, input) 
       session.tokenHash,
     ],
   );
-  const admission = evaluateGamesAccess(moduleKey, result.rows[0]?.data ?? null);
+  const policy = result.rows[0]?.data ?? null;
+  // A mixed list can only suppress all game documents together. Serve an
+  // allowed game through its explicit filter if the other one is restricted.
+  if (
+    input.operation === 'list' &&
+    input.moduleKey === undefined &&
+    !evaluateGamesAccess('checkers', policy).granted
+  )
+    return { excludeGames: true };
+  const admission = evaluateGamesAccess(moduleKey, policy);
   if (!admission.granted) return deny(admission);
   return undefined;
 };

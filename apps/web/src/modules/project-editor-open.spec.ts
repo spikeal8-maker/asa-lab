@@ -37,13 +37,22 @@ function Blocks({ ready }: { ready: boolean }) {
   useReportEditorOpen(ready);
   return null;
 }
-async function render(child: React.ReactElement, key = 'visit') {
+async function render(
+  child: React.ReactElement,
+  key = 'visit',
+  onReadyChange?: (ready: boolean) => void,
+) {
   await act(async () =>
     root.render(
       createElement(
         StrictMode,
         null,
-        createElement(ProjectSaveEvidence, { key, projectId, children: child }),
+        createElement(ProjectSaveEvidence, {
+          key,
+          projectId,
+          children: child,
+          ...(onReadyChange ? { onReadyChange } : {}),
+        }),
       ),
     ),
   );
@@ -71,6 +80,24 @@ describe('successful editor visits', () => {
     await render(createElement(Editor, { revision: 2, saved: true }), 'new-visit');
     expect(send).toHaveBeenCalledTimes(2);
     expect(JSON.parse(send.mock.calls[1]![1].body).openId).not.toBe(first.openId);
+  });
+
+  it('runs the activity listener only with an open document, independently of saves and reloads', async () => {
+    const ready = vi.fn();
+    const document = (revision: number | null) =>
+      render(createElement(Editor, { revision, saved: false }), 'opened', ready);
+    await document(null);
+    expect(ready).not.toHaveBeenCalled();
+    await document(0);
+    expect(ready).toHaveBeenLastCalledWith(true);
+    ready.mockClear();
+    await document(1);
+    expect(ready).not.toHaveBeenCalled();
+    await document(null);
+    expect(ready).toHaveBeenLastCalledWith(false);
+    await document(1);
+    expect(ready).toHaveBeenLastCalledWith(true);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('waits for the Scratch ready signal and does not count a runtime reconnect', async () => {

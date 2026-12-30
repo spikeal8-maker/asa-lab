@@ -12,7 +12,6 @@ import { api } from '../api';
 import {
   journalApi,
   journalAccessibleLabel,
-  journalGradeLabel,
   journalRevisionLabel,
   journalLevels,
   journalPresets,
@@ -22,6 +21,7 @@ import {
   type JournalSnapshot,
   type JournalQuickResult,
 } from '../classroom-journal-api';
+import { GradeMark } from './JournalGrade';
 import './manual-classroom-journal.css';
 import { JournalMonthNavigation } from './JournalMonthNavigation';
 import { useJournalMatrix } from './use-journal-matrix';
@@ -93,8 +93,10 @@ function GradeHistory({
       <ol>
         {items?.map((r) => (
           <li key={r.id}>
-            <strong>{journalRevisionLabel(column.preset, r.value)}</strong> · {r.authorName} ·{' '}
-            {schoolTimeFormats(timeZone).dateTime(r.publishedAt)}
+            <strong>
+              <GradeMark preset={column.preset} value={r.value} />
+            </strong>{' '}
+            · {r.authorName} · {schoolTimeFormats(timeZone).dateTime(r.publishedAt)}
             {r.reason ? <p>{r.reason}</p> : null}
           </li>
         ))}
@@ -388,7 +390,11 @@ function CellEditor({
             ×
           </button>
         </header>
-        {grade ? <small>Сейчас: {journalRevisionLabel(column.preset, grade.value)}</small> : null}
+        {grade ? (
+          <small>
+            Сейчас: <GradeMark preset={column.preset} value={grade.value} />
+          </small>
+        ) : null}
         {grade && !archived && !uncertain ? (
           <label>
             Причина изменения (обязательна при очистке){' '}
@@ -437,7 +443,7 @@ function CellEditor({
                 disabled={busy || archived || conflict || uncertain}
                 onClick={() => void save(v)}
               >
-                {journalGradeLabel(column.preset, v)}
+                <GradeMark preset={column.preset} value={v} compact />
               </button>
             ))}
           </div>
@@ -1222,11 +1228,15 @@ function Journal({ classroomId, modeControl, onOpenStudent }: ManualClassroomJou
                               setNotice('');
                             }}
                           >
-                            {grade?.value == null
-                              ? grade
-                                ? journalRevisionLabel(c.preset, null)
-                                : '—'
-                              : journalGradeLabel(c.preset, grade.value)}
+                            {grade?.value == null ? (
+                              grade ? (
+                                journalRevisionLabel(c.preset, null)
+                              ) : (
+                                '—'
+                              )
+                            ) : (
+                              <GradeMark preset={c.preset} value={grade.value} compact />
+                            )}
                           </button>
                         </td>
                       );

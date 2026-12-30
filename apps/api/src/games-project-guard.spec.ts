@@ -70,6 +70,34 @@ describe('Project transaction game guard', () => {
       'trusted-hash',
     ]);
   });
+  it('rejects a restricted checkers save without blocking an explicitly selected chess save', async () => {
+    const query = vi.fn().mockResolvedValue({
+      rows: [
+        {
+          data: {
+            ...denied,
+            mode: 'allow',
+            gameRules: { checkers: { mode: 'deny', threshold: null } },
+          },
+        },
+      ],
+    });
+    const client = { query } as unknown as pg.PoolClient;
+    expect(
+      await gamesProjectGuard(client, { tenantId: 'tenant', actor, operation: 'list' }),
+    ).toEqual({ excludeGames: true });
+    expect(
+      await gamesProjectGuard(client, {
+        tenantId: 'tenant',
+        actor,
+        operation: 'list',
+        moduleKey: 'chess',
+      }),
+    ).toBeUndefined();
+    await expect(
+      gamesProjectGuard(client, { tenantId: 'tenant', actor, moduleKey: 'checkers' }),
+    ).rejects.toMatchObject({ status: 403 });
+  });
   it('keeps an authorized ordinary educational document independent of the game policy', async () => {
     const query = vi.fn().mockResolvedValue({ rows: [{ module_key: 'electronics' }] });
     await gamesProjectGuard({ query } as unknown as pg.PoolClient, {

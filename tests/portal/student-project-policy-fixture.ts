@@ -69,6 +69,11 @@ export async function studentProjectPolicyFixture(
   // Explicitly opt out of the separate, default-ON classroom/Seat Safe Mode.
   // The Safe Mode security suite tests default-ON and retroactive revocation.
   await admin.query('UPDATE classrooms SET safe_mode_default=false WHERE id=$1', [classroomId]);
+  // Model pre-0395 classes. A teacher has not selected ordinary access yet.
+  // The new explicit switch and its interaction with overrides have separate coverage.
+  await admin.query('UPDATE classrooms SET standard_student_access=false WHERE id=$1', [
+    classroomId,
+  ]);
   await admin.query('UPDATE classroom_student_seats SET safe_mode=false WHERE id=$1', [seatId]);
   const token = randomUUID().replaceAll('-', '').repeat(2);
   const hash = hashSessionToken(token);

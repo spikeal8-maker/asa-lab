@@ -1,9 +1,11 @@
 import { call } from '../api-call';
+import { CLASSROOM_GAMES, type ClassroomGameKey } from '../games/game-catalog';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   gameAccessApi,
   gameAccessMessage,
   type ClassroomGamesPolicy,
+  type GameRules,
 } from '../games/game-access-api';
 import { chessNetworkApi } from '../chess/chess-network-api';
 import { useClassroomActionFeedback } from './ClassroomActionFeedback';
@@ -16,11 +18,13 @@ import './classroom-games-settings.css';
 export function ClassroomGamesSettings({
   classroomId,
   seatId,
+  classSafeMode,
   readOnly = false,
   onDirtyChange,
 }: {
   classroomId: string;
   seatId?: string;
+  classSafeMode?: boolean;
   readOnly?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
 }): JSX.Element {
@@ -32,6 +36,15 @@ export function ClassroomGamesSettings({
   const [override, setOverride] =
     useState<NonNullable<ClassroomGamesPolicy['override']>>('inherit');
   const [threshold, setThreshold] = useState('');
+  const [rules, setRules] = useState<GameRules>({});
+  const changeRule = (key: ClassroomGameKey, rule: GameRules[ClassroomGameKey]) => {
+    setRules((previous) => {
+      const next = { ...previous };
+      if (rule) next[key] = rule;
+      else delete next[key];
+      return next;
+    });
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { notice, setNotice } = useClassroomActionFeedback(
@@ -42,6 +55,7 @@ export function ClassroomGamesSettings({
   const adopt = useCallback((value: ClassroomGamesPolicy): void => {
     setPolicy(value);
     setMode(value.mode);
+    setRules(value.gameRules ?? {});
     setOverride(value.override ?? 'inherit');
     setThreshold(value.threshold === null ? '' : String(value.threshold));
   }, []);
@@ -68,17 +82,27 @@ export function ClassroomGamesSettings({
 
   const numericThreshold = Number(threshold);
   const validThreshold =
-    mode !== 'rating_threshold' ||
-    (threshold.trim() !== '' &&
-      Number.isFinite(numericThreshold) &&
-      numericThreshold >= 0 &&
-      numericThreshold <= 100);
+    (mode !== 'rating_threshold' ||
+      (threshold.trim() !== '' &&
+        Number.isFinite(numericThreshold) &&
+        numericThreshold >= 0 &&
+        numericThreshold <= 100)) &&
+    Object.values(rules).every(
+      (rule) =>
+        rule.mode === 'deny' ||
+        (Number.isFinite(rule.threshold) && rule.threshold >= 0 && rule.threshold <= 100),
+    );
   const dirty =
     policy !== null &&
     (seatId
       ? override !== (policy.override ?? 'inherit')
       : mode !== policy.mode ||
         (mode === 'rating_threshold' && numericThreshold !== policy.threshold) ||
+        CLASSROOM_GAMES.some(({ key }) => {
+          const before = policy.gameRules?.[key],
+            next = rules[key];
+          return before?.mode !== next?.mode || before?.threshold !== next?.threshold;
+        }) ||
         policy.state === 'revoked');
 
   useEffect(() => {
@@ -100,6 +124,7 @@ export function ClassroomGamesSettings({
           })
         : await gameAccessApi.saveClass(classroomId, {
             mode,
+            ...(Object.keys(rules).length || policy.gameRules ? { gameRules: rules } : {}),
             threshold: mode === 'rating_threshold' ? numericThreshold : null,
             expectedVersion: policy.version,
           });
@@ -123,7 +148,7 @@ export function ClassroomGamesSettings({
 
   return (
     <fieldset
-      className={`classroom-games-settings${seatId ? ' classroom-games-settings--seat' : ''}`}
+      className={`classroom-games-settings${seatId ? ' classroom-games-settings--seat' : ' classroom-games-settings--class'}`}
       aria-busy={saving || (!policy && !error)}
     >
       <legend>{seatId ? 'Игры ученика' : 'Игры в классе'}</legend>
@@ -154,12 +179,12 @@ export function ClassroomGamesSettings({
               >
                 <option value="allow">Разрешены</option>
                 <option value="deny">Запрещены</option>
-                <option value="rating_threshold">По рейтингу класса</option>
+                <option value="rating_threshold">По рейтингу</option>
               </select>
             )}
             {!seatId && mode === 'rating_threshold' ? (
               <label className="classroom-games-threshold">
-                Рейтинг от
+                От
                 <input
                   type="number"
                   inputMode="decimal"
@@ -173,6 +198,94 @@ export function ClassroomGamesSettings({
                 />
               </label>
             ) : null}
+          </div>
+          {seatId ? (
+            policy.admissions ? (
+              <ul className="classroom-game-access-summary">
+                {CLASSROOM_GAMES.map(({ key, title }) => (
+                  <li key={key}>
+                    {title} · {gameAccessMessage(policy.admissions![key])}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              policy.admission && (
+                <p className="classroom-games-help">{gameAccessMessage(policy.admission)}</p>
+              )
+            )
+          ) : (
+            <>
+              <p className="classroom-games-help">
+                {policy.state === 'revoked'
+                  ? 'Доступ приостановлен. Сохраните правило, чтобы возобновить управление играми.'
+                  : mode === 'deny'
+                    ? 'Все игры закрыты для класса. При включении игр снова будут действовать правила ниже.'
+                    : mode === 'rating_threshold'
+                      ? 'Берётся рейтинг ученика в этом классе. Если указаны два порога, действует больший. Без рейтинга игра закрыта.'
+                      : 'У каждой игры можно задать свой порог рейтинга от 0 до 100 или закрыть её для класса.'}
+              </p>
+              <div className="classroom-game-rules">
+                {CLASSROOM_GAMES.map(({ key, title }) => {
+                  const rule = rules[key];
+                  const id = inputId + '-' + key;
+                  return (
+                    <div key={key} className="classroom-games-settings-row">
+                      <label htmlFor={id}>{title}</label>
+                      <select
+                        id={id}
+                        disabled={readOnly || saving}
+                        value={rule?.mode ?? 'inherit'}
+                        onChange={(event) => {
+                          const next = event.target.value;
+                          changeRule(
+                            key,
+                            next === 'inherit'
+                              ? undefined
+                              : next === 'deny'
+                                ? { mode: 'deny', threshold: null }
+                                : { mode: 'rating_threshold', threshold: Number.NaN },
+                          );
+                        }}
+                      >
+                        <option value="inherit">Как у класса</option>
+                        <option value="deny">Запретить</option>
+                        <option value="rating_threshold">По рейтингу</option>
+                      </select>
+                      {rule?.mode === 'rating_threshold' && (
+                        <label className="classroom-games-threshold">
+                          От
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            max="100"
+                            step="any"
+                            placeholder="0–100"
+                            value={Number.isFinite(rule.threshold) ? rule.threshold : ''}
+                            onChange={(event) =>
+                              changeRule(key, {
+                                mode: 'rating_threshold',
+                                threshold: event.target.valueAsNumber,
+                              })
+                            }
+                            disabled={readOnly || saving}
+                            aria-label={'Порог рейтинга для игры «' + title + '»'}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {classSafeMode === false && (
+                <p className="classroom-games-help">
+                  В обычном режиме для ученика без индивидуальной защиты действуют только личный
+                  запрет и правила сетевой игры.
+                </p>
+              )}
+            </>
+          )}
+          <div className="classroom-games-save">
             <button
               type="button"
               className="btn-secondary"
@@ -182,19 +295,6 @@ export function ClassroomGamesSettings({
               {saving ? 'Сохраняем…' : 'Сохранить доступ'}
             </button>
           </div>
-          <p className="classroom-games-help">
-            {seatId && policy.admission
-              ? gameAccessMessage(policy.admission)
-              : policy.state === 'revoked'
-                ? 'Доступ приостановлен. Сохраните правило, чтобы возобновить управление играми.'
-                : 'Шахматы, шашки и таблица Шульте. Безопасный режим настраивается отдельно.'}
-          </p>
-          {!seatId && mode === 'rating_threshold' ? (
-            <p className="classroom-games-help">
-              Используется текущий рейтинг ученика в этом классе. Если рейтинг недоступен, игры
-              закрыты.
-            </p>
-          ) : null}
         </>
       ) : null}
       {!seatId && (
@@ -320,14 +420,18 @@ function ClassroomNetworkSettings({
       {policy && (
         <>
           <div className="classroom-games-settings-row">
-            <label htmlFor={id}>Разрешить сетевую игру</label>
-            <input
-              id={id}
-              type="checkbox"
-              checked={enabled}
-              disabled={readOnly || busy}
-              onChange={(event) => setEnabled(event.target.checked)}
-            />
+            <label className="classroom-game-toggle" htmlFor={id}>
+              <input
+                id={id}
+                type="checkbox"
+                checked={enabled}
+                disabled={readOnly || busy}
+                onChange={(event) => setEnabled(event.target.checked)}
+              />
+              Разрешить сетевую игру
+            </label>
+          </div>
+          <div className="classroom-games-settings-row">
             <label htmlFor={`${id}-scope`}>Круг соперников</label>
             <select
               id={`${id}-scope`}
@@ -349,8 +453,8 @@ function ClassroomNetworkSettings({
             </button>
           </div>
           <p className="classroom-games-help">
-            Сеть доступна только ученикам, которым разрешены игры. Эти ограничения сохраняются и в
-            связанном личном аккаунте. Изменение правил останавливает текущие партии без результата.
+            Круг ограничивает соперников и таблицы лидеров во всех играх, в том числе в связанном
+            аккаунте. Смена правил завершает партии без результата.
           </p>
         </>
       )}
@@ -404,8 +508,8 @@ function NamePolicy({ classroomId, readOnly }: { classroomId: string; readOnly: 
     setBusy(false);
   }
   return (
-    <div className="classroom-games-help">
-      <label>
+    <div className="classroom-games-help classroom-game-name-policy">
+      <label className="classroom-game-toggle">
         <input
           type="checkbox"
           checked={policy?.enabled ?? false}
@@ -414,10 +518,7 @@ function NamePolicy({ classroomId, readOnly }: { classroomId: string; readOnly: 
         />{' '}
         Разрешить ученикам выбирать игровой ник
       </label>
-      <p>
-        Применяется сразу в шахматах, шашках и таблице Шульте. Без разрешения в рейтинге видна
-        только аватарка.
-      </p>
+      <p>Для всех четырёх игр. Без разрешения в рейтинге виден только аватар.</p>
       {notice && (
         <small aria-live="polite">
           {notice}

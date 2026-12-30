@@ -193,6 +193,19 @@ export default defineConfig(({ command }) => {
     plugins: [
       react(),
       {
+        name: 'asa-cad-editor-activity',
+        apply: 'build',
+        buildStart() {
+          // Build CAD's separate entry with the other editors. The web
+          // image resolves its hashed path from this exact Vite manifest.
+          this.emitFile({
+            type: 'chunk',
+            id: resolve(root, 'src/modules/cad-editor-activity.ts'),
+            name: 'cad-editor-activity',
+          });
+        },
+      },
+      {
         name: 'asa-scratch-drag-cursor',
         generateBundle() {
           this.emitFile({

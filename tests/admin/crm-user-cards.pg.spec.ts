@@ -239,6 +239,15 @@ it('reads exact owned drafts and saved versions without mutations or foreign pro
     'INSERT INTO project_snapshots(project_id,tenant_id,image,content_type,width,height,source_revision,captured_by_principal_id) VALUES($1,$2,$3,$4,16,16,3,$5)',
     [project, f.target.tenant_id, image, 'image/png', f.target.principal_id],
   );
+  // Two sessions after an idle break still belong to a single editor visit.
+  const openId = randomUUID();
+  for (let i = 0; i < 2; i++) {
+    await runtime.query('SELECT record_project_editor_open($1,$2,$3)', [
+      f.target.principal_id,
+      project,
+      openId,
+    ]);
+  }
   const sessions = [randomUUID(), randomUUID()];
   for (const session of sessions) {
     await admin.query(
@@ -268,7 +277,7 @@ it('reads exact owned drafts and saved versions without mutations or foreign pro
       id: project,
       snapshotRevision: 3,
       updatedAt: expect.any(String),
-      usage: { openCount: 2, activeSeconds: 60 },
+      usage: { openCount: 1, activeSeconds: 60 },
     }),
   ]);
   const snapshot = await thumbnail(f.actor.principal_id, f.target.account_id, 3);

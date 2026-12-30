@@ -216,6 +216,9 @@ test('real manual date journal survives retries, corrections, presets and both l
   ];
   for (const { preset, value, label } of examples) {
     await settings.getByLabel('Шкала новых столбцов').selectOption(preset);
+    if (preset === 'smileys' || preset === 'symbols') {
+      await expect(settings.locator('svg[data-grade-kind="' + preset + '"]')).toHaveCount(5);
+    }
     await settings.getByRole('button', { name: 'Сохранить шкалу', exact: true }).click();
     await expect(settings.getByRole('status')).toContainText('Шкала сохранена');
     await page.reload();
@@ -241,6 +244,12 @@ test('real manual date journal survives retries, corrections, presets and both l
         preset === 'three_five' ? 3 : preset === 'five' ? 6 : 5,
       );
       await choices.getByRole('button', { name: label, exact: true }).click();
+    }
+    if (preset === 'smileys' || preset === 'symbols') {
+      await expect(cell.locator('svg[data-grade-kind="' + preset + '"]')).toHaveAttribute(
+        'data-grade-level',
+        value,
+      );
     }
     await expect(cell).toHaveAttribute(
       'aria-label',

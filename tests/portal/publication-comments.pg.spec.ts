@@ -212,6 +212,48 @@ describe('real publication discussion identity, policy and moderation boundary',
     expect((await read(other, other.owner, `?before=${ids[0]}`)).statusCode).toBe(400);
     expect((await read(s, a, '?limit=31')).statusCode).toBe(400);
   });
+  it('rechecks the actual learner score at the comment command even after a successful read', async () => {
+    const s = await source(),
+      f = await studentProjectPolicyFixture(admin, runtime);
+    const cookies = { asa_student_session: f.token };
+    const comment = () =>
+      inject(app, {
+        method: 'POST',
+        url: endpoint(s) + '/commands',
+        cookies,
+        payload: {
+          action: 'create',
+          body: 'Работа ученика',
+          mutationId: randomUUID(),
+          revisionId: s.revisionId,
+        },
+      });
+    const policy = {
+      publish: false,
+      download: false,
+      comments: true,
+      commentsMinRating: 20,
+      expectedVersion: 0,
+    };
+    await f.write(policy);
+    expect((await comment()).statusCode).toBe(403);
+    const rating = async (expectedRevision: number, periodDays: number) =>
+      runtime.query("SELECT classroom_participant_write($1,$2,'settings',$3::jsonb) AS result", [
+        f.actor,
+        f.classroomId,
+        JSON.stringify({
+          requestId: randomUUID(),
+          expectedRevision,
+          periodDays,
+          factors: { projects: true, days: false, time: false, logins: false, grades: false },
+        }),
+      ]);
+    // One project has exactly 20 points over 7 days and 4 points over 30 days.
+    expect((await rating(0, 7)).rows[0].result.revision).toBe(1);
+    expect((await comment()).statusCode).toBe(200);
+    expect((await rating(1, 30)).rows[0].result.revision).toBe(2);
+    expect((await comment()).statusCode).toBe(403);
+  });
   it('inherits independent classroom comment permission and enforces individual deny/allow without publication permission', async () => {
     const s = await source(),
       f = await studentProjectPolicyFixture(admin, runtime);

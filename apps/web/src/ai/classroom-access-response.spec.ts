@@ -170,20 +170,44 @@ describe('classroom access response boundary', () => {
   });
 });
 
-async function render(classroomId: string, readOnly = false, strict = false) {
+async function render(classroomId: string, readOnly = false, strict = false, ratingVersion = 0) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   if (!root) {
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
   }
-  const component = createElement(ClassroomAiAccess, { key: classroomId, classroomId, readOnly });
+  const component = createElement(ClassroomAiAccess, {
+    key: classroomId,
+    classroomId,
+    readOnly,
+    ratingVersion,
+  });
   await act(async () =>
     root!.render(strict ? createElement(StrictMode, null, component) : component),
   );
 }
 
 describe('classroom access response lifecycle', () => {
+  it('refreshes decisions after a score change without replacing an unsaved AI rule', async () => {
+    const changed = settings();
+    changed.students[0]!.rating = null;
+    changed.students[0]!.canGenerate = false;
+    vi.mocked(call).mockResolvedValueOnce(ok(settings())).mockResolvedValueOnce(ok(changed));
+    await render(CLASS);
+    expect(document.body.textContent).toContain('Доступ разрешён');
+    const mode = document.querySelector('select')!;
+    await act(async () => {
+      mode.value = 'deny';
+      mode.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await render(CLASS, false, false, 1);
+    expect(document.body.textContent).toContain('Доступ закрыт');
+    expect(document.body.textContent).not.toContain('Доступ разрешён');
+    expect(document.querySelector('select')?.value).toBe('deny');
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
   it('ignores a late response after the classroom key changes', async () => {
     let resolveOld!: (value: ApiResult<unknown>) => void;
     vi.mocked(call).mockImplementationOnce(

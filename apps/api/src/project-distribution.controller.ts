@@ -72,9 +72,31 @@ export class ProjectDistributionController {
             body,
             seat
               ? ['publishOverride', 'downloadOverride', 'commentsOverride', 'expectedVersion']
-              : ['publish', 'download', 'comments', 'expectedVersion'],
+              : [
+                  'publish',
+                  'download',
+                  'comments',
+                  'downloadMinRating',
+                  'commentsMinRating',
+                  'expectedVersion',
+                ],
           );
     if (shape && !shape.ok) reject(400, 'invalid_policy');
+    if (shape?.ok && !seat) {
+      for (const action of ['download', 'comments'] as const) {
+        const value = shape.body[action + 'MinRating'];
+        if (
+          value !== undefined &&
+          value !== null &&
+          (shape.body[action] !== true ||
+            typeof value !== 'number' ||
+            !Number.isInteger(value) ||
+            value < 0 ||
+            value > 100)
+        )
+          reject(400, 'invalid_policy');
+      }
+    }
     // An invited co-teacher may keep a different personal workspace active.
     // Derive the resource tenant through the existing exact-class ACL; the
     // audited policy writer rechecks that ACL after acquiring its class lock.
