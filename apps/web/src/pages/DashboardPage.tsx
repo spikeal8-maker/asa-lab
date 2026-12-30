@@ -5,7 +5,8 @@ import '../modules/classroom-teacher-density.css';
 import '../modules/classroom-teacher-dashboard.css';
 import '../modules/classroom-teacher-dashboard-responsive.css';
 import '../modules/classroom-teacher-ultrawide.css';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ClassProjectFilters } from '../creator-portal/navigation';
 import { api, type Classroom, type ClassroomStatus } from '../api';
 import { CreateClassroomModal } from '../components/CreateClassroomModal';
 import { ClassroomPropertiesModal } from '../components/ClassroomPropertiesModal';
@@ -23,17 +24,20 @@ import {
   classroomRatingLeaderLabel,
 } from '../components/classroom-rating-leaders';
 
+const AllClassProjects = lazy(() => import('../components/AllClassProjects'));
+
 type ListState =
   { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; items: Classroom[] };
 
-type ClassroomRoleView = 'teaching' | 'archived' | 'coteaching' | 'enrolled';
+type ClassroomRoleView = 'teaching' | 'archived' | 'coteaching' | 'enrolled' | 'projects';
 
 const CLASSROOM_ROLE_TABS: ReadonlyArray<{
   id: ClassroomRoleView;
   label: string;
   compactLabel: string;
 }> = [
-  { id: 'teaching', label: 'Преподавание', compactLabel: 'Преподаю' },
+  { id: 'teaching', label: 'Преподавание', compactLabel: 'Веду' },
+  { id: 'projects', label: 'Проекты', compactLabel: 'Проекты' },
   { id: 'archived', label: 'В архиве', compactLabel: 'Архив' },
   {
     id: 'coteaching',
@@ -123,9 +127,21 @@ function sortClassrooms(
   });
 }
 export function DashboardPage({
+  showProjects = false,
+  initialFilters,
+  onProjectsTab,
+  onOpenStudentProject,
   onOpenProjects,
   onAttendClasses,
 }: {
+  showProjects?: boolean;
+  initialFilters?: ClassProjectFilters | undefined;
+  onProjectsTab?: (open: boolean) => void;
+  onOpenStudentProject: (
+    projectId: string,
+    moduleKey: string,
+    filters: ClassProjectFilters,
+  ) => void;
   onOpenProjects: (classroomId: string, classroomTitle: string) => void;
   onAttendClasses: () => void;
 }): JSX.Element {
@@ -133,7 +149,8 @@ export function DashboardPage({
   const [modalOpen, setModalOpen] = useState(false);
   const feedback = useClassroomFeedback('dashboard');
   const setNotice = feedback.success;
-  const [roleView, setRoleView] = useState<ClassroomRoleView>('teaching');
+  const [selectedRole, setSelectedRole] = useState<ClassroomRoleView>('teaching');
+  const roleView = showProjects ? 'projects' : selectedRole;
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [selectionMode, setSelectionMode] = useState(false);
   const [sort, setSort] = useState<SortKey>('created-desc');
@@ -209,7 +226,7 @@ export function DashboardPage({
   const summary = useClassroomMetrics(
     summaryClassIds,
     list,
-    list.kind === 'ready' && roleView !== 'enrolled',
+    list.kind === 'ready' && roleView !== 'enrolled' && roleView !== 'projects',
   );
   const rowMetrics = useMemo(
     () => new Map(summary.data?.items.map((item) => [item.classroomId, item])),
@@ -306,7 +323,7 @@ export function DashboardPage({
               Я учусь в классе <span aria-hidden="true">↗</span>
             </button>
           </div>
-          {roleView !== 'enrolled' ? (
+          {roleView !== 'enrolled' && roleView !== 'projects' ? (
             <ClassroomMetrics
               showClasses
               classes={list.kind === 'ready' ? roleItems.length : undefined}
@@ -327,7 +344,8 @@ export function DashboardPage({
             items={CLASSROOM_ROLE_TABS}
             active={roleView}
             onChange={(next) => {
-              setRoleView(next);
+              if (next !== 'projects' || !onProjectsTab) setSelectedRole(next);
+              if ((next === 'projects') !== showProjects) onProjectsTab?.(next === 'projects');
               setSelected(new Set());
               setSelectionMode(false);
             }}
@@ -336,176 +354,187 @@ export function DashboardPage({
             fullLabelClassName="classroom-role-label-full"
             compactLabelClassName="classroom-role-label-compact"
           />
-          <section className="classroom-hub-toolbar" aria-label="Действия с классами">
-            <label className="classroom-select-all">
-              <input
-                type="checkbox"
-                checked={allSelected}
-                disabled={visibleItems.length === 0}
-                aria-label="Выбрать все классы"
-                onChange={toggleAll}
-              />
-            </label>
-            <button
-              ref={createButtonRef}
-              type="button"
-              className="portal-create-button"
-              aria-label="Создать класс"
-              onClick={openModal}
-            >
-              <PlusIcon />
-              <span className="classroom-create-label-full">Создать класс</span>
-              <span className="classroom-create-label-compact" aria-hidden="true">
-                Класс
-              </span>
-            </button>
-            <label className="classroom-hub-search">
-              <span className="sr-only">Поиск класса по названию</span>
-              <input
-                type="search"
-                value={search}
-                placeholder="Найти класс"
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                  setSelected(new Set());
-                }}
-              />
-            </label>
-            <Dropdown
-              className="classroom-bulk-menu"
-              ariaLabel="Действия с классами"
-              label={
-                <>
-                  Действия
-                  {selectionMode && selectedItems.length > 0 ? (
-                    <em>{selectedItems.length}</em>
-                  ) : null}
-                  <span aria-hidden="true">▾</span>
-                </>
-              }
-            >
-              {(close) => (
-                <>
-                  {!selectionMode ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        close();
-                        setSelectionMode(true);
-                        setSelected(new Set());
-                      }}
-                    >
-                      Выбрать классы
-                    </button>
-                  ) : (
-                    <>
-                      <p className="dropdown-hint">
-                        {selectedItems.length
-                          ? `Выбрано классов: ${selectedItems.length}`
-                          : 'Отметьте классы для действий.'}
-                      </p>
-                      {selectedItems.length > 0 ? (
-                        <>
-                          {roleView === 'archived' ? (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => {
-                                close();
-                                void applyStatus(selectedItems, 'active');
-                              }}
-                            >
-                              Вернуть из архива
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => {
-                                close();
-                                void applyStatus(selectedItems, 'archived');
-                              }}
-                            >
-                              Архивировать
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="danger"
-                            disabled={busy || ownedSelection.length === 0}
-                            title={
-                              ownedSelection.length === 0
-                                ? 'Удалить класс может только основной преподаватель.'
-                                : undefined
-                            }
-                            onClick={() => {
-                              close();
-                              if (confirmRemoval(ownedSelection))
-                                void applyStatus(ownedSelection, 'deleted');
-                            }}
-                          >
-                            Удалить
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              close();
-                              setSelected(new Set());
-                            }}
-                          >
-                            Снять выделение
-                          </button>
-                        </>
-                      ) : null}
+          {roleView !== 'projects' && (
+            <section className="classroom-hub-toolbar" aria-label="Действия с классами">
+              <label className="classroom-select-all">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  disabled={visibleItems.length === 0}
+                  aria-label="Выбрать все классы"
+                  onChange={toggleAll}
+                />
+              </label>
+              <button
+                ref={createButtonRef}
+                type="button"
+                className="portal-create-button"
+                aria-label="Создать класс"
+                onClick={openModal}
+              >
+                <PlusIcon />
+                <span className="classroom-create-label-full">Создать класс</span>
+                <span className="classroom-create-label-compact" aria-hidden="true">
+                  Класс
+                </span>
+              </button>
+              <label className="classroom-hub-search">
+                <span className="sr-only">Поиск класса по названию</span>
+                <input
+                  type="search"
+                  value={search}
+                  placeholder="Найти класс"
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setSelected(new Set());
+                  }}
+                />
+              </label>
+              <Dropdown
+                className="classroom-bulk-menu"
+                ariaLabel="Действия с классами"
+                label={
+                  <>
+                    Действия
+                    {selectionMode && selectedItems.length > 0 ? (
+                      <em>{selectedItems.length}</em>
+                    ) : null}
+                    <span aria-hidden="true">▾</span>
+                  </>
+                }
+              >
+                {(close) => (
+                  <>
+                    {!selectionMode ? (
                       <button
                         type="button"
                         onClick={() => {
                           close();
-                          setSelectionMode(false);
+                          setSelectionMode(true);
                           setSelected(new Set());
                         }}
                       >
-                        Завершить выбор
+                        Выбрать классы
                       </button>
-                    </>
-                  )}
-                </>
-              )}
-            </Dropdown>
-            <Dropdown
-              className="classroom-sort-menu"
-              ariaLabel="Порядок классов"
-              label={
-                <>
-                  <span className="classroom-sort-label-full">{sortLabel}</span>
-                  <span className="classroom-sort-label-compact" aria-hidden="true">
-                    Сорт.
-                  </span>
-                  <span aria-hidden="true">▾</span>
-                </>
-              }
-            >
-              {(close) =>
-                SORTS.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    className={sort === option.id ? 'active' : undefined}
-                    aria-pressed={sort === option.id}
-                    onClick={() => {
-                      setSort(option.id);
-                      close();
-                    }}
-                  >
-                    {option.label}
-                  </button>
-                ))
-              }
-            </Dropdown>
-          </section>
+                    ) : (
+                      <>
+                        <p className="dropdown-hint">
+                          {selectedItems.length
+                            ? `Выбрано классов: ${selectedItems.length}`
+                            : 'Отметьте классы для действий.'}
+                        </p>
+                        {selectedItems.length > 0 ? (
+                          <>
+                            {roleView === 'archived' ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  close();
+                                  void applyStatus(selectedItems, 'active');
+                                }}
+                              >
+                                Вернуть из архива
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  close();
+                                  void applyStatus(selectedItems, 'archived');
+                                }}
+                              >
+                                Архивировать
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="danger"
+                              disabled={busy || ownedSelection.length === 0}
+                              title={
+                                ownedSelection.length === 0
+                                  ? 'Удалить класс может только основной преподаватель.'
+                                  : undefined
+                              }
+                              onClick={() => {
+                                close();
+                                if (confirmRemoval(ownedSelection))
+                                  void applyStatus(ownedSelection, 'deleted');
+                              }}
+                            >
+                              Удалить
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                close();
+                                setSelected(new Set());
+                              }}
+                            >
+                              Снять выделение
+                            </button>
+                          </>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            close();
+                            setSelectionMode(false);
+                            setSelected(new Set());
+                          }}
+                        >
+                          Завершить выбор
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+              </Dropdown>
+              <Dropdown
+                className="classroom-sort-menu"
+                ariaLabel="Порядок классов"
+                label={
+                  <>
+                    <span className="classroom-sort-label-full">{sortLabel}</span>
+                    <span className="classroom-sort-label-compact" aria-hidden="true">
+                      Сорт.
+                    </span>
+                    <span aria-hidden="true">▾</span>
+                  </>
+                }
+              >
+                {(close) =>
+                  SORTS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      className={sort === option.id ? 'active' : undefined}
+                      aria-pressed={sort === option.id}
+                      onClick={() => {
+                        setSort(option.id);
+                        close();
+                      }}
+                    >
+                      {option.label}
+                    </button>
+                  ))
+                }
+              </Dropdown>
+            </section>
+          )}
         </div>
       </section>
 
+      {list.kind === 'ready' && roleView === 'projects' && (
+        <Suspense fallback={<p role="status">Загружаем проекты…</p>}>
+          <AllClassProjects
+            initialFilters={initialFilters}
+            classrooms={list.items}
+            onOpenProject={onOpenStudentProject}
+          />
+        </Suspense>
+      )}
       {list.kind === 'ready' &&
       search.trim() &&
       roleItems.length > 0 &&
@@ -541,7 +570,10 @@ export function DashboardPage({
           </button>
         </section>
       ) : null}
-      {list.kind === 'ready' && roleView !== 'teaching' && roleItems.length === 0 ? (
+      {list.kind === 'ready' &&
+      roleView !== 'teaching' &&
+      roleView !== 'projects' &&
+      roleItems.length === 0 ? (
         <section className="classroom-tab-empty">
           <span aria-hidden="true">
             <ClassesIcon />

@@ -328,7 +328,7 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
 
   return (
     <EditorErrorBoundary onBack={props.onBack} backLabel={backLabel}>
-      <ProjectSaveEvidence key={props.projectId}>
+      <ProjectSaveEvidence key={props.projectId} projectId={props.projectId}>
         {/* What to make, while you are making it. Renders nothing for anyone
           whose project is not work a teacher set. */}
         <AssignmentBrief projectId={props.projectId} />

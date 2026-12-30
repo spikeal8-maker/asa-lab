@@ -662,26 +662,43 @@ for (const width of [320, 390, 1440]) {
     await expect
       .poll(() =>
         tile.evaluate((element) => {
-          const preview = element
-            .querySelector('.classroom-work-card-preview')
-            ?.getBoundingClientRect();
+          const cover = element
+            .querySelector('.classroom-work-card-picture')!
+            .getBoundingClientRect();
+          const badge = element.querySelector('.classroom-work-card-meta')!.getBoundingClientRect();
           const action = element
-            .querySelector('.classroom-work-card-editor')
-            ?.getBoundingClientRect();
-          return Boolean(
-            preview &&
-            action &&
-            action.height >= 44 &&
-            action.top >= preview.bottom - 1 &&
-            action.bottom <= element.getBoundingClientRect().bottom + 1 &&
-            action.left >= preview.left - 1 &&
-            action.right <= preview.right + 1,
+            .querySelector('.classroom-work-card-editor')!
+            .getBoundingClientRect();
+          const minimum = matchMedia('(max-width: 600px), (pointer: coarse)').matches ? 44 : 32;
+          return (
+            action.height >= minimum &&
+            action.left >= cover.left &&
+            action.left <= cover.left + 12 &&
+            action.right < cover.right &&
+            action.bottom <= cover.bottom &&
+            action.bottom >= cover.bottom - 12 &&
+            badge.top >= cover.top &&
+            badge.top <= cover.top + 12 &&
+            badge.left >= cover.left &&
+            badge.left <= cover.left + 12 &&
+            badge.bottom <= action.top
           );
         }),
       )
       .toBe(true);
     await expect(tile.getByRole('img')).toHaveCount(1);
     await expect(tile.getByText('Открытий —')).toBeVisible();
+    await expect(tile.getByText('Время —')).toBeVisible();
+    await expect(tile.locator('.classroom-work-card-details > span')).toHaveCount(4);
+    await expect(openEditor).toHaveCSS('color', 'rgb(0, 90, 161)');
+    await expect(openEditor).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const editorLabel = openEditor.locator('.classroom-work-card-edit-label');
+    await expect(editorLabel).toHaveText('В редактор');
+    await expect(editorLabel).toHaveCSS('height', '16px');
+    await expect(tile.locator('.classroom-work-card-meta > span').first()).toHaveCSS(
+      'background-color',
+      'rgba(0, 0, 0, 0)',
+    );
     mkdirSync(out, { recursive: true });
     await tile.screenshot({ path: `${out}/${width}-teacher-work-card.png` });
     const dialog = page.getByRole('dialog', { name: 'Работа: ' + title });

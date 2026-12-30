@@ -936,6 +936,76 @@ describe('participants with real PostgreSQL and the runtime role', () => {
       ).items,
     ).toHaveLength(3);
   });
+  it('uses the last issued seat session even after logout, never the heartbeat or a project edit', async () => {
+    const f = await fixture();
+    const seat = await f.seat('Вход по коду');
+    const profile = () =>
+      read<{ student: { lastLoginAt: string | null; lastActiveAt: string | null } }>(
+        'classroom_participant_profile',
+        [f.actor, f.classId, seat.id],
+      );
+    await admin.query('UPDATE classroom_student_seats SET last_active_at=now() WHERE id=$1', [
+      seat.id,
+    ]);
+    expect((await profile()).student).toMatchObject({
+      lastActiveAt: expect.any(String),
+      lastLoginAt: null,
+    });
+    const signIn = async () =>
+      (
+        await admin.query<{ at: string }>(
+          `INSERT INTO classroom_student_sessions(seat_id,token_hash,expires_at)
+           VALUES ($1,$2,now()+interval '1 hour') RETURNING to_jsonb(created_at) AS at`,
+          [seat.id, randomUUID().replaceAll('-', '').repeat(2)],
+        )
+      ).rows[0]!.at;
+    const first = await signIn();
+    expect((await profile()).student.lastLoginAt).toBe(first);
+    const latest = await signIn();
+    await admin.query(
+      'UPDATE classroom_student_sessions SET last_seen_at=now(),revoked_at=now() WHERE seat_id=$1',
+      [seat.id],
+    );
+    const project = await f.project(seat.principal);
+    await admin.query(
+      `UPDATE project_drafts SET document_json='{"updated":true}' WHERE project_id=$1`,
+      [project],
+    );
+    expect((await profile()).student.lastLoginAt).toBe(latest);
+  });
+
+  it('uses only successful linked account sign-ins in the current membership period for teachers', async () => {
+    const f = await fixture();
+    const account = await f.learner();
+    const seat = await f.seat('Вход через аккаунт', account.id);
+    const profile = (actor = f.actor) =>
+      read<{ student: { lastLoginAt: string | null } }>('classroom_participant_profile', [
+        actor,
+        f.classId,
+        seat.id,
+      ]);
+    await admin.query(
+      `INSERT INTO product_analytics_events(actor_kind,account_id,principal_id,event_type,outcome,occurred_at)
+       VALUES ('account',$1,$2,'auth.login','succeeded',now()-interval '1 day'),
+              ('account',$1,$2,'auth.login','failed',now()),
+              ('account',$1,$2,'session.observed','succeeded',now())`,
+      [account.id, account.principal],
+    );
+    expect((await profile()).student.lastLoginAt).toBeNull();
+    const result = await admin.query<{ at: string }>(
+      `INSERT INTO product_analytics_events(actor_kind,account_id,principal_id,event_type,outcome)
+       VALUES ('account',$1,$2,'auth.telegram','succeeded') RETURNING to_jsonb(occurred_at) AS at`,
+      [account.id, account.principal],
+    );
+    expect((await profile()).student.lastLoginAt).toBe(result.rows[0]!.at);
+    expect((await profile(seat.principal)).student.lastLoginAt).toBeNull();
+    await admin.query(
+      "UPDATE learner_identity_links SET status='inactive',disabled_at=now() WHERE account_id=$1",
+      [account.id],
+    );
+    expect((await profile()).student.lastLoginAt).toBeNull();
+  });
+
   it('does not score an idle tab, repeated login clicks or simultaneous activity intervals twice', async () => {
     const f = await fixture();
     const seat = await f.seat('Время');

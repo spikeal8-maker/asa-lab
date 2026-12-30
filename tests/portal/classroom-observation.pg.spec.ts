@@ -628,6 +628,58 @@ describe('classroom observation — real PostgreSQL, restricted runtime and API'
     ).toBe(true);
   }, 60_000);
 
+  it('counts unique owner editor visits, not teacher reads, activity sessions or replays', async () => {
+    const f = await fixture(2);
+    const pupil = f.seats[0]!;
+    const project = await f.project(pupil.principal);
+    const receipt = randomUUID();
+    const cookie = 'asa_student_session=' + pupil.token;
+    const url = '/api/projects/' + project + '/editor-opened';
+    const record = (credentials: string, openId: string) =>
+      inject(api, { method: 'POST', url, headers: { cookie: credentials }, payload: { openId } });
+    const usage = async () => (await f.projects({ learner: pupil.id })).items[0]?.usage;
+    await admin.query(
+      "INSERT INTO product_module_sessions(id,actor_kind,principal_id,seat_id,tenant_id,project_id,module_key,network_kind,started_at,last_seen_at) SELECT gen_random_uuid(),'student',$1,$2,$3,$4,'three-d','unknown',now(),now() FROM generate_series(1,2)",
+      [pupil.principal, pupil.id, f.teacher.tenantId, project],
+    );
+    expect((await record('asa_session=' + f.teacherToken, randomUUID())).statusCode).toBe(202);
+    expect(
+      (await record('asa_student_session=' + f.seats[1]!.token, randomUUID())).statusCode,
+    ).toBe(202);
+    const denied = await inject(api, {
+      method: 'POST',
+      url,
+      headers: { cookie, origin: 'https://other.invalid' },
+      payload: { openId: randomUUID() },
+    });
+    expect(denied.statusCode).toBe(403);
+    expect(await usage()).toMatchObject({ openCount: null });
+    expect((await record(cookie, receipt)).statusCode).toBe(202);
+    expect((await record(cookie, receipt)).statusCode).toBe(202);
+    expect(await usage()).toMatchObject({ openCount: 1 });
+    expect((await record(cookie, randomUUID())).statusCode).toBe(202);
+    expect(await usage()).toMatchObject({ openCount: 2 });
+    const works = await read<{ items: { usage: { openCount: number | null } }[] }>(
+      'classroom_participant_works',
+      [f.actor.principal_id, f.classId, pupil.id, null, false, false, 0],
+    );
+    expect(works.items[0]?.usage.openCount).toBe(2);
+    const gallery = await inject(api, {
+      method: 'GET',
+      url: '/api/classrooms/observation/projects?sort=opens&group=all&archive=false&limit=30&offset=0',
+      headers: { cookie: 'asa_session=' + f.teacherToken },
+    });
+    expect(gallery.statusCode, gallery.body).toBe(200);
+    expect(gallery.json()).toMatchObject({
+      total: 1,
+      items: [{ id: project, classroomId: f.classId, seatId: pupil.id, usage: { openCount: 2 } }],
+    });
+    expect(gallery.headers['cache-control']).toContain('no-store');
+    await expect(
+      runtime.query('SELECT * FROM public.classroom_project_editor_opens'),
+    ).rejects.toMatchObject({ code: '42501' });
+  });
+
   it('reads exactly one free project revision through existing teacher visibility', async () => {
     const f = await fixture(2);
     const [learner, peer] = f.seats;
@@ -1349,6 +1401,20 @@ describe('classroom observation — real PostgreSQL, restricted runtime and API'
     expect((await f.history('access')).items).toEqual([
       expect.objectContaining({ action: 'asa.signed_in', seatId: a.id, byTeacher: false }),
     ]);
+    const linkedLogin = async () =>
+      (
+        await read<{ student: { lastLoginAt: string | null } }>('classroom_participant_profile', [
+          f.actor.principal_id,
+          f.classId,
+          a.id,
+        ])
+      ).student.lastLoginAt;
+    const event = await admin.query<{ occurred_at: Date }>(
+      "SELECT max(occurred_at) occurred_at FROM product_analytics_events WHERE principal_id=$1 AND event_type='auth.login'",
+      [principal],
+    );
+    const loginTime = event.rows[0]!.occurred_at.getTime();
+    expect(Date.parse((await linkedLogin())!)).toBe(loginTime);
     const summary = await f.summary([f.classId, second]);
     expect(summary.items.map((i) => i.works)).toEqual([1, 1]);
     expect(summary.totals.works).toBe(1);
@@ -1367,6 +1433,11 @@ describe('classroom observation — real PostgreSQL, restricted runtime and API'
       [accountId],
     );
     expect((await f.summary([f.classId, second])).totals.works).toBe(0);
+    const seatLogin = await admin.query<{ created_at: Date }>(
+      'SELECT max(created_at) created_at FROM classroom_student_sessions WHERE seat_id=$1',
+      [a.id],
+    );
+    expect(Date.parse((await linkedLogin())!)).toBe(seatLogin.rows[0]!.created_at.getTime());
     expect(await read('classroom_participant_profile', [principal, f.classId, a.id])).toBeNull();
     // Revoking the Account link never removes the Seat's independent projects.
     await f.project(b.principal);

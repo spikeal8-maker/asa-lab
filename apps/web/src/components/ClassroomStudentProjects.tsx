@@ -225,9 +225,14 @@ function ProjectList({
                   projectId={work.id}
                   title={work.title}
                   learner={work.student}
+                  author={work}
                   moduleKey={work.moduleKey}
                   moduleLabel={EDITORS[work.moduleKey] ?? work.moduleKey}
-                  status={<span>{work.assigned ? 'По заданию' : 'Без задания'}</span>}
+                  status={
+                    <span data-assigned={work.assigned}>
+                      {work.assigned ? 'По заданию' : 'Без задания'}
+                    </span>
+                  }
                   archived={work.status === 'archived'}
                   updatedAt={work.updatedAt}
                   createdAt={work.createdAt}

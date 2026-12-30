@@ -43,6 +43,8 @@ export interface ParticipantProfile {
     status: string;
     safeMode: boolean;
     lastActiveAt: string | null;
+    /** Confirmed sign-in only. Older profiles may lack this field. */
+    lastLoginAt?: string | null;
   };
   activity: ClassroomActivityEntry[];
   builtinAwards: SeatAward[];

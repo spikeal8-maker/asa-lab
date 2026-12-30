@@ -961,8 +961,50 @@ async function openProfileCategory(
     ...host.querySelectorAll<HTMLButtonElement>('.classroom-student-settings-category'),
   ].find((entry) => entry.textContent?.startsWith(category));
   expect(item, category).toBeDefined();
-  if (item?.getAttribute('aria-expanded') !== 'true') await act(async () => item!.click());
+  if (item?.getAttribute('aria-pressed') !== 'true') await act(async () => item!.click());
 }
+
+it('distinguishes login from activity and removes helper duties only after server confirmation', async () => {
+  const data = profile();
+  data.student.lastActiveAt = '2026-03-16T13:00:00Z';
+  data.metrics.role = 'helper';
+  data.helperClasses = [{ id: 'class', title: '7 А' }];
+  const read = mockProfilePage(async () => ok(data));
+  const pending = deferred<Awaited<ReturnType<typeof participantsApi.mutate>>>();
+  const mutation = vi.spyOn(participantsApi, 'mutate').mockReturnValueOnce(pending.promise);
+  await renderProfileActions(profileActions());
+  expect(host.querySelector('.classroom-student-login')?.textContent).toContain(
+    'Нет данных о входе',
+  );
+  await click('Активность');
+  expect(host.querySelector('time')?.dateTime).toBe(data.student.lastActiveAt);
+  await click('Настройки');
+  expect(host.querySelector('.classroom-student-helper')?.textContent).toContain(
+    'управление доступом остаются у учителя',
+  );
+  expect(host.querySelector('.classroom-student-settings-helper-classes')?.textContent).toContain(
+    '7 А',
+  );
+  await click('Снять роль помощника');
+  expect(mutation).toHaveBeenCalledWith(
+    'class',
+    'role',
+    { seatId: 'seat-a', role: 'student' },
+    expect.any(String),
+  );
+  expect(button('Снять роль помощника').disabled).toBe(true);
+  const updated = profile();
+  updated.student.lastLoginAt = '2026-03-12T12:00:00Z';
+  read.mockResolvedValueOnce(ok(updated));
+  await act(async () =>
+    pending.resolve(ok({}) as Awaited<ReturnType<typeof participantsApi.mutate>>),
+  );
+  expect(button('Назначить помощником').disabled).toBe(false);
+  expect(host.querySelector('.classroom-student-settings-helper-classes')).toBeNull();
+  expect(host.querySelector<HTMLTimeElement>('.classroom-student-login time')?.dateTime).toBe(
+    updated.student.lastLoginAt,
+  );
+});
 
 it('keeps protection at the confirmed value until save and profile refresh complete', async () => {
   let safeMode = false;
@@ -1203,13 +1245,8 @@ it.each(['switch', 'logout'] as const)(
     };
     await act(async () => root.render(createElement(ClassroomStudentPage, props)));
     await openProfileCategory('Данные и роль');
-    await act(async () => {
-      const select = host.querySelector<HTMLSelectElement>(
-        '[aria-label="Роль ученика в настройках"]',
-      )!;
-      select.value = 'helper';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await click('Назначить помощником');
+    expect(button('Назначить помощником').disabled).toBe(true);
     expect(mutation).toHaveBeenCalledWith(
       'class',
       'role',
@@ -1229,9 +1266,7 @@ it.each(['switch', 'logout'] as const)(
     if (boundary === 'switch') {
       expect(host.querySelector('.classroom-student-picker-name')?.textContent).toBe('seat-b');
       await openProfileCategory('Данные и роль');
-      expect(
-        host.querySelector<HTMLSelectElement>('[aria-label="Роль ученика в настройках"]')?.value,
-      ).toBe('student');
+      expect(button('Назначить помощником').disabled).toBe(false);
       await click('Выбрать ученика: seat-b');
       const menu = host.querySelector('[role="dialog"][aria-label="Ученики класса"]')!;
       expect(menu.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
@@ -1240,7 +1275,7 @@ it.each(['switch', 'logout'] as const)(
       ).toBe('seat-b');
       expect(menu.textContent).not.toContain('PRIVATE');
     } else {
-      expect(host.querySelector('[aria-label="Роль ученика в настройках"]')).toBeNull();
+      expect(host.querySelector('.classroom-student-helper')).toBeNull();
       expect(host.textContent).toContain('Войдите');
     }
   },
@@ -1453,17 +1488,18 @@ it('renders one navigation row, truthful safety, all ten keyboard-reachable sect
     'Игровые разрешения',
     'Публикация и скачивание',
   ]);
-  expect(host.querySelector('.classroom-student-settings-editor')).toBeNull();
+  expect(settingsCategories[0]!.getAttribute('aria-pressed')).toBe('true');
+  expect(host.querySelectorAll('.classroom-student-settings-editor')).toHaveLength(1);
   await act(async () => settingsCategories[1]!.click());
-  expect(settingsCategories[1]!.getAttribute('aria-expanded')).toBe('true');
+  expect(settingsCategories[1]!.getAttribute('aria-pressed')).toBe('true');
   expect(host.querySelectorAll('.classroom-student-settings-editor')).toHaveLength(1);
   expect(host.textContent).toContain('Управление Student Code недоступно.');
   await act(async () => settingsCategories[2]!.click());
-  expect(settingsCategories[1]!.getAttribute('aria-expanded')).toBe('false');
-  expect(settingsCategories[2]!.getAttribute('aria-expanded')).toBe('true');
+  expect(settingsCategories[1]!.getAttribute('aria-pressed')).toBe('false');
+  expect(settingsCategories[2]!.getAttribute('aria-pressed')).toBe('true');
   expect(host.querySelectorAll('.classroom-student-settings-editor')).toHaveLength(1);
   await act(async () => settingsCategories[2]!.click());
-  expect(host.querySelector('.classroom-student-settings-editor')).toBeNull();
+  expect(host.querySelectorAll('.classroom-student-settings-editor')).toHaveLength(1);
 });
 
 it('guards SPA navigation when an external teacher games draft is unsaved', () => {

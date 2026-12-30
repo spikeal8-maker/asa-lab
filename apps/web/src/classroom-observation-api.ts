@@ -30,11 +30,22 @@ export interface ObservationProject {
   seatId: string;
   student: string;
   avatarKey: string | null;
+  avatarUrl?: string | null;
   createdAt?: string;
   usage?: ProjectCardUsage;
   updatedAt: string;
   status: string;
   assigned: boolean;
+}
+export interface ClassroomGalleryProject extends ObservationProject {
+  classroomId: string;
+  classroomTitle: string;
+  classroomArchived: boolean;
+}
+export interface ClassroomGalleryPage {
+  items: ClassroomGalleryProject[];
+  total: number;
+  nextOffset: number | null;
 }
 export interface ObservationProjectReview {
   assignmentId: string;
@@ -112,6 +123,10 @@ export const observationApi = {
       body: JSON.stringify({ classroomIds }),
     });
   },
+  gallery: (filters: Record<string, string | number | undefined>, signal: AbortSignal) =>
+    call<ClassroomGalleryPage>(`/api/classrooms/observation/projects?${query(filters)}`, {
+      signal,
+    }),
   projects: (classroomId: string, filters: Record<string, string | number | undefined> = {}) =>
     call<ObservationProjectsPage>(
       `/api/classrooms/${classroomId}/observation/projects?${query(filters)}`,
