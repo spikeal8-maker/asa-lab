@@ -254,9 +254,29 @@ export async function checkVisuals({ open, out, catalog, errors }) {
         await show(page, scene.id);
         await page.evaluate(() => window.wb.selectComponent('arm'));
         const select = page.getByLabel('Нагрузка на вал сервопривода');
+        if (width === 390)
+          await page.getByRole('button', { name: 'Открыть параметры компонента' }).click();
         assert.equal(await select.inputValue(), '40');
-        assert.equal(await select.locator('option:checked').textContent(), '40 %');
-        await select.selectOption('75');
+        assert.equal(await select.getAttribute('aria-valuetext'), '40 %');
+        // A drag is one edit even if the pointer crosses many percentages.
+        if (width === 1440) {
+          const box = await select.boundingBox();
+          assert.ok(box);
+          const y = box.y + box.height / 2;
+          await page.mouse.move(box.x + box.width * 0.4, y);
+          await page.mouse.down();
+          await page.mouse.move(box.x + box.width * 0.82, y, { steps: 12 });
+          await page.mouse.up();
+          assert.ok(Number(await select.inputValue()) > 60);
+          await page.evaluate(() => window.wb.undo());
+          await page.waitForFunction(
+            () =>
+              window.wb.document.components.find((part) => part.id === 'arm').stateProperties
+                .servoLoadPercent === 40,
+          );
+          await page.evaluate(() => window.wb.selectComponent('arm'));
+        }
+        await select.fill('75');
         assert.equal(await select.inputValue(), '75');
         await page.evaluate(() => window.wb.toggleSimulation());
         // Sample committed SVG angles during both directions, including the

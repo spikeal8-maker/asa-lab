@@ -1,7 +1,7 @@
 /* global URL, window, document, console, process, innerWidth */
 // From repository root: node apps/web/src/electronics/testing/catalog-gallery.browser.mjs
 // Use <output-directory> --clips for live recordings.
-// Use <output-directory> --assemblies for the editor's interactive builds.
+// Use <output-directory> --assemblies for the editor's interactive builds. Add --rover for the robot only.
 // Local fixture only. No listener, persistence, production API or external assets.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -76,13 +76,19 @@ const ui = await bundle({
  const workerURL=URL.createObjectURL(new Blob([${JSON.stringify(worker)}],{type:'text/javascript'}));
  window.Worker=class extends window.Worker {constructor(){super(workerURL)}};
  api.me=async()=>({ok:true,status:200,data:{authenticated:true,user:{id:'owner',displayName:'Owner'}}});
+ const revisions=new Map();
  api.openProject=async id=>{const s=cases.find(x=>x.id===id);return {ok:true,status:200,data:{
  project:{id,moduleKey:'electronics',title:s.title,scope:'personal',classroomId:null,status:'active'},
- draft:{projectId:id,document:structuredClone(s.doc),revision:1,updatedAt:''},versions:[],result:null}}};
- api.saveDraft=async(id,document)=>{
+ draft:{projectId:id,document:structuredClone(s.doc),revision:revisions.get(id)??1,updatedAt:''},versions:[],result:null}}};
+ api.saveDraft=async(id,document,baseRevision)=>{
    const record=cases.find(s=>s.id===id);
-   if(record)record.doc=structuredClone(document);
-   return {ok:true,status:200,data:{draft:{projectId:id,document,revision:2,updatedAt:''},result:null}};
+   if(!record)throw Error('Missing fixture: '+id);
+   if(baseRevision!==(revisions.get(id)??1))
+     return {ok:false,status:409,error:{code:'project_revision_conflict'}};
+   record.doc=structuredClone(document);
+   const revision=baseRevision+1;
+   revisions.set(id,revision);
+   return {ok:true,status:200,data:{draft:{projectId:id,document,revision,updatedAt:''},result:null}};
  };
  const root=createRoot(document.getElementById('app'));
  let instance=0;

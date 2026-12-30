@@ -825,7 +825,11 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(sidebarSource).toContain('workbench-terminal-status');
     expect(sidebarSource).toContain("if (kind === 'potentiometer') return 'Сопротивление'");
     expect(sidebarSource).toContain("selectedIsPotentiometer ? ' is-potentiometer' : ''");
-    expect(sidebarSource).toContain("c.selectedComponent.kind === 'potentiometer' && stateOpen");
+    expect(sidebarSource).toContain(
+      "selectedIsPotentiometer = c.selectedComponent?.kind === 'potentiometer' && !selectedIsLine",
+    );
+    expect(sidebarSource).toContain('selectedIsPotentiometer && stateOpen');
+    expect(sidebarSource).toMatch(/selectedIsLine \? \(\s*<LineSensorControls/);
     expect(sidebarSource).toContain('aria-label="Положение движка"');
     expect(sidebarSource).not.toContain('Положение движка: {Math.round');
     expect(sidebarSource).toContain('(!selectedIsPotentiometer || stateOpen)');
