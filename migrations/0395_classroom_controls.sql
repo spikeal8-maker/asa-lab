@@ -254,6 +254,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg
  )
  SELECT jsonb_build_object('authenticated',p_actor IS NOT NULL,'enabled',s.comments_enabled,'adminEnabled',s.comments_admin_enabled,
  'version',s.comments_version,'revisionId',s.current_revision_id,'canManage',COALESCE(s.owner_principal_id=p_actor,false),
+ 'canPin',COALESCE(s.owner_principal_id=p_actor,false) OR public.admin_authorized_role(p_actor,'platform',NULL) IS NOT DISTINCT FROM 'platform_admin',
  'canComment',s.allowed,'reason',CASE WHEN NOT s.comments_enabled OR NOT s.comments_admin_enabled THEN 'closed'
  WHEN p_actor IS NULL THEN 'sign_in' WHEN NOT s.allowed THEN 'permission' ELSE NULL END) FROM state s;
 $$;

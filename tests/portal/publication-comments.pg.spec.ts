@@ -581,6 +581,11 @@ describe('real publication discussion identity, policy and moderation boundary',
       b = (await create(s, s.owner, 'Второй')).json();
     const pin = (actor: typeof other, id: string, on: boolean, version: number) =>
       command(s, actor, 'pin', { commentId: id, on, expectedVersion: version });
+    // The menu is driven by the read model, not just the command permission.
+    expect((await read(s, s.owner)).json().state.canPin).toBe(true);
+    expect((await read(s, mod)).json().state.canPin).toBe(true);
+    expect((await read(s, other)).json().state.canPin).toBe(false);
+    expect((await read(s)).json().state.canPin).toBe(false);
     expect((await pin(other, a.id, true, 0)).statusCode).toBe(403);
     expect((await pin(s.owner, a.id, true, 0)).statusCode).toBe(200);
     const pinned = (await read(s, s.owner)).json();
