@@ -3045,8 +3045,10 @@ describe('mounted workbench LED temporal display', () => {
     }
 
     const tx = { ...last, tx: [{ sequence: 0, atMicroseconds: 1000, text: 'ready' }] };
+    const beforeTx = renders;
     await expectPublished([tx]);
     await expectPublished([{ ...tx, tx: [...tx.tx] }]);
+    expect(renders).toBe(beforeTx);
     await expectPublished([last]);
 
     const twoBoards = [idle, last];

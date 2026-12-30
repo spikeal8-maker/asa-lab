@@ -1,3 +1,4 @@
+import { createSerialProjectionStore } from './serial-projection-store';
 import { compactWorkbench, emptyInitialViewport, sceneViewport } from './scene-viewport';
 import { ordinaryLedVisualState } from './component-result-presentation';
 import {
@@ -456,9 +457,8 @@ export function useElectronicsWorkbenchHost(
     return () => nativeOpticalPresentation.setBarrier(null);
   }, [nativeOpticalPresentation]);
   const liveResult = nativeOpticalPresentation.getSnapshot().committed?.result ?? null;
-  const [arduinoSerialByBoard, setArduinoSerialByBoard] = useState<
-    Readonly<Record<string, ElectronicsArduinoSerialProjection>>
-  >({});
+  const [serialStore] = useState(createSerialProjectionStore);
+  const setArduinoSerialByBoard = serialStore.publish;
   const simulationWorkerRef = useRef<ElectronicsLiveSimulationWorkerController | null>(null);
   const simulationCommandRef = useRef<
     ((command: (controller: ElectronicsLiveSimulationWorkerController) => void) => void) | null
@@ -3904,7 +3904,10 @@ export function useElectronicsWorkbenchHost(
     runtimeInputBudget,
     setRuntimeSensorDistance,
     setRuntimeHcSr04EnvironmentSample,
-    arduinoSerialByBoard,
+    get arduinoSerialByBoard() {
+      return serialStore.read();
+    },
+    serialStore,
     sendArduinoSerialRx,
     get simulationTimeMs() {
       return (nativeOpticalPresentation.getSnapshot().committed?.frame.atMicroseconds ?? 0) / 1000;
