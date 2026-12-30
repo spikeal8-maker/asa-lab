@@ -322,6 +322,18 @@ describe('actual v2 envelopes and persistence receipts', () => {
         },
       };
     }
+    it('accepts a short final interval only on a matching closed receipt', () => {
+      const short = response(2, '2026-10-11T12:00:00Z', '2026-10-11T12:00:02.701Z');
+      const final = {
+        ...short,
+        operation: 'close',
+        result: { ...short.result, sessionState: 'closed' },
+      };
+      const close = { ...envelope, operation: 'close' as const };
+      expect(confirmedAnalytics(final, close)).toBe(true);
+      expect(confirmedAnalytics({ ...final, result: short.result }, close)).toBe(false);
+      expect(confirmedAnalytics({ ...short, result: final.result }, envelope)).toBe(false);
+    });
     it('floors PostgreSQL microseconds before acknowledging the interval', () => {
       expect(
         confirmedAnalytics(

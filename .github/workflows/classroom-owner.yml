@@ -7,6 +7,12 @@ name: Classroom Owner Real Scenarios
     paths:
       - ".github/workflows/classroom-owner.yml"
       - "apps/api/src/classroom*"
+      - "apps/api/src/public-projects.controller.ts"
+      - "apps/api/src/ai-chat.controller.ts"
+      - "apps/web/src/activity-lifecycle.ts"
+      - "apps/web/src/modules/*editor-activity.ts"
+      - "apps/web/src/modules/project-save-evidence.tsx"
+      - "apps/web/src/blocks/module-activity.ts"
       - "apps/web/src/components/*Classroom*"
       - "apps/web/src/components/Student*"
       - "apps/web/src/pages/Classroom*"
@@ -23,10 +29,77 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  teacher-student-editors:
+    name: Five editors · learner input to teacher project card
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CI: "true"
+      NX_SKIP_NX_CACHE: "true"
+      ASA_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      ASA_IMAGE_TAG: ${{ github.event.pull_request.head.sha || github.sha }}
+      COMPOSE_PROJECT_NAME: asa-lab-editor-proof-${{ github.run_id }}
+      COMPOSE_FILE: compose.yaml:compose.test.yaml:.github/compose.registry-ci.yaml
+      ASA_E2E_EXTERNAL: "true"
+      ASA_CLASSROOM_EDITORS_E2E: "1"
+      ASA_E2E_BASE_URL: http://127.0.0.1:4612
+      ASA_WEB_PORT: "4612"
+      ASA_BLOCKS_RUNTIME_ORIGIN: http://127.0.0.1:4612
+      ASA_BLOCKS_PARENT_ORIGIN: http://127.0.0.1:4612
+      ASA_BLOCKS_PREVIEW: "1"
+      ASA_CAD_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Configure this disposable runner only
+        run: echo "ASA_BLOCKS_RUNTIME_SIGNING_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - name: Build the release web shell, API and real Scratch
+        run: docker compose --profile test build migration api web scratch
+      - name: Start the single isolated stack with classic 3D
+        id: ready
+        run: docker compose --profile test up -d --wait --wait-timeout 240 postgres api web
+      - name: Verify classic 3D, electronics, robotics and Scratch
+        run: pnpm exec playwright test e2e/classroom-five-editors.spec.ts --grep-invert 'editor cad' --workers=1 --retries=0 --output=reports/editor-journeys/standard
+      - name: Switch to ASA-CAD on the same test stack
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        id: cad
+        env:
+          ASA_CAD_ENABLED: "1"
+        run: docker compose --profile test up -d --no-deps --wait --wait-timeout 240 api
+      - name: Verify hosted CAD
+        if: ${{ !cancelled() && steps.cad.outcome == 'success' }}
+        env:
+          ASA_CAD_ENABLED: "1"
+        run: pnpm exec playwright test e2e/classroom-five-editors.spec.ts --grep 'editor cad' --workers=1 --retries=0 --output=reports/editor-journeys/cad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: classroom-editor-cards-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            reports/editor-journeys/**/*-saved.png
+            reports/editor-journeys/**/*-complete.png
+            reports/editor-journeys/**/*-usage.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove this job's disposable test stack
+        if: always()
+        run: docker compose --profile test down -v --remove-orphans
+
   classroom-owner-real:
     name: Classroom Owner real PostgreSQL and browser
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 42
     env:
       CI: "true"
       NX_SKIP_NX_CACHE: "true"
@@ -71,7 +144,26 @@ jobs:
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER ROLE asalab_app WITH LOGIN PASSWORD 'classroom-owner-ci-isolated-test'"
           role=$(psql "$APP_TEST_DATABASE_URL" -Atqc "SELECT current_user || ':' || rolsuper || ':' || rolbypassrls FROM pg_roles WHERE rolname=current_user")
           test "$role" = "asalab_app:false:false"
+      - name: Teacher settings and learner permissions on the real API
+        if: ${{ !cancelled() && steps.migrated.outcome == 'success' }}
+        env:
+          NODE_ENV: test
+          ASA_WEB_PORT: "4612"
+          ASA_WEB_ORIGIN: http://127.0.0.1:4612
+          ASA_SEED_DEMO: "false"
+        run: >-
+          pnpm exec playwright test e2e/classroom-settings-journey.spec.ts
+          e2e/classroom-permissions-journey.spec.ts --workers=1 --retries=0
+          --trace=off --output=reports/classroom-settings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: classroom-settings-${{ github.run_id }}-${{ github.run_attempt }}
+          path: reports/classroom-settings/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Real database and access regression tests
+        if: ${{ !cancelled() && steps.migrated.outcome == 'success' }}
         run: |
           mkdir -p reports/checks
           set -o pipefail

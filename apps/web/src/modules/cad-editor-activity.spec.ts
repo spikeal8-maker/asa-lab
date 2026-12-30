@@ -103,6 +103,23 @@ describe('hosted CAD editor measurement', () => {
     },
   );
 
+  it('does not postpone active time by a full period when start takes a network round trip', async () => {
+    workspace('part');
+    stop = observeCadEditor();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(7200);
+    send.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return Response.json({ accepted: true }, { status: 202 });
+    });
+    window.dispatchEvent(new Event('keydown'));
+    await vi.advanceTimersByTimeAsync(20_000);
+    window.dispatchEvent(new Event('keydown'));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(paths()).toEqual([receipt, start, touch]);
+    expect(body(2)).toEqual({ sessionId: body(1).sessionId, closed: false });
+  });
+
   it('ignores background input, closes on idle or pagehide, and resumes without another opening', async () => {
     workspace('part', 'vassalite');
     stop = observeCadEditor();
