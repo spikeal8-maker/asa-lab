@@ -109,7 +109,7 @@ export function ArduinoSerialMonitor({
           <input
             value={input}
             onChange={(event) => setInput(event.target.value)}
-            placeholder="Введите сообщение для Arduino"
+            placeholder="Сообщение"
             aria-label="Сообщение в последовательный порт"
             disabled={!running}
           />

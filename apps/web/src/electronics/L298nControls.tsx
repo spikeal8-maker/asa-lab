@@ -65,7 +65,7 @@ export function L298nControls({
             value={lowDropout ? 'ldo' : '78M05'}
             onChange={(event) => onLowDropout(event.target.value === 'ldo')}
           >
-            <option value="ldo">LDO · от 4 × AA</option>
+            <option value="ldo">LDO · малое падение</option>
             <option value="78M05">78M05 · 7–12 В</option>
           </select>
         </label>
@@ -83,14 +83,14 @@ export function L298nControls({
       </label>
       <p className="workbench-component-note">
         {pullDowns
-          ? 'Соедините +5V через выключатели с IN1 и IN2 для мотора A, с IN3 и IN4 для B. Выбирайте один вход каждой пары.'
+          ? 'IN1 и IN2 управляют мотором A, IN3 и IN4 — мотором B. Задайте уровни с Arduino или через кнопки от +5V.'
           : 'Без подтяжки задайте уровень каждого входа. Для кнопок подключите каждый IN через 10 кОм к GND.'}
       </p>
       <p className="workbench-component-note">
         {!onboard
           ? 'Подайте внешние 5 В на +5V с общим GND.'
           : lowDropout
-            ? 'Учебная плата с LDO. Подключите один отсек 4 × AA к VS и GND.'
+            ? 'Питание моторов — VS и GND. LDO питает логику от того же источника, например 4 × AA или 2 × 18650.'
             : 'Для 78M05 используйте 7–12 В на VS. Для 4 × AA выберите LDO.'}
       </p>
       {measurement ? (

@@ -2,6 +2,7 @@ import { moduleDrawing, branches, CircuitSymbol, symbolOf } from './circuit-symb
 import { useMemo } from 'react';
 import type { SchematicDocument } from '../api';
 import { catalogEntry } from './component-catalog';
+import { isLineSensor, lineSensorType } from './line-sensor';
 import type { ElectronicsWorkbenchController } from './use-electronics-workbench';
 import { schematicLayout } from './schematic-layout';
 
@@ -88,7 +89,7 @@ export function SchematicView({
               {pin ? (
                 <>
                   <text x="98" y="4" style={{ textAnchor: 'end' }} fontSize="11">
-                    {pin}
+                    {isLineSensor(hub) ? (catalogEntry(hub)?.terminals[pin]?.label ?? pin) : pin}
                   </text>
                   <path d="M110 0H212" />
                 </>
@@ -176,7 +177,7 @@ export function SchematicView({
   const devices = modules.map(({ component: c, pins }) => {
     const top = y + 30;
     const entry = catalogEntry(c);
-    const label = entry?.label ?? c.name ?? c.kind;
+    const label = (isLineSensor(c) && c.name) || entry?.label || c.name || c.kind;
     const height = Math.max(46, Math.ceil(pins.length / 2) * 26 + 18);
     y = top + height + 26;
     return (
@@ -207,7 +208,7 @@ export function SchematicView({
                 style={{ textAnchor: side === 1 ? 'end' : 'start' }}
                 fontSize="11"
               >
-                {pin}
+                {isLineSensor(c) ? (entry?.terminals[pin]?.label ?? pin) : pin}
               </text>
             </g>
           );
@@ -245,17 +246,24 @@ export function BomView({ document }: { document: SchematicDocument }): JSX.Elem
     const grouped = new Map<string, { names: string[]; component: string; count: number }>();
     for (const component of document.components.filter((item) => item.kind !== 'wire')) {
       const entry = catalogEntry(component);
-      const key = `${entry?.key ?? component.kind}:${component.variantId ?? ''}:${component.value}`;
+      const probe = lineSensorType(component);
+      const model = probe ?? entry?.key ?? component.kind;
+      const key = `${model}:${component.variantId ?? ''}:${component.value}`;
       const row = grouped.get(key);
       const name = component.name ?? entry?.label ?? component.kind;
       if (row) {
         row.count += 1;
         row.names.push(name);
       } else {
-        const value = component.value ? `${component.value} ${entry?.unit ?? ''}`.trim() : '';
+        const value =
+          component.value && !isLineSensor(component)
+            ? `${component.value} ${entry?.unit ?? ''}`.trim()
+            : '';
         grouped.set(key, {
           names: [name],
-          component: [value, entry?.label ?? component.kind].filter(Boolean).join(' '),
+          component: [value, (probe ? entry?.familyLabel : entry?.label) ?? component.kind]
+            .filter(Boolean)
+            .join(' '),
           count: 1,
         });
       }

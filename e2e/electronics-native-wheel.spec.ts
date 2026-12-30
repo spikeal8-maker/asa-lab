@@ -4,7 +4,7 @@ import type pg from 'pg';
 import type { SchematicDocument } from '../apps/web/src/api';
 import { parseElectronicsDocument } from '../contexts/electronics/domain/document';
 import { collectBrowserFailures } from './browser-failures';
-import { loginWithOrganization } from './organization-login';
+import { isolateOptionalMaxSdk, loginWithOrganization } from './organization-login';
 import { e2eAdminPool, seedTeacher } from './seed';
 
 test.use({ trace: 'on', screenshot: 'on' });
@@ -376,6 +376,9 @@ for (const width of [1440, 1024, 390, 320]) {
           'e2e-native-wheel-' + width + '-' + info.workerIndex + '-' + info.retry,
         );
         await page.setViewportSize({ width: 1440, height: 900 });
+        // Neither the initial classroom login nor a fresh cookie-only reopen
+        // uses the third-party MAX SDK. Keep both page loads on the local test stack.
+        await isolateOptionalMaxSdk(page.context());
         await installObserver(page);
         await loginWithOrganization(page, teacher);
         const me = await page.context().request.get('/api/auth/me');
@@ -516,6 +519,7 @@ for (const width of [1440, 1024, 390, 320]) {
         journal['saved'] = saved;
         journal['checkpoint'] = 'saved';
         fresh = await browser.newContext({ baseURL: origin, viewport: { width, height: 900 } });
+        await isolateOptionalMaxSdk(fresh);
         await fresh.addCookies(await page.context().cookies());
         const reopened = await fresh.newPage();
         reopened.on('console', (message) =>

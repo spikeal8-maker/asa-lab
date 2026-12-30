@@ -1,5 +1,7 @@
 import { arduinoPinRuntimeLabel } from './arduino-pin-label';
 import { CatalogToolbar } from './CatalogToolbar';
+import { isLineSensor, lineSensorHelp } from './line-sensor';
+import { LineSensorControls } from './LineSensorControls';
 import { ComponentMeasurements } from './ComponentMeasurements';
 import { additionalMeasurements, currentText, metricText } from './component-measurements';
 import {
@@ -607,7 +609,10 @@ function InspectorDiagnostics({
         className="workbench-inspector-help"
         onClick={onClick}
         aria-label={`Техническое состояние ${
-          c.selectedFamily?.familyLabel ?? c.selectedEntry?.label ?? 'компонента'
+          c.selectedEntry?.familyLabel ??
+          c.selectedFamily?.familyLabel ??
+          c.selectedEntry?.label ??
+          'компонента'
         }`}
         aria-expanded={stateOpen}
         data-diagnostic-severity={selectedDiagnosticSeverity}
@@ -674,7 +679,8 @@ export function WorkbenchInspector({
             ) < 1e-9,
         )
       : null;
-  const selectedIsPotentiometer = c.selectedComponent?.kind === 'potentiometer';
+  const selectedIsLine = isLineSensor(c.selectedComponent);
+  const selectedIsPotentiometer = c.selectedComponent?.kind === 'potentiometer' && !selectedIsLine;
   const selectedIsAdjustableSource = c.selectedEntry?.key === 'regulated-power-supply';
   const selectedIsDcMotor = c.selectedEntry?.key === 'dc-motor';
   const selectedIsGearmotor = c.selectedEntry?.key === 'gearmotor';
@@ -795,6 +801,10 @@ export function WorkbenchInspector({
   }, [c.selectedComponent?.id, helpOpen, stateOpen, mobilePropertiesOpen]);
   useEffect(() => {
     if (!helpOpen || !c.selectedComponent || !c.selectedEntry) return;
+    if (isLineSensor(c.selectedComponent)) {
+      setHelpSections(lineSensorHelp(c.selectedEntry.familyId));
+      return;
+    }
     let active = true;
     setHelpSections(null);
     void import('./component-help-content').then(({ componentHelpSections }) => {
@@ -910,7 +920,10 @@ export function WorkbenchInspector({
               title={
                 lithium
                   ? 'Отсек 18650'
-                  : (c.selectedFamily?.familyLabel ?? c.selectedEntry?.label ?? 'Компонент')
+                  : (c.selectedEntry?.familyLabel ??
+                    c.selectedFamily?.familyLabel ??
+                    c.selectedEntry?.label ??
+                    'Компонент')
               }
               name={c.selectedComponent.name || c.selectedEntry?.label || 'Свойства'}
               propertiesId={propertiesId}
@@ -935,7 +948,10 @@ export function WorkbenchInspector({
                     setStateOpen(false);
                   }}
                   aria-label={`Справка о компоненте ${
-                    c.selectedFamily?.familyLabel ?? c.selectedEntry?.label ?? 'компонента'
+                    c.selectedEntry?.familyLabel ??
+                    c.selectedFamily?.familyLabel ??
+                    c.selectedEntry?.label ??
+                    'компонента'
                   }`}
                   aria-expanded={helpOpen}
                   data-active={helpOpen}
@@ -975,6 +991,17 @@ export function WorkbenchInspector({
               data-testid="component-compact-properties"
               data-show-readings={stateOpen}
             >
+              {selectedIsLine ? (
+                <LineSensorControls
+                  key={c.selectedComponent.id}
+                  running={c.simulationRunning}
+                  component={c.selectedComponent}
+                  onProperties={c.setSelectedProperties}
+                  onPosition={c.setSelectedWiper}
+                  expanded={stateOpen}
+                  voltages={measurement?.terminalVoltages}
+                />
+              ) : null}
               {c.selectedComponent.componentTypeId === 'pir-sensor' ? (
                 <PirSensorControls
                   motionDetected={c.selectedComponent.stateProperties?.['motionDetected'] === true}
@@ -1077,6 +1104,7 @@ export function WorkbenchInspector({
               ) : null}
               {c.selectedComponent?.componentTypeId === 'servo-motor' ? (
                 <ServoLoadControls
+                  key={c.selectedComponent.id}
                   running={c.simulationRunning}
                   load={Number(c.selectedComponent.stateProperties?.servoLoadPercent ?? 0)}
                   onLoad={(servoLoadPercent) => c.setSelectedProperties({ servoLoadPercent })}
@@ -1406,7 +1434,8 @@ export function WorkbenchInspector({
                 </div>
               ) : null}
               {c.selectedEntry.key === 'electrolytic-capacitor' ||
-              ['resistor', 'potentiometer'].includes(c.selectedComponent.kind) ||
+              (['resistor', 'potentiometer'].includes(c.selectedComponent.kind) &&
+                !selectedIsLine) ||
               (c.selectedComponent.kind === 'diode' &&
                 !c.selectedComponent.componentTypeId &&
                 stateOpen) ? (
@@ -1734,7 +1763,7 @@ export function WorkbenchInspector({
                   </label>
                 </>
               ) : null}
-              {c.selectedComponent.kind === 'potentiometer' && stateOpen ? (
+              {selectedIsPotentiometer && stateOpen ? (
                 <label>
                   <span>Положение</span>
                   <input

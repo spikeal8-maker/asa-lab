@@ -1,4 +1,10 @@
 import { liIonHolders, lithiumGeometry } from './li-ion-holder';
+import {
+  isLineSensorType,
+  lineSensorType,
+  LINE_SENSOR_TYPES,
+  lineSensorEntry,
+} from './line-sensor';
 import { switchSelectedTerminal } from '@asa-lab/electronics/rendering';
 import type { ComponentKind, SchematicComponent, Terminal } from '../api';
 import {
@@ -215,9 +221,15 @@ function referencePlaceholderItem(
 
 export function workbenchCatalog(): readonly ComponentFamily[] {
   const manifestItems = ownerCatalogItems();
+  const divider = productionCatalogEntry('potentiometer');
   const manifestFamilyIds = new Set(manifestItems.map((item) => item.familyId));
   const ownerItems = [
     ...manifestItems,
+    ...(divider?.enabled
+      ? LINE_SENSOR_TYPES.filter((type) => !manifestFamilyIds.has(type)).map((type) =>
+          lineSensorEntry(divider, type),
+        )
+      : []),
     ...TINKERCAD_REFERENCE_PLACEHOLDERS.filter(
       (definition) => !manifestFamilyIds.has(definition.familyId),
     ).map(referencePlaceholderItem),
@@ -259,7 +271,7 @@ export function workbenchCatalog(): readonly ComponentFamily[] {
         variants: ordered.map((item) => ({
           variantId: item.variantId,
           variantLabel: item.variantLabel,
-          componentTypeId: item.key,
+          componentTypeId: isLineSensorType(item.familyId) ? item.familyId : item.key,
           entry: item,
           enabled: item.enabled,
           blockReason: item.blockReason,
@@ -607,12 +619,18 @@ export function catalogEntry(
     const componentTypeId =
       componentOrType.componentTypeId ?? defaultProductionType(componentOrType.kind);
     const entry = variant ?? (componentTypeId ? productionCatalogEntry(componentTypeId) : null);
+    const probe = lineSensorType(componentOrType);
+    if (entry?.key === 'potentiometer' && probe) return lineSensorEntry(entry, probe);
     return entry && componentOrType.stateProperties?.['cellFormat'] === '18650'
       ? lithiumGeometry(entry)
       : entry;
   }
   const exact = productionCatalogEntry(componentOrType);
   if (exact) return exact;
+  if (isLineSensorType(componentOrType)) {
+    const divider = productionCatalogEntry('potentiometer');
+    return divider?.enabled ? lineSensorEntry(divider, componentOrType) : null;
+  }
   const fallbackType = defaultProductionType(componentOrType as ComponentKind);
   return fallbackType ? productionCatalogEntry(fallbackType) : null;
 }

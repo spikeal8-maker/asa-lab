@@ -14,6 +14,13 @@ import {
 import type { ComponentResult, SchematicComponent } from '../api';
 import type { CatalogEntry, ComponentVisualState } from './component-catalog';
 import { visualAsset, SPST_COMPONENT_TYPE } from './component-catalog';
+import {
+  LINE_SENSOR_DIGITAL,
+  isLineSensorType,
+  lineReflectance,
+  lineSensorReading,
+  lineThresholdPercent,
+} from './line-sensor';
 import { OwnerServoVisual } from './OwnerServoVisual';
 import { L298nLedOverlay } from './L298nLedOverlay';
 import {
@@ -2436,6 +2443,50 @@ export function ProductionComponentVisual({
         <>
           {entry.familyId === 'piezo' ? (
             <OwnerPiezoVisual asset={asset} width={width} height={height} viewBox={entry.viewBox} />
+          ) : isLineSensorType(entry.familyId) ? (
+            <svg width={width} height={height} viewBox="0 0 12 43" pointerEvents="none">
+              <image href={asset} width={12} height={43} />
+              {entry.familyId === LINE_SENSOR_DIGITAL ? (
+                <>
+                  <path
+                    d="M2.68 17.05H6.02"
+                    stroke="#272942"
+                    strokeWidth=".69"
+                    transform={`rotate(${(lineThresholdPercent(component) - 50) * 2.7} 4.35 17.05)`}
+                  />
+                  {simulationRunning &&
+                  lineSensorReading(result?.terminalVoltages).logic === 'HIGH' ? (
+                    <rect x="8.53" y="16.2" width="2.1" height="1.68" rx=".18" fill="#abff51" />
+                  ) : null}
+                </>
+              ) : null}
+              <g
+                data-testid="line-sensor-surface"
+                data-output={entry.familyId === LINE_SENSOR_DIGITAL ? 'DO' : 'AO'}
+                data-reflectance={lineReflectance(component.wiperPosition)}
+              >
+                <rect
+                  x={0.25}
+                  y={38.25}
+                  width={11.5}
+                  height={4.5}
+                  rx={0.85}
+                  fill={`hsl(213 15% ${10 + lineReflectance(component.wiperPosition) * 0.88}%)`}
+                  stroke="#8a9eae"
+                  strokeWidth={0.32}
+                />
+                <text
+                  x={6}
+                  y={41.25}
+                  textAnchor="middle"
+                  fontSize={2.2}
+                  fontWeight={700}
+                  fill={lineReflectance(component.wiperPosition) >= 50 ? '#102032' : '#f8fafc'}
+                >
+                  {lineReflectance(component.wiperPosition)}%
+                </text>
+              </g>
+            </svg>
           ) : entry.key === 'potentiometer' ? (
             <OwnerPotentiometerVisual
               asset={asset}
@@ -2728,7 +2779,7 @@ export function ProductionComponentVisual({
         </g>
       ) : null}
 
-      {entry.key === 'potentiometer' ? (
+      {entry.key === 'potentiometer' && !isLineSensorType(entry.familyId) ? (
         <g
           data-testid="potentiometer-legacy-vector-contract"
           data-owner-svg-state-angle={potentiometerKnobAngle(component.wiperPosition ?? 0.5)}

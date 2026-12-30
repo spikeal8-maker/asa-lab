@@ -1,3 +1,4 @@
+import { removeComments } from './arduino-expressions.js';
 import { arduinoNumericTypesHaveOriginalDefinition } from './arduino-values.js';
 import { ordinaryLedProfilesHaveOriginalDefinition } from './led-model.js';
 import {
@@ -359,7 +360,7 @@ function peripheralSource(source: unknown, servo: boolean): boolean {
   if (typeof source !== 'string') return false;
   const names = arduinoServoDeclarationNames(source);
   if (!names.length) return false;
-  const plain = source
+  const plain = removeComments(source)
     .replace(/^[ \t]*#[ \t]*include[ \t]*<Servo\.h>[ \t]*\r?$/gm, '')
     .replace(/\bServo\s+[A-Za-z_]\w*\s*;/g, '')
     .replace(/\b([A-Za-z_]\w*)\s*\.\s*(?:attach|write|read|detach)\s*\(/g, (call, name: string) =>
@@ -394,6 +395,8 @@ function originalPeripheralModels(kind: PeripheralLayout): boolean {
     return (
       motorDriverIsOriginal() &&
       motorRegistryIsStable() &&
+      passiveScanIdentitiesAreOriginal() &&
+      serialDefinitionsAreOriginal() &&
       originalTextCommandTable() &&
       piezoProfilesAreOriginal() &&
       arduinoServoProfileIsOriginal() &&
@@ -409,11 +412,13 @@ function originalPeripheralModels(kind: PeripheralLayout): boolean {
 // No instruction or controller reuse. Only the electrical preparation belongs
 // to this private request. Applying a switch or range change replaces the
 // document, invalidating both the stamps and the quality traversal.
+const mixedInputs = ['state', 'distanceMeters', 'echoAvailable', 'wiperPosition', 'serialRx'];
 function peripheralLayout(
   document: ElectronicsDocument,
   previous: ArduinoCircuitClockState | null,
 ): PeripheralLayout | undefined {
   const servo = document.components.some((c) => c.componentTypeId === 'servo-motor');
+  let hasDivider = false;
   let boards = 0,
     drive = false,
     range = false,
@@ -431,6 +436,10 @@ function peripheralLayout(
       return;
     if (c.kind === 'resistor' && type === 'resistor-axial') continue;
     if (c.kind === 'button' && type === 'button-tactile-6mm') continue;
+    if (c.kind === 'potentiometer' && type === 'potentiometer') {
+      hasDivider = true;
+      continue;
+    }
     if (c.kind === 'source' && batteryCase(type)) {
       battery = true;
       continue;
@@ -467,9 +476,7 @@ function peripheralLayout(
           (b.loadedSource != null && !peripheralSource(b.loadedSource, servo)),
       ) ||
       !Array.isArray(previous.inputs) ||
-      previous.inputs.some(
-        (e) => !['state', 'distanceMeters', 'echoAvailable'].includes(e.property),
-      ))
+      previous.inputs.some((e) => !mixedInputs.includes(e.property)))
   )
     return;
   if (
@@ -478,6 +485,11 @@ function peripheralLayout(
       (!drive && !battery && ((servo && (range || piezo)) || (range && piezo))))
   )
     return 'mixed';
+  if (
+    hasDivider ||
+    previous?.inputs.some((e) => e.property === 'serialRx' || e.property === 'wiperPosition')
+  )
+    return;
   if (servo) return boards === 1 && !drive && !battery && !range && !piezo ? 'servo' : undefined;
   if (drive && battery && !range && !piezo && !boards) return 'drive';
   if (boards !== 1 || drive || battery || piezo === range) return;
@@ -552,12 +564,16 @@ export function admitClockRequest(
       (!continuation || previous) &&
       (request.inputEvents === undefined ||
         (Array.isArray(request.inputEvents) &&
-          request.inputEvents.every((e) =>
-            ['state', 'distanceMeters', 'echoAvailable'].includes(e?.operation),
-          )))
+          request.inputEvents.every((e) => mixedInputs.includes(e?.operation))))
     ) {
       const candidate = peripheralLayout(document, previous);
-      if (candidate && originalPeripheralModels(candidate)) peripheral = candidate;
+      const mixedOnly =
+        Array.isArray(request.inputEvents) &&
+        request.inputEvents.some(
+          (e) => e.operation === 'serialRx' || e.operation === 'wiperPosition',
+        );
+      if (candidate && (candidate === 'mixed' || !mixedOnly) && originalPeripheralModels(candidate))
+        peripheral = candidate;
     }
     // Serial may reuse its request-local electrical layout. Its mutable
     // peripheral definitions and RX state still require the normal interpreter.

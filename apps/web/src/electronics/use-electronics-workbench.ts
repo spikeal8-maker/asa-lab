@@ -3580,18 +3580,22 @@ export function useElectronicsWorkbenchHost(
   ): void {
     const current = getCurrentDocument();
     if (!options.allowAssemblies || !current || busy || !structuralEditAllowed()) return;
-    if (current.components.length || current.connections.length || current.annotations?.length) {
-      setNotice('Для сборки нужен пустой проект. Ваша цепь осталась без изменений.');
-      return;
-    }
+    const occupied =
+      current.components.length || current.connections.length || current.annotations?.length;
     const next = build(current);
     cancelInteraction();
     setSelection(null);
     setCatalogPlacementState(null);
     setPendingTerminal(null);
     setWirePreviewEnd(null);
-    pendingAssembly.current = next;
-    commitDocument(next, 'Сборка «' + title + '» добавлена.');
+    // Fit a blank project once. An insertion beside existing work keeps the user's camera.
+    pendingAssembly.current = occupied ? null : next;
+    commitDocument(
+      next,
+      occupied
+        ? 'Сборка добавлена рядом. Чтобы увидеть всё, нажмите «Подогнать проект».'
+        : 'Сборка «' + title + '» добавлена.',
+    );
     setLibraryOpen(false);
     setLibraryQuery('');
     setCategory('all');
