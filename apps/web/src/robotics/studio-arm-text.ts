@@ -188,7 +188,7 @@ export function parseArmText(source: string, cpp: boolean, original?: StudioBloc
             inputs: { ANGLE: number(joint[2]!) },
           };
         else if (tool) block = { type: 'lesson_tool', fields: { TOOL: tool[1]! } };
-        else if (call && call[1] === 'wait' && Number(call[2]) <= 40)
+        else if (call && call[1] === 'wait' && Number(call[2]) <= 600)
           block = {
             type: 'asa_wait',
             fields: { UNIT: 'SECONDS' },

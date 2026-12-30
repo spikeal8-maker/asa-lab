@@ -1,5 +1,5 @@
 import { MotorSettings } from './StudioDriveCalibration';
-import type { CalibratedMotor } from '@asa-lab/robotics/world-document';
+import { ROBOTICS_FIELD_SURFACES, type CalibratedMotor } from '@asa-lab/robotics/world-document';
 import { editableDimensions, finishes, fieldMaterialMass } from './studio-field-handles';
 import { legacySealedTop } from './studio-field-library';
 import { StudioChoice } from './StudioObservation';
@@ -734,6 +734,25 @@ export function StudioFieldOptions({
         <details className="studio-grid-section">
           <summary>Двигатели</summary>
           <fieldset aria-label="Двигатели" disabled={running} className="studio-drive-settings">
+            <label>
+              Покрытие поля
+              <select
+                aria-label="Покрытие поля"
+                value={field.surface ?? 'wood'}
+                onChange={(event) => {
+                  const road = ROBOTICS_FIELD_SURFACES.find(
+                    (item) => item.id === event.currentTarget.value,
+                  );
+                  if (road) onEdit({ ...field, surface: road.id });
+                }}
+              >
+                {ROBOTICS_FIELD_SURFACES.map((road) => (
+                  <option key={road.id} value={road.id}>
+                    {road.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label>
               Модель привода
               <select

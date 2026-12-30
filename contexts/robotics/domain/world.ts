@@ -118,9 +118,6 @@ export type RoboticsDistanceMeasurement =
     };
 
 export const ROBOTICS_SENSOR_INTERVAL_MICROSECONDS = 50_000;
-export const ROBOTICS_RUN_LIMIT_MICROSECONDS = 40_000_000;
-const RUN_COMPLETE = 'Завершены 40 секунд модельного времени. Для нового опыта нажмите «Сбросить».';
-
 // The gallery stores scene geometry without a robot or controller profile.
 // Preserve a saved tower when the active project switches to planar motion.
 export function worldForSavedField(
@@ -279,7 +276,6 @@ function validateRuntime(world: RoboticsWorldDocument, state: RoboticsWorldState
   if (
     !Number.isSafeInteger(state.atMicroseconds) ||
     state.atMicroseconds < 0 ||
-    state.atMicroseconds > ROBOTICS_RUN_LIMIT_MICROSECONDS ||
     !Number.isSafeInteger(state.physicsAtMicroseconds) ||
     state.physicsAtMicroseconds < 0 ||
     state.physicsAtMicroseconds % step !== 0 ||
@@ -318,6 +314,7 @@ export function advanceRoboticsWorld(
   world: RoboticsWorldDocument,
   state: RoboticsWorldState,
   frame: RoboticsDriveFrame,
+  firstAfterStop = false,
 ): RoboticsWorldState {
   if (state.haltReason) return state;
   if (isRoboticsWorldV3(world))
@@ -333,8 +330,12 @@ export function advanceRoboticsWorld(
     return { ...state, haltReason: 'Время электроники изменилось. Сбросьте запуск робота.' };
   if (!Number.isFinite(frame.leftRpm) || !Number.isFinite(frame.rightRpm))
     return { ...state, haltReason: 'Ядро не предоставило корректные обороты обоих моторов.' };
-  if (frame.atMicroseconds > ROBOTICS_RUN_LIMIT_MICROSECONDS)
-    return { ...state, haltReason: RUN_COMPLETE };
+  // Bound a single untrusted observation, never total driving time.
+  if (
+    frame.atMicroseconds - state.atMicroseconds >
+    ROBOTICS_PHYSICS_LIMITS.stepMicroseconds * ROBOTICS_PHYSICS_LIMITS.iterationsPerAdvance
+  )
+    return { ...state, haltReason: 'Слишком большой интервал между кадрами физики.' };
   const metresPerRpmSecond = (2 * Math.PI * world.robot.wheelRadiusMeters) / 60;
   if (
     [state.leftRpm, state.rightRpm, frame.leftRpm, frame.rightRpm].some(
@@ -348,7 +349,7 @@ export function advanceRoboticsWorld(
         'Обороты моторов превышают предел скорости физического профиля (5 м/с на колесе).',
     };
   if (frame.atMicroseconds === state.atMicroseconds)
-    return state.atMicroseconds === 0
+    return state.atMicroseconds === 0 || firstAfterStop
       ? { ...state, leftRpm: frame.leftRpm, rightRpm: frame.rightRpm }
       : state;
 
@@ -419,9 +420,7 @@ export function advanceRoboticsWorld(
     leftRpm: frame.leftRpm,
     rightRpm: frame.rightRpm,
     trail,
-    haltReason:
-      haltReason ??
-      (frame.atMicroseconds === ROBOTICS_RUN_LIMIT_MICROSECONDS ? RUN_COMPLETE : null),
+    haltReason,
   };
 }
 

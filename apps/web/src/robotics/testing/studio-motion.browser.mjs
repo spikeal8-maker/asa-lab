@@ -1,6 +1,8 @@
 /* global document,console,process,HTMLCanvasElement,window */
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
+import { checkTyreTest } from './studio-tyre-test.browser.mjs';
+import { checkContinuous } from './studio-continuous.browser.mjs';
 import { checkCalibration } from './studio-calibration.browser.mjs';
 import { checkLiveControls } from './studio-controls.browser.mjs';
 import { checkDriveParity } from './studio-drive-parity.browser.mjs';
@@ -562,6 +564,8 @@ try {
       await checkDriveParity(touchReset);
       await checkLiveControls(touchReset);
       await checkCalibration(touchReset);
+      await checkTyreTest(touchReset);
+      await checkContinuous(touchReset);
     } finally {
       await touchReset.close();
     }

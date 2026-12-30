@@ -415,9 +415,63 @@ it('offers the correct limits after changing axis, unit or signed motor argument
   expect(numberRule('lesson_joint_set', '2')).toMatchObject({ min: 0, max: 85 });
   expect(argumentRule('wheels(-5.5, 20)', 13)).toMatchObject({ min: -100, max: 100 });
   expect(numberRule('lesson_lift')).toMatchObject({ min: 0, max: 105 });
-  expect(numberRule('asa_wait', 'MILLISECONDS')).toMatchObject({ min: 0, max: 40000 });
   expect(numberRule('lesson_power')).toMatchObject({ min: 1, max: 100 });
 });
+it.each([
+  ['SECONDS', 'wait', 600],
+  ['MILLISECONDS', 'ms', 600_000],
+  ['MICROSECONDS', 'us', 600_000_000],
+] as const)('accepts a ten-minute wait in %s in blocks, C++ and Python', (unit, name, max) => {
+  const limits = numberRule('asa_wait', unit);
+  expect(limits).toMatchObject({ min: 0, max });
+  expect(argumentRule(name + '(1)', name.length + 1)).toEqual(limits);
+
+  const ws = createStudioBlockWorkspace();
+  const wait = block('asa_wait');
+  wait.fields = { UNIT: unit };
+  wait.inputs!.TIME!.shadow!.fields!.VALUE = max;
+  ws.blocks.blocks[0]!.inputs = { DO: { block: wait } };
+  const cpp = parseStudioText(generateStudioSimple(ws, true), true);
+  const python = parseStudioText(generateStudioSimple(ws, false), false);
+  for (const workspace of [ws, cpp, python]) {
+    const run = createLessonMachine(workspace, {
+      input: { keys: new Set<string>() },
+      rpm: 160,
+      mark: () => false,
+      reflection: () => 0,
+      distance: () => 0,
+    });
+    expect(run.step(0).finished).toBe(false);
+    expect(run.step(599.999).finished).toBe(false);
+    expect(run.step(0.001).finished).toBe(true);
+  }
+  wait.inputs!.TIME!.shadow!.fields!.VALUE = max + 1;
+  expect(() => generateStudioSimple(ws, false)).toThrow();
+});
+
+it.each([
+  [false, 'wait(60)\nrobot.tool_active(True)'],
+  [true, 'void setup() {\n  wait(60);\n  armToolActive(true);\n}'],
+] as const)('executes a long arm wait before activating the tool (C++ %s)', (cpp, source) => {
+  const run = createLessonMachine(parseArmText(source, cpp), {
+    input: { keys: new Set<string>() },
+    rpm: 0,
+    mark: () => false,
+    reflection: () => 0,
+    distance: () => 0,
+    arm: { angles: [0, 35, 20, 0], gripper: 0.65, tool: 'pen', toolActive: false },
+  });
+  run.step(0);
+  for (let tick = 1; tick < 12000; tick++) {
+    const state = run.step(0.005);
+    if (tick === 8000 || tick === 11999)
+      expect(state).toMatchObject({ finished: false, arm: { toolActive: false } });
+  }
+  expect(run.step(0.005)).toMatchObject({ finished: true, arm: { toolActive: true } });
+  expect(() => parseArmText(source.replace('wait(60)', 'wait(600)'), cpp)).not.toThrow();
+  expect(() => parseArmText(source.replace('wait(60)', 'wait(601)'), cpp)).toThrow();
+});
+
 it.each(['lesson_break', 'lesson_continue'] as const)(
   'checks dragged %s before running, even below an inactive condition',
   (type) => {

@@ -62,13 +62,9 @@ export function StudioArmProgramPanel({
     }
   }
   const pose = poses[index];
-  const canAdd = poses.length < 40 && total <= 39900;
+  const canAdd = poses.length < 40;
   function save(list: readonly Pose[], current: number) {
     if (running) return;
-    if (list.reduce((t, p) => t + p.durationMs, 0) > 40000) {
-      setNotice('Сократите длительность шагов до 40 с в сумме.');
-      return;
-    }
     const ok = onCommit({ ...assembly, armProgram: { ...assembly.armProgram, [id]: list } });
     if (ok) setSelected(Math.max(0, current));
     setNotice(ok ? '' : 'Не удалось сохранить позу. Проверьте длительность и углы.');
@@ -122,7 +118,7 @@ export function StudioArmProgramPanel({
         <h2>Последовательность поз</h2>
         {examples}
         <span>
-          {labels.length === 5 ? '5 осей' : '4 оси'} · {seconds(total)} / 40 с
+          {labels.length === 5 ? '5 осей' : '4 оси'} · {seconds(total)} с · {poses.length}/40 поз
         </span>
       </header>
       {elapsed !== null && total > 0 ? (
@@ -145,12 +141,7 @@ export function StudioArmProgramPanel({
             type="button"
             className="arm-add"
             disabled={!canAdd}
-            onClick={() =>
-              save(
-                [...poses, { ...fromRobot, durationMs: Math.min(1000, 40000 - total) }],
-                poses.length,
-              )
-            }
+            onClick={() => save([...poses, fromRobot], poses.length)}
           >
             + Добавить позу
           </button>
@@ -165,11 +156,7 @@ export function StudioArmProgramPanel({
               disabled={!canAdd}
               onClick={() =>
                 save(
-                  [
-                    ...poses.slice(0, index + 1),
-                    { ...pose, durationMs: Math.min(pose.durationMs, 40000 - total) },
-                    ...poses.slice(index + 1),
-                  ],
+                  [...poses.slice(0, index + 1), { ...pose }, ...poses.slice(index + 1)],
                   index + 1,
                 )
               }

@@ -7,7 +7,6 @@ import {
   createRoboticsWorldState,
   parseRoboticsWorldDocument,
   ROBOTICS_PHYSICS_LIMITS,
-  ROBOTICS_RUN_LIMIT_MICROSECONDS,
   type RoboticsDriveFrame,
   type RoboticsWorldState,
 } from './world.js';
@@ -20,6 +19,8 @@ import { createPlanckRoboticsPhysics } from './world-physics-planck.js';
 
 export interface RoboticsRuntime {
   read(): RoboticsWorldState;
+  stopDrive(): RoboticsWorldState;
+  rightRobot?: () => RoboticsWorldState;
   setLift?: (degrees: number) => void;
   advance(frame: RoboticsDriveFrame): RoboticsWorldState;
   /** Fixed-step, upper-deck TT lever. Available on extended fields. */
@@ -36,11 +37,19 @@ export function createRoboticsRuntime(
   const world = parsed.world;
   let state = createRoboticsWorldState(world);
   const read = (): RoboticsWorldState => structuredClone(state);
+  let acceptInitialOutput = true;
+  function stopDrive() {
+    acceptInitialOutput = true;
+    state = { ...state, leftRpm: 0, rightRpm: 0, pendingLeftMeters: 0, pendingRightMeters: 0 };
+    return read();
+  }
   if (!isRoboticsWorldV3(world))
     return {
       read,
+      stopDrive,
       advance: (frame) => {
-        state = advanceRoboticsWorld(world, state, frame);
+        state = advanceRoboticsWorld(world, state, frame, acceptInitialOutput);
+        acceptInitialOutput = false;
         return read();
       },
     };
@@ -49,13 +58,30 @@ export function createRoboticsRuntime(
       ? createSpatialPhysics(world, model, false, assembly, point)
       : createPlanckRoboticsPhysics(world, model, assembly, point);
   if (world.physicsProfile === 'rigid-body-3d-v1') state = { ...state, ...physics.read() };
-  const complete = 'Завершены 40 секунд модельного времени. Для нового опыта нажмите «Сбросить».';
+  // Keep the solver, contact bodies, checkpoints, trail and clock alive
+  // across program restarts. Stop removes drive energy without rewinding.
+  function resample() {
+    state = { ...state, ...physics.read() };
+    return stopDrive();
+  }
   const fail = (message: string): RoboticsWorldState => {
     state = { ...state, haltReason: message };
     return read();
   };
   return {
     read,
+    stopDrive() {
+      physics.stopDrive();
+      return resample();
+    },
+    ...('rightRobot' in physics && model
+      ? {
+          rightRobot: () => {
+            physics.rightRobot();
+            return resample();
+          },
+        }
+      : {}),
     ...(model === 'ev3' &&
     (world.physicsProfile === 'rigid-body-2d-v1' || world.physicsProfile === 'rigid-body-3d-v1')
       ? { setLift: physics.setLift }
@@ -77,7 +103,11 @@ export function createRoboticsRuntime(
         return fail('Время электроники изменилось. Сбросьте запуск робота.');
       if (!Number.isFinite(frame.leftRpm) || !Number.isFinite(frame.rightRpm))
         return fail('Ядро не предоставило корректные обороты обоих моторов.');
-      if (frame.atMicroseconds > ROBOTICS_RUN_LIMIT_MICROSECONDS) return fail(complete);
+      if (
+        frame.atMicroseconds - state.atMicroseconds >
+        ROBOTICS_PHYSICS_LIMITS.iterationsPerAdvance * ROBOTICS_PHYSICS_LIMITS.stepMicroseconds
+      )
+        return fail('Слишком большой интервал между кадрами физики.');
       const metresPerRpmSecond = (2 * Math.PI * world.robot.wheelRadiusMeters) / 60;
       if (
         [frame.leftRpm, frame.rightRpm].some(
@@ -89,10 +119,12 @@ export function createRoboticsRuntime(
           'Обороты моторов превышают предел скорости физического профиля (5 м/с на колесе).',
         );
       if (frame.atMicroseconds === state.atMicroseconds) {
-        if (state.atMicroseconds === 0)
+        if (state.atMicroseconds === 0 || acceptInitialOutput)
           state = { ...state, leftRpm: frame.leftRpm, rightRpm: frame.rightRpm };
+        acceptInitialOutput = false;
         return read();
       }
+      acceptInitialOutput = false;
       const start = state;
       const duration = frame.atMicroseconds - start.atMicroseconds;
       const tick = ROBOTICS_PHYSICS_LIMITS.stepMicroseconds;
@@ -174,7 +206,7 @@ export function createRoboticsRuntime(
         pendingRightMeters: pendingRight,
         leftRpm: frame.leftRpm,
         rightRpm: frame.rightRpm,
-        haltReason: frame.atMicroseconds === ROBOTICS_RUN_LIMIT_MICROSECONDS ? complete : null,
+        haltReason: null,
       };
       return read();
     },

@@ -13,7 +13,6 @@ import {
   measureRoboticsDistance,
   parseRoboticsWorldDocument,
   ROBOTICS_FIELD_PRESETS,
-  ROBOTICS_RUN_LIMIT_MICROSECONDS,
   type RoboticsWorldDocument,
   type RoboticsWorldState,
 } from '../world';
@@ -182,7 +181,7 @@ describe('Robotics geometry consuming canonical output-shaft observations', () =
     ).toBeNull();
   });
 
-  it('rejects invalid motor observations and ends a bounded run without resetting source time', () => {
+  it('rejects invalid input and bounds individual updates rather than session duration', () => {
     const world = emptyWorld();
     const initial = createRoboticsWorldState(world);
     for (const rpm of [Number.NaN, Number.POSITIVE_INFINITY]) {
@@ -194,21 +193,23 @@ describe('Robotics geometry consuming canonical output-shaft observations', () =
       expect(result.pose).toBe(initial.pose);
       expect(result.haltReason).toContain('обороты');
     }
-    const completed = advanceRoboticsWorld(world, initial, {
-      atMicroseconds: ROBOTICS_RUN_LIMIT_MICROSECONDS,
+    let running = initial;
+    for (const seconds of [30, 40, 41, 90, 180]) {
+      running = advanceRoboticsWorld(world, running, {
+        atMicroseconds: seconds * 1e6,
+        leftRpm: 0,
+        rightRpm: 0,
+      });
+      expect(running.atMicroseconds).toBe(seconds * 1e6);
+      expect(running.haltReason).toBeNull();
+    }
+    const jump = advanceRoboticsWorld(world, running, {
+      atMicroseconds: Number.MAX_SAFE_INTEGER,
       leftRpm: 0,
       rightRpm: 0,
     });
-    expect(completed.atMicroseconds).toBe(ROBOTICS_RUN_LIMIT_MICROSECONDS);
-    expect(completed.haltReason).toContain('40 секунд');
-    const pastLimit = advanceRoboticsWorld(world, initial, {
-      atMicroseconds: ROBOTICS_RUN_LIMIT_MICROSECONDS + 1,
-      leftRpm: 0,
-      rightRpm: 0,
-    });
-    expect(pastLimit.pose).toBe(initial.pose);
-    expect(pastLimit.atMicroseconds).toBe(0);
-    expect(pastLimit.haltReason).toContain('40 секунд');
+    expect(jump.pose).toBe(running.pose);
+    expect(jump.haltReason).toContain('интервал');
   });
 });
 

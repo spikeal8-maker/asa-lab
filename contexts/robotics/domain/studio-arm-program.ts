@@ -72,10 +72,7 @@ export function parseStudioArmProgram(value: unknown): StudioArmProgram {
     const steps = source[id];
     if (!Array.isArray(steps) || steps.length > 40)
       throw new Error('Программа допускает до 40 поз на модель.');
-    const track = Array.from(steps, (raw: unknown) => readStep(raw, id));
-    if (track.reduce((sum, pose) => sum + pose.durationMs, 0) > 40000)
-      throw new Error('Общая длительность программы превышает 40 секунд.');
-    tracks[id] = track;
+    tracks[id] = Array.from(steps, (raw: unknown) => readStep(raw, id));
   }
   return tracks;
 }
@@ -107,7 +104,7 @@ export function createStudioArmPlayback(
   return (elapsedSeconds: number) => {
     if (!Number.isFinite(elapsedSeconds) || elapsedSeconds < 0)
       throw new Error('Некорректное время программы манипулятора.');
-    let time = Math.min(elapsedSeconds, 40) * 1000;
+    let time = elapsedSeconds * 1000;
     let from = origin;
     for (const to of track) {
       if (time >= to.durationMs) {

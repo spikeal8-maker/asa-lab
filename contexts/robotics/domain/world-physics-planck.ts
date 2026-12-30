@@ -52,6 +52,7 @@ export function createPlanckRoboticsPhysics(
   assembly?: import('./studio-dynamics.js').DriveAssembly,
   point?: DrivePoint,
 ): {
+  stopDrive(): void;
   setLift: (degrees: number) => void;
   read(): RoboticsMechanicalSnapshot;
   sweepUpperServo(fromDegrees: number, toDegrees: number, seconds: number): void;
@@ -488,6 +489,20 @@ export function createPlanckRoboticsPhysics(
   };
   return {
     read,
+    stopDrive() {
+      chassis.setLinearVelocity(Vec2(0, 0));
+      chassis.setAngularVelocity(0);
+      target = degrees;
+      if (axles) {
+        for (const axle of axles) axle.stop();
+        forces.fill(0);
+        sample = {
+          left: measure(1, 0),
+          right: measure(-1, 0),
+          ...(sample?.lift ? { lift: { ...sample.lift, target } } : {}),
+        };
+      }
+    },
     setLift(value) {
       if (model !== 'ev3' || !Number.isFinite(value) || value < 0 || value > EV3_PARK)
         throw Error('Для мотора A задайте угол от 0 до 105°.');

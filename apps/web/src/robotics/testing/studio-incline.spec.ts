@@ -208,6 +208,35 @@ describe('Tyres on a grade', () => {
     );
     expect(light.chassis!.centerZMeters - heavy.chassis!.centerZMeters).toBeCloseTo(0.00021, 5);
   });
+  it('keeps lateral grip on the downhill shoulders of a narrow deck', () => {
+    const grade = 0.1;
+    const { world, build } = incline(grade, 'user', 0, {}, 'tt-4wd');
+    // Both tyre centres initially overhang the ramp by 36% of their width.
+    const heightMeters = world.robot.wheelTrackMeters - world.robot.wheelWidthMeters * 0.72;
+    const ramp = {
+      ...world.field.obstacles[0]!,
+      heightMeters,
+      yMeters: start - heightMeters / 2,
+      verticalHeightMeters: heightMeters * grade,
+    };
+    const sim = createSpatialPhysics(
+      { ...world, field: { ...world.field, obstacles: [ramp] } },
+      'user',
+      false,
+      build,
+    );
+    for (let i = 0; i < 200; i++) sim.step(0, 0);
+    const rest = sim.read();
+    expect(Math.abs(rest.pose.yMeters - start)).toBeLessThan(world.robot.wheelWidthMeters / 2);
+    for (const { right } of rest.drive!.axles!) {
+      expect(right.contact).toBe(true);
+      expect(right.compressionMeters).toBe(0);
+      expect(right.lateralForceN!).toBeGreaterThan(0.1);
+      expect(Math.abs(right.lateralForceN!)).toBeLessThanOrEqual(right.tractionN!);
+    }
+    for (let i = 0; i < 200; i++) sim.step(0, 0);
+    expect(sim.read().pose.yMeters).toBeCloseTo(rest.pose.yMeters, 6);
+  });
   it.each(['tt-4wd', 'tt-6wd'])('shares the normal and downhill reactions on %s', (pack) => {
     const { advance, weight } = incline(0.1, 'user', uphill, {}, pack);
     const { left, right, axles } = advance(100).drive!;

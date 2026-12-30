@@ -30,7 +30,6 @@ import { sampleEv3Floor } from './studio-ev3-preview';
 import {
   createRoboticsWorldState,
   measureRoboticsDistance,
-  ROBOTICS_RUN_LIMIT_MICROSECONDS,
   type RoboticsWorldState,
 } from './world';
 import type { RoboticsProject } from './robotics-project';
@@ -141,25 +140,32 @@ function poweredChassis(project: RoboticsProject) {
   const supply = a && studioMotorSupply(a);
   return drive && supply !== undefined ? { ...drive, motorSupplyVolt: supply } : drive;
 }
-/** Run the tabletop experiment against a fresh world. Reset always restores the authored ball. */
-export function createPusherSession(project: RoboticsProject) {
+/** Test the pusher on the same field as the program. Only Reset replaces the ball. */
+export function createPusherSession(
+  project: RoboticsProject,
+  experiment: MechanicalExperiment = {},
+) {
   if (!canTestPusher(project))
     throw new Error('Для опыта нужен верхний толкатель SG90 и поле с чашкой.');
   const assembly = project.studioAssembly!;
-  const runtime = createRoboticsRuntime(
+  const runtime = (experiment.runtime ??= createRoboticsRuntime(
     project.world,
     project.world.physicsProfile === 'rigid-body-3d-v1' ? 'user' : undefined,
     poweredChassis(project),
     assemblyPoint(assembly, project.world.physics, project.world.field.surface),
-  );
+  ));
   if (!runtime.sweepUpperServo) throw new Error('Откройте поле с расширенной физикой.');
+  let shown = experiment.shown ?? assembly;
   let state = runtime.read(),
     elapsed = 0,
-    angle = 0;
-  let shown = assembly;
+    angle = shown.rovers?.user?.servoAngle ?? 0,
+    returning = angle > 0;
+  const origin = state.atMicroseconds;
   return (us: number) => {
     while (!state.haltReason && elapsed + tick <= Math.min(us, 2000000)) {
-      const next = Math.min(110, angle + (tick / 1e6) * 500);
+      const delta = (tick / 1e6) * 500;
+      const next = returning ? Math.max(0, angle - delta) : Math.min(110, angle + delta);
+      if (next === 0) returning = false;
       if (next !== angle) {
         runtime.sweepUpperServo!(angle, next);
         angle = next;
@@ -169,8 +175,10 @@ export function createPusherSession(project: RoboticsProject) {
         };
       }
       elapsed += tick;
-      state = runtime.advance({ atMicroseconds: elapsed, leftRpm: 0, rightRpm: 0 });
+      state = runtime.advance({ atMicroseconds: origin + elapsed, leftRpm: 0, rightRpm: 0 });
     }
+    experiment.state = state;
+    experiment.shown = shown;
     return { state, assembly: shown, finished: elapsed >= 2000000 || !!state.haltReason };
   };
 }
@@ -232,11 +240,21 @@ function drivesWheels(ws: StudioBlockWorkspace) {
   );
 }
 
+// The physical experiment outlives each program. Its objects stay in the
+// existing solver, including their 3D orientation, tyre loads and fork state.
+// Only the authored field or assembly (or an explicit Reset) replaces it.
+export interface MechanicalExperiment {
+  runtime?: ReturnType<typeof createRoboticsRuntime>;
+  armTable?: ReturnType<typeof armTable>;
+  state?: RoboticsWorldState;
+  shown?: StudioAssemblyDocument;
+}
 export function createMechanicalSession(
   project: RoboticsProject,
   input: LessonInput = { keys: new Set() },
   print?: (message: string, newline?: boolean) => void,
   onStep?: (id: string | undefined) => void,
+  experiment: MechanicalExperiment = {},
 ) {
   const { studioDrive, studioAssembly: assembly, world } = project;
   const dynamics = poweredChassis(project);
@@ -245,11 +263,15 @@ export function createMechanicalSession(
   if (!studioDrive?.active || !assembly || (assembly.selected === 'user' && !graph))
     throw new Error('Выберите модель и простой режим.');
   const model = assembly.selected;
-  let state = createRoboticsWorldState(world);
-  const contact = model.startsWith('arm-') ? armTable(project) : undefined;
+  let state = experiment.runtime?.read() ?? experiment.state ?? createRoboticsWorldState(world);
+  const origin = state.atMicroseconds;
+  const poseAssembly = experiment.shown ?? assembly;
+  const contact = model.startsWith('arm-')
+    ? (experiment.armTable ??= armTable(project))
+    : undefined;
   const arm =
     model === 'arm-articulated' || model === 'arm-articulated-long' || model === 'arm-parallel'
-      ? studioArmConfig(model, assembly.arms[model])
+      ? studioArmConfig(model, poseAssembly.arms[model])
       : undefined;
   const motors =
     arm &&
@@ -288,7 +310,7 @@ export function createMechanicalSession(
       sensors: command.sensors,
     };
   }
-  if (arm) state = { ...state, trail: [] };
+  if (arm && !state.penTrace) state = { ...state, trail: [] };
   if (graph) {
     const rover = model === 'user' || model === 'round' ? assembly.rovers?.[model] : undefined;
     const error = studioRoverAssemblyError(project, 'mechanical');
@@ -308,14 +330,17 @@ export function createMechanicalSession(
       return value;
     };
     const point = assemblyPoint(assembly, world.physics, world.field.surface);
-    const runtime = createRoboticsRuntime(
-      world,
-      model === 'ev3' || model === 'round' || model === 'user' ? model : undefined,
-      dynamics,
-      point,
-    );
+    const runtime =
+      experiment.runtime ??
+      createRoboticsRuntime(
+        world,
+        model === 'ev3' || model === 'round' || model === 'user' ? model : undefined,
+        dynamics,
+        point,
+      );
+    if (!arm) experiment.runtime = runtime;
     let liftCommand: number | undefined;
-    let servoAngle = rover?.servoAngle ?? 0,
+    let servoAngle = model === 'user' ? (poseAssembly.rovers?.user?.servoAngle ?? 0) : 0,
       servoTarget = servoAngle;
     const servoEnabled = hasStudioPusher(project) && !!runtime.sweepUpperServo;
     const ping = usesStudioPing(project);
@@ -466,8 +491,13 @@ export function createMechanicalSession(
     });
     let elapsed = -tick,
       finished = false,
-      shown = assembly;
+      shown = poseAssembly;
     return (us: number) => {
+      // A manual stop or recovery can change the chassis between ticks.
+      if (experiment.state && experiment.state !== state) {
+        state = experiment.state;
+        if (interlock) pending = sampleField();
+      }
       while (!finished && elapsed + tick <= us) {
         elapsed += tick;
         const step = machine.step(elapsed === 0 ? 0 : tick / 1e6);
@@ -480,7 +510,7 @@ export function createMechanicalSession(
               targets: step.arm.angles,
               targetGripper: step.arm.gripper,
             },
-            elapsed,
+            origin + elapsed,
           );
           shown = { ...assembly, arms: { ...assembly.arms, [model]: actual } };
         } else {
@@ -492,7 +522,7 @@ export function createMechanicalSession(
             shown = { ...assembly, rovers: { ...assembly.rovers, user: { ...rover, servoAngle } } };
           }
           state = runtime.advance({
-            atMicroseconds: elapsed,
+            atMicroseconds: origin + elapsed,
             leftRpm: step.leftRpm,
             rightRpm: step.rightRpm,
           });
@@ -518,23 +548,27 @@ export function createMechanicalSession(
             !settling(state)) ||
           !!state.haltReason;
       }
+      experiment.state = state;
+      experiment.shown = shown;
       return { assembly: shown, state, finished };
     };
   }
   if (model !== 'round' && model !== 'ev3' && model !== 'user') {
-    const program = createStudioArmPlayback(assembly);
+    const program = createStudioArmPlayback({ ...assembly, arms: poseAssembly.arms });
     let elapsed = -tick,
-      shown = assembly,
+      shown = poseAssembly,
       finished = false;
     return (us: number) => {
       while (!finished && elapsed + tick <= us) {
         elapsed += tick;
         const pose = program(elapsed / 1e6);
         const config = studioArmConfig(model, pose.assembly.arms[model]);
-        const actual = moveArm(config, elapsed);
+        const actual = moveArm(config, origin + elapsed);
         shown = { ...assembly, arms: { ...assembly.arms, [model]: actual } };
         finished = pose.finished && !jawsMoving && !settling(state);
       }
+      experiment.state = state;
+      experiment.shown = shown;
       return { assembly: shown, finished, state };
     };
   }
@@ -658,19 +692,45 @@ export function useMechanicalPlayback(
   }, [active, controls, pacing]);
   const frame = useRef(0);
   const launched = useRef<RoboticsProject>();
-  const stop = useCallback(() => {
+  const experiment = useRef<MechanicalExperiment>({});
+  const programOrigin = useRef(0);
+  const endProgram = useCallback(() => {
     cancelAnimationFrame(frame.current);
     run.current = undefined;
     lock(false);
     setStepId(undefined);
     setActive(false);
   }, [lock]);
+  const stop = useCallback(() => {
+    endProgram();
+    const env = experiment.current;
+    if (env.runtime) {
+      env.state = env.runtime.stopDrive();
+      display(env.state);
+    } else if (env.state?.joints) {
+      env.state = {
+        ...env.state,
+        joints: env.state.joints.map((j) => ({ ...j, target: j.degrees, rate: 0, powerW: 0 })),
+      };
+      display(env.state);
+    }
+  }, [endProgram, display]);
+  const rightRobot = () => {
+    const env = experiment.current;
+    if (!env.runtime?.rightRobot) return;
+    const next = env.runtime.rightRobot();
+    env.state = next;
+    display(next);
+  };
   const reset = useCallback(() => {
-    stop();
+    endProgram();
+    experiment.current = {};
+    programOrigin.current = 0;
     launched.current = undefined;
     setPose(undefined);
+    setOutput('');
     input.current.serial.length = 0;
-  }, [stop]);
+  }, [endProgram]);
   useLayoutEffect(() => {
     return () => {
       cancelAnimationFrame(frame.current);
@@ -685,18 +745,28 @@ export function useMechanicalPlayback(
       request &&
       request.studioAssembly === source.studioAssembly &&
       request.world === source.world &&
-      request.studioDrive === source.studioDrive
+      source.studioDrive?.active
     )
       return;
     reset();
   }, [reset, source.studioAssembly, source.world, source.studioDrive]);
   const start = (project: RoboticsProject, rate: number, push = false, original = project) => {
-    reset();
+    const previous = launched.current;
+    if (
+      !previous ||
+      previous.world !== original.world ||
+      previous.studioAssembly !== original.studioAssembly ||
+      experiment.current.state?.haltReason
+    )
+      reset();
+    else stop();
+    programOrigin.current = experiment.current.state?.atMicroseconds ?? 0;
+    input.current.serial.length = 0;
     setOutput('');
     let messages = '';
     let lastStep: string | undefined;
     run.current = push
-      ? createPusherSession(project)
+      ? createPusherSession(project, experiment.current)
       : createMechanicalSession(
           project,
           input.current,
@@ -706,6 +776,7 @@ export function useMechanicalPlayback(
           (id) => {
             lastStep = id;
           },
+          experiment.current,
         );
     const used = new Set<string>();
     function visit(
@@ -738,10 +809,7 @@ export function useMechanicalPlayback(
         pacing.settlePause();
       } else if (!document.hidden) {
         // The clock presents at most 50 fixed steps per frame, even after tab suspension.
-        time = Math.min(
-          ROBOTICS_RUN_LIMIT_MICROSECONDS,
-          time + Math.min(250000, dt * 1000 * scale),
-        );
+        time += Math.min(250000, dt * 1000 * scale);
         try {
           const next = run.current(Math.floor(time));
           setStepId(lastStep);
@@ -752,8 +820,8 @@ export function useMechanicalPlayback(
           }
           if (next.assembly !== project.studioAssembly) setPose(next.assembly);
           display(next.state);
-          if (next.finished || time >= ROBOTICS_RUN_LIMIT_MICROSECONDS) {
-            stop();
+          if (next.finished) {
+            endProgram();
             if (next.state.haltReason) halt(next.state.haltReason);
             return;
           }
@@ -774,5 +842,17 @@ export function useMechanicalPlayback(
     input.current.serial.push(...bytes);
     return true;
   }
-  return { active, start, stop, reset, pose, output, send, stepId, controls };
+  return {
+    active,
+    start,
+    stop,
+    reset,
+    rightRobot,
+    programOrigin: programOrigin.current,
+    pose,
+    output,
+    send,
+    stepId,
+    controls,
+  };
 }

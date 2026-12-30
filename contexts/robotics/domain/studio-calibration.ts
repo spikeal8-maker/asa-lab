@@ -13,9 +13,18 @@ import { nominalMotor } from './studio-motor.js';
 export interface StudioDriveCalibration {
   readonly motor: 'kit' | 'studio' | MotorCalibration;
   readonly forceLimitN?: number;
+  /** Older projects specify one stiffness for every surface. */
   readonly radialNPerMm?: number;
   readonly surfaces?: Partial<
-    Record<RoboticsFieldSurface, { readonly grip: number; readonly rolling: number }>
+    Record<
+      RoboticsFieldSurface,
+      {
+        readonly grip?: number;
+        readonly rolling?: number;
+        /** Effective stiffness of one tyre and the selected surface in series. */
+        readonly radialNPerMm?: number;
+      }
+    >
   >;
 }
 export interface DrivePoint extends MotorCalibration {
@@ -68,9 +77,12 @@ export function tyrePoint(
   const fallback = measured
     ? { wood: 0.84, smooth: 0.72, carpet: 0.94 }[surface]
     : physics.tireFrictionCoefficient * road.gripMultiplier;
-  return (
-    profile?.surfaces?.[surface] ?? { grip: fallback, rolling: 0.025 * road.resistanceMultiplier }
-  );
+  // A stiffness measurement alone must not freeze the other estimates.
+  const saved = profile?.surfaces?.[surface];
+  return {
+    grip: saved?.grip ?? fallback,
+    rolling: saved?.rolling ?? 0.025 * road.resistanceMultiplier,
+  };
 }
 // Freeze the operating point once per run. PWM and wheel loads are still
 // integrated every substep. Voltage here is full bridge duty at the shaft model.
@@ -111,6 +123,6 @@ export function drivePoint(
       : profile.motor === 'studio'
         ? { forceLimitN: physics.maxWheelForceNewton }
         : {}),
-    radialNPerMm: profile.radialNPerMm ?? 18,
+    radialNPerMm: profile.surfaces?.[surface]?.radialNPerMm ?? profile.radialNPerMm ?? 18,
   };
 }

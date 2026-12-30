@@ -16,6 +16,7 @@ import {
   type CalibratedMotor,
 } from '@asa-lab/robotics/world-document';
 import { RoboticsNumberField } from './RoboticsNumberField';
+import { StudioTyreTest } from './StudioTyreTest';
 import { tuneAssembly } from './studio-garage';
 import { assemblyPoint } from './studio-calibration';
 
@@ -52,14 +53,19 @@ export function MotorSettings({
   const save = (value: StudioDriveCalibration) => onAssembly(tuneAssembly(assembly, model, value));
   const change = (patch: Partial<MotorCalibration>) =>
     save({ ...profile, motor: { ...motor, ...patch } });
-  function tune(patch: Partial<typeof contact>) {
+  const saved = profile.surfaces?.[surface];
+  function tune(patch: NonNullable<typeof saved>) {
     return save({
       ...profile,
-      surfaces: { ...profile.surfaces, [surface]: { ...contact, ...patch } },
+      surfaces: { ...profile.surfaces, [surface]: { ...saved, ...patch } },
     });
   }
   function resetTyres() {
     const surfaces = { ...profile.surfaces };
+    // Reset this surface only. Retain the old project-wide stiffness on all others.
+    if (profile.radialNPerMm !== undefined)
+      for (const { id } of ROBOTICS_FIELD_SURFACES)
+        if (id !== surface) surfaces[id] = { radialNPerMm: profile.radialNPerMm, ...surfaces[id] };
     delete surfaces[surface];
     return save({
       motor: source,
@@ -175,11 +181,12 @@ export function MotorSettings({
       <details className="studio-calibration">
         <summary>Шины · {road.label.toLowerCase()}</summary>
         <small>
-          {profile.surfaces?.[surface]
-            ? 'Свои значения для этого покрытия.'
+          {saved?.grip !== undefined
+            ? 'Своё значение сцепления.'
             : source === 'kit' && model === 'ev3'
-              ? 'Сцепление оценено по испытаниям 56 × 28 ZR при буксовании. Качение расчётное.'
-              : 'Расчётные значения для этого покрытия.'}
+              ? 'Сцепление оценено по испытаниям 56 × 28 ZR при буксовании.'
+              : 'Сцепление оценочное.'}{' '}
+          {saved?.rolling !== undefined ? 'Своё сопротивление качению.' : 'Качение расчётное.'}
         </small>
         <RoboticsNumberField
           label="Сцепление шин"
@@ -198,7 +205,7 @@ export function MotorSettings({
           onCommit={(rolling) => tune({ rolling })}
         />
         <small>
-          Разделите силу тяги при буксовании или силу равномерной буксировки на вес на колёсах. Обе
+          Для сопротивления качению разделите силу равномерной буксировки на нагрузку на колёса. Обе
           силы измеряйте в ньютонах.
         </small>
         <RoboticsNumberField
@@ -206,13 +213,18 @@ export function MotorSettings({
           min={2}
           max={100}
           step={1}
-          value={profile.radialNPerMm ?? 18}
-          onCommit={(radialNPerMm) => save({ ...profile, radialNPerMm })}
+          value={point?.radialNPerMm ?? 18}
+          onCommit={(radialNPerMm) => tune({ radialNPerMm })}
         />
         <small>
-          Для всех покрытий в 3D. Разделите нагрузку на одну шину на величину её сжатия в
-          миллиметрах.
+          {saved?.radialNPerMm !== undefined
+            ? 'Своя жёсткость для этого покрытия.'
+            : profile.radialNPerMm !== undefined
+              ? 'Общая жёсткость из прежнего проекта.'
+              : 'Жёсткость оценочная.'}{' '}
+          В 3D учитывается сжатие шины вместе с покрытием.
         </small>
+        <StudioTyreTest key={surface} saved={saved} onApply={tune} />
         <button
           type="button"
           disabled={!profile.surfaces?.[surface] && !profile.radialNPerMm}

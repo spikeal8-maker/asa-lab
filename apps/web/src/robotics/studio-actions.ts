@@ -446,6 +446,12 @@ export function numberRule(command: string, option?: string): NumberRule | undef
     case 'range':
     case 'asa_repeat':
       return { label: 'Повторения', min: 0, max: 1000, integer: true };
+    case 'ms':
+    case 'delay':
+      return numberRule('asa_wait', 'MILLISECONDS');
+    case 'us':
+    case 'delayMicroseconds':
+      return numberRule('asa_wait', 'MICROSECONDS');
     case 'wait':
     case 'asa_wait': {
       const [unit, factor] =
@@ -454,7 +460,7 @@ export function numberRule(command: string, option?: string): NumberRule | undef
           : option === 'MILLISECONDS'
             ? (['мс', 1000] as const)
             : (['с', 1] as const);
-      return { label: 'Ожидание, ' + unit, min: 0, max: 40 * factor };
+      return { label: 'Ожидание, ' + unit, min: 0, max: 600 * factor };
     }
     default:
       return;
