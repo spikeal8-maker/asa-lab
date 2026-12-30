@@ -19,6 +19,7 @@ import {
   workerFailure,
 } from './simulation-failure';
 import { ElectronicsSimulationWorkerClient } from './simulation-worker-client';
+import { GestureTimeline, clockWindow, type LiveHostClock } from './worker-clock';
 import type { SimulationClockDelivery } from './simulation-worker-protocol';
 import {
   acknowledgedArduinoWake,
@@ -66,13 +67,7 @@ export interface LiveSimulationInputBudget {
 type DisplaySample = readonly [SolveResult, ElectronicsLedTemporalObservation];
 
 export interface LiveSimulationWorkerCallbacks {
-  /** Live editor only. Rate-controlled and replay hosts keep their exact dispatch contract. */
-  readonly liveClock?: {
-    enabled(): boolean;
-    elapsed(): number | null;
-    wiperTime(componentId: string): number | undefined;
-    wiperOrder(componentId: string): number | undefined;
-  };
+  readonly liveClock?: LiveHostClock;
   /** Optional host ceiling; the canonical engine retains its own input limit. */
   readonly inputEventLimit?: number;
   readonly onInputBudget?: (budget: LiveSimulationInputBudget) => void;
@@ -150,7 +145,7 @@ export class ElectronicsLiveSimulationWorkerController {
   private publishedInputBudget: LiveSimulationInputBudget | null = null;
   private lastInputEventAtMicroseconds = -1;
   private readonly pointerTiming = new LivePointerTiming();
-  private readonly liveWipers = new Map<string, { position: number; order: number }>();
+  private readonly gestures = new GestureTimeline();
   private horizonOffsetMicroseconds = 0;
   private acknowledgedWake: ArduinoWake | null = null;
   private balancedWakeDeadline: number | null = null;
@@ -234,19 +229,10 @@ export class ElectronicsLiveSimulationWorkerController {
     );
     const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     const eventAtMicroseconds = Math.max(committed + 1, this.lastInputEventAtMicroseconds + 1);
-    let events = timedRuntimeEvents(previousDocument, document, eventAtMicroseconds);
-    // The canvas can render an older position while a newer gesture is already
-    // on the input timeline. Acknowledge the render without sending it twice.
-    if (this.liveWipers.size && events.length)
-      events = events.filter((event) => {
-        if (event.operation !== 'wiperPosition') return true;
-        const sent = this.liveWipers.get(event.targetId);
-        if (!sent) return true;
-        const order = this.callbacks?.liveClock?.wiperOrder(event.targetId);
-        if (order !== undefined && order < sent.order) return false;
-        this.liveWipers.delete(event.targetId);
-        return event.payload !== sent.position;
-      });
+    let events = this.gestures.acknowledge(
+      timedRuntimeEvents(previousDocument, document, eventAtMicroseconds),
+      this.callbacks?.liveClock,
+    );
     this.refreshOnReceipt = !this.paused && !events.length ? {} : null;
     if (this.inputTiming === 'pointer' && events.length) {
       const sample =
@@ -261,7 +247,7 @@ export class ElectronicsLiveSimulationWorkerController {
       // Preserve the timestamp of the gesture, not the later React commit.
       // Already confirmed history and earlier inputs are immutable.
       if (sample !== undefined && Number.isSafeInteger(sample) && sample > eventAtMicroseconds)
-        events = [{ ...events[0]!, atMicroseconds: sample }];
+        events = [{ ...events[0]!, atMicroseconds: this.gestureTime(sample, events[0]!.targetId) }];
       events = this.pointerTiming.place(
         previousDocument,
         document,
@@ -292,6 +278,16 @@ export class ElectronicsLiveSimulationWorkerController {
     this.pump();
   }
 
+  private gestureTime(at: number, id: string) {
+    return this.gestures.place(
+      at,
+      id,
+      this.committedHorizonMicroseconds,
+      this.observationWindowMicroseconds,
+      this.lastInputEventAtMicroseconds + 1,
+    );
+  }
+
   /** Admit a native gesture before the UI renders it. A timer or deferred
    * React update must never invent a second input from the same gesture. */
   sampleWiper(
@@ -308,39 +304,28 @@ export class ElectronicsLiveSimulationWorkerController {
       this.paused ||
       this.inputTiming !== 'pointer' ||
       document !== this.lastRuntimeDocument ||
-      this.timedState.continuation?.clockProfileId !== 'electrothermal-v1' ||
-      !Number.isSafeInteger(at) ||
-      at < 0 ||
-      !Number.isFinite(position) ||
-      position < 0 ||
-      position > 1
+      this.timedState.continuation?.clockProfileId !== 'electrothermal-v1'
     )
       return;
-    const knob = document.components.find((c) => c.id === id);
-    const previous = this.liveWipers.get(id);
-    if (
-      knob?.kind !== 'potentiometer' ||
-      (previous?.position ?? knob.wiperPosition ?? 0.5) === position ||
-      (previous && previous.order >= order)
-    )
-      return;
-    const host = clock.elapsed();
-    if (host === null || !Number.isSafeInteger(host) || host - this.horizonOffsetMicroseconds < at)
-      return;
-    this.liveWipers.set(id, { position, order });
+    const horizon = this.gestures.admit(
+      document,
+      id,
+      position,
+      at,
+      order,
+      clock,
+      this.horizonOffsetMicroseconds,
+    );
+    if (horizon === undefined) return;
     this.pointerTiming.clearTravel();
     this.queueCommand(
       {
         targetId: id,
         operation: 'wiperPosition',
         payload: position,
-        atMicroseconds: Math.max(
-          at,
-          this.committedHorizonMicroseconds + 1,
-          this.lastInputEventAtMicroseconds + 1,
-        ),
+        atMicroseconds: this.gestureTime(at, id),
       },
-      host - this.horizonOffsetMicroseconds,
+      horizon,
     );
   }
 
@@ -439,6 +424,7 @@ export class ElectronicsLiveSimulationWorkerController {
   /** A host transition drops obsolete wall demand, never input/continuation work. */
   reanchorHostDemand(): void {
     this.hostDemandRevision++;
+    this.gestures.reanchor();
     this.refreshOnReceipt = null;
     this.pointerTiming.clearTravel();
     this.balancedWakeDeadline = null;
@@ -527,7 +513,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.acknowledgedWake = null;
     this.balancedWakeDeadline = null;
     this.timedState = resetElectronicsTimedState();
-    this.liveWipers.clear();
+    this.gestures.reset();
     this.dispatchedDocument = null;
     this.heldAdvance = null;
     this.continuationTarget = null;
@@ -918,15 +904,14 @@ export class ElectronicsLiveSimulationWorkerController {
     const mixed =
       fullWindow &&
       (scan || document.components.some((c) => c.componentTypeId === 'l298n-motor-driver'));
-    // Compute against elapsed session time, independently of the displayed
-    // cursor. The second observation still needs its own publication check.
-    const clock = this.callbacks?.liveClock;
-    const run = mixed && clock?.enabled() ? clock.elapsed() : null;
+    const { clockEnd, warmThrough } = clockWindow(
+      mixed ? this.callbacks?.liveClock : undefined,
+      !!scan,
+      this.horizonOffsetMicroseconds,
+      target.requestedHorizonMicroseconds,
+      COMPLETE_OBSERVATION_WINDOW_MICROSECONDS,
+    );
     if (!isCurrent()) return;
-    const wall =
-      run !== null && Number.isSafeInteger(run) ? run - this.horizonOffsetMicroseconds : 0;
-    const clockEnd =
-      wall - target.requestedHorizonMicroseconds >= 8_000 ? Math.min(wall, next) : undefined;
     if (
       scan &&
       noInput &&
@@ -946,7 +931,7 @@ export class ElectronicsLiveSimulationWorkerController {
       admitted
         ? [admitted.id]
         : clockEnd !== undefined
-          ? [undefined, undefined, clockEnd]
+          ? [undefined, warmThrough, clockEnd]
           : pair
             ? [undefined, next]
             : [];

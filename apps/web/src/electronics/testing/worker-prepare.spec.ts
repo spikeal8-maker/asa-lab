@@ -99,6 +99,36 @@ it('joins one elapsed rover interval only after an exact grant, without publishi
         ordinary.advance,
       );
     }
+    const third = { ...next, state: direct.advance.state, requestedHorizonMicroseconds: 100000 };
+    const thirdResult = await step(third);
+    const fourth = {
+      ...third,
+      state: thirdResult.advance.state,
+      requestedHorizonMicroseconds: 125000,
+    };
+    const fourthResult = await step(fourth);
+
+    // Cold start delivers one and prepares one. A warm poll claims that
+    // checkpoint, delivers the following step and precomputes just one more.
+    const cold = await step({
+      ...first,
+      clockThroughMicroseconds: 75000,
+      prepareThroughMicroseconds: 100000,
+    });
+    expect(cold.advance).toEqual(ordinary.advance);
+    const warm = await step({
+      ...next,
+      clockThroughMicroseconds: 100000,
+      prepareThroughMicroseconds: 125000,
+    });
+    expect(warm.metrics.pipelineHit).toBe(true);
+    expect(warm.advance).toEqual({ ...direct.advance, following: thirdResult.advance });
+    expect(posted).toHaveLength(0);
+    const claimed = await step(fourth);
+    expect(claimed.metrics.pipelineHit).toBe(true);
+    expect(claimed.advance).toEqual(fourthResult.advance);
+    expect((await step(fourth)).metrics.pipelineHit).toBeUndefined();
+
     const issue = async (h = 75000) => {
       const head = await step({ ...first, prepareThroughMicroseconds: h });
       expect(head.advance).toEqual(ordinary.advance);

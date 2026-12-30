@@ -583,7 +583,8 @@ async function runClockWindow(
     end <= mid ||
     end - mid > 25_000 ||
     request.preparedRequestId !== undefined ||
-    request.prepareThroughMicroseconds !== undefined ||
+    (request.prepareThroughMicroseconds !== undefined &&
+      (!response.metrics.pipelineHit || !rollingDrive(request))) ||
     (!scan &&
       !request.document.components.some((c) => c.componentTypeId === 'l298n-motor-driver')) ||
     request.inputEvents?.some((event) => event.operation !== 'wiperPosition') ||
@@ -626,6 +627,19 @@ async function runClockWindow(
   };
 }
 
+// A warm drive poll can claim a previous private step, solve one step
+// for delivery and overlap one more private step with message transport.
+function rollingDrive(request: SimulationAdvanceRequest) {
+  const next = request.requestedHorizonMicroseconds + 25_000;
+  return (
+    idleAdvance(request) &&
+    request.clockThroughMicroseconds === next &&
+    request.prepareThroughMicroseconds === next + 25_000 &&
+    Number.isSafeInteger(next + 25_000) &&
+    request.document.components.some((c) => c.componentTypeId === 'l298n-motor-driver')
+  );
+}
+
 function continueWorker(
   request: EvaluationRequest,
   isCurrent: () => boolean,
@@ -642,8 +656,42 @@ function continueWorker(
       openDedicatedElectronicsAdvanceSession,
       prepared,
     );
-  if (request.kind === 'advance' && request.clockThroughMicroseconds !== undefined)
-    return runClockWindow(request, reply, isCurrent, owner);
+  if (request.kind === 'advance' && request.clockThroughMicroseconds !== undefined) {
+    const delivered = runClockWindow(request, reply, isCurrent, owner);
+    if (owner && rollingDrive(request)) {
+      void delivered.then((response) => {
+        if (!response?.ok || response.kind !== 'advance') return;
+        queueMicrotask(() => {
+          try {
+            if (!isCurrent()) return;
+            const first = response.advance;
+            const last = first.following ?? first;
+            const through = last.committedHorizonMicroseconds + 25_000;
+            if (
+              through > request.prepareThroughMicroseconds! ||
+              !last.result?.quality?.passed ||
+              last.executionStatus !== 'ready'
+            )
+              return;
+            prepareElapsedObservation(
+              {
+                ...request,
+                state: first.following ? first.state : request.state,
+                requestedHorizonMicroseconds: last.requestedHorizonMicroseconds,
+                prepareThroughMicroseconds: through,
+              },
+              last,
+              owner,
+              isCurrent,
+            );
+          } catch {
+            // The next ordinary request can always resume without a hint.
+          }
+        });
+      });
+    }
+    return delivered;
+  }
   if (owner && request.kind === 'advance' && !request.inputEvents?.length) {
     // Reply delivery and the next import are independent of React/RAF.
     // The usual import stops before any instruction. A second elapsed

@@ -407,7 +407,14 @@ describe('Arduino programming room contract', () => {
       expect(visualSource).toContain(`id: '${indicator}'`);
     }
     expect(visualSource).toContain('data-testid="arduino-reset-button"');
-    expect(controllerSource).toContain('simulationStartedAtRef');
+    expect(controllerSource).toContain(
+      'hostClock.startedAt = initialReceipt ?? window.performance.now()',
+    );
+    expect(controllerSource).toMatch(/function resetHostClock\(\): void \{\s*hostClock\.reset\(\)/);
+    const restart = controllerSource.split('function resetArduinoRuntime(')[1]?.split('\n  }')[0];
+    expect(restart).toMatch(
+      /resetHostClock\(\);\s*hostClock\.offset = 0;[\s\S]*worker\.restart\(currentRuntimeDocument\)/,
+    );
     expect(controllerSource).toContain('function resetArduinoRuntime(');
     expect(stageSource).toContain('simulationTimeMs={c.simulationTimeMs}');
     expect(stageSource).not.toContain('<title>{diagnosticText}</title>');

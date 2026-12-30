@@ -2381,6 +2381,7 @@ describe('Electronics canonical Worker controller', () => {
     'callback',
     'gesture',
     'equal-time',
+    'backlog',
     'manual',
   ] as const)(
     'grants at most two elapsed intervals and rechecks the second before acceptance (%s)',
@@ -2424,7 +2425,21 @@ describe('Electronics canonical Worker controller', () => {
       controller.update(start, host);
       executor.advances[1]!.deferred.resolve(step(host));
       await flush();
-      host = 51_000;
+      host = mode === 'backlog' ? 1_000_000 : 51_000;
+      if (mode === 'backlog') {
+        controller.sampleWiper(start, 'pot', 1, 995000, 1);
+        const first = executor.advances[2]!;
+        expect(first.inputEvents).toMatchObject([{ payload: 1, atMicroseconds: 51001 }]);
+        expect(first.clockThroughMicroseconds).toBe(51000);
+        controller.sampleWiper(start, 'pot', 0, 999000, 2);
+        first.deferred.resolve({ ...step(26000), following: step(51000) });
+        await flush();
+        expect(executor.advances[3]!.inputEvents).toMatchObject([
+          { payload: 0, atMicroseconds: 55001 },
+        ]);
+        controller.stop();
+        return;
+      }
       if (mode === 'gesture' || mode === 'equal-time') {
         controller.sampleWiper(start, 'pot', 0.8, 12000, 1);
         // A timer sees the old document, then the first paint lands after
