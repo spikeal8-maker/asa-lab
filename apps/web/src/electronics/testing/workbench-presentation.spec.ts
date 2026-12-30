@@ -302,7 +302,8 @@ describe('owner-reference Electronics presentation contract', () => {
       "c.simulationRunning ? 'Остановить моделирование' : 'Начать моделирование'",
     );
     expect(headerSource).toContain("aria-label={c.simulationRunning ? 'Остановить моделирование'");
-    expect(headerSource).toContain('data-simulation-status={c.simulationStatus}');
+    expect(headerSource).toContain('const simulationStatus = useSimulationReadiness(c)');
+    expect(headerSource).toContain('data-simulation-status={simulationStatus}');
     expect(controllerModuleSource).toContain('void loadSimulationWorkerController()');
     expect(controllerModuleSource).toContain(
       "if (currentSession()) start(new Controller(undefined, 'pointer'))",
