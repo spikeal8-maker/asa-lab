@@ -858,7 +858,7 @@ const upgradeArtifacts = [
   [
     '0396',
     '0396_editor_activity_precision.sql',
-    '8d79bce92d471662023ad337c68a47929950cf6774225a8c3035ea0714ef085f',
+    'b11c2fba4199b2d544d76d542112c30565877f894521c2ea8eb7740636ba0afb',
   ],
 ] as const;
 

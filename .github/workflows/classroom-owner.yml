@@ -163,6 +163,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Real database and access regression tests
+        if: ${{ !cancelled() && steps.migrated.outcome == 'success' }}
         run: |
           mkdir -p reports/checks
           set -o pipefail

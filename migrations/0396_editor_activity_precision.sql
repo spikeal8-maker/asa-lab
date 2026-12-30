@@ -14,10 +14,20 @@ $$;
 REVOKE ALL ON FUNCTION public.classroom_public_copy_allowed(varchar) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.classroom_public_copy_allowed(varchar) TO asalab_app;
 
+-- If the duration and stored integer agree to within the truncated fraction,
+-- retain the exact interval. Respect shorter explicit caps (including legacy
+-- records) and never manufacture time beyond ended_at.
+CREATE FUNCTION public.editor_slice_end(p_from timestamptz,p_to timestamptz,p_seconds integer)
+RETURNS timestamptz LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $slice$
+ SELECT CASE WHEN p_to-p_from < make_interval(secs=>p_seconds+1)
+             THEN p_to ELSE p_from+make_interval(secs=>p_seconds) END
+$slice$;
+REVOKE ALL ON FUNCTION public.editor_slice_end(timestamptz,timestamptz,integer) FROM PUBLIC,asalab_app;
+
 -- Keep the existing identity checks, locks, admission, deduplication and
--- receipts. For editor sessions active_seconds is the integer *upper bound*
--- on the measured interval. Consumers clip to ended_at, merge overlaps and
--- round once after summing. The API still returns completed whole seconds.
+-- receipts. Preserve the integer rollup, with the minimum 1 for a positive
+-- sub-second close. For precise reporting, merge the actual timestamp ranges
+-- and round just once. The API still returns completed whole seconds.
 -- Coalesce rapid non-final touches, but keep the final partial interval.
 DO $precision$
 DECLARE
@@ -39,7 +49,7 @@ BEGIN
             INSERT INTO public.product_module_activity_slices
                 (session_id,started_at,ended_at,active_seconds)
             VALUES (v_session.id,v_session.last_seen_at,v_now,
-                    ceil(extract(epoch FROM v_now - v_session.last_seen_at))::integer);
+                    greatest(1,v_seconds));
         END IF;
     ELSIF v_seconds BETWEEN 5 AND 90 THEN$new$);
   IF src=updated THEN RAISE EXCEPTION 'Unexpected module clock v1'; END IF;
@@ -64,7 +74,7 @@ BEGIN
        v_from:=s.last_seen_at; v_to:=v_time;
        v_seconds:=floor(extract(epoch FROM v_to-v_from))::integer;
        INSERT INTO public.product_module_activity_slices(session_id,started_at,ended_at,active_seconds)
-        VALUES(v_session,v_from,v_to,ceil(extract(epoch FROM v_to-v_from))::integer);
+        VALUES(v_session,v_from,v_to,greatest(1,v_seconds));
        -- Preserve the receipt contract for a close shorter than one second.
        IF v_seconds=0 THEN v_from:=NULL; v_to:=NULL; END IF;
       ELSE
@@ -75,13 +85,26 @@ BEGIN
   IF src=updated THEN RAISE EXCEPTION 'Unexpected v2 module receipt'; END IF;
   EXECUTE updated;
 
-  -- This legacy summary used to add integer caps directly. Match the
-  -- actual measured boundaries here too, including partial seconds.
+  src:=pg_get_functiondef('public.classroom_project_usage(uuid,uuid,uuid)'::regprocedure);
+  updated:=replace(src,
+    'least(slice.ended_at, slice.started_at + make_interval(secs=>slice.active_seconds))',
+    'public.editor_slice_end(slice.started_at,slice.ended_at,slice.active_seconds)');
+  IF src=updated THEN RAISE EXCEPTION 'Unexpected classroom project clock'; END IF;
+  EXECUTE updated;
+
+  src:=pg_get_functiondef('public.classroom_participant_metrics(uuid)'::regprocedure);
+  updated:=replace(src,
+    'least(slice.ended_at,slice.started_at+make_interval(secs=>slice.active_seconds),now())',
+    'least(public.editor_slice_end(slice.started_at,slice.ended_at,slice.active_seconds),now())');
+  IF src=updated THEN RAISE EXCEPTION 'Unexpected classroom rating clock'; END IF;
+  EXECUTE updated;
+
+  -- The legacy summary used to add integer counters directly.
   src:=pg_get_functiondef('public.admin_get_account_crm_v2(uuid,varchar,uuid,uuid)'::regprocedure);
   updated:=replace(src,
     'COALESCE(sum(slice.active_seconds), 0)::bigint AS active_seconds',
-    $new$COALESCE(floor(sum(least(slice.active_seconds,
-                      extract(epoch FROM slice.ended_at-slice.started_at)))),0)::bigint AS active_seconds$new$);
+    $new$COALESCE(floor(sum(extract(epoch FROM
+                      public.editor_slice_end(slice.started_at,slice.ended_at,slice.active_seconds)-slice.started_at))),0)::bigint AS active_seconds$new$);
   IF src=updated THEN RAISE EXCEPTION 'Unexpected CRM module time'; END IF;
   EXECUTE updated;
 END;

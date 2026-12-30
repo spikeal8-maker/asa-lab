@@ -263,15 +263,22 @@ journey(
     const admission = ai.getByRole('listitem').filter({ hasText: pupil });
     await expect(admission).toContainText('Доступ закрыт · Рейтинг: 60');
     await checkChat(learner, false);
-    await ai.getByLabel('Правило класса', exact).selectOption('rating');
-    await ai.getByLabel('Минимальный рейтинг').fill('60');
+    // Both labels wrap their select, so their text also includes the options.
+    const rule = ai.getByLabel('Правило класса');
+    await expect(rule).toBeEnabled();
+    await rule.selectOption('rating');
+    await expect(rule).toHaveValue('rating');
+    const minimum = ai.getByLabel('Минимальный рейтинг');
+    await expect(minimum).toBeEnabled();
+    await minimum.fill('60');
     await ai.getByRole('button', { name: 'Сохранить правило класса' }).click();
     await expect(admission).toContainText('Доступ разрешён · Рейтинг: 60');
     await checkChat(learner, true);
 
     // Turning rating off must immediately refresh admission in the other panel,
     // while preserving the teacher's unsaved personal override.
-    const override = ai.getByLabel('Доступ для ' + pupil, exact);
+    const override = admission.getByLabel('Доступ для ' + pupil);
+    await expect(override).toBeEnabled();
     await override.selectOption('allow');
     await section(teacher, 'Рейтинг');
     await projects.uncheck();
@@ -281,11 +288,13 @@ journey(
     await expect(override).toHaveValue('allow');
     await checkChat(learner, false);
     await section(teacher, 'ИИ-чат');
-    const apply = ai.getByRole('button', { name: 'Сохранить доступ: ' + pupil, ...exact });
+    const apply = admission.getByRole('button', { name: 'Сохранить доступ: ' + pupil, ...exact });
+    await expect(apply).toBeEnabled();
     await apply.click();
     await expect(admission).toContainText('Доступ разрешён · Рейтинг: нет');
     await checkChat(learner, true);
     await override.selectOption('inherit');
+    await expect(apply).toBeEnabled();
     await apply.click();
     await expect(admission).toContainText('Доступ закрыт · Рейтинг: нет');
     await teacher.reload();

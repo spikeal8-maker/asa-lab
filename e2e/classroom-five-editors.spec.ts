@@ -181,10 +181,13 @@ async function change(student: Page, editor: Editor) {
       await stack.getByRole('button', { name: 'Повторять всегда', exact: true }).click();
       await workspace.getByRole('button', { name: 'Управление', exact: true }).click();
       await workspace.locator('[data-studio-command="asa_wait"]').press('Enter');
-      await student
-        .locator('.robotics-unified-header')
-        .getByRole('button', { name: 'Сохранить', exact: true })
-        .click();
+      // In Studio the header button is a retry indicator. Ctrl+S is
+      // the normal manual save command offered alongside autosave.
+      await student.keyboard.press('Control+s');
+      await expect(student.locator('.robotics-header-save')).toHaveAttribute(
+        'data-save-state',
+        'saved',
+      );
       break;
     }
   }
