@@ -237,13 +237,22 @@ interface PreparedWorkerAdvance {
 function sameMessageData(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
   if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
-  const stack: [object, object][] = [[left, right]];
-  const leftVisited = new WeakSet<object>();
+  // Jumpers can share a vertices array. Reuse a completed pair only if the
+  // alias is identical on both sides. A back edge to an active pair is a cycle.
+  const stack: [object, object, true?][] = [[left, right]];
+  const leftVisited = new WeakMap<object, object | null>();
   const rightVisited = new WeakSet<object>();
   while (stack.length) {
-    const [a, b] = stack.pop()!;
-    if (leftVisited.has(a) || rightVisited.has(b)) return false;
-    leftVisited.add(a);
+    const [a, b, done] = stack.pop()!;
+    if (done) {
+      leftVisited.set(a, b);
+      continue;
+    }
+    const seen = leftVisited.get(a);
+    if (seen === b) continue;
+    if (seen !== undefined || rightVisited.has(b)) return false;
+    leftVisited.set(a, null);
+    stack.push([a, b, true]);
     rightVisited.add(b);
     const prototype = Object.getPrototypeOf(a);
     if (
@@ -295,7 +304,7 @@ const initialWake = new WeakMap<
 
 function sameCheckpoint(
   original: SimulationAdvanceRequest | SimulationPrepareRequest,
-  expected: SimulationPrepareRequest,
+  expected: SimulationPrepareRequest | SimulationAdvanceRequest,
 ) {
   return (
     original.generationId === expected.generationId &&
@@ -424,24 +433,147 @@ function nextPreparation(advance: SimulationTimedAdvancePayload): number | undef
   return undefined;
 }
 
+// The controller may grant one more *elapsed* observation, never wall time
+// beyond the actual host poll. A private result has no effect until the next
+// ordinary request names the exact state and horizon. At most one per owner.
+type WorkerReply = ElectronicsSimulationWorkerResponse | null;
+const elapsed = new WeakMap<
+  ElectricalTemplateOwner,
+  {
+    expected: SimulationAdvanceRequest;
+    current: () => boolean;
+    reply: Promise<WorkerReply>;
+  }
+>();
+
+export function discardElapsedObservation(owner: ElectricalTemplateOwner) {
+  const prior = elapsed.get(owner);
+  if (!prior) return;
+  elapsed.delete(owner);
+  prior.current = () => false;
+}
+
+function idleAdvance(request: SimulationAdvanceRequest) {
+  return (
+    request.preparedRequestId === undefined &&
+    (request.inputEvents === undefined ||
+      (Array.isArray(request.inputEvents) && !request.inputEvents.length))
+  );
+}
+
+function prepareElapsedObservation(
+  request: SimulationAdvanceRequest,
+  advance: SimulationTimedAdvancePayload,
+  owner: ElectricalTemplateOwner,
+  current: () => boolean,
+) {
+  const from = request.state.continuation?.committedHorizonMicroseconds;
+  const to = advance.committedHorizonMicroseconds;
+  const horizon = request.prepareThroughMicroseconds;
+  if (
+    horizon === undefined ||
+    !Number.isSafeInteger(horizon) ||
+    from === undefined ||
+    !Number.isSafeInteger(from) ||
+    from <= 0 ||
+    request.state.continuation?.clockProfileId !== 'electrothermal-v1' ||
+    advance.state.continuation?.clockProfileId !== 'electrothermal-v1' ||
+    advance.state.continuation.committedHorizonMicroseconds !== to ||
+    !idleAdvance(request) ||
+    to !== request.requestedHorizonMicroseconds ||
+    to - from !== 25_000 ||
+    horizon - to !== 25_000
+  )
+    return false;
+  const expected: SimulationAdvanceRequest = structuredClone({
+    protocolVersion: request.protocolVersion,
+    engineRevision: request.engineRevision,
+    generationId: request.generationId,
+    projectSessionId: request.projectSessionId,
+    kind: 'advance',
+    requestId: request.requestId,
+    document: request.document,
+    state: advance.state,
+    requestedHorizonMicroseconds: horizon,
+  });
+  // No shared electrical cache, no recursion and no postMessage on this branch.
+  const ticket = { expected, current };
+  const reply = evaluateBatches(
+    expected,
+    () => ticket.current(),
+    yieldWorkerTask,
+    undefined,
+    openDedicatedElectronicsAdvanceSession,
+  ).catch(() => null);
+  elapsed.set(owner, Object.assign(ticket, { reply }));
+  return true;
+}
+
+function takeElapsedObservation(
+  request: EvaluationRequest,
+  current: () => boolean,
+  owner: ElectricalTemplateOwner,
+) {
+  const prior = elapsed.get(owner);
+  if (!prior) return;
+  elapsed.delete(owner);
+  // A new message supersedes the last token. Rebind the in-flight calculation
+  // synchronously before it can resume from its next yield.
+  prior.current = () => false;
+  if (
+    request.kind !== 'advance' ||
+    !current() ||
+    !idleAdvance(request) ||
+    request.requestedHorizonMicroseconds !== prior.expected.requestedHorizonMicroseconds ||
+    !sameCheckpoint(request, prior.expected)
+  )
+    return;
+  prior.current = current;
+  return prior.reply.then((response): WorkerReply | Promise<WorkerReply> => {
+    if (!current()) return null;
+    if (
+      !response?.ok ||
+      response.kind !== 'advance' ||
+      response.advance.executionStatus !== 'ready' ||
+      response.advance.committedHorizonMicroseconds !== request.requestedHorizonMicroseconds ||
+      !response.advance.result?.solved ||
+      !response.advance.result.quality?.passed
+    )
+      return evaluateBatches(
+        request,
+        current,
+        yieldWorkerTask,
+        owner,
+        openDedicatedElectronicsAdvanceSession,
+      );
+    return {
+      ...response,
+      requestId: request.requestId,
+      metrics: { ...response.metrics, pipelineHit: true },
+    };
+  });
+}
+
 function continueWorker(
   request: EvaluationRequest,
   isCurrent: () => boolean,
   owner?: ElectricalTemplateOwner,
   prepared?: PreparedWorkerAdvance,
 ) {
-  const reply = evaluateBatches(
-    request,
-    isCurrent,
-    yieldWorkerTask,
-    owner,
-    openDedicatedElectronicsAdvanceSession,
-    prepared,
-  );
+  const reply =
+    (owner && takeElapsedObservation(request, isCurrent, owner)) ??
+    evaluateBatches(
+      request,
+      isCurrent,
+      yieldWorkerTask,
+      owner,
+      openDedicatedElectronicsAdvanceSession,
+      prepared,
+    );
   if (owner && request.kind === 'advance' && !request.inputEvents?.length) {
     // Reply delivery and the next import are independent of React/RAF.
-    // One grant only. Neither interpreter instructions nor input events
-    // execute until the next real host request claims this checkpoint.
+    // The usual import stops before any instruction. A second elapsed
+    // interval is computed privately only on an explicit paired poll.
     void reply.then((response) => {
       if (!response?.ok || response.kind !== 'advance') return;
       queueMicrotask(() => {
@@ -458,6 +590,7 @@ function continueWorker(
             return;
           const horizon = nextPreparation(response.advance);
           if (horizon === undefined) return;
+          if (prepareElapsedObservation(request, response.advance, owner, isCurrent)) return;
           const warm = prepareWake(
             {
               ...request,

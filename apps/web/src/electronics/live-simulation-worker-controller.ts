@@ -40,6 +40,7 @@ export interface ElectronicsSimulationWorkerExecutor {
     requestedHorizonMicroseconds: number,
     inputEvents?: readonly ElectronicsTimedInputEvent[],
     preparedRequestId?: string,
+    prepareThroughMicroseconds?: number,
   ): Promise<SimulationTimedAdvancePayload>;
   prepareAdvance?(
     generationId: number,
@@ -77,6 +78,8 @@ export interface LiveSimulationWorkerCallbacks {
   readonly onInitialReady?: (hostHorizonOffsetMicroseconds: number) => void;
   /** Read current bounded host demand at dispatch; null pauses ordinary host work. */
   readonly readHostHorizonMicroseconds?: () => number | null;
+  /** Elapsed time before display backpressure. May only authorize private work. */
+  readonly readPreparationHorizonMicroseconds?: () => number | null;
   /** Defer idle polls only when the host has no active optical averaging to age out. */
   readonly allowIdlePollCoalescing?: () => boolean;
   /** Arm an asynchronous real host wake, or return null when this clock cannot schedule it. */
@@ -716,6 +719,9 @@ export class ElectronicsLiveSimulationWorkerController {
       (!this.paused || pendingTarget === this.startupTarget) &&
       pendingTarget ===
         (this.startupTarget ?? this.inputTarget ?? this.continuationTarget ?? this.latestTarget);
+    // Only a new host sample can grant a second, already elapsed slice.
+    // Saved targets may outlive a reanchor or a change in playback rate.
+    let elapsed = trigger === 'receipt' ? pendingTarget.requestedHorizonMicroseconds : 0;
     // During a drag the previous timer tick can be stale at dispatch.
     // Refresh bounded demand without changing any input timestamp.
     const wiper =
@@ -734,6 +740,7 @@ export class ElectronicsLiveSimulationWorkerController {
         if (!wiper) return;
       } else {
         const horizon = Math.max(0, host - this.horizonOffsetMicroseconds);
+        elapsed = horizon;
         const demand = wiper
           ? boundedInputObservationHorizon(wiper.atMicroseconds, horizon)
           : horizon;
@@ -804,6 +811,35 @@ export class ElectronicsLiveSimulationWorkerController {
       target.requestedHorizonMicroseconds >= prepared.horizon
         ? prepared
         : null;
+    const next = target.requestedHorizonMicroseconds + COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
+    const fullWindow =
+      !admitted &&
+      pendingTarget === this.latestTarget &&
+      !this.pendingInputEvents.length &&
+      committed > 0 &&
+      this.timedState.continuation?.clockProfileId === 'electrothermal-v1' &&
+      target.requestedHorizonMicroseconds - committed ===
+        COMPLETE_OBSERVATION_WINDOW_MICROSECONDS &&
+      elapsed >= target.requestedHorizonMicroseconds &&
+      sameArduinoSources(this.dispatchedDocument, document);
+    const scan = fullWindow && document.components.some((c) => c.kind === 'seven-segment');
+    if (scan && elapsed < next && this.callbacks?.readPreparationHorizonMicroseconds) {
+      // The display may still be one scan behind. A private calculation can
+      // overlap that paint, but the next ordinary poll keeps its original cap.
+      const clock = this.callbacks.readPreparationHorizonMicroseconds();
+      if (!isCurrent()) return;
+      if (clock !== null && Number.isSafeInteger(clock))
+        elapsed = clock - this.horizonOffsetMicroseconds;
+    }
+    const pair =
+      fullWindow &&
+      elapsed >= next &&
+      (scan || document.components.some((c) => c.componentTypeId === 'l298n-motor-driver'));
+    const preparation: [id?: string | undefined, through?: number] = admitted
+      ? [admitted.id]
+      : pair
+        ? [undefined, next]
+        : [];
     // Complete time zero before pursuing host ticks or inputs queued after Start.
     if (!isStartup) {
       if (this.inputTarget) this.inputTarget = null;
@@ -823,7 +859,7 @@ export class ElectronicsLiveSimulationWorkerController {
         this.timedState,
         target.requestedHorizonMicroseconds,
         inputEvents,
-        ...(admitted ? [admitted.id] : []),
+        ...preparation,
       )
       .then((advance) => this.completeAdvance(generationId, target, advance, inputEvents.length))
       .catch((error) => this.fail(generationId, error));

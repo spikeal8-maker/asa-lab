@@ -627,7 +627,7 @@ function useWorkbenchCore(
     simulationPacing.reset();
   }
 
-  function readHostHorizonMicroseconds(): number | null {
+  function readHostHorizonMicroseconds(privateWork = false): number | null {
     const startedAt = simulationStartedAtRef.current;
     if (startedAt === null) return null;
     if (simulationPacing.explicit) {
@@ -647,7 +647,7 @@ function useWorkbenchCore(
                 ));
     }
     const elapsed = Math.max(0, Math.round((window.performance.now() - startedAt) * 1000));
-    return normalHostClockRef.current
+    return normalHostClockRef.current || privateWork
       ? simulationHostOffsetMicrosecondsRef.current + elapsed
       : classroomRequestedHorizon(
           simulationHostOffsetMicrosecondsRef.current,
@@ -1162,6 +1162,10 @@ function useWorkbenchCore(
         readHostHorizonMicroseconds: () => {
           return currentSession() && session?.active ? readHostHorizonMicroseconds() : null;
         },
+        readPreparationHorizonMicroseconds: () =>
+          currentSession() && session?.active && !simulationPacing.explicit
+            ? readHostHorizonMicroseconds(true)
+            : null,
         allowIdlePollCoalescing: () => opticsIdle && !!ledPresentation.displayedFrame,
         scheduleArduinoWake: (due, dispatch) =>
           hostWake.arm(

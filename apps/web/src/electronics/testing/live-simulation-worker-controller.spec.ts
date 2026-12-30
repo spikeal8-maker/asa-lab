@@ -188,6 +188,7 @@ interface AdvanceCall {
   readonly requestedHorizonMicroseconds: number;
   readonly inputEvents: readonly ElectronicsTimedInputEvent[];
   readonly preparedRequestId?: string;
+  readonly prepareThroughMicroseconds?: number;
   readonly deferred: Deferred<SimulationTimedAdvancePayload>;
 }
 class FakeExecutor implements ElectronicsSimulationWorkerExecutor {
@@ -215,6 +216,7 @@ class FakeExecutor implements ElectronicsSimulationWorkerExecutor {
     requestedHorizonMicroseconds: number,
     inputEvents: readonly ElectronicsTimedInputEvent[] = [],
     preparedRequestId?: string,
+    prepareThroughMicroseconds?: number,
   ): Promise<SimulationTimedAdvancePayload> {
     const request = deferred<SimulationTimedAdvancePayload>();
     this.advances.push({
@@ -224,6 +226,7 @@ class FakeExecutor implements ElectronicsSimulationWorkerExecutor {
       requestedHorizonMicroseconds,
       inputEvents,
       ...(preparedRequestId ? { preparedRequestId } : {}),
+      ...(prepareThroughMicroseconds !== undefined ? { prepareThroughMicroseconds } : {}),
       deferred: request,
     });
     return request.promise;
@@ -543,7 +546,7 @@ async function completeCanonicalStart(
   await flush();
 }
 
-it.each(['elapsed', 'reanchor', 'stop'] as const)(
+it.each(['elapsed', 'reanchor', 'stop', 'scan'] as const)(
   'refills elapsed drive time once before paint (%s)',
   async (action) => {
     const executor = new FakeExecutor();
@@ -553,7 +556,9 @@ it.each(['elapsed', 'reanchor', 'stop'] as const)(
       ...circuit,
       components: [
         ...circuit.components,
-        { ...circuit.components[0]!, id: 'driver', componentTypeId: 'l298n-motor-driver' },
+        action === 'scan'
+          ? { ...circuit.components[0]!, id: 'digit', kind: 'seven-segment' }
+          : { ...circuit.components[0]!, id: 'driver', componentTypeId: 'l298n-motor-driver' },
       ],
     };
     const onFailure = vi.fn();
@@ -565,6 +570,7 @@ it.each(['elapsed', 'reanchor', 'stop'] as const)(
       return host;
     };
     controller.start('drive', document, {
+      readPreparationHorizonMicroseconds: () => 51_000,
       onResult: vi.fn(),
       onFailure,
       readHostHorizonMicroseconds,
@@ -583,16 +589,38 @@ it.each(['elapsed', 'reanchor', 'stop'] as const)(
       });
       await flush();
     };
-    host = 55_000;
+    host = action === 'scan' ? 26_000 : 55_000;
+    // The scan's next host poll arrived during the first observation.
+    if (action === 'scan') controller.update(document, host);
     await resolve(1, 1_000);
-    if (action === 'elapsed') {
+    if (action === 'scan') {
       expect(executor.advances[2]?.requestedHorizonMicroseconds).toBe(26_000);
+      expect(executor.advances[2]?.prepareThroughMicroseconds).toBe(51_000);
+      await resolve(2, 26_000);
+      expect(controller.committedHorizonMicroseconds).toBe(26_000);
+      expect(executor.advances).toHaveLength(3);
+    } else if (action === 'elapsed') {
+      expect(executor.advances[2]?.requestedHorizonMicroseconds).toBe(26_000);
+      expect(executor.advances.map((a) => a.prepareThroughMicroseconds)).toEqual([
+        undefined,
+        undefined,
+        51_000,
+      ]);
       await resolve(2, 26_000);
       expect(executor.advances[3]?.requestedHorizonMicroseconds).toBe(51_000);
+      expect(executor.advances[3]?.prepareThroughMicroseconds).toBeUndefined();
       await resolve(3, 51_000);
       host = 110_000;
       await resolve(4, 55_000);
       expect(executor.advances).toHaveLength(5);
+      // A retained target cannot grant private work after a clock correction.
+      host = 104_999;
+      controller.update(document, 190_000);
+      expect(executor.advances[5]?.requestedHorizonMicroseconds).toBe(80_000);
+      expect(executor.advances[5]?.prepareThroughMicroseconds).toBeUndefined();
+      host = 130_000;
+      await resolve(5, 80_000);
+      expect(executor.advances[6]?.prepareThroughMicroseconds).toBe(130_000);
     } else expect(executor.advances).toHaveLength(2);
     expect(onFailure).not.toHaveBeenCalled();
     controller.dispose();
