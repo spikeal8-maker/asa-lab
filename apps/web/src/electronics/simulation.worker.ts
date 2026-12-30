@@ -1,5 +1,6 @@
 import { createElectronicsWorkerElectricalTemplateOwner } from '@asa-lab/electronics/engine';
 import {
+  discardElapsedObservation,
   evaluateDedicatedSimulationWorkerRequest,
   prepareDedicatedSimulationWorkerWake,
   evaluateSimulationWorkerRequest,
@@ -29,6 +30,7 @@ let templateOwner:
   | undefined;
 
 function disposeTemplateOwner() {
+  if (templateOwner) discardElapsedObservation(templateOwner.reuse);
   templateOwner?.reuse.dispose();
   templateOwner = undefined;
 }
@@ -44,6 +46,12 @@ scope.onmessage = (event): void => {
   const request = event.data;
   try {
     if (request.kind === 'discard-preparation') {
+      if (
+        templateOwner &&
+        request.generationId === templateOwner.generation &&
+        request.projectSessionId === templateOwner.projectSessionId
+      )
+        discardElapsedObservation(templateOwner.reuse);
       if (preparedWake?.matchesDiscard(request)) releasePreparedWake();
       return;
     }
@@ -58,6 +66,7 @@ scope.onmessage = (event): void => {
         templateOwner.projectSessionId !== request.projectSessionId
       )
         return;
+      discardElapsedObservation(templateOwner.reuse);
       releasePreparedWake();
       preparedWake =
         prepareDedicatedSimulationWorkerWake(request, templateOwner.reuse) ?? undefined;

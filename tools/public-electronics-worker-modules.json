@@ -2,6 +2,7 @@
   "format": "asa-public-electronics-worker-admission-v1",
   "task": "TASK-PROJ-ELECTRONICS-PUBLIC-PLAYBACK-001",
   "modules": [
+    "apps/web/src/electronics/live-simulation-arduino-wake.ts",
     "apps/web/src/electronics/live-simulation.ts",
     "apps/web/src/electronics/simulation-worker-evaluator.ts",
     "apps/web/src/electronics/simulation-worker-protocol.ts",
@@ -13,6 +14,7 @@
     "contexts/electronics/domain/arduino-clock-admission.ts",
     "contexts/electronics/domain/arduino-clock-peripherals.ts",
     "contexts/electronics/domain/arduino-clock-physics.ts",
+    "contexts/electronics/domain/arduino-clock-profile.ts",
     "contexts/electronics/domain/arduino-expressions.ts",
     "contexts/electronics/domain/arduino-live-input.ts",
     "contexts/electronics/domain/arduino-model.ts",

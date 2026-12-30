@@ -3,6 +3,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ElectronicsArduinoSerialProjection } from '@asa-lab/electronics/engine';
+import { createSerialProjectionStore } from '../serial-projection-store';
 import { ArduinoSerialMonitor, type ArduinoSerialMonitorProps } from '../ArduinoSerialMonitor';
 
 (
@@ -52,6 +53,21 @@ afterEach(() => {
 });
 
 describe('Arduino real Serial Monitor', () => {
+  it('updates the monitor without an editor render and retains only identical output', () => {
+    const store = createSerialProjectionStore();
+    renderMonitor({ store });
+    const output = () => host!.querySelector('.arduino-serial-output')?.textContent;
+    act(() => store.publish({ a: projection('a', ['first']) }));
+    expect(output()).toContain('first');
+    const seen = store.monitor('a');
+    act(() => store.publish({ a: projection('a', ['first']), b: projection('b', ['other']) }));
+    expect(store.monitor('a')).toBe(seen);
+    expect(store.read().a).not.toBe(seen);
+    act(() => store.publish({ a: projection('a', ['later']) }));
+    expect(output()).toContain('later');
+    act(() => store.publish({}));
+    expect(output()).not.toContain('later');
+  });
   it('shows real TX in runtime order and actual runtime baud', () => {
     renderMonitor();
     const output = host!.querySelector('.arduino-serial-output')!;

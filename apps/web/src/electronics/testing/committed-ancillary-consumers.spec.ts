@@ -17,7 +17,11 @@ import {
 import { configureProductionLibrary } from '../production-manifest-adapter';
 import { catalogEntry, familyForVariant } from '../component-catalog';
 import * as hitTesting from '../component-hit-testing';
-import { WorkbenchComponentBody, WorkbenchDiagnosticIndicators } from '../WorkbenchStage';
+import {
+  createStageHitMaskPlan,
+  WorkbenchComponentBody,
+  WorkbenchDiagnosticIndicators,
+} from '../WorkbenchStage';
 import { WorkbenchInspector } from '../WorkbenchSidebars';
 import type {
   CommittedPresentationController,
@@ -213,6 +217,36 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 describe('committed ancillary result consumers', () => {
+  it('retains the hit mask consumers through a live sweep, but replaces a changed asset', () => {
+    const plan = createStageHitMaskPlan();
+    const pot = {
+      id: 'pot',
+      kind: 'potentiometer' as const,
+      componentTypeId: 'potentiometer',
+      value: 10000,
+      position: { x: 12, y: 4 },
+      wiperPosition: 0.1,
+    };
+    const board = {
+      id: 'board',
+      kind: 'breadboard' as const,
+      componentTypeId: 'breadboard-large',
+      position: { x: 0, y: 0 },
+      value: 0,
+    };
+    const original = plan([board, pot]);
+    expect(original.size).toBe(2);
+    for (const wiperPosition of [0, 0.2, 0.5, 1, 0.1]) {
+      expect(plan([{ ...pot, wiperPosition }, { ...board }])).toBe(original);
+    }
+    const changed = plan([pot, { ...board, componentTypeId: 'breadboard-medium' }]);
+    expect(changed).not.toBe(original);
+    expect(changed.size).toBe(2);
+    expect(plan([pot])).not.toBe(changed);
+    expect(plan([]).size).toBe(0);
+    expect(plan([board, pot])).not.toBe(original);
+  });
+
   it('keeps the Uno image mounted and updates only the indicated lamps on timed frames', async () => {
     const entry = catalogEntry('arduino-uno')!;
     const component = {

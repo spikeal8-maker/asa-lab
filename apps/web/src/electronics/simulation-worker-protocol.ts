@@ -25,6 +25,8 @@ export interface SimulationPreflightRequest extends SimulationWorkerRequestBase 
 
 export interface SimulationAdvanceRequest extends SimulationWorkerRequestBase {
   readonly preparedRequestId?: string;
+  /** A bounded second interval already covered by this host poll. Never a publication grant. */
+  readonly prepareThroughMicroseconds?: number;
   readonly kind: 'advance';
   readonly document: SchematicDocument;
   readonly state: ElectronicsTimedState;
@@ -34,7 +36,7 @@ export interface SimulationAdvanceRequest extends SimulationWorkerRequestBase {
 
 export interface SimulationPrepareRequest extends Omit<
   SimulationAdvanceRequest,
-  'kind' | 'preparedRequestId' | 'inputEvents'
+  'kind' | 'preparedRequestId' | 'inputEvents' | 'prepareThroughMicroseconds'
 > {
   readonly kind: 'prepare-advance';
 }
@@ -69,6 +71,8 @@ export interface SimulationTimedAdvancePayload {
 export interface SimulationWorkerMetrics {
   /** Portion of the reported compute time performed before the authoritative request. */
   readonly preparedComputeMs?: number;
+  /** The ordinary request claimed the preceding poll's exact elapsed interval. */
+  readonly pipelineHit?: true;
   readonly computeMs: number;
   readonly solverRevision: typeof ELECTRONICS_SIMULATION_ENGINE_REVISION;
   readonly executionStatus: 'preflight' | 'ready' | 'yielded' | 'fault';

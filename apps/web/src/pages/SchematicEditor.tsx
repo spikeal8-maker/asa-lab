@@ -39,7 +39,7 @@ const WorkbenchSidebars = lazy(() =>
     default: module.WorkbenchSidebars,
   })),
 );
-const ArduinoCodePanel = lazy(loadArduinoCodePanel);
+type CodePanel = Awaited<ReturnType<typeof loadArduinoCodePanel>>['default'];
 const SchematicView = lazy(() =>
   import('../electronics/AlternateWorkbenchViews').then((module) => ({
     default: module.SchematicView,
@@ -179,6 +179,8 @@ export function SchematicEditor({
   const [notesOpen, setNotesOpen] = useState(false);
   const [codeOpen, setCodeOpen] = useState(false);
   const [codePanelMounted, setCodePanelMounted] = useState(false);
+  const [ArduinoCodePanel, setCodePanel] = useState<CodePanel | null>(null);
+  const [panelLoadFailed, setPanelLoadFailed] = useState(false);
   const [codePanelWidth, setCodePanelWidth] = useState(initialArduinoDrawerWidth);
   const [codeHeightPercent, setCodeHeightPercent] = useState(50);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -273,7 +275,13 @@ export function SchematicEditor({
     if (!firstBoard || codePanelMounted) return;
     let active = true;
     void loadArduinoCodePanel()
-      .then(({ warm }) => (active ? warm(firstBoard.stateProperties) : undefined))
+      .then(({ default: Panel, warm }) => {
+        if (!active) return;
+        // Hold the resolved module, not a second lazy import. Frequent
+        // simulation updates can otherwise starve a suspended first render.
+        setCodePanel(() => Panel);
+        return warm(firstBoard.stateProperties);
+      })
       .catch(() => {
         // A speculative import must not prevent a fresh attempt on open.
       });
@@ -281,6 +289,22 @@ export function SchematicEditor({
       active = false;
     };
   }, [firstBoard, codePanelMounted]);
+
+  useEffect(() => {
+    if (!codeOpen || ArduinoCodePanel) return;
+    let active = true;
+    void loadArduinoCodePanel().then(
+      ({ default: Panel }) => {
+        if (active) setCodePanel(() => Panel);
+      },
+      () => {
+        if (active) setPanelLoadFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [codeOpen, ArduinoCodePanel]);
 
   function updateCodePanelWidth(width: number): void {
     const next = clampArduinoDrawerWidth(width);
@@ -293,7 +317,10 @@ export function SchematicEditor({
   }
 
   function toggleCodePanel(): void {
-    if (!codeOpen) setCodePanelMounted(true);
+    if (!codeOpen) {
+      setPanelLoadFailed(false);
+      setCodePanelMounted(true);
+    }
     setCodeOpen((value) => !value);
   }
 
@@ -441,18 +468,20 @@ export function SchematicEditor({
             />
           ) : null}
           {codePanelMounted ? (
-            <Suspense
-              fallback={
-                <section
-                  className={`arduino-code-panel empty ${codeOpen ? 'open' : 'closed'}`}
-                  aria-label="Редактор кода Arduino"
-                >
-                  <div className="arduino-code-empty-state">
-                    <strong>Открываем редактор кода…</strong>
-                  </div>
-                </section>
-              }
-            >
+            !ArduinoCodePanel ? (
+              <section
+                className={`arduino-code-panel empty ${codeOpen ? 'open' : 'closed'}`}
+                aria-label="Редактор кода Arduino"
+              >
+                <div className="arduino-code-empty-state">
+                  <strong>
+                    {panelLoadFailed
+                      ? 'Не удалось загрузить редактор. Закройте панель и откройте её снова.'
+                      : 'Открываем редактор кода…'}
+                  </strong>
+                </div>
+              </section>
+            ) : (
               <ArduinoCodePanel
                 controller={controller}
                 collapsiblePalette
@@ -464,7 +493,7 @@ export function SchematicEditor({
                 onClose={() => setCodeOpen(false)}
                 allowDownload={allowDistribution}
               />
-            </Suspense>
+            )
           ) : null}
         </div>
       </NativeOpticalProvider>

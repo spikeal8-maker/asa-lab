@@ -1,16 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import type { createSerialProjectionStore } from './serial-projection-store';
 import type { ElectronicsArduinoSerialProjection } from '@asa-lab/electronics/engine';
 
 export interface ArduinoSerialMonitorProps {
   readonly open: boolean;
   readonly running: boolean;
   readonly boardId: string;
+  readonly store?: ReturnType<typeof createSerialProjectionStore>;
   readonly serial?:
     (ElectronicsArduinoSerialProjection & { readonly streamGeneration?: string }) | undefined;
   readonly onOpenChange: (open: boolean) => void;
   readonly onSend: (boardId: string, text: string) => void;
 }
 
+const noSubscription = () => () => {};
 function Chevron(): JSX.Element {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -23,10 +26,14 @@ export function ArduinoSerialMonitor({
   open,
   running,
   boardId,
-  serial,
+  serial: provided,
+  store,
   onOpenChange,
   onSend,
 }: ArduinoSerialMonitorProps): JSX.Element {
+  // Only the monitor subscribes. Serial output never schedules a canvas render.
+  const snapshot = () => (store ? store.monitor(boardId) : provided);
+  const serial = useSyncExternalStore(store?.subscribe ?? noSubscription, snapshot, snapshot);
   const [input, setInput] = useState('');
   const [clearedThroughByBoard, setClearedThroughByBoard] = useState<
     Readonly<Record<string, { readonly sequence: number; readonly generation?: string }>>

@@ -167,12 +167,14 @@ export class ElectronicsSimulationWorkerClient {
     requestedHorizonMicroseconds: number,
     inputEvents: readonly ElectronicsTimedInputEvent[] = [],
     preparedRequestId?: string,
+    prepareThroughMicroseconds?: number,
   ): Promise<SimulationTimedAdvancePayload> {
     try {
       return this.send({
         ...this.requestBase(generationId),
         kind: 'advance',
         ...(preparedRequestId === undefined ? {} : { preparedRequestId }),
+        ...(prepareThroughMicroseconds === undefined ? {} : { prepareThroughMicroseconds }),
         document,
         state,
         requestedHorizonMicroseconds,

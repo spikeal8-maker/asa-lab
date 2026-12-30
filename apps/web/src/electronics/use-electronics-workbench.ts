@@ -1,3 +1,4 @@
+import { createSerialProjectionStore } from './serial-projection-store';
 import { compactWorkbench, emptyInitialViewport, sceneViewport } from './scene-viewport';
 import { ordinaryLedVisualState } from './component-result-presentation';
 import {
@@ -7,15 +8,13 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type MouseEvent,
   type PointerEvent,
   type WheelEvent,
 } from 'react';
 import { flushSync } from 'react-dom';
-import type {
-  ElectronicsArduinoSerialProjection,
-  ElectronicsHcSr04EnvironmentSample,
-} from '@asa-lab/electronics/engine';
+import type { ElectronicsHcSr04EnvironmentSample } from '@asa-lab/electronics/engine';
 import { reportClientDiagnostic } from '../client-diagnostics';
 import { useCanvasAnnotations } from './use-canvas-annotations';
 import { ArduinoHostWake, SimulationPacing } from './simulation-pacing';
@@ -162,10 +161,6 @@ function isArduinoUno(component: SchematicComponent): boolean {
 
 type LiveOpticalObservation = NativeOpticalObservation;
 
-type WorkbenchSerialProjection = ElectronicsArduinoSerialProjection & {
-  readonly streamGeneration?: string;
-};
-
 export function readLocalElectronicsViewport(projectId: string): Viewport | null {
   try {
     const raw = window.localStorage.getItem(`${ELECTRONICS_VIEWPORT_PREFIX}${projectId}`);
@@ -247,7 +242,7 @@ export interface ElectronicsWorkbenchHostOptions {
 
 export function useElectronicsWorkbench(projectId: string, userId: string, seatLearner = false) {
   const state = useWorkbenchProjectState(projectId, userId, seatLearner);
-  return Object.assign(useElectronicsWorkbenchHost(projectId, state, { allowAssemblies: true }), {
+  return Object.assign(useWorkbenchCore(projectId, state, { allowAssemblies: true }), {
     departure: state.departure,
   });
 }
@@ -257,6 +252,19 @@ export function useElectronicsWorkbenchHost(
   projectId: string,
   projectState: ElectronicsWorkbenchProjectHost,
   options: ElectronicsWorkbenchHostOptions = {},
+) {
+  // Embedded hosts render the Serial stream themselves, even on a yielded
+  // advance with no frame. The project editor subscribes in its monitor only.
+  const controller = useWorkbenchCore(projectId, projectState, options);
+  const { subscribe, revision } = controller.serialStore;
+  useSyncExternalStore(subscribe, revision, revision);
+  return controller;
+}
+
+function useWorkbenchCore(
+  projectId: string,
+  projectState: ElectronicsWorkbenchProjectHost,
+  options: ElectronicsWorkbenchHostOptions,
 ) {
   const runtimeInputEventLimit = options.runtimeInputEventLimit;
   const reportSimulationDiagnostics = options.reportSimulationDiagnostics !== false;
@@ -456,9 +464,8 @@ export function useElectronicsWorkbenchHost(
     return () => nativeOpticalPresentation.setBarrier(null);
   }, [nativeOpticalPresentation]);
   const liveResult = nativeOpticalPresentation.getSnapshot().committed?.result ?? null;
-  const [arduinoSerialByBoard, setArduinoSerialByBoard] = useState<
-    Readonly<Record<string, ElectronicsArduinoSerialProjection>>
-  >({});
+  const [serialStore] = useState(createSerialProjectionStore);
+  const setArduinoSerialByBoard = serialStore.publish;
   const simulationWorkerRef = useRef<ElectronicsLiveSimulationWorkerController | null>(null);
   const simulationCommandRef = useRef<
     ((command: (controller: ElectronicsLiveSimulationWorkerController) => void) => void) | null
@@ -620,7 +627,7 @@ export function useElectronicsWorkbenchHost(
     simulationPacing.reset();
   }
 
-  function readHostHorizonMicroseconds(): number | null {
+  function readHostHorizonMicroseconds(privateWork = false): number | null {
     const startedAt = simulationStartedAtRef.current;
     if (startedAt === null) return null;
     if (simulationPacing.explicit) {
@@ -640,7 +647,7 @@ export function useElectronicsWorkbenchHost(
                 ));
     }
     const elapsed = Math.max(0, Math.round((window.performance.now() - startedAt) * 1000));
-    return normalHostClockRef.current
+    return normalHostClockRef.current || privateWork
       ? simulationHostOffsetMicrosecondsRef.current + elapsed
       : classroomRequestedHorizon(
           simulationHostOffsetMicrosecondsRef.current,
@@ -723,7 +730,6 @@ export function useElectronicsWorkbenchHost(
     let latestResultDocument: SchematicDocument | null = null;
     let latestCommittedHorizon = 0;
     let opticsIdle = false;
-    let previousSerial: readonly WorkbenchSerialProjection[] = [];
     let lastCircuitMessage: SimulationStatusMessage | null = null;
     let pending: PendingOpticalObservation | null = null;
     let displayed: LiveOpticalObservation | null = null;
@@ -798,7 +804,7 @@ export function useElectronicsWorkbenchHost(
     let queuedReadiness: PendingOpticalObservation | null = null;
     const acceptAssetReadiness = (event: LedAssetReadiness) => {
       if (!currentSession()) return;
-      recordOpticalAssetReadiness(pending, event);
+      if (!recordOpticalAssetReadiness(pending, event)) return;
       const candidate = pending;
       if (!candidate || queuedReadiness === candidate) return;
       queuedReadiness = candidate;
@@ -915,8 +921,7 @@ export function useElectronicsWorkbenchHost(
         },
       };
       // Keep exactly the prior complete native vector alive until parent ACK.
-      setRollbackLedAssets(displayed?.ledAssets ?? null);
-      nativeOpticalPresentation.setObservation(next, true);
+      nativeOpticalPresentation.propose(next, displayed?.ledAssets ?? null);
     };
     const publishReady = (candidate: PendingOpticalObservation, ownsFrame?: () => boolean) => {
       const ready = () =>
@@ -1157,6 +1162,10 @@ export function useElectronicsWorkbenchHost(
         readHostHorizonMicroseconds: () => {
           return currentSession() && session?.active ? readHostHorizonMicroseconds() : null;
         },
+        readPreparationHorizonMicroseconds: () =>
+          currentSession() && session?.active && !simulationPacing.explicit
+            ? readHostHorizonMicroseconds(true)
+            : null,
         allowIdlePollCoalescing: () => opticsIdle && !!ledPresentation.displayedFrame,
         scheduleArduinoWake: (due, dispatch) =>
           hostWake.arm(
@@ -1297,29 +1306,8 @@ export function useElectronicsWorkbenchHost(
             simulationPacing.reanchor(horizon, Math.round(window.performance.now() * 1000));
           }
         },
-        onSerialProjection: (serial: readonly WorkbenchSerialProjection[]) => {
-          if (!currentSession() || (serial.length === 0 && previousSerial.length === 0)) return;
-          const [entry] = serial;
-          const [previous] = previousSerial;
-          if (
-            serial.length === 1 &&
-            previousSerial.length === 1 &&
-            entry &&
-            previous &&
-            entry.tx.length === 0 &&
-            previous.tx.length === 0 &&
-            entry.componentId === previous.componentId &&
-            entry.streamGeneration === previous.streamGeneration &&
-            entry.begun === previous.begun &&
-            entry.baudRate === previous.baudRate &&
-            entry.rxPendingBytes === previous.rxPendingBytes
-          )
-            return;
-
-          previousSerial = serial;
-          setArduinoSerialByBoard(
-            Object.fromEntries(serial.map((entry) => [entry.componentId, entry])),
-          );
+        onSerialProjection: (serial) => {
+          if (currentSession()) serialStore.accept(serial);
         },
         onFailure: fail,
       });
@@ -3905,7 +3893,10 @@ export function useElectronicsWorkbenchHost(
     runtimeInputBudget,
     setRuntimeSensorDistance,
     setRuntimeHcSr04EnvironmentSample,
-    arduinoSerialByBoard,
+    get arduinoSerialByBoard() {
+      return serialStore.read();
+    },
+    serialStore,
     sendArduinoSerialRx,
     get simulationTimeMs() {
       return (nativeOpticalPresentation.getSnapshot().committed?.frame.atMicroseconds ?? 0) / 1000;

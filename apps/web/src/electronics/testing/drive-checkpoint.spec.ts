@@ -139,6 +139,43 @@ it.each([false, true])(
   30000,
 );
 
+it.each(['swapped', 'loaded', 'echo'] as const)(
+  'rechecks actual signal wiring at servo edges (%s)',
+  (mode) => {
+    const circuit = fixture();
+    if (mode === 'loaded') {
+      // Third terminal on the signal, no longer a two-terminal scalar node.
+      circuit.connections.push({
+        id: 'extra',
+        from: { componentId: 'lift', terminal: 'signal' },
+        to: { componentId: 'uno', terminal: 'a3' },
+      });
+    } else {
+      const other = mode === 'swapped' ? 'd10' : 'd2';
+      for (const wire of circuit.connections)
+        for (const end of [wire.from, wire.to]) {
+          if (end.componentId === 'uno') {
+            if (end.terminal === 'd9') end.terminal = other;
+            else if (end.terminal === other) end.terminal = 'd9';
+          }
+        }
+    }
+    const step = compare(circuit);
+    expect(step(0).executionStatus).toBe('ready');
+    const first = step(43_331);
+    if (mode !== 'echo') expect(first.executionStatus).toBe('ready');
+    if (first.executionStatus === 'ready')
+      step(
+        42_127,
+        ['uno', 'serialRx', 'U'],
+        ['lineL', 'wiperPosition', 0.8],
+        ['lineL', 'wiperPosition', 0.15],
+        ['front', 'distanceMeters', 0.18],
+      );
+  },
+  15000,
+);
+
 it('retains the electrical fault if a bridge enable wire is removed', () => {
   const circuit = fixture();
   circuit.connections = circuit.connections.filter((w) => w.to.terminal !== 'ENB');

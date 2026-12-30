@@ -921,6 +921,35 @@ describe('shared workbench with a local project host', () => {
     expect(active.restart).not.toHaveBeenCalled();
   });
 
+  it('updates embedded Serial subscribers before a frame and skips identical TX', async () => {
+    const projectState = localProjectHost();
+    await act(async () => root.render(createElement(LocalHostProbe, { projectState })));
+    const before = workbench;
+    const active = worker();
+    const publish = () =>
+      act(async () =>
+        active.callbacks!.onSerialProjection!([
+          {
+            componentId: 'uno',
+            begun: true,
+            baudRate: 9600,
+            rxPendingBytes: 0,
+            tx: [{ sequence: 0, atMicroseconds: 1, text: 'ready' }],
+          },
+        ]),
+      );
+    await publish();
+    expect(workbench).not.toBe(before);
+    expect(workbench.arduinoSerialByBoard.uno?.tx[0]?.text).toBe('ready');
+    const printed = workbench;
+    await publish();
+    expect(workbench).toBe(printed);
+    await act(async () => active.callbacks!.onSerialProjection!([]));
+    expect(workbench).not.toBe(printed);
+    expect(workbench.arduinoSerialByBoard).toEqual({});
+    expect(active.restart).not.toHaveBeenCalled();
+  });
+
   it('keeps a local failure visible and resets the host without scheduling backend diagnostics', async () => {
     const projectState = localProjectHost();
     await act(async () => root.render(createElement(LocalHostProbe, { projectState })));
@@ -3045,8 +3074,10 @@ describe('mounted workbench LED temporal display', () => {
     }
 
     const tx = { ...last, tx: [{ sequence: 0, atMicroseconds: 1000, text: 'ready' }] };
+    const beforeTx = renders;
     await expectPublished([tx]);
     await expectPublished([{ ...tx, tx: [...tx.tx] }]);
+    expect(renders).toBe(beforeTx);
     await expectPublished([last]);
 
     const twoBoards = [idle, last];
