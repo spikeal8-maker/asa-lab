@@ -1,3 +1,4 @@
+import type { DrivePoint } from './studio-calibration.js';
 import { Body, Box, Cylinder, Quaternion, Sphere, Vec3, type Shape, type World } from 'cannon-es';
 import { createStudioAxle, type StudioChassis, type WheelSample } from './studio-actuators.js';
 import { assemblyInertia, chassisFrameHeight, type DriveAssembly } from './studio-dynamics.js';
@@ -22,9 +23,11 @@ export function buildDrive(
   engine: World,
   material: Body['material'],
   assembly?: DriveAssembly,
+  point?: DrivePoint,
 ) {
   const { robot, physics, initialPose: p, field } = source;
   const road = ROBOTICS_FIELD_SURFACES.find((s) => s.id === source.field.surface)!;
+  const friction = point?.grip ?? physics.tireFrictionCoefficient * road.gripMultiplier;
   const radius = robot.wheelRadiusMeters,
     track = robot.wheelTrackMeters,
     width = robot.wheelWidthMeters;
@@ -139,6 +142,7 @@ export function buildDrive(
             side,
             assembly?.motorSupplyVolt,
             chassis.mass / (2 * offsets.length),
+            point,
           )
         : undefined,
       load: 0,
@@ -287,7 +291,7 @@ export function buildDrive(
         : 0;
       wheel.compression = contact ? compression : 0;
       wheel.contact = contact;
-      const grip = wheel.load * physics.tireFrictionCoefficient * road.gripMultiplier;
+      const grip = wheel.load * friction;
       const command = wheel.side > 0 ? left : right;
       const fx = wheel.motor
         ? wheel.motor.force(

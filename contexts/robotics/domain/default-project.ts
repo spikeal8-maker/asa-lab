@@ -524,7 +524,22 @@ export function createInitialRoboticsProject(
 export function createStudioRoboticsProject(
   world = createRoboticsWorldV3Document('arena', 'spatial'),
 ): RoboticsProject {
-  const studioAssembly = { version: 1, selected: 'user', arms: {} } as const;
+  const studioAssembly = {
+    version: 1,
+    selected: 'user',
+    arms: {},
+    // Explicit in new projects only. Existing projects and supplied motor
+    // calibrations retain the exact drive model with which they were saved.
+    ...(!world.physics?.motors
+      ? {
+          rovers: {
+            user: { calibration: { motor: 'kit' as const } },
+            round: { calibration: { motor: 'kit' as const } },
+          },
+          ev3Calibration: { motor: 'kit' as const },
+        }
+      : {}),
+  } as const;
   return {
     ...createInitialRoboticsProject({ ...world, robot: studioRobotGeometry(studioAssembly) }),
     studioAssembly,

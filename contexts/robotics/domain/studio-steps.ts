@@ -34,6 +34,7 @@ export function* travel(
   chassis: ChassisDimensions | undefined,
   read: () => Feedback,
   clock: () => number,
+  leadSeconds = 0.097,
 ): Generator<readonly [number, number], void> {
   const turn = step.includes('right') || step.includes('left');
   const timed = step.endsWith('_s');
@@ -74,7 +75,7 @@ export function* travel(
       throw Error('Не удалось закончить движение. Проверьте колёса, препятствия и мощность.');
     // Allow 97 ms for drivetrain coast. Limit acceleration and approach speed.
     const velocity = (Math.max(0, left.rpm * l + right.rpm * r) * circumference) / 120;
-    const approach = Math.min(0.8 * Math.sqrt(1.9 * gap), (gap - velocity * 0.097) * 7);
+    const approach = Math.min(0.8 * Math.sqrt(1.9 * gap), (gap - velocity * leadSeconds) * 7);
     const ramp = Math.max(0.08, Math.min(1, (clock() - start) / 0.18));
     const rpm = Math.min(maxRpm * ramp, Math.max(1.25, (60 * approach) / circumference));
     yield [rpm * l, rpm * r];
@@ -89,6 +90,7 @@ export function* rotateWheel(
   maxRpm: number,
   read: () => Feedback['left'],
   clock: () => number,
+  leadSeconds = 0.097,
 ) {
   if (!Number.isFinite(angle) || Math.abs(angle) > 36000)
     throw Error('Задайте угол колеса в пределах 100 оборотов.');
@@ -113,7 +115,7 @@ export function* rotateWheel(
       );
     // One rpm is six degrees per second. Slow down before the target
     // using the measured speed and the same coast interval as travel().
-    const coast = Math.max(0, wheel.rpm * direction) * 6 * 0.097;
+    const coast = Math.max(0, wheel.rpm * direction) * 6 * leadSeconds;
     yield direction * Math.min(maxRpm, Math.max(0.8, ((remaining - coast) * 7) / 6));
   }
 }

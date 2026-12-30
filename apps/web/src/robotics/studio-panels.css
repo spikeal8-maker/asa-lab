@@ -2882,7 +2882,7 @@
   border-radius: 8px;
   padding: 8px;
 }
-.studio-v29 .studio-drive-settings .studio-calibration summary {
+.studio-v29 .studio-calibration summary {
   font-weight: 600;
   cursor: pointer;
   font-size: 12px;
@@ -2901,4 +2901,34 @@
 }
 .studio-v29 .studio-calibration button:disabled {
   opacity: 0.55;
+}
+
+.studio-v29 .studio-calibration {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-v29 .studio-calibration select {
+  max-width: 100%;
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.studio-v29 .studio-calibration output {
+  display: block;
+  margin: 6px 0;
+  padding: 6px 8px;
+  color: #23395f;
+  background: #e7eefb;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.studio-v29 .studio-calibration label.studio-limit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.studio-v29 .studio-calibration label.studio-limit input {
+  width: 16px;
+  height: 16px;
 }

@@ -347,7 +347,8 @@ describe('Load at the moving tool centre', () => {
   function pick(tool: 'gripper' | 'suction', massKg: number) {
     const base = project({ version: 1, selected: 'arm-parallel', arms: {} });
     const blank = createStudioEmptyField();
-    const shoulder = tool === 'suction' ? 70 : 60;
+    // Seat the lip on the 40 mm top. 70 degrees leaves a 1.17 mm air gap.
+    const shoulder = tool === 'suction' ? (Math.acos(0.045 / 0.135) * 180) / Math.PI : 60;
     const pose = (delta: number) => ({
       ...createManipulatorConfig('arm-parallel'),
       tool,

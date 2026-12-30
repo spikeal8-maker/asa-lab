@@ -620,6 +620,7 @@ interface Observations {
   rpm: number;
   /** Physical speed per unit duty for encoder plans only. */
   measuredRpm?: number | undefined;
+  leadSeconds?: number | undefined;
   powerForSpeed?: ((rpm: number, limit: number, loadNm: number) => number) | undefined;
   drive?: () => import('./studio-actuators.js').DriveSample | undefined;
   servo?: (degrees: number) => void;
@@ -999,6 +1000,7 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
               obs.chassis,
               feedback,
               () => now,
+              obs.leadSeconds,
             )) {
               if (obs.powerForSpeed && !type.endsWith('_s')) {
                 left = leftMotor(pair[0]);
@@ -1197,6 +1199,7 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
             encoderLimit(),
             () => feedback()[side],
             () => now,
+            obs.leadSeconds,
           )) {
             const command = motor(speed);
             if (side === 'left') left = command;

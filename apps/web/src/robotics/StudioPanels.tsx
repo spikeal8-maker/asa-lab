@@ -1,9 +1,5 @@
-import { nominalMotor } from '@asa-lab/robotics/document';
-import {
-  MOTOR_LIMITS,
-  type CalibratedMotor,
-  type MotorCalibration,
-} from '@asa-lab/robotics/world-document';
+import { MotorSettings } from './StudioDriveCalibration';
+import type { CalibratedMotor } from '@asa-lab/robotics/world-document';
 import { editableDimensions, finishes, fieldMaterialMass } from './studio-field-handles';
 import { legacySealedTop } from './studio-field-library';
 import { StudioChoice } from './StudioObservation';
@@ -349,102 +345,6 @@ const floorFinishes = [
   ['#ffffff', 'Белый'],
 ] as const;
 
-function MotorSettings({
-  model,
-  drive,
-  onDrive,
-}: {
-  model: CalibratedMotor;
-  drive: NonNullable<RoboticsWorldDocument['physics']>;
-  onDrive: (value: NonNullable<RoboticsWorldDocument['physics']>) => boolean;
-}) {
-  const saved = drive.motors?.[model];
-  const motor = saved ?? nominalMotor(model);
-  const title = model === 'user' ? 'TT' : model === 'round' ? 'N20' : 'EV3';
-  function change(patch?: Partial<MotorCalibration>) {
-    const { motors, ...other } = drive;
-    const updated = { ...motors };
-    if (patch) updated[model] = { ...motor, ...patch };
-    else delete updated[model];
-    return onDrive(Object.keys(updated).length ? { ...other, motors: updated } : other);
-  }
-  return (
-    <>
-      <label>
-        Когда мощность равна нулю
-        <select
-          aria-label="Остановка моторов"
-          value={drive.stopMode ?? 'brake'}
-          onChange={(e) =>
-            onDrive({ ...drive, stopMode: e.currentTarget.value === 'coast' ? 'coast' : 'brake' })
-          }
-        >
-          <option value="brake">Тормоз</option>
-          <option value="coast">Свободный ход</option>
-        </select>
-      </label>
-      <small>
-        {drive.stopMode === 'coast'
-          ? 'После команды «Стоп» робот катится по инерции и может скатиться с горки.'
-          : 'Моторы тормозят. На крутом или скользком склоне робот может съехать.'}
-      </small>
-      <details className="studio-calibration">
-        <summary>
-          Калибровка · {title}
-          {saved ? ' · свои значения' : ''}
-        </summary>
-        <small>
-          Параметры одного двигателя на выходном валу{' '}
-          {model === 'ev3' ? 'при штатном питании EV3' : 'при 6 В'}. Они применяются ко всем ведущим
-          колёсам этой модели.
-        </small>
-        <RoboticsNumberField
-          label="Холостой ход, об/мин"
-          value={motor.freeRpm}
-          {...MOTOR_LIMITS.freeRpm}
-          step={1}
-          onCommit={(freeRpm) => change({ freeRpm })}
-        />
-        <RoboticsNumberField
-          label="Момент остановки, мН·м"
-          value={motor.stallMilliNm}
-          {...MOTOR_LIMITS.stallMilliNm}
-          step={1}
-          onCommit={(stallMilliNm) => change({ stallMilliNm })}
-        />
-        <RoboticsNumberField
-          label="Предел тяги колеса, Н"
-          value={drive.maxWheelForceNewton}
-          min={0.01}
-          max={10}
-          step={0.1}
-          onCommit={(maxWheelForceNewton) => onDrive({ ...drive, maxWheelForceNewton })}
-        />
-        <small>
-          Предел тяги действует на все модели в проекте. Сцепление с полем может ограничить тягу ещё
-          сильнее.
-        </small>
-        <small>
-          Возьмите значения из паспорта мотор-редуктора или из измерений. Для 1 Н·м введите 1000
-          мН·м.
-        </small>
-        <button type="button" disabled={!saved} onClick={() => change()}>
-          Вернуть параметры {title}
-        </button>
-      </details>
-      <RoboticsNumberField
-        label="Сцепление шин"
-        min={0}
-        max={1}
-        step={0.05}
-        value={drive.tireFrictionCoefficient}
-        onCommit={(tireFrictionCoefficient) => onDrive({ ...drive, tireFrictionCoefficient })}
-      />
-      <small>При 0 колёса буксуют, при 1 сцепление максимально для выбранного покрытия.</small>
-    </>
-  );
-}
-
 export function StudioFieldOptions({
   guides,
   onGuides,
@@ -458,6 +358,8 @@ export function StudioFieldOptions({
   onPlaceStart,
   drive,
   motorModel,
+  assembly,
+  onAssembly,
   onDrive,
   onSound,
   sound,
@@ -482,6 +384,8 @@ export function StudioFieldOptions({
   onStart: (pose: RoboticsWorldDocument['initialPose']) => boolean;
   onPlaceStart: () => void;
   drive: RoboticsWorldDocument['physics'];
+  assembly?: StudioAssemblyDocument | undefined;
+  onAssembly?: ((value: StudioAssemblyDocument) => boolean) | undefined;
   motorModel?: CalibratedMotor | undefined;
   onDrive: (next: NonNullable<RoboticsWorldDocument['physics']>) => boolean;
   onSound: (enabled: boolean) => void;
@@ -856,8 +760,16 @@ export function StudioFieldOptions({
                 onCommit={(driveMismatch) => onDrive({ ...drive, driveMismatch })}
               />
             )}
-            {drive.driveMode !== 'ideal' && motorModel && (
-              <MotorSettings key={motorModel} drive={drive} model={motorModel} onDrive={onDrive} />
+            {drive.driveMode !== 'ideal' && motorModel && assembly && onAssembly && (
+              <MotorSettings
+                key={motorModel + (assembly.garage?.active ?? '')}
+                assembly={assembly}
+                onAssembly={onAssembly}
+                surface={field.surface ?? 'wood'}
+                drive={drive}
+                model={motorModel}
+                onDrive={onDrive}
+              />
             )}
             <small>
               {drive.driveMode === 'ideal'

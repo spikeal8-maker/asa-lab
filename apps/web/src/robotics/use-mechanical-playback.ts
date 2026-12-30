@@ -1,3 +1,4 @@
+import { assemblyPoint } from './studio-calibration';
 import { parseStudioProgram, studioKeyCode } from './studio-text';
 import { armExecutable, checkArmInputs } from './studio-program-dock';
 import { readArmSensor } from './studio-arm-sensors';
@@ -149,6 +150,7 @@ export function createPusherSession(project: RoboticsProject) {
     project.world,
     project.world.physicsProfile === 'rigid-body-3d-v1' ? 'user' : undefined,
     poweredChassis(project),
+    assemblyPoint(assembly, project.world.physics, project.world.field.surface),
   );
   if (!runtime.sweepUpperServo) throw new Error('Откройте поле с расширенной физикой.');
   let state = runtime.read(),
@@ -305,10 +307,12 @@ export function createMechanicalSession(
       if (!value) throw Error('Для этой программы установите датчик линии № ' + (index + 1) + '.');
       return value;
     };
+    const point = assemblyPoint(assembly, world.physics, world.field.surface);
     const runtime = createRoboticsRuntime(
       world,
       model === 'ev3' || model === 'round' || model === 'user' ? model : undefined,
       dynamics,
+      point,
     );
     let liftCommand: number | undefined;
     let servoAngle = rover?.servoAngle ?? 0,
@@ -318,6 +322,20 @@ export function createMechanicalSession(
     const interlock = ping && drivesWheels(ws);
     const motorPhysics =
       world.physicsProfile === 'rigid-body-3d-v1' || world.physicsProfile === 'rigid-body-2d-v1';
+    const massPerMotor = world.physics
+      ? dynamics
+        ? (usesAssemblyMass(world.physics) ? dynamics.mass : world.physics.robotMassKg) /
+          (2 * (dynamics.axleOffsets?.length ?? 1))
+        : world.physics.robotMassKg / 2
+      : 0;
+    // Reflected inertia m*r² divided by the torque/speed slope, plus drive lag.
+    // Only the approach controller anticipates braking. No pose correction.
+    const leadSeconds =
+      point && !point.legacy && point.stallMilliNm > 0
+        ? 0.08 +
+          (massPerMotor * world.robot.wheelRadiusMeters ** 2 * ((point.freeRpm * Math.PI) / 30)) /
+            (point.stallMilliNm / 1000)
+        : undefined;
     const powerForSpeed =
       motorPhysics &&
       (model === 'ev3' ||
@@ -326,15 +344,15 @@ export function createMechanicalSession(
         ? studioPowerForSpeed(
             model,
             dynamics?.motorSupplyVolt ?? 0,
-            dynamics
-              ? (usesAssemblyMass(world.physics) ? dynamics.mass : world.physics.robotMassKg) /
-                  (2 * (dynamics.axleOffsets?.length ?? 1))
-              : world.physics.robotMassKg / 2,
+            massPerMotor,
             world.robot.wheelRadiusMeters,
             world.physics.driveMode === 'ideal',
-            ROBOTICS_FIELD_SURFACES.find((s) => s.id === world.field.surface)
-              ?.resistanceMultiplier ?? 1,
-            world.physics.motors?.[model],
+            point
+              ? point.rolling / 0.025
+              : (ROBOTICS_FIELD_SURFACES.find((s) => s.id === world.field.surface)
+                  ?.resistanceMultiplier ?? 1),
+            point ?? world.physics.motors?.[model],
+            !!point && !point.legacy,
           )
         : undefined;
     const sampleField = () =>
@@ -354,6 +372,7 @@ export function createMechanicalSession(
     if (initialError) throw new Error(initialError);
     const machine = createLessonMachine(ws, {
       powerForSpeed,
+      leadSeconds,
       allowKeyBindings: !arm && 'standalone' in program && program.standalone === true,
       holdOutputs:
         program && 'holdOutputs' in program && program.holdOutputs
@@ -389,7 +408,7 @@ export function createMechanicalSession(
         powerForSpeed &&
         world.physics?.driveMode !== 'ideal' &&
         (model === 'user' || model === 'round' || model === 'ev3')
-          ? world.physics?.motors?.[model]?.freeRpm
+          ? point?.freeRpm || world.physics?.motors?.[model]?.freeRpm
           : undefined,
       rpm: model === 'ev3' || model === 'round' || model === 'user' ? STUDIO_MOTION_RPM[model] : 0,
       ...(arm
