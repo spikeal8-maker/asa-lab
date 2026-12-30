@@ -24,6 +24,7 @@ import {
   evaluateSimulationWorkerRequestBatched,
 } from '../simulation-worker-evaluator';
 import { SimulationWorkerError } from '../simulation-failure';
+import { createLiveHostClock } from '../worker-clock';
 import { LedTemporalPresentation, classroomRequestedHorizon } from '../led-temporal-presentation';
 
 const circuit: SchematicDocument = {
@@ -2405,12 +2406,12 @@ describe('Electronics canonical Worker controller', () => {
       };
       const start = displayWithPot(0.5);
       controller.start('elapsed', start, {
-        liveClock: {
+        liveClock: createLiveHostClock({
           enabled: () => mode !== 'manual',
           elapsed: () => host,
           wiperTime: () => sample,
           wiperOrder: () => order,
-        },
+        }),
         readHostHorizonMicroseconds: () => host,
         onCommittedHorizon: (at) => {
           history.push(at);

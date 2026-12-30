@@ -19,7 +19,7 @@ import {
   workerFailure,
 } from './simulation-failure';
 import { ElectronicsSimulationWorkerClient } from './simulation-worker-client';
-import { GestureTimeline, clockWindow, type LiveHostClock } from './worker-clock';
+import type { LiveHostClock } from './worker-clock';
 import type { SimulationClockDelivery } from './simulation-worker-protocol';
 import {
   acknowledgedArduinoWake,
@@ -145,7 +145,9 @@ export class ElectronicsLiveSimulationWorkerController {
   private publishedInputBudget: LiveSimulationInputBudget | null = null;
   private lastInputEventAtMicroseconds = -1;
   private readonly pointerTiming = new LivePointerTiming();
-  private readonly gestures = new GestureTimeline();
+  private get gestures() {
+    return this.callbacks?.liveClock?.gestures;
+  }
   private horizonOffsetMicroseconds = 0;
   private acknowledgedWake: ArduinoWake | null = null;
   private balancedWakeDeadline: number | null = null;
@@ -229,10 +231,8 @@ export class ElectronicsLiveSimulationWorkerController {
     );
     const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     const eventAtMicroseconds = Math.max(committed + 1, this.lastInputEventAtMicroseconds + 1);
-    let events = this.gestures.acknowledge(
-      timedRuntimeEvents(previousDocument, document, eventAtMicroseconds),
-      this.callbacks?.liveClock,
-    );
+    let events = timedRuntimeEvents(previousDocument, document, eventAtMicroseconds);
+    if (this.gestures) events = this.gestures.acknowledge(events, this.callbacks?.liveClock);
     this.refreshOnReceipt = !this.paused && !events.length ? {} : null;
     if (this.inputTiming === 'pointer' && events.length) {
       const sample =
@@ -279,12 +279,14 @@ export class ElectronicsLiveSimulationWorkerController {
   }
 
   private gestureTime(at: number, id: string) {
-    return this.gestures.place(
-      at,
-      id,
-      this.committedHorizonMicroseconds,
-      this.observationWindowMicroseconds,
-      this.lastInputEventAtMicroseconds + 1,
+    return (
+      this.gestures?.place(
+        at,
+        id,
+        this.committedHorizonMicroseconds,
+        this.observationWindowMicroseconds,
+        this.lastInputEventAtMicroseconds + 1,
+      ) ?? at
     );
   }
 
@@ -307,7 +309,7 @@ export class ElectronicsLiveSimulationWorkerController {
       this.timedState.continuation?.clockProfileId !== 'electrothermal-v1'
     )
       return;
-    const horizon = this.gestures.admit(
+    const horizon = clock.gestures.admit(
       document,
       id,
       position,
@@ -424,7 +426,7 @@ export class ElectronicsLiveSimulationWorkerController {
   /** A host transition drops obsolete wall demand, never input/continuation work. */
   reanchorHostDemand(): void {
     this.hostDemandRevision++;
-    this.gestures.reanchor();
+    this.gestures?.reanchor();
     this.refreshOnReceipt = null;
     this.pointerTiming.clearTravel();
     this.balancedWakeDeadline = null;
@@ -513,7 +515,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.acknowledgedWake = null;
     this.balancedWakeDeadline = null;
     this.timedState = resetElectronicsTimedState();
-    this.gestures.reset();
+    this.gestures?.reset();
     this.dispatchedDocument = null;
     this.heldAdvance = null;
     this.continuationTarget = null;
@@ -904,13 +906,14 @@ export class ElectronicsLiveSimulationWorkerController {
     const mixed =
       fullWindow &&
       (scan || document.components.some((c) => c.componentTypeId === 'l298n-motor-driver'));
-    const { clockEnd, warmThrough } = clockWindow(
-      mixed ? this.callbacks?.liveClock : undefined,
-      !!scan,
-      this.horizonOffsetMicroseconds,
-      target.requestedHorizonMicroseconds,
-      COMPLETE_OBSERVATION_WINDOW_MICROSECONDS,
-    );
+    const clock = mixed ? this.callbacks?.liveClock : undefined;
+    const { clockEnd, warmThrough } =
+      clock?.window(
+        !!scan,
+        this.horizonOffsetMicroseconds,
+        target.requestedHorizonMicroseconds,
+        COMPLETE_OBSERVATION_WINDOW_MICROSECONDS,
+      ) ?? {};
     if (!isCurrent()) return;
     if (
       scan &&

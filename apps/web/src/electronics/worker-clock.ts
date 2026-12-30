@@ -14,12 +14,24 @@ import type {
 } from './workbench-runtime-controls';
 import type { ElectronicsLiveSimulationWorkerController } from './live-simulation-worker-controller';
 
-export interface LiveHostClock {
+interface ClockSource {
   enabled(): boolean;
   elapsed(): number | null;
   wiperTime(componentId: string): number | undefined;
   wiperOrder(componentId: string): number | undefined;
 }
+
+// The read-only viewer shares the controller but never imports the editor
+// clock or its mutable pointer history. Each editor run owns a new timeline.
+export function createLiveHostClock(source: ClockSource) {
+  return {
+    ...source,
+    gestures: new GestureTimeline(),
+    window: (scan: boolean, offset: number, mid: number, step: number) =>
+      clockWindow(source, scan, offset, mid, step),
+  };
+}
+export type LiveHostClock = ReturnType<typeof createLiveHostClock>;
 
 export type RuntimeGesture = RuntimeComponentOverride & {
   readonly sampledAt?: number;
@@ -69,7 +81,7 @@ export class WorkbenchClock {
   };
 
   session(active: () => boolean): LiveHostClock {
-    return {
+    return createLiveHostClock({
       enabled: () => active() && !!this.mode && !this.pace.explicit,
       elapsed: () => this.read(true),
       wiperOrder: (id) => (this.overrides[id] as RuntimeGesture | undefined)?.order,
@@ -85,7 +97,7 @@ export class WorkbenchClock {
           return;
         return Math.round((sample.sampledAt - start) * 1000);
       },
-    };
+    });
   }
 
   observe(profile: string | undefined, history?: ElectronicsLedTemporalObservation) {
@@ -129,14 +141,8 @@ export class WorkbenchClock {
   }
 }
 
-export function clockWindow(
-  clock: LiveHostClock | undefined,
-  scan: boolean,
-  offset: number,
-  mid: number,
-  step: number,
-) {
-  const elapsed = clock?.enabled() ? clock.elapsed() : null;
+function clockWindow(clock: ClockSource, scan: boolean, offset: number, mid: number, step: number) {
+  const elapsed = clock.enabled() ? clock.elapsed() : null;
   const wall = elapsed !== null && Number.isSafeInteger(elapsed) ? elapsed - offset : 0;
   const next = mid + step;
   // A cold drive delivers one observation and prepares one. A warm
@@ -152,7 +158,7 @@ export function clockWindow(
 }
 
 /** The live input timeline is per generation. It is never serialized into the project. */
-export class GestureTimeline {
+class GestureTimeline {
   private readonly liveWipers = new Map<string, { position: number; order: number }>();
   private lastGesture: { id: string; sample: number; placed: number } | undefined;
   reset() {
@@ -162,7 +168,7 @@ export class GestureTimeline {
   reanchor() {
     this.lastGesture = undefined;
   }
-  acknowledge(events: ElectronicsTimedInputEvent[], clock?: LiveHostClock) {
+  acknowledge(events: ElectronicsTimedInputEvent[], clock?: ClockSource) {
     // The canvas can render an older position while a newer gesture is already
     // on the input timeline. Acknowledge the render without sending it twice.
     if (this.liveWipers.size && events.length)
@@ -205,7 +211,7 @@ export class GestureTimeline {
     position: number,
     at: number,
     order: number,
-    clock: LiveHostClock,
+    clock: ClockSource,
     offset: number,
   ) {
     if (

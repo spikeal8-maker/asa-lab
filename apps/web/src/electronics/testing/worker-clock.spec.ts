@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import type { ElectronicsLedTemporalObservation } from '@asa-lab/electronics/engine';
 import { LedTemporalPresentation } from '../led-temporal-presentation';
 import { SimulationPacing } from '../simulation-pacing';
-import { clockWindow, WorkbenchClock } from '../worker-clock';
+import { createLiveHostClock, WorkbenchClock } from '../worker-clock';
 
 it('keeps scan time independent of paint and restores the optical ceiling for a mixed LED and explicit playback', () => {
   const now = vi.spyOn(window.performance, 'now').mockReturnValue(500);
@@ -50,12 +50,12 @@ it.each([
 ] as const)(
   'uses only elapsed time for scan=%s at %i including an offset',
   (scan, elapsed, clockEnd, warmThrough) => {
-    const clock = {
+    const clock = createLiveHostClock({
       enabled: () => true,
       elapsed: () => elapsed,
       wiperTime: () => undefined,
       wiperOrder: () => undefined,
-    };
-    expect(clockWindow(clock, scan, 2000, 50000, 25000)).toEqual({ clockEnd, warmThrough });
+    });
+    expect(clock.window(scan, 2000, 50000, 25000)).toEqual({ clockEnd, warmThrough });
   },
 );
