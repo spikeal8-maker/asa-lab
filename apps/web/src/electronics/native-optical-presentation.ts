@@ -301,7 +301,30 @@ export class NativeOpticalPresentation {
     if (assets.size) this.setPreparation({ token: `preflight:${nextSequence()}`, assets });
   }
 
+  private assetsAlreadyMounted(assets: ReadonlyMap<string, string>): boolean {
+    const { committed, observation, rollback } = this.snapshot;
+    if (!committed || committed !== observation || rollback || !assets.size) return false;
+    for (const [id, asset] of assets) {
+      const lease = committed.ledAssets.get(id);
+      if (
+        lease?.status !== 'ready' ||
+        lease.componentId !== id ||
+        !lease.isCurrent() ||
+        (lease.asset !== asset && !lease.isResident?.(asset))
+      )
+        return false;
+    }
+    return true;
+  }
   setPreparation(preparation: NativeOpticalSnapshot['preparation']) {
+    // Only speculative requests can reuse hidden images. Every display token
+    // still goes through native readiness, joint layout and acknowledgement.
+    if (
+      preparation?.token.startsWith('native:') &&
+      !this.snapshot.preparation?.token.startsWith('native:') &&
+      this.assetsAlreadyMounted(preparation.assets)
+    )
+      return;
     this.update({ preparation });
   }
   setRollback(rollback: NativeOpticalSnapshot['rollback']) {

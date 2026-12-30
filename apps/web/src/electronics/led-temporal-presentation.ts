@@ -753,7 +753,12 @@ export class LedTemporalPresentation {
             confirmedIdleUntil > due + FAST_PHASE_MICROSECONDS)) &&
         this.c.size === 1 &&
         frame.atMicroseconds === target &&
-        this.waitForPaint(target, wallMicroseconds, 'raf')
+        this.waitForPaint(
+          target,
+          wallMicroseconds,
+          'raf',
+          confirmedIdleUntil !== undefined && confirmedIdleUntil > due + FAST_PHASE_MICROSECONDS,
+        )
       ) {
         this.paintDeferred = true;
         return null;
@@ -894,7 +899,12 @@ export class LedTemporalPresentation {
   }
 
   /** A held phase must be confirmed by every LED and the onboard indicator. */
-  private waitForPaint(target: number, wall: number, path: 'offer' | 'raf'): boolean {
+  private waitForPaint(
+    target: number,
+    wall: number,
+    path: 'offer' | 'raf',
+    idleNextFrame = false,
+  ): boolean {
     const shown = this.j;
     if (
       !shown ||
@@ -971,6 +981,23 @@ export class LedTemporalPresentation {
       this.i !== this.elapsedAckSlot &&
       this.pulse?.paintTail !== undefined;
     const lateBy = wall - transitionWall;
+    // A between-frame commit can wait almost a frame for its first paint.
+    // In a repeating blink this can systematically clip one level. Round
+    // to the closer visible refresh only with confirmed coverage of the
+    // successor. Unknown or brief successors still use their first slot.
+    if (
+      idleNextFrame &&
+      !first &&
+      this.i === this.elapsedAckSlot &&
+      this.firstRafAfterCommit !== null &&
+      this.pulse?.paintTail !== undefined &&
+      to - from >= 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
+      to - from <= HISTORY_MICROSECONDS &&
+      elapsed + FAST_PHASE_MICROSECONDS / 2 < to - from &&
+      elapsed + 2 * FAST_PHASE_MICROSECONDS >= to - from &&
+      lateBy + slotCost < FAST_PHASE_MICROSECONDS / 2
+    )
+      return true;
     if (
       path === 'raf' &&
       established &&

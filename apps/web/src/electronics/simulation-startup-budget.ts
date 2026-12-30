@@ -1,6 +1,58 @@
-import { startTransition } from 'react';
+import { startTransition, useSyncExternalStore } from 'react';
+import type { SimulationRuntimeStatus } from './use-workbench-project-state';
 import { LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS } from './led-temporal-presentation';
 import { SimulationFailure } from './simulation-failure';
+
+// Readiness belongs to the toolbar, the leave guard and the save scheduler.
+// Confirming the Worker must not rerender the stage during the first LED cycle.
+export function createSimulationReadiness() {
+  let phase: SimulationRuntimeStatus = 'stopped';
+  let pending = false;
+  const listeners = new Set<() => void>();
+  const read = () => (pending && phase === 'running' ? 'starting' : phase);
+  const notify = (before: SimulationRuntimeStatus) => {
+    if (read() !== before) for (const listener of [...listeners]) listener();
+  };
+  return {
+    get current() {
+      return phase;
+    },
+    read,
+    set(
+      next: SimulationRuntimeStatus | ((value: SimulationRuntimeStatus) => SimulationRuntimeStatus),
+    ) {
+      const before = read();
+      phase = typeof next === 'function' ? next(phase) : next;
+      if (phase === 'stopped') pending = false;
+      notify(before);
+    },
+    setPending(value: boolean) {
+      const before = read();
+      pending = value;
+      notify(before);
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+const ignoreStatus = () => () => {};
+export function useSimulationReadiness(controller: {
+  readonly simulationReadiness?: ReturnType<typeof createSimulationReadiness> | undefined;
+  readonly simulationStatus: SimulationRuntimeStatus;
+}) {
+  const port = controller.simulationReadiness;
+  const fallback = () => controller.simulationStatus;
+  return useSyncExternalStore(
+    port?.subscribe ?? ignoreStatus,
+    port?.read ?? fallback,
+    port?.read ?? fallback,
+  );
+}
 
 /**
  * Budget for first accepted simulation frame, not for physical/model time.

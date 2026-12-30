@@ -76,8 +76,8 @@ function blink(delay: number) {
       session.dispose();
     }
   }
-  function frame(start: number, end: number) {
-    const next = presenter.prepareFrame(start, undefined, true);
+  function frame(start: number, end: number, idleUntil?: number) {
+    const next = presenter.prepareFrame(start, idleUntil, true);
     if (next) expect(presenter.acknowledgeFrame(next, start)).toBe(true);
     presenter.finishOpticalFrame(end);
     presenter.confirmVisiblePulse(presenter.displayedFrame!, end);
@@ -206,5 +206,35 @@ it.each([
       expect(frame(419_200, 420_400)).toBe(true);
     }
     expect(presenter.reanchorCount).toBe(0);
+  },
+);
+
+it.each([
+  [300_009, 203_600, false],
+  [undefined, 203_600, true],
+  [210_000, 203_600, true],
+  [300_009, 212_000, true],
+] as const)(
+  'protects the visible part of a reserved level when idle through %s at %i',
+  (idleUntil, now, high) => {
+    const { accept, reserve, frame, presenter } = blink(100);
+    reserve(2, 7_300);
+    expect(frame(21_300, 22_000)).toBe(true);
+    for (const t of [38_000, 54_000, 71_000, 87_000, 104_000]) {
+      accept(Math.min(t - 1000, 99_000), t - 500);
+      expect(frame(t, t + 400)).toBe(true);
+    }
+    reserve(100_004, 107_100);
+    for (const t of [120_900, 137_000, 154_000, 170_200, 187_600]) {
+      accept(t - 1000, t - 500);
+      expect(frame(t, t + 300)).toBe(false);
+    }
+    accept(200_007, 203_200);
+    expect(frame(now, now + 600, idleUntil)).toBe(high);
+    if (!high) {
+      expect(presenter.presentedMicroseconds).toBeLessThan(200_007);
+      expect(frame(220_700, 221_000, idleUntil)).toBe(true);
+      expect(presenter.presentedMicroseconds).toBe(200_007);
+    }
   },
 );

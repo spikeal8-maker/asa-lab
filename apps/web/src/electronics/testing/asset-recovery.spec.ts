@@ -1412,6 +1412,60 @@ describe('resident LED body preparation and joint DOM commit', () => {
     expect(f.images()).toHaveLength(2);
   });
 
+  it('recognizes a loaded hidden slot without reactivating its old display token', async () => {
+    const f = fixture();
+    const high = { token: 'first', asset: f.asset(70) };
+    const dark = { token: 'second', asset: f.asset(0) };
+    await f.render({ prepared: high });
+    const image = f.imageFor(high.asset);
+    await f.load(f.imageFor(dark.asset));
+    await f.load(image);
+    const previous = f.ready(high.token);
+    await f.render({ brightness: 70, committed: previous });
+    await f.render({ prepared: dark });
+    const current = f.ready(dark.token);
+    await f.render({ brightness: 0, committed: current });
+    expect(previous.isCurrent()).toBe(false);
+    expect(current.isResident?.(high.asset)).toBe(true);
+    expect(current.isResident?.(f.asset(40))).toBe(false);
+    expect(current.isActive()).toBe(true);
+    expect(previous.isActive()).toBe(false);
+
+    image.setAttribute('href', high.asset + '?other');
+    image.setAttribute('href', high.asset);
+    expect(current.isResident?.(high.asset)).toBe(false);
+    await f.load(image);
+    expect(current.isResident?.(high.asset)).toBe(true);
+    expect(previous.isCurrent()).toBe(false);
+    await f.render({ prepared: { token: 'third', asset: high.asset } });
+    const fresh = f.ready('third');
+    expect(fresh.element).toBe(image);
+    expect(fresh.isActive()).toBe(false);
+    await f.render({ brightness: 70, committed: fresh });
+    expect(fresh.isActive()).toBe(true);
+  });
+
+  it('requires warmup for a pending, failed or replaced hidden image', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    await f.render({ prepared: { token: 'dark', asset: f.asset(0) } });
+    await f.load(f.imageFor(f.asset(0)));
+    const dark = f.ready('dark');
+    const asset = f.asset(70);
+    await f.render({ committed: dark, prepared: { token: 'native:1', asset } });
+    const image = f.imageFor(asset);
+    expect(dark.isResident?.(asset)).toBe(false);
+    await f.load(image);
+    expect(dark.isResident?.(asset)).toBe(true);
+    await act(async () => nativeCallback(image, 'error')());
+    expect(dark.isResident?.(asset)).toBe(false);
+    expect(dark.isActive()).toBe(true);
+    await f.render({ id: 'other', prepared: undefined, committed: undefined });
+    expect(image.isConnected).toBe(false);
+    expect(dark.isCurrent()).toBe(false);
+    expect(dark.isResident?.(asset)).toBe(false);
+  });
+
   it('recovers the visible LED and the selected silhouette without giving its copy a lease', async () => {
     const probes: string[] = [];
     class RetryImage {

@@ -2,6 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
+import { createSimulationReadiness } from '../simulation-startup-budget';
 import { WorkbenchHeader } from '../WorkbenchHeader';
 import { NativeOpticalPresentation } from '../native-optical-presentation';
 import type { ElectronicsWorkbenchController } from '../use-electronics-workbench';
@@ -22,6 +23,52 @@ afterEach(async () => {
 });
 
 describe('mounted production WorkbenchHeader committed time', () => {
+  it('updates the start button and restarts without rendering the stage parent again', async () => {
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    const status = createSimulationReadiness();
+    status.set('starting');
+    const controller = {
+      projectTitle: 'Проверка запуска',
+      saveStatus: 'saved',
+      simulationRunning: true,
+      simulationReadiness: status,
+      get simulationStatus() {
+        return status.read();
+      },
+      nativeOpticalPresentation: new NativeOpticalPresentation(),
+      activeWireColor: '#e3212b',
+    } as unknown as ElectronicsWorkbenchController;
+    let renders = 0;
+    function Parent() {
+      renders++;
+      return createElement(WorkbenchHeader, {
+        controller,
+        user: { id: 'pupil-time', displayName: 'Ученик', email: '' },
+        view: 'breadboard',
+        notesOpen: false,
+        codeOpen: false,
+        onBack: noop,
+        onViewChange: noop,
+        onToggleNotes: noop,
+        onToggleCode: noop,
+        onToggleLibrary: noop,
+        onOpenShare: noop,
+        onExportView: noop,
+      });
+    }
+    await act(async () => root!.render(createElement(Parent)));
+    const button = host.querySelector('[data-simulation-status]')!;
+    expect(button.getAttribute('data-simulation-status')).toBe('starting');
+    act(() => status.set('running'));
+    expect(button.getAttribute('data-simulation-status')).toBe('running');
+    act(() => status.setPending(true));
+    expect(button.getAttribute('data-simulation-status')).toBe('starting');
+    act(() => status.setPending(false));
+    expect(button.getAttribute('data-simulation-status')).toBe('running');
+    expect(renders).toBe(1);
+  });
+
   it('floors only the displayed seconds across rollovers and long durations', async () => {
     host = document.body.appendChild(document.createElement('div'));
     root = createRoot(host);

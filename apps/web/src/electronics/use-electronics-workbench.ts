@@ -232,7 +232,8 @@ export type ElectronicsWorkbenchProjectHost = Pick<
   | 'resetSimulation'
   | 'checkpoint'
   | 'renameProject'
->;
+> &
+  Partial<Pick<ReturnType<typeof useWorkbenchProjectState>, 'simulationReadiness'>>;
 
 export interface ElectronicsWorkbenchHostOptions {
   /** Only the full electronics editor can replace an empty scene with a build. */
@@ -388,7 +389,9 @@ export function useElectronicsWorkbenchHost(
   // Host demand is not a new electrical frame. Keep the clock out of React
   // state so a pending Worker does not redraw the whole editor every 10 ms.
   const requestedHorizonMicrosecondsRef = useRef(0);
-  const [generationPending, setGenerationPending] = useState(false);
+  const [generationPending, setLocalPending] = useState(false);
+  const { simulationReadiness } = projectState;
+  const setGenerationPending = simulationReadiness?.setPending ?? setLocalPending;
   const [simulationMessage, setSimulationMessage] = useState<SimulationStatusMessage | null>(null);
   // The presenter belongs to this mounted workbench. Do not construct a new,
   // discarded history owner on every React render.
@@ -1368,6 +1371,7 @@ export function useElectronicsWorkbenchHost(
     projectId,
     reportSimulationDiagnostics,
     runtimeInputEventLimit,
+    setGenerationPending,
     setNotice,
     simulationRunning,
   ]);
@@ -3915,7 +3919,13 @@ export function useElectronicsWorkbenchHost(
     get committedSimulationTimeMs() {
       return nativeOpticalPresentation.readClock() / 1000;
     },
-    simulationStatus: simulationRunning && generationPending ? 'starting' : simulationStatus,
+    simulationReadiness,
+    get simulationStatus() {
+      return (
+        simulationReadiness?.read() ??
+        (simulationRunning && generationPending ? 'starting' : simulationStatus)
+      );
+    },
     simulationMessage:
       !simulationRunning && stoppedPreflight.error
         ? simulationFailureMessage(stoppedPreflight.error)

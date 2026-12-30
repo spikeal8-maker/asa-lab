@@ -68,6 +68,8 @@ export interface LedAssetReadiness extends LedAssetPreparation {
   readonly element: SVGImageElement;
   readonly bindingRevision: number;
   readonly status: 'ready' | 'error' | 'invalidated';
+  /** Hidden resources on this owner can skip warmup, never a timed frame lease. */
+  readonly isResident?: ((asset: string) => boolean) | undefined;
   readonly isCurrent: () => boolean;
   readonly isActive: () => boolean;
 }
@@ -682,6 +684,7 @@ export function createMountedLedAssetBinding(changed: () => void) {
       request: LedAssetPreparation,
       componentId: string,
       requestIsCurrent: () => boolean,
+      isResident?: (asset: string) => boolean,
     ): LedAssetReadiness | null {
       flushMutations();
       if (!element || !loaded || failed || asset !== request.asset || !connected()) return null;
@@ -708,6 +711,7 @@ export function createMountedLedAssetBinding(changed: () => void) {
         element: leasedElement,
         bindingRevision: leasedRevision,
         status: 'ready',
+        isResident,
         isCurrent,
         isActive: () =>
           isCurrent() &&
@@ -848,6 +852,15 @@ function OwnerPreparedLedImage({
     const state = bindings.current.get(0)?.state();
     return state?.asset === offAsset && state.loaded && !state.failed;
   }, [offAsset]);
+  const isResident = useCallback((requested: string) => {
+    // Read the bounded mounted pool directly. state() flushes intervening href
+    // mutations and rejects disconnected nodes, even after an A → B → A change.
+    for (const binding of bindings.current.values()) {
+      const state = binding.state();
+      if (state?.asset === requested && state.loaded && !state.failed) return true;
+    }
+    return false;
+  }, []);
   const requestIsCurrent = useCallback(
     (request: LedAssetPreparation, owner: string) => {
       const live = current.current;
@@ -987,6 +1000,7 @@ function OwnerPreparedLedImage({
           live.componentId,
           () =>
             issued.current.get(request.token) === lease && requestIsCurrent(request, componentId),
+          isResident,
         );
         if (!lease) return;
         issued.current.set(request.token, lease);
@@ -1021,6 +1035,7 @@ function OwnerPreparedLedImage({
     asset,
     committed,
     componentId,
+    isResident,
     offAsset,
     offReady,
     onReadiness,
