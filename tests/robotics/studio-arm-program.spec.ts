@@ -72,19 +72,30 @@ it('keeps existing projects editable and rejects wheel commands and invalid cloc
   for (const time of [-1, NaN, Infinity])
     expect(() => createStudioArmPlayback(authored)(time)).toThrow();
 });
-it('validates attachment to a given mechanism, finite joint limits and a bounded total duration', () => {
+it('validates attachment to a given mechanism, finite joint limits and each step of a long program', () => {
   const valid = { 'arm-parallel': [keyframe] };
   expect(parseStudioArmProgram(valid)).toEqual(valid);
   expect(() => parseStudioArmProgram({ 'arm-articulated': track })).toThrow();
   expect(() => parseStudioArmProgram({ unknown: track })).toThrow();
   expect(() => parseStudioArmProgram({ 'arm-parallel': Array(41).fill(keyframe) })).toThrow();
-  expect(() =>
-    parseStudioArmProgram({ 'arm-parallel': Array(5).fill({ ...keyframe, durationMs: 10000 }) }),
-  ).toThrow();
+  const long = {
+    'arm-parallel': Array.from({ length: 5 }, (_, i) => ({
+      ...keyframe,
+      angles: [i * 10, 10, 30, 40],
+      durationMs: 10000,
+    })),
+  };
+  expect(parseStudioArmProgram(long)).toEqual(long);
+  const run = createStudioArmPlayback({ ...authored, armProgram: long });
+  expect(run(45).finished).toBe(false);
+  expect(run(45).assembly.arms['arm-parallel']?.angles[0]).toBe(35);
+  expect(run(50).assembly.arms['arm-parallel']?.angles[0]).toBe(40);
+  expect(run(50).finished).toBe(true);
   for (const bad of [
     { angles: [0, 90, 0, 0] },
     { angles: [0, 0, NaN, 0] },
     { durationMs: 0 },
+    { durationMs: 10001 },
     { durationMs: 125.7 },
     { toolActive: 1 },
     { gripper: 1.2 },
