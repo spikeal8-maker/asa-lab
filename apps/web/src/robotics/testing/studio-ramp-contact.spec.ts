@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createStudioRoboticsProject, studioRobotGeometry } from '@asa-lab/robotics/document';
 import { createSpatialPhysics } from '@asa-lab/robotics/runtime';
 import { toRoboticsWebProject } from '../robotics-project';
+import { createCopy, updateRover } from '../studio-garage';
 import { studioFields, studioScene } from '../studio-field-library';
 import { createMechanicalSession } from '../use-mechanical-playback';
 import { createStudioEmptyField, setRoboticsPhysicsMode } from '../world';
@@ -244,4 +245,34 @@ it('drives off a ramp onto a fixed box without a second sliding brake at the whe
   expect(end.chassis!.centerZMeters - start.chassis!.centerZMeters).toBeCloseTo(0.01, 3);
   expect(end.trail.at(-1)?.surfaceZMeters).toBeCloseTo(0.01, 5);
   expect(end.drive!.left.slipping).toBe(false);
+});
+
+it('keeps the signed drift of the saved N20 kit with an M3 screw at all four headings', () => {
+  const base = toRoboticsWebProject(createStudioRoboticsProject());
+  const copy = createCopy({ ...base.studioAssembly!, selected: 'round' }, 'N20', 'round', false);
+  const studioAssembly = updateRover(copy, 'round', {
+    ...copy.rovers!.round,
+    fittings: [{ id: 'm3-1', type: 'screw8', x: 18.5, y: 0, z: -49 }],
+  });
+  const robot = studioRobotGeometry(studioAssembly);
+  const source = 'motors.wheels(40,40)\nwait(0.7)\nmotors.stop()';
+  for (const headingRadians of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const initialPose = { ...base.world.initialPose, headingRadians };
+    const run = createMechanicalSession({
+      ...base,
+      world: { ...base.world, robot, initialPose },
+      studioAssembly,
+      studioDrive: { active: true, mode: 'python', source },
+    });
+    run(0);
+    const { state, finished } = run(1800000);
+    expect(finished).toBe(true);
+    expect(state.haltReason).toBeNull();
+    const x = state.pose.xMeters - initialPose.xMeters;
+    const y = state.pose.yMeters - initialPose.yMeters;
+    const c = Math.cos(headingRadians),
+      s = Math.sin(headingRadians);
+    expect(x * c + y * s).toBeCloseTo(0.06640626, 7);
+    expect(y * c - x * s).toBeCloseTo(0.00001265, 7);
+  }
 });
