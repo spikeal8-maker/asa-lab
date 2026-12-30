@@ -26,7 +26,9 @@ function live(b: Block) {
 }
 function hat(ws: StudioBlockWorkspace, type: string) {
   const b = ws.blocks.blocks.find((b) => b.type === type);
-  return b && live(b) ? pick(b, 'DO') : undefined;
+  let first = b && live(b) ? pick(b, 'DO') : undefined;
+  while (first && !live(first)) first = first.next?.block;
+  return first;
 }
 function* chain(first?: Block) {
   for (let b = first; b; b = b.next?.block) if (live(b)) yield b;
@@ -602,6 +604,9 @@ export function lessonSource(
 }
 
 interface Observations {
+  /** Imported empty loop() can latch outputs. A standalone motor switch also
+   * needs to reach the wheels if the stack finishes before its first tick. */
+  holdOutputs?: boolean | 'instant' | undefined;
   onStep?: ((id: string | undefined) => void) | undefined;
   chassis?: ChassisDimensions;
   ev3Color?: () => string;
@@ -611,6 +616,7 @@ interface Observations {
   mark: () => boolean;
   input: LessonInput;
   rpm: number;
+  powerForSpeed?: ((rpm: number, limit: number) => number) | undefined;
   drive?: () => import('./studio-actuators.js').DriveSample | undefined;
   servo?: (degrees: number) => void;
   servoRead?: () => number;
@@ -620,11 +626,14 @@ interface Observations {
   arm?: StudioArmSettings;
   print?: (message: string, newline?: boolean) => void;
 }
-// Execution is cooperative on the Lab clock. Each loop yields at least once,
-// even for empty branches. There is no wall clock, JS eval or unbounded loop.
+function checkSeconds(value: number) {
+  if (!Number.isFinite(value) || value < 0 || value * 1e6 > 4294967295)
+    throw Error('Задайте длительность от 0 до 4294 секунд.');
+  return value;
+}
 // Check the editable stacks before starting even when the path is initially unreachable.
 // The two lifecycle hats are functions. Only an explicit loop owns break/continue.
-function checkLoopControls(first?: Block, inside = false, inSwitch = false) {
+function checkProgram(first?: Block, inside = false, inSwitch = false) {
   for (const node of chain(first)) {
     if (!inside && ((!inSwitch && node.type === 'lesson_break') || node.type === 'lesson_continue'))
       throw Error(
@@ -632,6 +641,32 @@ function checkLoopControls(first?: Block, inside = false, inSwitch = false) {
           (node.type === 'lesson_break' ? 'Выйти из цикла' : 'Следующий шаг цикла') +
           '» внутрь «Повторить» или «Пока».',
       );
+    // Reject invalid literals before the first movement. Computed expressions
+    // are evaluated only once by the interpreter at their actual instruction.
+    const literal = (key: string) => {
+      const value = pick(node, key);
+      return value?.type === 'asa_number' ? Number(field(value, 'VALUE')) : undefined;
+    };
+    if (node.type === 'lesson_lift') {
+      const angle = literal('ANGLE');
+      if (angle !== undefined && (angle < 0 || angle > 105))
+        throw Error('Для подъёмника EV3 задайте угол от 0 до 105°.');
+    }
+    if (node.type === 'asa_wait') checkSeconds((literal('TIME') ?? 0) / unit(node));
+    if (
+      node.type === 'robot_wheels' ||
+      node.type === 'robot_motors' ||
+      node.type === 'robot_motor' ||
+      node.type === 'robot_turn'
+    ) {
+      const wheels = node.type === 'robot_wheels';
+      const min = wheels ? -100 : 0;
+      for (const key of wheels ? ['LEFT', 'RIGHT'] : ['SPEED']) {
+        const power = literal(key) ?? 0;
+        if (power < min || power > 100)
+          throw Error('Задайте мощность мотора от ' + min + ' до 100 %.');
+      }
+    }
     const loop = [
       'asa_repeat',
       'lesson_while',
@@ -640,17 +675,17 @@ function checkLoopControls(first?: Block, inside = false, inSwitch = false) {
       'lesson_stride',
       'lesson_do_while',
     ].includes(node.type);
-    checkLoopControls(
+    checkProgram(
       pick(node, 'DO'),
       loop || (inside && node.type !== 'lesson_call'),
       node.type === 'lesson_switch' || (inSwitch && node.type !== 'lesson_call'),
     );
-    checkLoopControls(pick(node, 'ELSE'), inside, inSwitch);
+    checkProgram(pick(node, 'ELSE'), inside, inSwitch);
   }
 }
 export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations) {
-  checkLoopControls(hat(ws, 'robot_start'));
-  checkLoopControls(hat(ws, 'robot_forever'));
+  checkProgram(hat(ws, 'robot_start'));
+  checkProgram(hat(ws, 'robot_forever'));
   const values = new Map<string, number>();
   const pins = studioPins(obs);
   // Seed the simulator per run so pause, reset and display frame rate do not
@@ -660,8 +695,19 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
     left = 0,
     right = 0,
     leftTurns = 0,
-    rightTurns = 0,
-    wake = 0;
+    rightTurns = 0;
+  // One model step can cross several program deadlines. Advance each delay
+  // from its scheduled time, never from the coarser physics sample.
+  let modelUs = 0,
+    programUs = 0,
+    budget = 0;
+  function* nextSample(): Generator<void> {
+    const current = modelUs;
+    do {
+      yield;
+    } while (modelUs === current);
+    programUs = modelUs;
+  }
   let arm = obs.arm;
   const target = arm?.angles.slice() ?? [];
   let grip = arm?.gripper ?? 0;
@@ -782,7 +828,7 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
         return low + Math.floor((randomState / 0x100000000) * (high - low + 1));
       }
       case 'lesson_micros':
-        return Math.round(now * 1e6);
+        return programUs;
       case 'lesson_int':
         return Math.trunc(v('VALUE'));
       case 'lesson_ev3_color': {
@@ -792,7 +838,7 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
       case 'lesson_mark':
         return Number(obs.mark());
       case 'lesson_millis':
-        return Math.round(now * 1000);
+        return Math.floor(programUs / 1000);
       case 'lesson_reflectance':
       case 'lesson_line': {
         const reflection = obs.reflection(Number(field(child, 'INDEX')));
@@ -852,8 +898,12 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
   }
   const rpm = (n: number) => (floor(n, -100, 100) * obs.rpm) / 100;
   type Flow = 'break' | 'continue' | 'return' | undefined;
-  function* run(first?: Block, inLoop = false): Generator<number, Flow> {
+  function* run(first?: Block, inLoop = false): Generator<void, Flow> {
+    // Count loop bodies as well as instructions so even nested empty repeats
+    // have bounded cost. Yielding preserves the stack and the program clock.
+    if (--budget === 0) yield;
     for (const b of chain(first)) {
+      if (--budget === 0) yield;
       const v = (key: string) => read(b, key);
       const type = b.type;
       obs.onStep?.(b.id);
@@ -862,7 +912,7 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           if (!arm || arm.tool !== 'gripper')
             throw Error('Для этой команды выберите захват на манипуляторе.');
           grip = type === 'lesson_grip' ? 0 : 1;
-          while (arm.gripper !== grip) yield 0;
+          while (arm.gripper !== grip) yield* nextSample();
         } else {
           if (arm) throw Error('Для этой программы нужен колёсный робот.');
           const amount = v('VALUE');
@@ -871,8 +921,11 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
             power = amount;
           } else {
             for (const pair of travel(type, amount, rpm(power), obs.chassis, feedback, () => now)) {
-              [left, right] = pair;
-              yield 0;
+              if (obs.powerForSpeed && !type.endsWith('_s')) {
+                left = obs.powerForSpeed(pair[0], rpm(power));
+                right = obs.powerForSpeed(pair[1], rpm(power));
+              } else [left, right] = pair;
+              yield* nextSample();
             }
             left = right = 0;
           }
@@ -924,7 +977,8 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           break;
         }
         case 'asa_wait':
-          yield floor(v('TIME') / unit(b), 0, 40);
+          programUs += Math.round(checkSeconds(v('TIME') / unit(b)) * 1e6);
+          if (programUs > modelUs) yield;
           break;
         case 'lesson_var_set':
         case 'lesson_var_change':
@@ -942,10 +996,11 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           break;
         case 'lesson_do_while': {
           do {
+            const before = programUs;
             const flow = yield* run(pick(b, 'DO'), true);
             if (flow === 'return') return flow;
             if (flow === 'break') break;
-            yield 0;
+            if (programUs === before) yield* nextSample();
           } while (v('CONDITION'));
           break;
         }
@@ -978,7 +1033,6 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
             const flow = yield* run(pick(b, 'DO'), true);
             if (flow === 'return') return flow;
             if (flow === 'break') break;
-            yield 0;
           }
           break;
         }
@@ -997,16 +1051,16 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
             const flow = yield* run(pick(b, 'DO'), true);
             if (flow === 'return') return flow;
             if (flow === 'break') break;
-            yield 0;
           }
           break;
         }
         case 'lesson_forever':
           while (true) {
+            const before = programUs;
             const flow = yield* run(pick(b, 'DO'), true);
             if (flow === 'return') return flow;
             if (flow === 'break') break;
-            yield 0;
+            if (programUs === before) yield* nextSample();
           }
           break;
         case 'lesson_if':
@@ -1026,10 +1080,11 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
         }
         case 'lesson_while':
           while (v('CONDITION')) {
+            const before = programUs;
             const flow = yield* run(pick(b, 'DO'), true);
             if (flow === 'return') return flow;
             if (flow === 'break') break;
-            yield 0;
+            if (programUs === before) yield* nextSample();
           }
           break;
         case 'asa_repeat': {
@@ -1039,7 +1094,6 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
             const flow = yield* run(pick(b, 'DO'), true);
             if (flow === 'return') return flow;
             if (flow === 'break') break;
-            yield 0;
           }
           break;
         }
@@ -1064,9 +1118,10 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
             () => feedback()[side],
             () => now,
           )) {
-            if (side === 'left') left = speed;
-            else right = speed;
-            yield 0;
+            const command = obs.powerForSpeed?.(speed, rpm(power)) ?? speed;
+            if (side === 'left') left = command;
+            else right = command;
+            yield* nextSample();
           }
           if (side === 'left') left = 0;
           else right = 0;
@@ -1141,8 +1196,9 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
     const loop = hat(ws, 'robot_forever');
     if (loop)
       while (true) {
+        const before = programUs;
         yield* run(loop);
-        yield 0;
+        if (programUs === before) yield* nextSample();
       }
   }
   const program = main();
@@ -1175,13 +1231,18 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           gripper: approach(arm.gripper, grip, 2.5),
         };
       }
-      if (!done && now + 1e-8 >= wake) {
-        const next = program.next();
-        done = !!next.done;
-        if (!next.done) wake = now + next.value;
+      modelUs = Math.round(now * 1e6);
+      if (!done && programUs <= modelUs) {
+        budget = 4096;
+        done = !!program.next().done;
       }
       const finished =
-        done && (!arm || (arm.angles.every((a, i) => a === target[i]) && arm.gripper === grip));
+        done &&
+        !(
+          (obs.holdOutputs === true || (obs.holdOutputs === 'instant' && programUs === 0)) &&
+          (left !== 0 || right !== 0)
+        ) &&
+        (!arm || (arm.angles.every((a, i) => a === target[i]) && arm.gripper === grip));
       return { leftRpm: finished ? 0 : left, rightRpm: finished ? 0 : right, arm, finished };
     },
   };

@@ -560,6 +560,7 @@ function powerSource(component: DriveComponent, pack: string): DriveComponent {
 export function prepareStudioDriveProject(
   project: RoboticsProject,
   rangeHeight?: number,
+  purpose: 'arduino' | 'diagram' = 'arduino',
 ):
   | { ok: true; project: RoboticsProject }
   | { ok: false; project: RoboticsProject; message: string } {
@@ -577,7 +578,10 @@ export function prepareStudioDriveProject(
   const compatible = Object.entries(bindings).every(
     ([key, id]) => project.world.bindings[key as keyof typeof bindings] === id,
   );
-  const compiled = compileSelectedProgram(project.studioDrive, ping);
+  const compiled =
+    purpose === 'diagram'
+      ? { ok: true as const, sketch: stoppedSketch }
+      : compileSelectedProgram(project.studioDrive, ping);
   const measurement = startReading(project, rangeHeight);
   type Circuit = RoboticsProject['circuit'];
   const driverId = 'studio-l298n';

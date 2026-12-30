@@ -60,6 +60,7 @@ export {
   hasLessonBlocks,
   editedStudioLesson,
   createStudioBlockWorkspace,
+  checkStudioTextWorkspace,
   generateStudioBlockCpp,
   generateStudioBlockPython,
   parseStudioBlockWorkspace,
@@ -75,7 +76,8 @@ export {
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
   type StudioDriveProgram,
 } from './studio-drive.js';
-export { createStudioMotion, STUDIO_MOTION_RPM } from './studio-motion.js';
+export { createStudioMotion } from './studio-motion.js';
+export { STUDIO_MOTION_RPM, studioPowerForSpeed } from './studio-motor.js';
 export {
   createStudioArmPlayback,
   parseStudioArmProgram,

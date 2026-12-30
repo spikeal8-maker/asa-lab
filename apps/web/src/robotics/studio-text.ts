@@ -3,7 +3,7 @@ import {
   isStudioStep,
   studioSteps,
   createStudioBlockWorkspace,
-  parseStudioBlockWorkspace,
+  checkStudioTextWorkspace,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
   type StudioBlockWorkspace,
 } from '@asa-lab/robotics/document';
@@ -49,7 +49,20 @@ function suites(source: string, cpp: boolean) {
       stack.push({ indent: -1, rows: row.children });
     }
   }
-  const lines = source.replace(/\r\n?/g, '\n').split('\n');
+  // The earlier C++ importer permitted block comments and spaced member
+  // access. Leave strings intact and preserve line numbers for diagnostics.
+  source = source.replace(/\r\n?/g, '\n');
+  if (cpp)
+    source = source.replace(
+      /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g,
+      (part, offset: number) => {
+        if (!part.startsWith('/*')) return part;
+        if (part.length < 4 || !part.endsWith('*/'))
+          fail(source.slice(0, offset).split('\n').length, 'Не закрыт комментарий.');
+        return part.replace(/[^\n]/g, ' ');
+      },
+    );
+  const lines = source.split('\n');
   for (const [i, raw] of lines.entries()) {
     const line = raw.replace(/\t/g, '    ');
     if (
@@ -61,9 +74,10 @@ function suites(source: string, cpp: boolean) {
       continue;
     const parts =
       line.match(
-        /"(?:\\.|[^"\\\n])*"|'[^'\n]*'|\/\/=?|#.*|[A-Za-z_]\w*(?:(?:\.|::)\w+)*|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\+\+|--|[<>=!+*/%-]=|&&|\|\||\S/g,
+        /"(?:\\.|[^"\\\n])*"|'[^'\n]*'|\/\/=?|#.*|[A-Za-z_]\w*(?:\s*(?:\.|::)\s*\w+)*|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\+\+|--|[<>=!+*/%-]=|&&|\|\||\S/g,
       ) ?? [];
-    for (const t of parts) {
+    for (const token of parts) {
+      const t = /^[A-Za-z_]/.test(token) ? token.replace(/\s+/g, '') : token;
       if (t.startsWith(cpp ? '//' : '#')) break;
       if (pending.length === 0) at = i + 1;
       if (t === '(') level++;
@@ -232,6 +246,10 @@ function expression(tokens: string[], line: number, cpp: boolean): Block {
         {},
         { NAME: name, MODE: t === '++' ? 'PRE_INC' : 'PRE_DEC' },
       );
+    } else if (cpp && t === '(' && tokens[pos] === 'int' && tokens[pos + 1] === ')') {
+      // The C++ export of a repeat count uses constrain((int)(n), 0, 1000).
+      pos += 2;
+      left = block('lesson_int', { VALUE: inner(6) });
     } else if (t === '(') {
       left = inner();
       requireToken(')');
@@ -534,6 +552,9 @@ function argumentsOf(row: Row) {
 }
 
 export function parseStudioText(source: string, cpp: boolean) {
+  return parseStudioProgram(source, cpp).workspace;
+}
+export function parseStudioProgram(source: string, cpp: boolean) {
   if (source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH) throw Error('Программа слишком длинная.');
   const roots = createStudioBlockWorkspace(),
     setup: Row[] = [],
@@ -828,17 +849,22 @@ export function parseStudioText(source: string, cpp: boolean) {
         case 'spin': {
           const both = args.length === 1;
           n(name === 'spin' || both ? 1 : 2);
-          const speed = arg(both ? 0 : 1);
-          // Signed power is evaluated once, including expressions and sensor readings.
-          if (name === 'spin') add(block('robot_turn', { SPEED: speed }, { DIRECTION: 'RIGHT' }));
+          // Blocks with an explicit direction take a magnitude. Preserve the
+          // signed short notation and evaluate a dynamic expression only once.
+          const input = arg(both ? 0 : 1);
+          const reverse = input.type === 'asa_number' && Number(input.fields?.VALUE) < 0;
+          const speed = reverse ? literal(-Number(input.fields?.VALUE)) : input;
+          const direction = reverse ? 'BACKWARD' : 'FORWARD';
+          if (name === 'spin')
+            add(block('robot_turn', { SPEED: speed }, { DIRECTION: reverse ? 'LEFT' : 'RIGHT' }));
           else
             add(
               both
-                ? block('robot_motors', { SPEED: speed }, { DIRECTION: 'FORWARD' })
+                ? block('robot_motors', { SPEED: speed }, { DIRECTION: direction })
                 : block(
                     'robot_motor',
                     { SPEED: speed },
-                    { DIRECTION: 'FORWARD', MOTOR: motor(choice(0)) },
+                    { DIRECTION: direction, MOTOR: motor(choice(0)) },
                   ),
             );
           break;
@@ -971,10 +997,16 @@ export function parseStudioText(source: string, cpp: boolean) {
           );
           break;
         }
-        case 'Serial.begin':
+        case 'Serial.begin': {
           n(1);
-          if (!cpp || choice(0) !== '9600') fail(line);
+          // Match the imported Arduino unsigned-long argument. The Studio
+          // program monitor has no hardware baud clock to configure.
+          const baud = arg(0);
+          const rate = baud.type === 'asa_number' ? Number(baud.fields?.VALUE) : NaN;
+          if (!cpp || !Number.isSafeInteger(rate) || rate < 1 || rate > 0xffffffff)
+            fail(line, 'Скорость порта должна быть целым числом от 1 до 4294967295.');
           break;
+        }
         case 'print':
         case 'Serial.println':
         case 'Serial.print': {
@@ -1024,7 +1056,12 @@ export function parseStudioText(source: string, cpp: boolean) {
     const child = sequence(body);
     if (child) roots.blocks.blocks[k]!.inputs = { DO: { block: child } };
   });
-  return parseStudioBlockWorkspace(roots);
+  return {
+    workspace: checkStudioTextWorkspace(roots),
+    holdOutputs:
+      (methods.has('loop') || (cpp && methods.has('setup'))) &&
+      !roots.blocks.blocks[1]!.inputs?.DO?.block,
+  };
 }
 
 // This dispatch runs only inside a Studio program. The circuit editor has its own compiler.

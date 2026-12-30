@@ -121,7 +121,14 @@ export function buildDrive(
       ),
       hub: local(x, (side * track) / 2, radius),
       motor: model
-        ? createStudioAxle(model, source, assembly?.wheelInertia[side === 1 ? 0 : 1], side)
+        ? createStudioAxle(
+            model,
+            source,
+            assembly?.wheelInertia[side === 1 ? 0 : 1],
+            side,
+            assembly?.motorSupplyVolt,
+            chassis.mass / (2 * offsets.length),
+          )
         : undefined,
       load: 0,
       traction: 0,

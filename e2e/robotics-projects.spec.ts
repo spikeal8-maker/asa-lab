@@ -869,13 +869,12 @@ test('Studio custom assembly keeps its field model, fittings and program across 
     .poll(async () => (await displacement()).forward, { timeout: 15000 })
     .toBeGreaterThan(0.01);
   await expect(button('Запустить')).toBeEnabled({ timeout: 10000 });
-  // The N20 catalogue has a 0.305 mm lateral mass offset. Its two equal
-  // wheel commands produce a short yaw transient on acceleration and braking.
-  // Keep the 5 µm tolerance, including the sign. The mirrored and centred
-  // controls in studio-dynamics.spec.ts isolate this effect from solver bias.
+  // Here 40% drives the battery-powered N20 through its acceleration and braking
+  // curve. The mirrored and centred controls in studio-dynamics.spec.ts use
+  // fixed RPM to isolate the 0.305 mm mass offset. Preserve the signed 5 µm tolerance.
   const stopped = await displacement();
-  expect(stopped.forward).toBeCloseTo(0.08539, 4);
-  expect(stopped.sideways).toBeCloseTo(0.000033, 5);
+  expect(stopped.forward).toBeCloseTo(0.06185, 4);
+  expect(stopped.sideways).toBeCloseTo(0.000022, 5);
   await button('Сбросить').click();
   await expect.poll(displacement).toEqual({ forward: 0, sideways: 0 });
   await fieldPrimaryButton(page, 'Сверху').click();
@@ -1263,6 +1262,14 @@ test('Studio workspace visual keeps common navigation and simulation controls re
     return box;
   };
   const centerY = (box: Awaited<ReturnType<typeof bounds>>) => box.y + box.height / 2;
+  // Empty stacks finish immediately. Keep this program live while switching sections.
+  await tabs.getByRole('tab', { name: 'Код', exact: true }).click();
+  const workspace = page.getByRole('region', { name: 'Блоки робота', exact: true });
+  const stack = workspace.getByRole('group', { name: 'Куда добавить команду' });
+  await stack.locator('button[title^="Выберите"]').click();
+  await stack.getByRole('button', { name: 'Повторять всегда', exact: true }).click();
+  await workspace.getByRole('button', { name: 'Управление', exact: true }).click();
+  await workspace.locator('[data-studio-command="asa_wait"]').press('Enter');
   for (const { name, width, height } of layouts) {
     await page.setViewportSize({ width, height });
     await tabs.getByRole('tab', { name: 'Поле', exact: true }).click();
@@ -2066,7 +2073,6 @@ test('Studio simple code saves, drives both motors and stops the account robot o
     `${EVIDENCE}/studio-simple-motion.json`,
     JSON.stringify({ source, ...motion }, null, 2),
   );
-  await page.getByRole('button', { name: 'Остановить', exact: true }).click();
   await code.click();
   await mode.selectOption('arduino');
   await expect(page.getByTestId('arduino-block-workspace')).toBeVisible();
@@ -2123,55 +2129,60 @@ async function runStudioDriveOnField(
   onDriving?: (before: DriveSample, driving: DriveSample) => void,
 ) {
   await page.getByRole('tab', { name: 'Поле', exact: true }).click();
-  const readMotion = () =>
-    page.evaluate(() => {
-      const metric = (id: string, attribute: string): number => {
-        const raw = document.querySelector(`[data-testid="${id}"]`)?.getAttribute(attribute);
-        if (!raw || !Number.isFinite(Number(raw))) throw new Error(`Missing ${id} ${attribute}`);
-        return Number(raw);
-      };
-      return {
-        time: metric('robotics-time', 'data-microseconds'),
-        x: metric('robotics-robot', 'data-x-meters'),
-        y: metric('robotics-robot', 'data-y-meters'),
-        leftRpm: metric('robotics-left-rpm', 'data-rpm'),
-        rightRpm: metric('robotics-right-rpm', 'data-rpm'),
-      };
-    });
-  const before = await readMotion();
-  let driving = before;
-  let stopped = before;
-  await page.getByRole('button', { name: 'Запустить', exact: true }).click();
-  await expect
-    .poll(
-      async () => {
-        driving = await readMotion();
-        return (
-          driving.leftRpm > 1 &&
-          driving.rightRpm > 1 &&
-          Math.hypot(driving.x - before.x, driving.y - before.y) > 0.01
-        );
+  // Sample on browser frames, including a short run on a busy CI worker.
+  const readMotion = async (origin?: DriveSample) => {
+    const handle = await page.waitForFunction(
+      ({ origin, stopAt }) => {
+        const metric = (id: string, attribute: string): number => {
+          const raw = document.querySelector(`[data-testid="${id}"]`)?.getAttribute(attribute);
+          if (!raw || !Number.isFinite(Number(raw))) throw new Error(`Missing ${id} ${attribute}`);
+          return Number(raw);
+        };
+        const sample = {
+          time: metric('robotics-time', 'data-microseconds'),
+          x: metric('robotics-robot', 'data-x-meters'),
+          y: metric('robotics-robot', 'data-y-meters'),
+          leftRpm: metric('robotics-left-rpm', 'data-rpm'),
+          rightRpm: metric('robotics-right-rpm', 'data-rpm'),
+        };
+        if (
+          origin &&
+          sample.time < stopAt &&
+          Math.hypot(sample.x - origin.x, sample.y - origin.y) <= 0.01
+        )
+          return false;
+        return sample;
       },
-      { timeout: 60_000, intervals: [25, 50, 100] },
-    )
-    .toBe(true);
-  onDriving?.(before, driving);
-  await expect
-    .poll(
-      async () => {
-        stopped = await readMotion();
-        return (
-          stopped.time > stopAfterMicroseconds &&
-          Math.max(Math.abs(stopped.leftRpm), Math.abs(stopped.rightRpm)) < 1
-        );
-      },
+      { origin, stopAt: stopAfterMicroseconds },
       { timeout: 60_000 },
-    )
-    .toBe(true);
-  await expect
-    .poll(async () => (await readMotion()).time, { timeout: 60_000 })
-    .toBeGreaterThan(stopped.time + 200_000);
+    );
+    const sample = await handle.jsonValue();
+    await handle.dispose();
+    if (!sample) throw Error('Missing drive sample');
+    return sample;
+  };
+  const before = await readMotion();
+  expect(before.time).toBe(0);
+  const run = page.getByRole('button', { name: 'Запустить', exact: true });
+  const [driving] = await Promise.all([readMotion(before), run.click()]);
+  expect(driving.time).toBeLessThan(stopAfterMicroseconds);
+  expect(Math.min(driving.leftRpm, driving.rightRpm)).toBeGreaterThan(1);
+  expect(Math.hypot(driving.x - before.x, driving.y - before.y)).toBeGreaterThan(0.01);
+  onDriving?.(before, driving);
+  // A finite Studio program runs through braking, then freezes its own clock.
+  await expect(run).toBeEnabled({ timeout: 60_000 });
+  const stopped = await readMotion();
+  expect(stopped.time).toBeGreaterThan(stopAfterMicroseconds);
+  expect(Math.max(Math.abs(stopped.leftRpm), Math.abs(stopped.rightRpm))).toBeLessThan(1);
+  expect(Math.hypot(stopped.x - before.x, stopped.y - before.y)).toBeGreaterThan(0.01);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
   const settled = await readMotion();
+  expect(settled.time).toBe(stopped.time);
   expect(Math.hypot(settled.x - stopped.x, settled.y - stopped.y)).toBeLessThan(0.003);
   return { before, driving, stopped, settled };
 }
@@ -2419,7 +2430,6 @@ test('Studio simple blocks save their connected program and drive the account ro
       2,
     ),
   );
-  await page.getByRole('button', { name: 'Остановить', exact: true }).click();
   failures.assertEmpty();
 });
 
