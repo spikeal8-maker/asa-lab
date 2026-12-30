@@ -1,15 +1,18 @@
 import type { DrivePoint } from './studio-calibration.js';
-import { addRoundBorder, isRoundTable } from './field-perimeter.js';
+import { addRoundBorder, isRoundTable, roundGap } from './field-perimeter.js';
 import { graspSurface, bodyRotation, bodyExtents } from './world-tilt.js';
 import { forkPatches } from './studio-fork.js';
 import {
   Body,
   Box,
+  ContactEquation,
   ContactMaterial,
   ConvexPolyhedron,
   Cylinder,
+  FrictionEquation,
   GSSolver,
   Material,
+  Narrowphase,
   Plane,
   Quaternion,
   Sphere,
@@ -31,8 +34,8 @@ import {
 } from './world-document.js';
 import { spatialBottom, ROBOTICS_PHYSICS_LIMITS, type SpatialTransform } from './world-physics.js';
 import { armMechanism, forkGrip, type ArmTarget, type ArmPart } from './studio-contact.js';
-import { buildDrive } from './studio-chassis.js';
-import { spatialObstacles } from './world-terrain.js';
+import { buildDrive, FORK_GROUP } from './studio-chassis.js';
+import { roadFrame, roadSurface, spatialObstacles } from './world-terrain.js';
 import type { RoboticsWorldState } from './world.js';
 import type { RoboticsMechanicalSnapshot } from './world-physics-planck.js';
 
@@ -64,6 +67,65 @@ class StudioBody extends Body {
 }
 
 const g = 9.81;
+// In Cannon GS the multiplier is published only after the last iteration.
+// Track the live impulses instead, so a corner can only resist sliding
+// while it actually bears weight, even during an impact or a rollover.
+class DeckTangent extends FrictionEquation {
+  impulse = 0;
+  constructor(
+    readonly contact: DeckContact,
+    dt: number,
+  ) {
+    super(contact.bi, contact.bj, 0);
+    this.ri = contact.ri;
+    this.rj = contact.rj;
+    this.setSpookParams(1e8, 3, dt);
+  }
+  override computeGWlambda() {
+    const c = this.contact;
+    const other = this === c.along ? c.across : c.along;
+    const limit = Math.sqrt(Math.max(0, (c.mu * c.impulse) ** 2 - other.impulse ** 2));
+    this.maxForce = limit;
+    this.minForce = -limit;
+    return super.computeGWlambda();
+  }
+  override addToWlambda(delta: number) {
+    super.addToWlambda(delta);
+    this.impulse += delta;
+  }
+}
+class DeckContact extends ContactEquation {
+  impulse = 0;
+  readonly along: DeckTangent;
+  readonly across: DeckTangent;
+  constructor(
+    readonly source: ContactEquation,
+    readonly mu: number,
+    dt: number,
+  ) {
+    super(source.bi, source.bj);
+    this.ri = source.ri;
+    this.rj = source.rj;
+    this.ni = source.ni;
+    this.restitution = source.restitution;
+    // Estimated local frame stiffness: 5 N indents a cover by 25 µm.
+    // A perfectly rigid shell chatters between adjacent support points.
+    this.setSpookParams(200000, 4, dt);
+    this.along = new DeckTangent(this, dt);
+    this.across = new DeckTangent(this, dt);
+    const a = source.bi.getVelocityAtWorldPoint(source.bi.position.vadd(source.ri), new Vec3());
+    const b = source.bj.getVelocityAtWorldPoint(source.bj.position.vadd(source.rj), new Vec3());
+    const t = this.along.t;
+    a.vsub(b, t);
+    t.addScaledVector(-t.dot(this.ni), this.ni, t);
+    if (t.normalize() > 1e-8) this.ni.cross(t, this.across.t);
+    else this.ni.tangents(t, this.across.t);
+  }
+  override addToWlambda(delta: number) {
+    super.addToWlambda(delta);
+    this.impulse += delta;
+  }
+}
 const Z = new Vec3(0, 0, 1);
 const pitch = new Quaternion().setFromAxisAngle(new Vec3(1, 0, 0), Math.PI / 2);
 const vector = (x = 0, y = 0, z = 0) => new Vec3(x, y, z);
@@ -122,10 +184,29 @@ export function createSpatialPhysics(
         eq.maxForce *= scale;
         eq.minForce *= scale;
       }
-      if (driveModel.treads.size)
-        for (const c of world.contacts)
+      // The generic chassis/road material has no sliding drag because
+      // working tyres and the caster already have a separate drive law.
+      const sliding: DeckContact[] = [];
+      if (!arm) {
+        const up = chassis.vectorToWorldFrame(Z);
+        for (const c of world.contacts) {
+          if (!c.enabled) continue;
           if (driveModel.treads.has(c.si) || driveModel.treads.has(c.sj))
-            c.setSpookParams((point?.radialNPerMm ?? 18) * 1000, 3, dt);
+            c.setSpookParams(driveModel.radial, 3, dt);
+          if (
+            !((c.bi === chassis && deck.has(c.bj)) || (c.bj === chassis && deck.has(c.bi))) ||
+            driveModel.isRolling(c, up)
+          )
+            continue;
+          const index = this.equations.indexOf(c);
+          if (index < 0) continue;
+          const contact = new DeckContact(c, 0.35 * surface.gripMultiplier, dt);
+          this.equations[index] = contact;
+          this.addEquation(contact.along);
+          this.addEquation(contact.across);
+          sliding.push(contact);
+        }
+      }
       // Measure approach before the solver removes the normal velocity.
       // Resting weight and sustained pressure at a stop are not impacts.
       for (let i = 0; i < world.contacts.length; i++) {
@@ -133,6 +214,7 @@ export function createSpatialPhysics(
         approach[i] = c.enabled ? c.getImpactVelocityAlongNormal() : 0;
       }
       const iterations = super.solve(dt, world);
+      for (const c of sliding) c.source.multiplier = c.multiplier;
       for (let i = 0; i < world.contacts.length; i++) {
         const speed = approach[i]!,
           force = world.contacts[i]!.multiplier;
@@ -140,13 +222,18 @@ export function createSpatialPhysics(
       }
       // Only residual relative motion at the contact dissipates energy.
       // A rolling ball's centre moves, while its contact patch stays still.
-      let sliding = 0;
+      let slidingW = 0;
+      for (const c of sliding)
+        for (const eq of [c.along, c.across]) {
+          const slip = eq.computeGW();
+          if (Math.abs(slip) > 0.025) slidingW += Math.max(0, -slip * eq.multiplier);
+        }
       for (const eq of world.frictionEquations) {
         if (!eq.enabled || !eq.multiplier) continue;
         const slip = eq.computeGW();
-        if (Math.abs(slip) > 0.025) sliding += Math.max(0, -slip * eq.multiplier);
+        if (Math.abs(slip) > 0.025) slidingW += Math.max(0, -slip * eq.multiplier);
       }
-      slideW = Math.max(slideW, sliding);
+      slideW = Math.max(slideW, slidingW);
       held?.joint.project(dt);
       manipulator?.project(dt);
       return iterations;
@@ -298,6 +385,85 @@ export function createSpatialPhysics(
     }
     held = undefined;
   }
+  function stopDrive() {
+    if (arm) return;
+    driveModel.stop();
+    target = degrees;
+    liftRate = 0;
+    if (model) {
+      drive = { ...observe(0) };
+      if (model === 'ev3')
+        drive.lift = {
+          degrees,
+          target,
+          blocked: false,
+          torqueNm: 0,
+          loadKg: held?.body.mass ?? 0,
+          ...(held ? { carried: held.id } : {}),
+        };
+    }
+  }
+  function rightRobot() {
+    if (arm) throw Error('На колёса можно поставить только мобильного робота.');
+    const origin = driveModel.frame();
+    const pose = { xMeters: origin.x, yMeters: origin.y, headingRadians: heading(chassis) };
+    const surface = roadFrame(field.obstacles, pose, halfZ);
+    const quaternion = new Quaternion(...surface.rotation);
+    const position = vector(origin.x, origin.y, surface.centerZMeters).vsub(quaternion.vmult(axle));
+    for (const foot of driveModel.feet) {
+      const p = position.vadd(quaternion.vmult(foot));
+      const outside = isRoundTable(field)
+        ? roundGap(field, p.x, p.y) < 0
+        : p.x < 0 || p.y < 0 || p.x > w || p.y > h;
+      if (outside || Math.abs(roadSurface(field.obstacles, p.x, p.y).height - p.z) > 1e-6)
+        throw Error('Нельзя поставить робота на колёса. Под всеми колёсами нужна опора.');
+    }
+    // Test the complete assembly against live objects without touching
+    // simulation time, body transforms, contacts or the fork constraint.
+    // Carrying masks out fork collisions, so probe the released geometry.
+    const probe = new Body({ mass: chassis.mass, position, quaternion });
+    probe.shapes = chassis.shapes.map((shape) =>
+      shape.collisionFilterGroup === FORK_GROUP && shape instanceof Box
+        ? new Box(shape.halfExtents)
+        : shape,
+    );
+    probe.shapeOffsets = chassis.shapeOffsets.map((v) => v.clone());
+    probe.shapeOrientations = chassis.shapeOrientations.map((q) => q.clone());
+    if (model === 'ev3') updateFork(EV3_PARK, probe);
+    const others = engine.bodies.filter((b) => b !== chassis);
+    const hits: World['contacts'] = [];
+    new Narrowphase(engine).getContacts(
+      others.map(() => probe),
+      others,
+      engine,
+      hits,
+      [],
+      [],
+      [],
+    );
+    for (const c of hits) {
+      const penetration = c.bi.position.vadd(c.ri).vsub(c.bj.position.vadd(c.rj)).dot(c.ni);
+      if (penetration > 1e-6)
+        throw Error('Нельзя поставить робота на колёса. Мешает препятствие или предмет.');
+    }
+    release();
+    if (model === 'ev3') {
+      degrees = EV3_PARK;
+      updateFork(degrees);
+    }
+    chassis.position.copy(position);
+    chassis.quaternion.copy(quaternion);
+    chassis.previousPosition.copy(position);
+    chassis.interpolatedPosition.copy(position);
+    chassis.previousQuaternion.copy(quaternion);
+    chassis.interpolatedQuaternion.copy(quaternion);
+    chassis.updateInertiaWorld(true);
+    chassis.aabbNeedsUpdate = true;
+    engine.broadphase.dirty = true;
+    // A previous tyre contact cannot propel a newly righted robot.
+    engine.contacts = engine.contacts.filter((c) => c.bi !== chassis && c.bj !== chassis);
+    stopDrive();
+  }
   function lift(dt: number): NonNullable<DriveSample['lift']> {
     if (!held && degrees === 0 && target > 0) {
       for (const spec of bodies) {
@@ -414,6 +580,8 @@ export function createSpatialPhysics(
   const manipulator = arm ? armMechanism(engine, objects) : undefined;
   return {
     read: snapshot,
+    stopDrive,
+    rightRobot,
     armReactions: () => manipulator?.reactions() ?? [],
     releaseIfSeparated: () => manipulator?.releaseIfSeparated() ?? false,
     setLift(angle: number) {

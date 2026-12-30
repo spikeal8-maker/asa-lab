@@ -1904,7 +1904,8 @@
   content: '+';
   margin-left: auto;
 }
-.studio-v29 .studio-grid-section[open] summary::after {
+.studio-v29 .studio-grid-section details[open] > summary::after,
+.studio-v29 .studio-grid-section[open] > summary::after {
   content: '−';
 }
 .studio-v29 .studio-grid-section > label,
@@ -2901,6 +2902,35 @@
 }
 .studio-v29 .studio-calibration button:disabled {
   opacity: 0.55;
+}
+.studio-v29 .studio-tyre-test {
+  margin: 8px 0;
+  padding: 4px 0;
+  border-block: 1px solid #d5deed;
+}
+.studio-v29 .studio-tyre-test summary {
+  color: #234a9f;
+}
+.studio-v29 .studio-tyre-test > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.studio-v29 .studio-field-options .studio-tyre-test label {
+  white-space: normal;
+  align-content: end;
+  min-width: 0;
+}
+.studio-v29 .studio-tyre-test button {
+  width: 100%;
+  min-height: 34px;
+  background: #285bdd;
+  color: white;
+  border-color: #204fb5;
+}
+.studio-v29 .studio-tyre-test :is([role='alert'], [role='status']) {
+  color: #903e20;
 }
 
 .studio-v29 .studio-calibration {

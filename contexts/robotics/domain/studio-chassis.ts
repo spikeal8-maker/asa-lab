@@ -28,6 +28,7 @@ export function buildDrive(
   const { robot, physics, initialPose: p, field } = source;
   const road = ROBOTICS_FIELD_SURFACES.find((s) => s.id === source.field.surface)!;
   const friction = point?.grip ?? physics.tireFrictionCoefficient * road.gripMultiplier;
+  const radial = (point?.radialNPerMm ?? 18) * 1000;
   const radius = robot.wheelRadiusMeters,
     track = robot.wheelTrackMeters,
     width = robot.wheelWidthMeters;
@@ -180,17 +181,17 @@ export function buildDrive(
       }
     }
   }
-  function updateFork(degrees: number) {
+  function updateFork(degrees: number, body = chassis) {
     const q = pitch((-degrees * Math.PI) / 180);
     for (const part of fork) {
-      chassis.shapeOffsets[part.index]!.copy(
+      body.shapeOffsets[part.index]!.copy(
         local(forkPivot.x, 0, forkPivot.z).vadd(q.vmult(v(part.x, part.y, part.z))),
       );
-      chassis.shapeOrientations[part.index]!.copy(q);
+      body.shapeOrientations[part.index]!.copy(q);
     }
     if (fork.length) {
-      chassis.updateBoundingRadius();
-      chassis.aabbNeedsUpdate = true;
+      body.updateBoundingRadius();
+      body.aabbNeedsUpdate = true;
     }
   }
   updateFork(105);
@@ -206,6 +207,10 @@ export function buildDrive(
   engine.addBody(chassis);
   const velocity = (b: Body, point: Vec3) => b.getVelocityAtWorldPoint(point, v());
   const frame = () => chassis.pointToWorldFrame(axle);
+  const rolling = new Set<Shape>(wheels.flatMap((wheel) => [wheel.tread, wheel.shape]));
+  if (caster) rolling.add(caster);
+  const rollingSupport = (normal: Vec3, up: Vec3) =>
+    up.z > 0.3 && normal.z >= 0.3 && normal.dot(up) >= 0.45;
   const speed = (wheel: (typeof wheels)[number]) =>
     velocity(chassis, chassis.pointToWorldFrame(wheel.hub)).dot(chassis.vectorToWorldFrame(v(1))) -
     wheel.surfaceSpeed;
@@ -220,7 +225,7 @@ export function buildDrive(
       for (const c of engine.contacts) {
         if (!c.enabled || c.multiplier <= 0 || (c.si !== caster && c.sj !== caster)) continue;
         const n = c.bi === chassis ? c.ni.negate() : c.ni;
-        if (n.dot(up) >= 0.45 && n.z >= 0.3) support += c.multiplier;
+        if (rollingSupport(n, up)) support += c.multiplier;
       }
       casterLoad = support > 0 ? casterLoad + (support - casterLoad) * -Math.expm1(-dt / 0.009) : 0;
     }
@@ -243,7 +248,7 @@ export function buildDrive(
           continue;
         const first = c.bi === chassis;
         const n = first ? c.ni.negate() : c.ni;
-        if (n.dot(up) < 0.45 || n.z < 0.3) continue;
+        if (!rollingSupport(n, up)) continue;
         // The soft tread overlaps the supporting plane under normal load.
         // Measure the actual contact depth, including the hard stop when
         // the recessed shoulder touches down.
@@ -257,7 +262,7 @@ export function buildDrive(
         offset.vadd((first ? c.ri : c.rj).scale(force), offset);
         supports.push({ body: first ? c.bj : c.bi, offset: first ? c.ri : c.rj, force });
       }
-      const contact = load > 1e-6 && up.z > 0.3;
+      const contact = load > 1e-6;
       if (contact) {
         normal.normalize();
         offset.scale(1 / load, offset);
@@ -313,7 +318,11 @@ export function buildDrive(
       // Estimated lateral stiffness (N/m), limited to 100 rad/s.
       // The contact half-length is sqrt(2 R d) for small deflection d.
       const k = Math.min(2200, mass * 100 ** 2);
-      const patch = Math.sqrt(2 * radius * wheel.compression);
+      // On an edge the tyre shoulder may carry the entire load without
+      // touching the central probe. Estimate its deflection from F/k for
+      // lateral shear only. The reported tread depth stays geometric.
+      const depth = wheel.compression || wheel.load / radial;
+      const patch = Math.sqrt(2 * radius * depth);
       wheel.deflection =
         contact && patch > 0
           ? clamp(
@@ -337,6 +346,23 @@ export function buildDrive(
           patch.body.applyForce(force.scale(-patch.force / load), at.vsub(patch.body.position));
         }
       }
+    }
+  }
+  function isRolling(c: World['contacts'][number], up: Vec3) {
+    if (!rolling.has(c.si) && !rolling.has(c.sj)) return false;
+    return rollingSupport(c.bi === chassis ? c.ni.negate() : c.ni, up);
+  }
+  function stop() {
+    chassis.velocity.setZero();
+    chassis.angularVelocity.setZero();
+    chassis.force.setZero();
+    chassis.torque.setZero();
+    casterLoad = 0;
+    for (const wheel of wheels) {
+      wheel.motor?.stop();
+      wheel.contact = wheel.lateralSliding = false;
+      wheel.load = wheel.traction = wheel.force = wheel.surfaceSpeed = 0;
+      wheel.lateralForce = wheel.deflection = wheel.compression = 0;
     }
   }
   function sampleWheel(index: number, dt: number): WheelSample {
@@ -398,5 +424,20 @@ export function buildDrive(
   // Use the solver's soft normal contact on every tyre. The hard
   // shoulders remain available for kerbs and large compression.
   const treads = new Set<Shape>(wheels.map((w) => w.tread));
-  return { treads, chassis, axle, frame, actuate, observe, updateFork, halfZ };
+  const feet = wheels.map((wheel) => wheel.hub.vsub(v(0, 0, radius)));
+  if (caster) feet.push(local(assembly?.caster?.x ?? -casterX, assembly?.caster?.y ?? 0, 0));
+  return {
+    chassis,
+    axle,
+    frame,
+    feet,
+    actuate,
+    observe,
+    updateFork,
+    halfZ,
+    treads,
+    radial,
+    isRolling,
+    stop,
+  };
 }

@@ -5322,3 +5322,46 @@
     Consolas,
     monospace;
 }
+
+.robotics-field-viewport .studio-right-robot {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 18;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  max-width: 100%;
+  padding: 6px 12px;
+  border: 1px solid #d59837;
+  border-radius: 10px;
+  background: #fff4d7;
+  box-shadow: 0 2px 6px #39200820;
+  color: #773c05;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.robotics-field-viewport .studio-right-robot:hover {
+  background: #ffe9b2;
+}
+.robotics-field-viewport .studio-right-robot:focus-visible {
+  outline: 2px solid #224fc2;
+  outline-offset: 2px;
+}
+.robotics-field-viewport .studio-right-robot svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+@media (pointer: coarse) {
+  .robotics-field-viewport .studio-right-robot {
+    min-height: 44px;
+  }
+}

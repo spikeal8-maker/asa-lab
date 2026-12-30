@@ -36,7 +36,7 @@ async function until(label, read, accepts, timeout = 90_000) {
   throw new Error(`${label}: timed out: ${JSON.stringify(last)}`);
 }
 async function nav(name) {
-  await page.getByRole('tab', { name, exact: true }).click();
+  await page.getByRole('tab', { name: name === 'Программа' ? 'Код' : name, exact: true }).click();
 }
 async function attr(testId, name) {
   const raw = await page.getByTestId(testId).getAttribute(name);
@@ -79,6 +79,8 @@ async function numberField(label, value) {
 }
 async function preset(id) {
   await nav('Программа');
+  const menu = page.locator('.robotics-code-extras');
+  if (!(await menu.evaluate((e) => e.open))) await menu.locator('summary').click();
   await page.getByRole('combobox', { name: 'Пример программы', exact: true }).selectOption(id);
 }
 async function bindBlockly() {
@@ -363,6 +365,9 @@ async function verifyPresetTarget() {
   assert.equal((await save()).circuit.components.length, before.circuit.components.length);
 }
 async function dragObject(id, dx, dy, cancel = false) {
+  // These are SVG plan coordinates. Orbit view uses a different projection.
+  const top = page.locator('.robotics-field-toolbar:visible [data-camera-view=top]');
+  if ((await top.getAttribute('aria-pressed')) !== 'true') await top.click();
   const selected = page.locator(`#robotics-panel-field [data-scene-key="${id}"]`);
   const box = await selected.boundingBox();
   assert.ok(box);
@@ -971,30 +976,73 @@ try {
     'runtime positions never replace source',
   );
   await page.getByRole('button', { name: 'Сбросить', exact: true }).click();
+  const positions = ({ time, x, y, heading, ball }) => ({
+    time,
+    x,
+    y,
+    heading,
+    ballX: ball.x,
+    ballY: ball.y,
+  });
   const resetBall = await ballObservation();
-  assert.equal(resetBall.time, 0);
-  assert.equal(resetBall.x, pushSource.world.initialPose.xMeters);
-  assert.equal(resetBall.ball.x, 0.5);
+  const start = pushSource.world.initialPose;
+  const sourceBall = pushSource.world.field.balls[0];
+  assert.equal(sourceBall.xMeters, 0.5);
+  assert.equal(sourceBall.yMeters, 0.9);
+  assert.deepEqual(positions(resetBall), {
+    time: 0,
+    x: start.xMeters,
+    y: start.yMeters,
+    heading: start.headingRadians,
+    ballX: sourceBall.xMeters,
+    ballY: sourceBall.yMeters,
+  });
   assert.equal(resetBall.ball.vx, 0);
+  assert.equal(resetBall.ball.vy, 0);
   await page.getByRole('button', { name: 'Запустить', exact: true }).click();
   await until('restart after paused Reset', ballObservation, (value) => value.ball.x > 0.515);
   await pause();
+  const beforeStop = await ballObservation();
+  assert.ok(
+    beforeStop.time > 0 && beforeStop.x > resetBall.x && beforeStop.ball.x > resetBall.ball.x,
+  );
   await page.getByRole('button', { name: 'Остановить', exact: true }).click();
+  const launch = page.getByRole('button', { name: 'Запустить', exact: true });
+  await launch.waitFor();
   const stoppedBall = await ballObservation();
-  assert.equal(stoppedBall.ball.x, 0.5);
-  assert.equal(stoppedBall.x, pushSource.world.initialPose.xMeters);
-  const stoppedSource = await save();
-  await dragObject(`ball:${ballId}`, 18, -12);
-  assert.notDeepEqual((await save()).world.field.balls[0], stoppedSource.world.field.balls[0]);
-  await page.getByRole('button', { name: 'Отменить', exact: true }).click();
-  assert.deepEqual((await save()).world, stoppedSource.world);
-  await page.getByRole('button', { name: 'Запустить', exact: true }).click();
-  await until('restart after paused Stop', ballObservation, (value) => value.ball.x > 0.515);
+  assert.deepEqual(positions(stoppedBall), positions(beforeStop));
+  assert.equal(stoppedBall.leftRpm, 0);
+  assert.equal(stoppedBall.rightRpm, 0);
+  assert.deepEqual((await save()).world, pushSource.world);
+  assert.deepEqual(positions(await ballObservation()), positions(stoppedBall));
+
+  // The next one-shot sketch starts here, with the old experiment clock.
+  // The ball was already beyond 0.515 m before Stop, so require new motion.
+  await launch.click();
+  const restarted = await until('drive on from paused Stop', ballObservation, (value) => {
+    assert.ok(value.time >= stoppedBall.time, 'restart rewound the experiment clock');
+    assert.ok(
+      value.x >= stoppedBall.x && value.ball.x >= stoppedBall.ball.x,
+      'restart rewound the scene',
+    );
+    return value.time > stoppedBall.time + 50_000 && value.x > stoppedBall.x + 0.01;
+  });
   await page.getByRole('button', { name: 'Сбросить', exact: true }).click();
-  record('real motor impulse, dynamic push, free movement, pause, source Save and Reset', {
+  const restored = await ballObservation();
+  assert.deepEqual(positions(restored), positions(resetBall));
+  assert.equal(restored.ball.vx, 0);
+  assert.equal(restored.ball.vy, 0);
+  assert.deepEqual((await save()).world, pushSource.world);
+  await dragObject(`ball:${ballId}`, 58, -30);
+  assert.notDeepEqual((await save()).world.field.balls[0], sourceBall);
+  await page.getByRole('button', { name: 'Отменить', exact: true }).click();
+  assert.deepEqual((await save()).world, pushSource.world);
+  record('GPIO push, free motion, paused Stop, restart in place, Reset and source drag', {
     pushed,
     free,
     resetBall,
+    stoppedBall,
+    restarted,
   });
 
   await preset('safe-rover');

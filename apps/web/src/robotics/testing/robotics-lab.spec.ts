@@ -721,7 +721,6 @@ describe('robotics UI integration with the common workbench port', () => {
     expect(port.stageMounts).toBe(1);
     expect(port.stageUnmounts).toBe(0);
     expect(port.options).toEqual({
-      runtimeInputEventLimit: 1000,
       reportSimulationDiagnostics: false,
       // Closing fullscreen Code returns to Electronics.
       keyboardShortcutsEnabled: false,
@@ -1202,11 +1201,19 @@ describe('robotics UI integration with the common workbench port', () => {
     act(() => container.querySelector<HTMLButtonElement>('#robotics-tab-field')!.click());
     expect(commands).toHaveLength(pausedCommandCount);
     expect(port.pacing!.read().phase).toBe('paused');
+    const x = metric('robotics-robot').getAttribute('data-x-meters');
     await click('Остановить');
-    expect(metric('robotics-robot').getAttribute('data-x-meters')).toBe('2.5');
-    expect(metric('robotics-time').dataset.microseconds).toBe('0');
+    expect(metric('robotics-robot').getAttribute('data-x-meters')).toBe(x);
+    expect(metric('robotics-time').dataset.microseconds).toBe('100000');
     await click('Запустить');
     expect(commands.at(-1)).toEqual({ rate: 1, running: true });
+    act(() => port.presentation!.setObservation(electricalObservation(0, 0, 0)));
+    expect(metric('robotics-robot').getAttribute('data-x-meters')).toBe(x);
+    act(() => port.presentation!.setObservation(electricalObservation(100_000)));
+    expect(metric('robotics-time').dataset.microseconds).toBe('200000');
+    expect(Number(metric('robotics-robot').getAttribute('data-x-meters'))).toBeGreaterThan(
+      Number(x),
+    );
     await click('Пауза');
     await click('Сбросить');
     await click('Запустить');

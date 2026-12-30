@@ -744,6 +744,7 @@ export function moveFieldObject(
 export function RobotFieldEditor({
   studioFields,
   onReturn,
+  onRightRobot,
   savedWorld,
   onBuild,
   onServoPreview,
@@ -780,6 +781,7 @@ export function RobotFieldEditor({
 }: {
   world: RoboticsWorldDocument;
   onReturn?: () => void;
+  onRightRobot?: (() => void) | undefined;
   onBuild?: () => void;
   onServoPreview?: ((angle?: number) => void) | undefined;
   roundRobot?: boolean;
@@ -3450,6 +3452,22 @@ export function RobotFieldEditor({
             className="robotics-field-viewport"
             data-top-artwork={topSvg ? 'svg' : 'webgl'}
           >
+            {active && onRightRobot && (
+              <button
+                type="button"
+                className="studio-right-robot"
+                aria-label="Поставить робота на колёса"
+                title="Поставить на колёса здесь, сохранив положение предметов"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onRightRobot();
+                }}
+              >
+                <StudioIcon name="rotate" />
+                На колёса
+              </button>
+            )}
             {active && studioMode && observation && previewTools}
             {studioMode && active && !observation && !running && drawingTools && (
               <div

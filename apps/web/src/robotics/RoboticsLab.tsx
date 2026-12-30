@@ -46,7 +46,6 @@ import {
   createRoboticsWorldState,
   restartRoboticsCourse,
   measureRoboticsDistance,
-  ROBOTICS_RUN_LIMIT_MICROSECONDS,
   ROBOTICS_SENSOR_INTERVAL_MICROSECONDS,
 } from './world';
 import { createRoboticsRuntime, type RoboticsRuntime } from '@asa-lab/robotics/runtime';
@@ -103,7 +102,6 @@ const RobotFieldSpatialView = lazy(() => import('./RobotFieldSpatialView'));
 const DEFAULT_STUDIO_ASSEMBLY: StudioAssemblyDocument = { version: 1, selected: 'user', arms: {} };
 
 const WORKBENCH_OPTIONS = {
-  runtimeInputEventLimit: 1000,
   reportSimulationDiagnostics: false,
 } as const;
 const number = (value: number, digits = 1) =>
@@ -917,6 +915,10 @@ export function RoboticsWorkspace({
       ?.componentTypeId === 'ultrasonic-sensor';
   const [worldState, setWorldState] = useState(() => createRoboticsWorldState(sourceWorld));
   const worldRef = useRef(worldState);
+  useLayoutEffect(
+    () => local.registerExperiment(() => worldRef.current),
+    [local.registerExperiment],
+  );
   const modelClock = useMemo(() => {
     let time = 0;
     const subscriptions = new Set<() => void>();
@@ -985,13 +987,17 @@ export function RoboticsWorkspace({
   const revealedProgramRevision = useRef<number | null>(null);
   const previousPaletteOpen = useRef(paletteOpen);
   const previousRun = useRef(false);
+  // A new sketch starts at zero while the experiment clock continues.
+  const arduinoOrigin = useRef(0);
+  const previousAssembly = useRef(local.fieldProject.studioAssembly);
+  const previousMechanical = useRef(mechanical);
   const previousWorld = useRef(sourceWorld);
   const previousDynamics = useRef(dynamics);
 
   const resetWorld = useCallback(() => {
     const current = local.getFieldProject();
     // Build the resting field and the runtime for Arduino observations.
-    // Studio playback owns a fresh motor and program state on each start.
+    // The Studio interpreter is independent of the retained mechanical scene.
     const build = projectDrive(current);
     const model =
       build?.model ??
@@ -1001,6 +1007,7 @@ export function RoboticsWorkspace({
     runtimeRef.current = createRoboticsRuntime(current.world, model, build);
     const next = runtimeRef.current.read();
     worldRef.current = next;
+    arduinoOrigin.current = 0;
     processedObservation.current = null;
     lastSensorAt.current = 0;
     haltedRef.current = null;
@@ -1010,18 +1017,36 @@ export function RoboticsWorkspace({
   }, [local.getFieldProject]);
 
   useLayoutEffect(() => {
-    if (
-      (controller.simulationRunning && !previousRun.current) ||
-      (!controller.simulationRunning &&
-        (previousRun.current ||
-          previousWorld.current !== sourceWorld ||
-          previousDynamics.current !== dynamics))
-    )
-      resetWorld();
+    const changed =
+      previousWorld.current !== sourceWorld ||
+      previousDynamics.current !== dynamics ||
+      previousAssembly.current !== local.fieldProject.studioAssembly ||
+      previousMechanical.current !== mechanical;
+    if (changed) resetWorld();
+    else if (!mechanical && previousRun.current && !controller.simulationRunning) {
+      const standing = runtimeRef.current!.stopDrive();
+      worldRef.current = standing;
+      setWorldState(standing);
+      setLastCommand(null);
+    }
+    if (!mechanical && controller.simulationRunning && !previousRun.current) {
+      if (haltedRef.current) resetWorld();
+      arduinoOrigin.current = worldRef.current.atMicroseconds;
+      lastSensorAt.current = arduinoOrigin.current;
+    }
     previousRun.current = controller.simulationRunning;
     previousWorld.current = sourceWorld;
     previousDynamics.current = dynamics;
-  }, [controller.simulationRunning, sourceWorld, resetWorld, dynamics]);
+    previousAssembly.current = local.fieldProject.studioAssembly;
+    previousMechanical.current = mechanical;
+  }, [
+    controller.simulationRunning,
+    sourceWorld,
+    resetWorld,
+    dynamics,
+    local.fieldProject.studioAssembly,
+    mechanical,
+  ]);
 
   useEffect(() => {
     // Establish the requested pace after the shared passive run lifecycle has
@@ -1110,9 +1135,12 @@ export function RoboticsWorkspace({
     if (!current.simulationRunning || current.simulationStatus !== 'running' || !observation)
       return;
     if (processedObservation.current === observation) return;
-    const time = observation.frame.atMicroseconds;
+    let time = arduinoOrigin.current + observation.frame.atMicroseconds;
     // The shared Arduino reset starts a new canonical generation at zero.
-    if (time < worldRef.current.atMicroseconds) resetWorld();
+    if (time < worldRef.current.atMicroseconds) {
+      resetWorld();
+      time = observation.frame.atMicroseconds;
+    }
     processedObservation.current = observation;
     if (haltedRef.current) return;
     const result = observation.result;
@@ -1145,12 +1173,6 @@ export function RoboticsWorkspace({
     setWorldState(next);
     if (next.haltReason) {
       halt(next.haltReason);
-      return;
-    }
-    if (time >= ROBOTICS_RUN_LIMIT_MICROSECONDS) {
-      halt(
-        'Демонстрация завершена: 40 секунд модельного времени. Нажмите «Сбросить» для нового запуска.',
-      );
       return;
     }
     // Sampling follows only committed source time. A pause may finish one
@@ -1296,6 +1318,30 @@ export function RoboticsWorkspace({
   const playing = running && !starting && !paused && !pausing && !haltReason;
   const audio = useFieldAudio(worldState, simple && playing, controller.setNotice);
   const primaryLabel = !running ? 'Запустить' : starting ? 'Запускается…' : 'Остановить';
+  const rotation = worldState.chassis?.rotation;
+  const tipped = rotation && 1 - 2 * (rotation[0] ** 2 + rotation[1] ** 2) < 0.5;
+  const recoverChassis =
+    tipped &&
+    !arm &&
+    !haltReason &&
+    sourceWorld.physicsProfile === 'rigid-body-3d-v1' &&
+    (mechanical || runtimeRef.current?.rightRobot)
+      ? () => {
+          try {
+            controller.setNotice(null);
+            if (mechanical) mechanicalRun.rightRobot();
+            else {
+              const upright = runtimeRef.current!.rightRobot!();
+              worldRef.current = upright;
+              setWorldState(upright);
+            }
+          } catch (error) {
+            controller.setNotice(
+              error instanceof Error ? error.message : 'Не удалось поставить робота на колёса.',
+            );
+          }
+        }
+      : undefined;
   const messages = [
     ...new Set(
       [controller.simulationMessage?.text, haltReason, bindingError, controller.notice].filter(
@@ -1307,7 +1353,10 @@ export function RoboticsWorkspace({
     ? () => {
         if (running) return;
         try {
-          resetWorld();
+          if (haltedRef.current) {
+            mechanicalRun.reset();
+            resetWorld();
+          }
           controller.setNotice(null);
           mechanicalRun.start(local.getFieldProject(), selectedRateRef.current, true);
         } catch (error) {
@@ -1324,7 +1373,10 @@ export function RoboticsWorkspace({
       const project = local.getFieldProject();
       if (isMechanical(project)) {
         try {
-          resetWorld();
+          if (haltedRef.current) {
+            mechanicalRun.reset();
+            resetWorld();
+          }
           controller.setNotice(null);
           mechanicalRun.start(project, selectedRateRef.current);
         } catch (reason) {
@@ -2000,12 +2052,16 @@ export function RoboticsWorkspace({
           type="button"
           className={'robotics-button primary' + (running ? ' is-running' : '')}
           aria-label={primaryLabel}
-          title={bindingError ?? primaryLabel}
+          title={
+            running && !starting
+              ? 'Остановить на месте. Следующий запуск начнёт программу здесь.'
+              : (bindingError ?? primaryLabel)
+          }
           onClick={primaryAction}
           disabled={starting || (!running && Boolean(bindingError))}
         >
           <SmallIcon name={running ? 'stop' : 'play'} />
-          <span>{simple && primaryLabel === 'Запустить' ? 'Запуск' : primaryLabel}</span>
+          <span>{starting ? 'Пуск…' : running ? 'Стоп' : simple ? 'Запуск' : primaryLabel}</span>
         </button>
         <button
           type="button"
@@ -2271,6 +2327,7 @@ export function RoboticsWorkspace({
             audio={audio}
             playing={playing}
             onReturn={returnToStart}
+            onRightRobot={recoverChassis}
             onBuild={() => navigate('robot')}
             onServoPreview={previewServo}
             circuitPing={circuitPing}
@@ -2427,7 +2484,9 @@ export function RoboticsWorkspace({
                 error={motionError}
                 program={studioDrive}
                 onProgram={local.setStudioDrive}
-                elapsedSeconds={worldState.atMicroseconds / 1_000_000}
+                elapsedSeconds={
+                  Math.max(0, worldState.atMicroseconds - mechanicalRun.programOrigin) / 1_000_000
+                }
                 key={selected}
                 assembly={displayedProject.studioAssembly}
                 running={running}
@@ -2715,6 +2774,7 @@ export function RoboticsWorkspace({
               onUndo={() => {}}
               onRedo={() => {}}
               onReturn={returnToStart}
+              onRightRobot={recoverChassis}
             />
           </section>
         )}

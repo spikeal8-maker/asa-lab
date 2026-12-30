@@ -1,4 +1,7 @@
 /* @vitest-environment jsdom */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { configureProductionLibrary } from '../../electronics/production-manifest-adapter';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +21,7 @@ import {
 } from '../../modules/project-local-draft';
 import { projectDraftMutationIdSync } from '../../modules/project-draft-mutation';
 import { toRoboticsWebProject, type RoboticsProject } from '../robotics-project';
+import { createRoboticsWorldState, measureRoboticsDistance } from '../world';
 import { StudioAssemblyInspector } from '../StudioAssemblyInspector';
 import {
   useOpenRoboticsProject,
@@ -145,6 +149,43 @@ afterEach(() => {
 });
 
 describe('account robotics whole-document project host', () => {
+  it('starts the next Arduino sketch with the live echo without saving that echo', async () => {
+    configureProductionLibrary(
+      JSON.parse(
+        readFileSync(
+          resolve('apps/web/public/assets/electronics/component-database/catalog.json'),
+          'utf8',
+        ),
+      ),
+    );
+    mount();
+    const p = host.getCurrentProject();
+    const state = createRoboticsWorldState(p.world);
+    const pose = { ...state.pose, xMeters: state.pose.xMeters + 0.075 };
+    const measured = measureRoboticsDistance(p.world, pose, state.balls, state.bodies);
+    if (measured.status !== 'ok') throw Error(measured.message);
+    const read = () =>
+      host.host
+        .getCurrentDocument()!
+        .components.find((c) => c.id === p.world.bindings.distanceSensorId)!.stateProperties
+        ?.distanceMeters;
+    const initial = read();
+    expect(initial).not.toBe(measured.distanceMeters);
+    const release = host.registerExperiment(() => ({ ...state, pose, atMicroseconds: 1e6 }));
+    await act(async () => {
+      await host.host.toggleSimulation();
+    });
+    expect(host.host.simulationRunning, host.host.notice ?? 'startup').toBe(true);
+    expect(read()).toBe(measured.distanceMeters);
+    expect(host.host.document).toBe(host.host.getCurrentDocument());
+    expect(host.getCurrentProject()).toBe(p);
+    await act(async () => {
+      await host.host.toggleSimulation();
+    });
+    expect(read()).toBe(initial);
+    expect(host.hasUnsavedChanges()).toBe(false);
+    release();
+  });
   it('keeps robot contacts out of recovery and minute autosave, then accepts a direct placement', async () => {
     mount();
     const before = host.getCurrentProject();

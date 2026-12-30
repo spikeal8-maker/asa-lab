@@ -40,7 +40,8 @@ import {
 } from './robotics-project';
 import { resetLayout, type FieldChange } from './studio-field-reset';
 import { projectDrive, worldForDrivePack } from './studio-dynamics';
-import type { RoboticsWorldDocument } from './world';
+import type { RoboticsWorldDocument, RoboticsWorldState } from './world';
+import { previewCircuitAt } from './robotics-preview-playback';
 import { isRoboticsWorldV3, parseRoboticsWorldDocument } from './world';
 
 const HISTORY_LIMIT = 80;
@@ -254,8 +255,26 @@ export function useRoboticsSource(
     }
     return cached;
   }, []);
+  // Only the worker gets the current echo. Saving/undo must keep the authored distance.
+  const readExperiment = useRef<(() => RoboticsWorldState) | undefined>(undefined);
+  const registerExperiment = useCallback((read: () => RoboticsWorldState) => {
+    readExperiment.current = read;
+    return () => {
+      if (readExperiment.current === read) readExperiment.current = undefined;
+    };
+  }, []);
+  const startCircuit = useRef<{ source: SchematicDocument; live: SchematicDocument } | undefined>(
+    undefined,
+  );
+  const currentCircuit = useCallback((circuit: SchematicDocument) => {
+    const start = startCircuit.current;
+    return runningRef.current && start?.source === circuit ? start.live : circuit;
+  }, []);
   const prepared = prepare(fieldProject);
-  const getCurrentDocument = useCallback(() => prepare(fieldRef.current).circuit, [prepare]);
+  const getCurrentDocument = useCallback(
+    () => currentCircuit(prepare(fieldRef.current).circuit),
+    [prepare, currentCircuit],
+  );
   const setStudioAssembly = useCallback(
     (value: StudioAssemblyDocument): boolean => {
       if (runningRef.current || mechanicalLock.current) return false;
@@ -528,6 +547,22 @@ export function useRoboticsSource(
         return;
       }
     }
+    const state = readExperiment.current?.();
+    startCircuit.current = undefined;
+    if (state && state.atMicroseconds > 0 && !state.haltReason) {
+      try {
+        const source = effective.circuit;
+        startCircuit.current = {
+          source,
+          live: previewCircuitAt({ ...fieldRef.current, circuit: source }, state),
+        };
+      } catch (error) {
+        setNotice(
+          error instanceof Error ? error.message : 'Не удалось определить расстояние при запуске.',
+        );
+        return;
+      }
+    }
     runningRef.current = true;
     setSimulationStatus('starting');
     setSimulationRunning(true);
@@ -556,6 +591,7 @@ export function useRoboticsSource(
     enableExtendedField,
     publish,
     replaceDocument,
+    registerExperiment,
     registerProgramFlush,
     flushProgram,
     openRevision,
@@ -563,7 +599,7 @@ export function useRoboticsSource(
     getProgramRevision,
     replaceProgram,
     workbench: {
-      document: prepared.circuit,
+      document: currentCircuit(prepared.circuit),
       getCurrentDocument,
       notice,
       setNotice,
@@ -605,6 +641,7 @@ export interface RoboticsProjectController {
   readonly programRevision: number;
   readonly getProgramRevision: () => number;
   readonly replaceProgram: (apply: () => void) => void;
+  readonly registerExperiment: (read: () => RoboticsWorldState) => () => void;
   readonly registerProgramFlush: (flush: () => void) => () => void;
   readonly flushProgram: () => void;
 }

@@ -90,16 +90,18 @@ export function createStudioAxle(
       ? ROBOTICS_FIELD_SURFACES.find((road) => road.id === world.field.surface)!
           .resistanceMultiplier
       : 0;
-  const response = powered
-    ? studioMotorResponse(
-        supply,
-        massPerMotor,
-        radius,
-        stallNm,
-        ideal,
-        !!operating && !operating.legacy,
-      )
-    : undefined;
+  const createResponse = () =>
+    powered
+      ? studioMotorResponse(
+          supply,
+          massPerMotor,
+          radius,
+          stallNm,
+          ideal,
+          !!operating && !operating.legacy,
+        )
+      : undefined;
+  let response = createResponse();
   const factor = ideal ? 1 : 1 + (Math.sign(side) * (world.physics.driveMismatch ?? 0)) / 200;
   const commandScale = factor * (rpm / commandRpm);
   const free = ((rpm * Math.PI) / 30) * factor;
@@ -153,6 +155,15 @@ export function createStudioAxle(
     return clamp(rollingTorque(supportedN, radius, resistance, rollSpeed), traction * radius);
   }
   return {
+    stop() {
+      // An operator stop differs from a zero PWM command. Leave encoder
+      // counts, heat and cumulative work intact, but discard transient torque.
+      omega = previousOmega = torque = rolling = transmittedN = startSpeed = 0;
+      stalledFor = externalAcceleration = gearDrag = holdN = 0;
+      stoppedFor = 0.1;
+      slipping = coasting = unloaded = false;
+      response = createResponse();
+    },
     force(
       target: number,
       contactSpeed: number,
@@ -295,7 +306,7 @@ export function createStudioAxle(
       // Remove the previous wheel reaction to estimate the local external
       // acceleration. An absent or sliding contact has no rolling constraint.
       externalAcceleration =
-        (coasting || coupleRotor) && !slipping && !unloaded
+        seconds > 0 && (coasting || coupleRotor) && !slipping && !unloaded
           ? (speed - startSpeed) / seconds - transmittedN / massPerMotor
           : 0;
       if (!ideal && !slipping && !unloaded) omega = speed / radius;

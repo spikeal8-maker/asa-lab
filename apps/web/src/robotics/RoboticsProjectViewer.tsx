@@ -81,7 +81,7 @@ function MechanicalViewer({
   const [frame, setFrame] = useState<RoboticsWorldState | null>(null);
   const [notice, setNotice] = useState('');
   const error = useMemo(() => mechanicalError(project), [project]);
-  const { active, start, stop, pose } = useMechanicalPlayback(
+  const { active, start, stop, reset, pose } = useMechanicalPlayback(
     pacing,
     readOnly,
     setFrame,
@@ -113,7 +113,6 @@ function MechanicalViewer({
       stop();
       return;
     }
-    setFrame(null);
     setNotice('');
     try {
       start(project, 1);
@@ -136,6 +135,17 @@ function MechanicalViewer({
               onClick={toggle}
             >
               {active ? 'Остановить' : 'Запустить'}
+            </button>
+            <button
+              type="button"
+              data-testid="classroom-robotics-reset"
+              onClick={() => {
+                reset();
+                setFrame(null);
+                setNotice('');
+              }}
+            >
+              Сбросить
             </button>
             <span>Кинематика</span>
             {frame && (
@@ -168,10 +178,26 @@ function SavedRobot({
   const [catalog, setCatalog] = useState<'ready' | 'loading' | 'error'>(() =>
     productionLibraryReady() ? 'ready' : 'loading',
   );
-  const [running, setRunning] = useState(false);
+  const [active, setActive] = useState<RoboticsProject | null>(null);
+  const running = active === project;
   const [frame, setFrame] = useState<RoboticsWorldState | null>(null);
   const [message, setMessage] = useState('');
   const playback = useRef<ReturnType<typeof startRoboticsPreview> | null>(null);
+  const experiment = useRef<ReturnType<typeof startRoboticsPreview>['physics']>();
+  function reset() {
+    playback.current?.dispose();
+    playback.current = null;
+    experiment.current = undefined;
+    setActive(null);
+    setFrame(null);
+    setMessage('');
+  }
+  useEffect(reset, [project]);
+  function stop(reason: string) {
+    playback.current?.stop();
+    setActive(null);
+    setMessage(reason);
+  }
   const boards = useMemo(() => classroomArduinoPrograms(project.circuit), [project.circuit]);
   const program = useArduinoProgramPreview(boards);
   useEffect(() => {
@@ -199,14 +225,19 @@ function SavedRobot({
   }, [bindingError, catalog, events, project]);
   useEffect(() => {
     if (!running) return;
-    const stop = (reason: string) => {
-      setRunning(false);
-      setMessage(reason);
-    };
     try {
-      playback.current = startRoboticsPreview(project, sessionId, setFrame, stop);
-    } catch {
-      stop('Не удалось запустить моделирование робота.');
+      playback.current = startRoboticsPreview(
+        project,
+        sessionId,
+        setFrame,
+        stop,
+        undefined,
+        experiment.current,
+      );
+      experiment.current = playback.current.physics;
+    } catch (reason) {
+      stop(reason instanceof Error ? reason.message : 'Не удалось запустить моделирование робота.');
+      return;
     }
     const blur = () => stop('Просмотр остановлен при потере фокуса.');
     const hide = () => {
@@ -230,12 +261,17 @@ function SavedRobot({
         data-testid="classroom-robotics-start"
         disabled={catalog !== 'ready' || Boolean(bindingError)}
         onClick={() => {
-          setMessage('');
-          if (!running) setFrame(null);
-          setRunning(!running);
+          if (running) stop('');
+          else {
+            setMessage('');
+            setActive(project);
+          }
         }}
       >
         {running ? 'Остановить' : 'Запустить'}
+      </button>
+      <button type="button" data-testid="classroom-robotics-reset" onClick={reset}>
+        Сбросить
       </button>
       {!project.studioAssembly || !project.studioDrive?.active ? program.button : null}
       {frame && (

@@ -174,8 +174,13 @@ function parseDrive(value: unknown): StudioDriveCalibration {
     const all = record(o.surfaces, ['smooth', 'wood', 'carpet']);
     for (const id of ['smooth', 'wood', 'carpet'] as const)
       if (Object.hasOwn(all, id)) {
-        const item = record(all[id], ['grip', 'rolling']);
-        surfaces[id] = { grip: numberIn(item.grip, 0, 2), rolling: numberIn(item.rolling, 0, 0.2) };
+        const item = record(all[id], ['grip', 'rolling', 'radialNPerMm']);
+        if (!Object.keys(item).length) throw Error('Не заданы параметры шин для покрытия.');
+        surfaces[id] = {
+          ...('grip' in item ? { grip: numberIn(item.grip, 0, 2) } : {}),
+          ...('rolling' in item ? { rolling: numberIn(item.rolling, 0, 0.2) } : {}),
+          ...('radialNPerMm' in item ? { radialNPerMm: numberIn(item.radialNPerMm, 2, 100) } : {}),
+        };
       }
   }
   return {
