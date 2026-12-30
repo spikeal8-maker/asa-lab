@@ -116,6 +116,7 @@ function featureHistory(
   const byRef = new Map(references.map((ref) => [ref.id, ref]));
   const bySketch = new Map(sketches.map((sketch) => [sketch.id, sketch]));
   const earlier = new Set<unknown>();
+  let objectsSeen = false;
   if (
     !sketches.every(
       (sketch) =>
@@ -139,13 +140,39 @@ function featureHistory(
     const planes = () => locators.every((loc) => loc.kind === 'face' && loc.surf === 'plane');
     const sourced = () => refs.every((ref) => earlier.has(byRef.get(ref)!.ownerFeatureId));
     const sketch = bySketch.get(p.sketchId);
-    const first = earlier.size === 0;
     // Insert only after capturing the source check for operations that need it.
     const hasSource = sourced();
     earlier.add(item.id);
     switch (item.type) {
-      case 'objects':
-        return first && objectTree(p.objects, budget);
+      case 'objects': {
+        if (objectsSeen || refs.length) return false;
+        objectsSeen = true;
+        const seen = new Set<string>();
+        return (
+          objectTree(p.objects, budget, seen) &&
+          (p.excluded === undefined ||
+            (Array.isArray(p.excluded) &&
+              (!p.excluded.length || objectTree(p.excluded, budget, seen))))
+        );
+      }
+      case 'edit-faces': {
+        if (!hasSource || !locators.every((loc) => loc.kind === 'face')) return false;
+        if (p.operation === 'remove') return refs.length >= 1 && refs.length <= 32;
+        if (p.operation === 'replace')
+          return (
+            refs.length === 2 &&
+            locators[0]?.surf === 'plane' &&
+            (locators[1]?.surf === 'plane' || locators[1]?.surf === 'cylinder')
+          );
+        return (
+          (p.operation === 'split' || p.operation === 'silhouette') &&
+          refs.length === 1 &&
+          (p.axis === 0 || p.axis === 1 || p.axis === 2) &&
+          typeof p.offset === 'number' &&
+          Math.abs(p.offset) <= 100000 &&
+          (p.operation !== 'silhouette' || p.offset === 0)
+        );
+      }
       case 'extrude':
         return !!sketch && positive(p.distance);
       case 'cut-extrude':

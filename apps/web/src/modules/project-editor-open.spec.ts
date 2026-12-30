@@ -20,7 +20,9 @@ beforeEach(() => {
   reactGlobal.IS_REACT_ACT_ENVIRONMENT = true;
   host = document.createElement('div');
   root = createRoot(host);
-  send.mockReset();
+  send
+    .mockReset()
+    .mockImplementation(async () => Response.json({ accepted: true }, { status: 202 }));
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -90,6 +92,46 @@ describe('successful editor visits', () => {
       ),
     );
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('consumes the opening receipt once without tying it to a save', async () => {
+    const receipt = Response.json({ accepted: true }, { status: 202 });
+    send.mockResolvedValueOnce(receipt);
+    await render(createElement(Editor, { revision: 1, saved: false }));
+    expect(receipt.bodyUsed).toBe(true);
+    expect(host.textContent).toBe('null');
+    await render(createElement(Editor, { revision: 2, saved: true }));
+    expect(host.textContent).toBe('2');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not block a save or retry if the receipt stream breaks after headers', async () => {
+    let fail!: (reason: Error) => void;
+    const arrayBuffer = vi.fn(
+      () =>
+        new Promise<ArrayBuffer>((_, reject) => {
+          fail = reject;
+        }),
+    );
+    send.mockResolvedValueOnce({ arrayBuffer });
+    await render(createElement(Editor, { revision: 1, saved: false }));
+    expect(arrayBuffer).toHaveBeenCalledTimes(1);
+    await render(createElement(Editor, { revision: 2, saved: true }));
+    expect(host.textContent).toBe('2');
+    fail(new Error('interrupted response'));
+    await render(createElement(Editor, { revision: 3, saved: true }));
+    expect(host.textContent).toBe('3');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts an empty response without parsing JSON or repeating the request', async () => {
+    const receipt = new Response(null, { status: 204 });
+    const read = vi.spyOn(receipt, 'arrayBuffer');
+    send.mockResolvedValueOnce(receipt);
+    await render(createElement(Blocks, { ready: true }));
+    await render(createElement(Blocks, { ready: true }));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('never retries or affects the draft when the optional receipt fails', async () => {
