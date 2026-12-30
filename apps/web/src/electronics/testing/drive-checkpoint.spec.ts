@@ -121,6 +121,24 @@ it.each([false, true])(
   30000,
 );
 
+it.each([false, true])(
+  'matches both echo channels across successive drive windows and a distance change (DO=%s)',
+  (digital) => {
+    const step = compare(fixture(digital));
+    expect(step(0).executionStatus).toBe('ready');
+    for (let window = 0; window < 8; window++) {
+      const changes: Input[] =
+        window === 3
+          ? [['front', 'distanceMeters', 0.1]]
+          : window === 6
+            ? [['rear', 'distanceMeters', 0.12]]
+            : [];
+      expect(step(25_000, ...changes).executionStatus).toBe('ready');
+    }
+  },
+  30000,
+);
+
 it('retains the electrical fault if a bridge enable wire is removed', () => {
   const circuit = fixture();
   circuit.connections = circuit.connections.filter((w) => w.to.terminal !== 'ENB');

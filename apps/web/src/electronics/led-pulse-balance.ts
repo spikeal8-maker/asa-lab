@@ -102,6 +102,33 @@ export function filledOpticalPhase({
   );
 }
 
+export function fastCycleBrightness(samples: readonly ElectronicsLedTemporalSample[], to: number) {
+  const edges: number[] = [];
+  for (let index = 1; index < samples.length; index++) {
+    if (samples[index - 1]!.brightness > 0 !== samples[index]!.brightness > 0)
+      edges.push(samples[index]!.atMicroseconds);
+  }
+  // Five alternating edges delimit two fully observed optical cycles. Nothing
+  // about the programme, GPIO level or host timer supplies a missing edge.
+  if (edges.length < 5) return undefined;
+  const recent = edges.slice(-5);
+  if (to - recent[4]! >= FAST_PHASE_MICROSECONDS) return undefined;
+  for (let index = 1; index < recent.length; index++) {
+    const phase = recent[index]! - recent[index - 1]!;
+    if (phase <= 0 || phase >= FAST_PHASE_MICROSECONDS) return undefined;
+  }
+  const start = recent[0]!;
+  const end = recent[4]!;
+  let integral = 0;
+  for (let index = 1; index < samples.length; index++) {
+    const previous = samples[index - 1]!;
+    const duration =
+      Math.min(end, samples[index]!.atMicroseconds) - Math.max(start, previous.atMicroseconds);
+    if (duration > 0) integral += previous.brightness * duration;
+  }
+  return integral / (end - start);
+}
+
 export interface OpticalPulse {
   edge: number;
   wall: number;
@@ -113,6 +140,29 @@ export interface OpticalPulse {
   paintTail?: number;
   missedRefreshGap?: number;
   coveredAtRefresh?: boolean;
+}
+
+/** Correct only the first witnessed D13 phase and its first complete period.
+ * Other outputs and later pulses must not inherit that startup latency. */
+export function needsExposureSlot(
+  start: OpticalPulse | null,
+  current: OpticalPulse,
+  indicator: HeldHistory<ElectronicsArduinoIndicatorSample>,
+  to: number,
+  paint: number,
+) {
+  if (
+    start?.paintTail === undefined ||
+    (start !== current &&
+      (start.high === current.high || current.edge - start.edge < 4 * FAST_PHASE_MICROSECONDS)) ||
+    current.wall - current.edge <= paint - to ||
+    start.wall - start.edge - (paint - to) <= FAST_PHASE_MICROSECONDS
+  )
+    return false;
+  return indicator.samples.some(
+    (sample) =>
+      sample.atMicroseconds === to && sample.voltage >= ARDUINO_INDICATOR_ON_VOLTS !== current.high,
+  );
 }
 
 // For pulses just above one refresh, a delayed receipt can repeatedly

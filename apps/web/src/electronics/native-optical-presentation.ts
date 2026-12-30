@@ -113,6 +113,21 @@ export function matchingOpticalValues(
   );
 }
 
+export function needsNativePreparation(
+  displayed: NativeOpticalObservation | null,
+  prepared: { generation: number; assets: ReadonlyMap<string, string> } | null,
+  generation: number,
+  assets: ReadonlyMap<string, string>,
+): boolean {
+  if (!assets.size || (displayed && matchingNativeAssets(displayed.ledAssets, assets)))
+    return false;
+  return (
+    prepared?.generation !== generation ||
+    assets.size !== prepared.assets.size ||
+    [...assets].some(([id, asset]) => prepared.assets.get(id) !== asset)
+  );
+}
+
 export function matchingNativeAssets(
   leases: ReadonlyMap<string, LedAssetReadiness>,
   assets: ReadonlyMap<string, string>,
@@ -194,6 +209,13 @@ export class NativeOpticalPresentation {
       [...frame.arduinoLStates.values()].every((active) => !active) &&
       [...ledAssets.keys()].every((id) => frame.brightness.get(id) === 0) &&
       this.mountedVector(committed)
+    );
+  }
+
+  canReplaceMountedFrame(displayed: NativeOpticalObservation | null): boolean {
+    return (
+      this.hasRenderWitness() ||
+      (displayed?.frame.atMicroseconds === 0 && this.hasMountedDarkOrigin())
     );
   }
 

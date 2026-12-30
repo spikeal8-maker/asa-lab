@@ -3,9 +3,11 @@ import {
   FAST_PHASE_MICROSECONDS,
   confirmPulse,
   earliestHeldChange,
+  fastCycleBrightness,
   filledOpticalPhase,
   heldValue,
   holdsVisibleValue,
+  needsExposureSlot,
   sampleShortPulse,
   type HeldHistory,
   type HeldPresentationSample,
@@ -219,33 +221,6 @@ function retainHistory<T extends HeldPresentationSample>(
   };
 }
 
-function fastCycleBrightness(samples: readonly ElectronicsLedTemporalSample[], to: number) {
-  const edges: number[] = [];
-  for (let index = 1; index < samples.length; index++) {
-    if (samples[index - 1]!.brightness > 0 !== samples[index]!.brightness > 0)
-      edges.push(samples[index]!.atMicroseconds);
-  }
-  // Five alternating edges delimit two fully observed optical cycles. Nothing
-  // about the programme, GPIO level or host timer supplies a missing edge.
-  if (edges.length < 5) return undefined;
-  const recent = edges.slice(-5);
-  if (to - recent[4]! >= FAST_PHASE_MICROSECONDS) return undefined;
-  for (let index = 1; index < recent.length; index++) {
-    const phase = recent[index]! - recent[index - 1]!;
-    if (phase <= 0 || phase >= FAST_PHASE_MICROSECONDS) return undefined;
-  }
-  const start = recent[0]!;
-  const end = recent[4]!;
-  let integral = 0;
-  for (let index = 1; index < samples.length; index++) {
-    const previous = samples[index - 1]!;
-    const duration =
-      Math.min(end, samples[index]!.atMicroseconds) - Math.max(start, previous.atMicroseconds);
-    if (duration > 0) integral += previous.brightness * duration;
-  }
-  return integral / (end - start);
-}
-
 /** Only accepted optical observations are retained; electrical results stay untouched. */
 export class LedTemporalPresentation {
   private a: number | null = null;
@@ -279,6 +254,7 @@ export class LedTemporalPresentation {
   private firstRafAfterCommit: number | null = null;
   private paintDeferred = false;
   private opticalTransitions: 0 | 1 | 2 = 0;
+  private firstPulse: OpticalPulse | null = null;
   private pulse: OpticalPulse | null = null;
 
   /** Reanchor only this host adapter; pending frames retain their original ACK. */
@@ -394,6 +370,7 @@ export class LedTemporalPresentation {
     this.firstRafAfterCommit = null;
     this.paintDeferred = false;
     this.opticalTransitions = 0;
+    this.firstPulse = null;
     this.pulse = null;
     this.g++;
   }
@@ -866,7 +843,10 @@ export class LedTemporalPresentation {
   }
 
   confirmVisiblePulse(frame: LedPresentationFrame, wall: number): void {
-    if (this.pulse && frame === this.j && this.h === this.i) confirmPulse(this.pulse, wall);
+    if (this.pulse && frame === this.j && this.h === this.i) {
+      confirmPulse(this.pulse, wall);
+      if (this.opticalTransitions === 1) this.firstPulse = this.pulse;
+    }
   }
 
   private balanceShortPulse(target: number, wall: number, betweenFrames: boolean): boolean {
@@ -985,6 +965,26 @@ export class LedTemporalPresentation {
       this.i !== this.elapsedAckSlot &&
       this.pulse?.paintTail !== undefined;
     const lateBy = wall - transitionWall;
+    // When the first visible edge missed a refresh, recovering the entire
+    // delay at once can clip both the next phase and its period. Spend at
+    // most one slot and only when the successor is known to outlast it.
+    if (
+      idleNextFrame &&
+      this.h > this.i + 2 &&
+      to - from >= 3 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
+      this.pulse?.edge === from &&
+      this.pulse.paintTail !== undefined &&
+      lateBy >= 0 &&
+      lateBy + slotCost < FAST_PHASE_MICROSECONDS &&
+      needsExposureSlot(
+        this.firstPulse,
+        this.pulse,
+        this.c.values().next().value!,
+        to,
+        wall + slotCost,
+      )
+    )
+      return true;
     // A between-frame commit can wait almost a frame for its first paint.
     // In a repeating blink this can systematically clip one level. Round
     // to the closer visible refresh only with confirmed coverage of the
@@ -1127,6 +1127,7 @@ export class LedTemporalPresentation {
   ): boolean {
     if (this.k !== frame) return false;
     const changed = distinctOpticalCommit || this.j === null || !sameOpticalFrame(this.j, frame);
+    if (changed && this.opticalTransitions === 2) this.firstPulse = null;
     if (
       this.j &&
       this.opticalTransitions < 2 &&

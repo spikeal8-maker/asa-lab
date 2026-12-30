@@ -5,7 +5,7 @@ import {
 } from '@asa-lab/electronics/engine';
 import { expect, it } from 'vitest';
 import type { SolveResult } from '../../api';
-import { shouldHoldPulse } from '../led-pulse-balance';
+import { needsExposureSlot, shouldHoldPulse } from '../led-pulse-balance';
 import { LedTemporalPresentation } from '../led-temporal-presentation';
 
 function blink(delay: number) {
@@ -95,6 +95,63 @@ function blink(delay: number) {
   expect(frame(0, 0)).toBe(false);
   return { presenter, accept, reserve, frame };
 }
+
+it.each([true, false])(
+  'recovers a delayed first paint only with proven idle coverage (%s)',
+  (idle) => {
+    const { accept, reserve, frame, presenter } = blink(100);
+    reserve(2, 14_300);
+    expect(frame(33_000, 33_500)).toBe(true);
+    for (const t of [44_400, 61_000, 78_000, 95_300]) {
+      accept(t - 1500, t - 500);
+      expect(frame(t, t + 200)).toBe(true);
+    }
+    accept(100_004, 103_700);
+    expect(presenter.prepareElapsedFrame(103_700)).toBeNull();
+    expect(frame(111_400, 112_900, idle ? 200_007 : undefined)).toBe(idle);
+    expect(frame(128_500, 129_100)).toBe(false);
+    for (const t of [145_000, 162_300, 178_000, 195_100]) {
+      accept(t - 1500, t - 500);
+      expect(frame(t, t + 400)).toBe(false);
+    }
+    accept(200_007, 205_900);
+    if (idle) expect(presenter.prepareElapsedFrame(205_900)).toBeNull();
+    expect(frame(211_400, 212_500, idle ? 300_009 : undefined)).toBe(!idle);
+    expect(frame(227_100, 227_700)).toBe(true);
+    expect(presenter.presentedMicroseconds).toBe(200_007);
+    for (const t of [245_000, 262_300, 278_000, 295_100]) {
+      accept(t - 1500, t - 500);
+      expect(frame(t, t + 400)).toBe(true);
+    }
+    accept(300_009, 305_900);
+    // A corrected period cannot create a fresh delay on each subsequent edge.
+    expect(frame(310_000, 310_500, 400_012)).toBe(false);
+    expect(presenter.reanchorCount).toBe(0);
+  },
+);
+
+it('does not delay an independent LED or treat its mount as a new D13 edge', () => {
+  const high = {
+    edge: 2,
+    wall: 33_500,
+    high: true,
+    visible: 0,
+    duration: 0,
+    skew: 0,
+    paintTail: 500,
+  };
+  const at = (voltage: number) => ({
+    completeSince: 0,
+    samples: [{ atMicroseconds: 100_004, voltage }],
+  });
+  // Only D12 changed, D13 is still HIGH even with a small voltage drop.
+  expect(needsExposureSlot(high, high, at(4.8), 100_004, 112_900)).toBe(false);
+  expect(needsExposureSlot(high, high, at(0), 100_004, 112_900)).toBe(true);
+  // Recommitting the same HIGH while D12 changes must not restart its period.
+  const repeated = { ...high, wall: 61_200 };
+  expect(needsExposureSlot(high, repeated, at(0), 100_004, 112_900)).toBe(false);
+  expect(needsExposureSlot(null, repeated, at(0), 100_004, 112_900)).toBe(false);
+});
 
 it.each([28, 30])(
   'preserves a %i ms level after a missed refresh without changing the solved clock',

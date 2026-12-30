@@ -2048,7 +2048,8 @@ function* iterateArduinoCircuitClock(
       if (retainedBoard && clockEvents > budget) events.length = 0;
       continue;
     }
-    let sensorOutputChanged = advanceDueSensors(time);
+    const dueSensorEdge = advanceDueSensors(time);
+    let sensorOutputChanged = dueSensorEdge;
     if (sensorOutputChanged) cachedFrame = undefined;
     const failureDue = eventPhysics && failureTime === time;
     const physicsDue = nextPhysicsTime() === time || failureDue;
@@ -2339,7 +2340,17 @@ function* iterateArduinoCircuitClock(
       electricalStateChanged = true;
       cachedFrame = undefined;
     }
-    if (electricalStateChanged || sensorOutputChanged || inputChanged) driveAdvance = undefined;
+    // A due echo invalidated the previous bridge before advancePhysics.
+    // The replacement already includes that edge. Keep it only if the
+    // settled pre-MCU sample also passes the same drive checks. An edge
+    // observed after the solve must still invalidate the replacement.
+    if (
+      electricalStateChanged ||
+      inputChanged ||
+      (sensorOutputChanged &&
+        !(dueSensorEdge && driveAdvance && frame?.quality.passed && driveProbe?.(frame)))
+    )
+      driveAdvance = undefined;
     if (electricalStateChanged) {
       const pulseWaiters = runnableBoards.filter((board) => {
         const runtime = states.get(board.id);

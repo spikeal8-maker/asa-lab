@@ -69,7 +69,7 @@ import type { LedAssetPreparation, LedAssetReadiness } from './ProductionCompone
 import {
   NativeOpticalPresentation,
   createPendingOpticalObservation,
-  matchingNativeAssets,
+  needsNativePreparation,
   matchingOpticalValues,
   opticalAssetLeasesReady,
   opticalFrameAssets,
@@ -870,14 +870,7 @@ export function useElectronicsWorkbenchHost(
         );
         if (!frame) return;
         const assets = opticalFrameAssets(frame, latestResult, document);
-        if (assets.size === 0) return;
-        if (displayed && matchingNativeAssets(displayed.ledAssets, assets)) return;
-        if (
-          nativePreparation?.generation === frame.generation &&
-          assets.size === nativePreparation.assets.size &&
-          [...assets].every(([id, asset]) => nativePreparation!.assets.get(id) === asset)
-        )
-          return;
+        if (!needsNativePreparation(displayed, nativePreparation, frame.generation, assets)) return;
         flushSync(() => {
           if (!current()) return;
           nativePreparation = { generation: frame.generation, assets };
@@ -974,10 +967,7 @@ export function useElectronicsWorkbenchHost(
         nativePreparationSource === nativePreparationSourceRef.current &&
         window.document.visibilityState === 'visible';
       const ownsFrame = () =>
-        canAcknowledge() &&
-        (nativeOpticalPresentation.hasRenderWitness() ||
-          (displayed?.frame.atMicroseconds === 0 &&
-            nativeOpticalPresentation.hasMountedDarkOrigin()));
+        canAcknowledge() && nativeOpticalPresentation.canReplaceMountedFrame(displayed);
       if (!result || !displayed || pending || publishing || !canAcknowledge()) return;
       if (!ownsFrame()) {
         elapsedWaitingForWitness = true;
