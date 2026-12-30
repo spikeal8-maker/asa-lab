@@ -2,6 +2,17 @@ import type { Project } from '../api';
 import { isGameModule, projectEntries } from '../games/game-catalog';
 import type { CadEditor } from './cad-launch';
 
+// Return within a teacher session. Never put pupil names or searches in shareable URLs.
+export interface ClassProjectFilters {
+  scope: string;
+  module: string;
+  assignment: string;
+  sort: string;
+  search: string;
+  archive: boolean;
+  offset: number;
+}
+
 export type CreatorPortalSection =
   | 'home'
   | 'projects'
@@ -101,7 +112,7 @@ export type CreatorPortalView =
   | { kind: 'attending' }
   | PublicProjectView
   | { kind: 'challenges' }
-  | { kind: 'classrooms' }
+  | { kind: 'classrooms'; tab?: 'projects'; filters?: ClassProjectFilters }
   /** `seatId` opens the class already showing one learner, which is where a
    *  teacher came from when they went into that learner's work. */
   | { kind: 'classroom'; classroomId: string; classroomTitle: string; seatId?: string }
@@ -119,6 +130,7 @@ export type CreatorPortalView =
         | ProjectListView
         | { kind: 'games' }
         | { kind: 'learning' }
+        | { kind: 'classrooms'; tab: 'projects'; filters?: ClassProjectFilters }
         | { kind: 'classroom'; classroomId: string; classroomTitle: string; seatId?: string }
         | { kind: 'classroom-projects'; classroomId: string; classroomTitle: string };
     };
@@ -130,6 +142,7 @@ const classroomUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 /** Only identifiers cross the CAD page boundary. Lab resolves the learner in the teacher's class. */
 function cadReturnPath(view: CreatorPortalReturnView): string {
   if (view.kind === 'home') return '/home';
+  if (view.kind === 'classrooms') return '/classrooms?tab=projects';
   if (view.kind !== 'classroom' && view.kind !== 'classroom-projects') return '/projects';
   if (!classroomUuid.test(view.classroomId)) return '/projects';
   const path = `/classrooms/${view.classroomId}`;
@@ -267,6 +280,7 @@ export function creatorViewToHash(view: CreatorPortalView): string {
     const query = projectListQuery(view);
     return `#/projects${query ? `?${query}` : ''}`;
   }
+  if (view.kind === 'classrooms' && view.tab === 'projects') return '#/classrooms?tab=projects';
   const simpleRoute = PORTAL_ROUTES.find((route) => route.view.kind === view.kind);
   if (simpleRoute) return `#${simpleRoute.path}`;
   if (view.kind === 'classroom') {
@@ -299,6 +313,9 @@ export function creatorViewToHash(view: CreatorPortalView): string {
         ? 'learning'
         : 'projects';
   const moduleQuery = view.moduleKey ? `?module=${encodeURIComponent(view.moduleKey)}` : '';
+  if (view.returnTo.kind === 'classrooms') {
+    return `#/projects/${view.projectId}${moduleQuery}${moduleQuery ? '&' : '?'}from=class-projects`;
+  }
   const filterQuery =
     view.returnTo.kind === 'my-projects' && projectListQuery(view.returnTo)
       ? `${moduleQuery ? '&' : '?'}${projectListQuery(view.returnTo)}`
@@ -341,6 +358,7 @@ function threeDReturnView(query: string | undefined): CreatorPortalReturnView {
     return projectListView(returnTo.split('?')[1]);
   }
   if (returnTo === '/learning') return { kind: 'learning' };
+  if (returnTo === '/classrooms?tab=projects') return { kind: 'classrooms', tab: 'projects' };
   const [path, nestedQuery] = (returnTo ?? '').split('?');
   const classroom = /^\/classrooms\/([^/]+)\/projects$/.exec(path ?? '');
   if (classroom) {
@@ -370,6 +388,8 @@ function threeDRoute(path: string, query?: string): CreatorPortalView | null {
 function electronicsReturnView(search: string): CreatorPortalReturnView {
   const requested = new URLSearchParams(search).get('returnTo') ?? '#/projects';
   const parsed = creatorViewFromHash(requested.replace(/^\//, ''));
+  if (parsed.kind === 'classrooms' && parsed.tab === 'projects')
+    return { kind: 'classrooms', tab: 'projects' };
   if (
     parsed.kind === 'home' ||
     parsed.kind === 'my-projects' ||
@@ -388,6 +408,8 @@ export function creatorViewFromHash(hash: string): CreatorPortalView {
   const requestedModule = new URLSearchParams(query ?? '').get('module');
   const moduleKey =
     requestedModule && /^[a-z0-9-]+$/.test(requestedModule) ? requestedModule : undefined;
+  if (path === '/classrooms' && new URLSearchParams(query).get('tab') === 'projects')
+    return { kind: 'classrooms', tab: 'projects' };
   if (path === '/explore' || path === '/gallery') return publicProjectListView(query);
   const publication = /^\/public-projects\/([^/]+)$/.exec(path ?? '');
   if (publication) {
@@ -485,7 +507,12 @@ export function creatorViewFromHash(hash: string): CreatorPortalView {
       kind: 'editor',
       projectId: personalEditor[2] as string,
       ...(moduleKey ? { moduleKey } : {}),
-      returnTo: personalEditor[1] === 'home' ? { kind: 'home' } : projectListView(query),
+      returnTo:
+        personalEditor[1] === 'home'
+          ? { kind: 'home' }
+          : new URLSearchParams(query).get('from') === 'class-projects'
+            ? { kind: 'classrooms', tab: 'projects' }
+            : projectListView(query),
     };
   }
   if (path === '/projects') {

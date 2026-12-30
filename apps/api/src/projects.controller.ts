@@ -4,6 +4,7 @@ import {
   Get,
   Header,
   Headers,
+  HttpCode,
   HttpException,
   Inject,
   Param,
@@ -514,6 +515,39 @@ export class ProjectsController {
   async myFeedback(@Req() request: FastifyRequest): Promise<{ items: unknown }> {
     const context = await this.requireContext(request);
     return { items: await this.feedback.mine(context.principalId) };
+  }
+
+  // The read route is also used for previews, submissions and draft reconciliation.
+  // Only an editor that has loaded its document sends a visit receipt.
+  @Post(':projectId/editor-opened')
+  @HttpCode(202)
+  @Header('Cache-Control', 'private, no-store')
+  async editorOpened(
+    @Req() request: FastifyRequest,
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Body() rawBody: unknown,
+  ): Promise<{ accepted: true }> {
+    const context = await this.requireContext(request);
+    const shape = checkBodyShape(rawBody, ['openId']);
+    const openId = shape.ok ? shape.body['openId'] : null;
+    if (
+      typeof openId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(openId)
+    ) {
+      throw new HttpException(
+        error('validation_error', 'Некорректный идентификатор открытия.'),
+        400,
+      );
+    }
+    if (!this.pool)
+      throw new HttpException(error('dependency_unavailable', 'project database unavailable'), 503);
+    // Do not disclose whether the project exists, belongs to another author or was counted.
+    await this.pool.query('SELECT public.record_project_editor_open($1,$2,$3)', [
+      context.principalId,
+      projectId,
+      openId,
+    ]);
+    return { accepted: true };
   }
 
   @Get(':projectId')

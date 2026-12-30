@@ -844,6 +844,11 @@ const upgradeArtifacts = [
     '0393_admin_publication_cleanup.sql',
     '268dde3d046487caedfef6d73d10ca590ab3dbcee5dd7db4d8adba36dc7a63d9',
   ],
+  [
+    '0394',
+    '0394_classroom_project_gallery.sql',
+    '7d421e8c3c9bc8df67ce2428da3ba2283f681844d247c5c1717df24691a94e5c',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;
@@ -1663,9 +1668,21 @@ describe('joint AI, Courses, Portal and Projects supported-prefix upgrade', () =
            'learning_canonical_evidence_for_teacher_account(uuid)'::regprocedure) ORDER BY oid::regprocedure::text`,
         )
       ).rows;
+      // Only the profile body changes in pinned migration 0394. Compare the exact
+      // source as installed, retaining the old ACL, owner and security checks.
+      const profileBody = plan
+        .find((item) => item.version === '0394')!
+        .sql.match(
+          /FUNCTION public\.classroom_participant_profile\([^$]+AS \$\$([\s\S]*?)\$\$;/,
+        )?.[1];
+      expect(profileBody).toContain('{student,lastLoginAt}');
       expect(afterFunctions).toEqual(
         participantFunctions.map((row) => ({
           ...row,
+          prosrc:
+            row.signature === 'classroom_participant_profile(uuid,uuid,uuid)'
+              ? profileBody
+              : row.prosrc,
           proconfig: [
             ...(row.proconfig ?? []).filter((setting: string) => !setting.startsWith('jit=')),
             'jit=off',

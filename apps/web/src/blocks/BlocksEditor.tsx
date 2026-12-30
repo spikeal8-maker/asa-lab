@@ -8,6 +8,7 @@ import {
 } from './runtime-session';
 import { beginDiagnosticContext, reportClientDiagnostic } from '../client-diagnostics';
 import { newClientId } from '../client-id';
+import { useReportEditorOpen } from '../modules/project-save-evidence';
 import { trackBlocksActivity } from './module-activity';
 import { actorKey, type TelemetryActor } from '../telemetry-contract';
 
@@ -59,6 +60,7 @@ export function BlocksEditor({
   const homeSavePendingRef = useRef(false);
   const onHomeClickRef = useRef(onHomeClick);
   const [startupState, setStartupState] = useState<BlocksEditorStartupState>('loading');
+  useReportEditorOpen(startupState === 'ready');
   const [exitSaveFailed, setExitSaveFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const diagnosticInstance = useMemo(() => newClientId(), [projectId, attempt]);

@@ -23,6 +23,61 @@ function fixture() {
   return { controller, resolve, query, request, get };
 }
 describe('observation request boundary', () => {
+  it('uses the authenticated teacher for one globally ordered classroom gallery', async () => {
+    const f = fixture();
+    await f.controller.gallery(f.request, {});
+    expect(f.query).toHaveBeenLastCalledWith(
+      'SELECT classroom_project_gallery($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS data',
+      ['teacher', null, 'all', null, null, null, false, 'updated', 0, 30],
+    );
+    await f.controller.gallery(f.request, {
+      classroom: classId,
+      search: ' Ира ',
+      module: 'blocks',
+      assignment: 'assigned',
+      archive: 'true',
+      sort: 'time',
+      offset: '50',
+      limit: '50',
+    });
+    expect(f.query).toHaveBeenLastCalledWith(expect.any(String), [
+      'teacher',
+      classId,
+      'all',
+      'blocks',
+      'Ира',
+      'assigned',
+      true,
+      'time',
+      50,
+      50,
+    ]);
+    f.query.mockResolvedValueOnce({ rows: [{ data: null }] });
+    await expect(f.controller.gallery(f.request, { classroom: classId })).rejects.toMatchObject({
+      status: 404,
+    });
+    f.resolve.mockResolvedValueOnce(null);
+    await expect(f.controller.gallery(f.request, {})).rejects.toMatchObject({ status: 401 });
+    expect(f.query).toHaveBeenCalledTimes(3);
+  });
+  it.each([
+    { actor: 'other' },
+    { classroom: 'all' },
+    { classroom: classId, group: 'shared' },
+    { group: 'removed' },
+    { search: ['А', 'Б'] },
+    { search: 'А'.repeat(101) },
+    { sort: 'created desc' },
+    { offset: '-1' },
+    { limit: '500' },
+    { archive: 'yes' },
+    { module: 'any' },
+    { assignment: 'private' },
+  ])('rejects invalid gallery query %j before SQL', async (query) => {
+    const f = fixture();
+    await expect(f.controller.gallery(f.request, query)).rejects.toMatchObject({ status: 400 });
+    expect(f.query).not.toHaveBeenCalled();
+  });
   it('uses revalidated Account credentials; no Seat fallback and no database query on missing authentication', async () => {
     const f = fixture();
     f.resolve.mockResolvedValue(null);

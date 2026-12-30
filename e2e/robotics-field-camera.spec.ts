@@ -119,6 +119,14 @@ async function openEditor(page: Page, context: BrowserContext, publicationFixtur
       return reply({ state: 'not_learning', projectId });
     }
     if (method === 'GET' && path === '/api/projects/' + projectId) return reply(fixture);
+    if (method === 'POST' && path === '/api/projects/' + projectId + '/editor-opened') {
+      expect(request.postDataJSON()).toEqual({
+        openId: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+        ),
+      });
+      return reply({ accepted: true }, 202);
+    }
     // Only the Save/modal regressions need these UI acknowledgements. The real
     // snapshot capture and ProjectProperties component run in the browser;
     // neither endpoint is forwarded to a backend or a real publication.
@@ -527,6 +535,11 @@ async function checkCamera(
 
   await fit(page);
   await closeObjectPanel(page);
+  expect(
+    evidence.interceptedRequests.filter(
+      (path) => path === 'POST /api/projects/' + projectId + '/editor-opened',
+    ),
+  ).toHaveLength(1);
   expect(evidence.unexpectedMutations).toEqual([]);
   expect(errors).toEqual([]);
   await page.screenshot({
