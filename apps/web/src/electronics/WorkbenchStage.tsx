@@ -980,7 +980,11 @@ export function WorkbenchStage({
         })
       : { switchClips: [], hitDomain: null };
   const badgeGeometry = diagnosticBadgeGeometry(c.viewport.zoom);
-  const motorReadouts = <MotorReadouts controller={c} components={orderedComponents} />;
+  const motors = orderedComponents.filter(
+    ({ componentTypeId: kind }) =>
+      kind === 'dc-motor' || kind === 'gearmotor' || kind === 'vibration-motor',
+  );
+  const motorReadouts = motors.length ? <MotorReadouts controller={c} components={motors} /> : null;
   // One compact marker per component renders above wires. Detailed values stay
   // in the existing I inspector; the canvas deliberately has no tooltip card.
   const diagnosticIndicators = (

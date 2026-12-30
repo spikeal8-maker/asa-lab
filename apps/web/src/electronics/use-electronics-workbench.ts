@@ -798,7 +798,7 @@ export function useElectronicsWorkbenchHost(
     let queuedReadiness: PendingOpticalObservation | null = null;
     const acceptAssetReadiness = (event: LedAssetReadiness) => {
       if (!currentSession()) return;
-      recordOpticalAssetReadiness(pending, event);
+      if (!recordOpticalAssetReadiness(pending, event)) return;
       const candidate = pending;
       if (!candidate || queuedReadiness === candidate) return;
       queuedReadiness = candidate;
@@ -915,8 +915,7 @@ export function useElectronicsWorkbenchHost(
         },
       };
       // Keep exactly the prior complete native vector alive until parent ACK.
-      setRollbackLedAssets(displayed?.ledAssets ?? null);
-      nativeOpticalPresentation.setObservation(next, true);
+      nativeOpticalPresentation.propose(next, displayed?.ledAssets ?? null);
     };
     const publishReady = (candidate: PendingOpticalObservation, ownsFrame?: () => boolean) => {
       const ready = () =>

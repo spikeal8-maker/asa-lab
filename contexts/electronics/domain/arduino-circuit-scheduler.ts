@@ -53,6 +53,7 @@ import type { ElectronicsDocument, SchematicComponent, Terminal } from './docume
 import { simulationInputDigest } from './simulation-input-digest.js';
 import { createArduinoWaveformSchedule } from './models/l298n-pwm-model.js';
 import { advanceThermalState, thermalProfileFor } from './models/thermal-transient-model.js';
+import { clockedComponent, usesElectrothermalProfile } from './arduino-clock-profile.js';
 import { electricalModelFor } from './model-registry.js';
 import {
   createLedTemporalObservation,
@@ -125,60 +126,6 @@ const MAX_PENDING_INPUTS = 1024;
 // entire array even when a caller supplies a corrupt continuation cursor.
 const MAX_INPUTS_WITH_CHECKPOINT = 2048 + MAX_PENDING_INPUTS;
 const MAX_BOARDS = 8;
-const ELECTROTHERMAL_MODELS = new Set([
-  'ordinary-led',
-  'rgb-led',
-  'seven-segment',
-  'diode',
-  'npn-transistor',
-  'pnp-transistor',
-  'n-channel-fet',
-  'incandescent-lamp',
-  'dc-motor',
-  'regulated-dc-supply',
-]);
-
-function usesElectrothermalProfile(document: ElectronicsDocument): boolean {
-  if (
-    document.components.some((component) =>
-      ELECTROTHERMAL_MODELS.has(electricalModelFor(component).id),
-    )
-  )
-    return true;
-  // A photoresistor without a source still accepts ambient-light inputs.
-  // Select a thermal clock only when its circuit can supply electrical power.
-  if (
-    document.components.some((component) => component.kind === 'photoresistor') &&
-    document.components.some(
-      (component) =>
-        isArduinoUno(component) ||
-        electricalModelFor(component).id === 'ideal-dc-source' ||
-        electricalModelFor(component).id === 'function-generator',
-    )
-  )
-    return true;
-  // Select the physical profile from the fixed circuit, not the live meter mode.
-  // A passive no-source circuit must retain the observable algebraic profile;
-  // energized circuits keep the fuse history across A/V/R changes.
-  if (
-    document.components.some(
-      (component) => electricalModelFor(component).id === 'digital-multimeter',
-    ) &&
-    document.components.some(
-      (component) =>
-        isElectrolyticCapacitor(component) ||
-        isArduinoUno(component) ||
-        electricalModelFor(component).id === 'ideal-dc-source' ||
-        electricalModelFor(component).id === 'function-generator',
-    )
-  )
-    return true;
-  if (document.components.some(isElectrolyticCapacitor)) return false;
-  return document.components.some(
-    (component) => electricalModelFor(component).id === 'ideal-dc-source',
-  );
-}
-
 export interface ArduinoCircuitInputEvent {
   readonly atMicroseconds: number;
   readonly componentId: string;
@@ -327,44 +274,6 @@ interface OwnedClockPause {
 type ClockSuspension = HcSr04ClockSuspension | ArduinoCircuitShaftBarrier | OwnedClockPause;
 type ClockResponse = HcSr04EnvironmentSample | ArduinoCircuitShaftSample | undefined;
 
-function clockedComponent(component: SchematicComponent): boolean {
-  // A narrow, opt-in electrical profile. Do not silently freeze physical history.
-  const model = electricalModelFor(component);
-  if (model.id === 'function-generator' || model.id === 'oscilloscope') {
-    return (
-      model.support !== 'unsupported' &&
-      component.pinIds?.includes('signal') === true &&
-      component.pinIds?.includes('ground') === true
-    );
-  }
-  return (
-    model.support !== 'unsupported' &&
-    (ELECTROTHERMAL_MODELS.has(model.id) ||
-      [
-        'arduino-uno',
-        'hc-sr04-distance-sensor',
-        'ping-ultrasonic-distance-sensor',
-        'servo-motor-signal',
-        'resistor',
-        'momentary-button',
-        'spdt-switch',
-        'spst-switch',
-        'potentiometer',
-        'photoresistor',
-        'analog-temperature-sensor',
-        'resistive-soil-sensor',
-        'pir-motion-sensor',
-        'breadboard-connectivity',
-        'digital-multimeter',
-        'ideal-wire',
-        'ideal-dc-source',
-        'capacitor',
-        'piezo-transducer',
-        'l298n-dual-hbridge',
-      ].includes(model.id))
-  );
-}
-
 function validInputs(
   document: ElectronicsDocument,
   inputs: readonly ArduinoCircuitInputEvent[],
@@ -481,6 +390,11 @@ export function createOwnedArduinoCircuitClockRequest(
   let topologySignature: string | undefined;
   return {
     check,
+    // Import a validated continuation without granting interpreter ownership.
+    canImport: () => {
+      check();
+      return privateLayout() === 'mixed' || canRetainScan();
+    },
     // Expose only the immutable signature from this request's validation.
     topologySignature: () => topologySignature,
     validateDigest: () => {
@@ -496,7 +410,8 @@ export function createOwnedArduinoCircuitClockRequest(
       const compiled = compileCircuit(document);
       topologySignature = compiled.topologySignature;
       const digest = simulationInputDigest(document, 0);
-      validatedDigest = check() || canRetainScan() ? digest : undefined;
+      validatedDigest =
+        check() || canRetainScan() || privateLayout() === 'mixed' ? digest : undefined;
       if (canRetainScan()) {
         const bank: PrivateScanBank = {
           points: new Map(),
@@ -597,7 +512,9 @@ function createArduinoCircuitClockRequest(
       sourceSupport: new Map(),
       bank,
       ...(scanCircuit ? { qualityCircuit: scanCircuit, qualityDocument: document } : {}),
-      ...(scanCircuit && validatedDigest !== undefined ? { digest: validatedDigest } : {}),
+      ...(validatedDigest !== undefined && (scanCircuit || privateLayout() === 'mixed')
+        ? { digest: validatedDigest }
+        : {}),
       operatingPoint: createArduinoOperatingPointReuse(electricalTemplateOwner),
     };
     ownedClockRequests.set(observers, ownership);
@@ -1160,6 +1077,21 @@ function* iterateArduinoCircuitClock(
   } else {
     const committedInputs = inputs.slice(0, nextInputIndex);
     if (
+      ownedPreparation &&
+      nextInputIndex > 1 &&
+      !ownedPreparation.bank &&
+      compileDiagnostics.size === 0
+    ) {
+      // Only replay already committed property assignments. Maintain first
+      // insertion order for stateProperties, last value per independent key.
+      // Serial bytes are in the restored board, never enqueue them twice.
+      const last = new Map<string, ArduinoCircuitInputEvent>();
+      for (const event of committedInputs) {
+        if (event.property !== 'serialRx')
+          last.set(event.property + ':' + event.componentId, event);
+      }
+      for (const event of last.values()) activeDocument = applyInput(activeDocument, event);
+    } else if (
       ownedPreparation?.bank &&
       nextInputIndex > 1 &&
       committedInputs.every((e) => e.property === 'state' || e.property === 'wiperPosition')
@@ -1816,7 +1748,7 @@ function* iterateArduinoCircuitClock(
     );
   let clockEvents = 0;
   let prefix =
-    ownership?.sleepingPrefix?.actualHorizon === undefined ? ownership?.sleepingPrefix : undefined;
+    request?.sleepingPrefix?.actualHorizon === undefined ? request?.sleepingPrefix : undefined;
   for (;;) {
     const pwmTime = nextPwmTime();
     const time = nextTime(pwmTime);
@@ -1826,6 +1758,8 @@ function* iterateArduinoCircuitClock(
     )
       break;
     if (prefix) {
+      // A mixed circuit or multiplexed display only imports the checkpoint.
+      // It has no retainedBoard and always pauses BEFORE the first event.
       const runtime = retainedBoard && states.get(retainedBoard.id);
       // The loop below is independent of the endpoint while the sleeping MCU has nothing
       // to execute and the next event is a strictly earlier fixed physics barrier.
@@ -2060,9 +1994,9 @@ function* iterateArduinoCircuitClock(
       time === inputs[nextInputIndex]?.atMicroseconds
     )
       driveAdvance = undefined;
-    const driveSample =
+    let driveSample =
       driveAdvance && physicalState && time < targetMicroseconds
-        ? driveAdvance(physicalState, time / 1000)
+        ? driveAdvance.advance(physicalState, time / 1000)
         : undefined;
     let heldPoint: ReturnType<typeof passiveSample>;
     let toneSample: Pick<SolveResult, 'components'> | undefined;
@@ -2091,6 +2025,19 @@ function* iterateArduinoCircuitClock(
           driveAdvance = driveProbe(advanced)
             ? takeDriveAdvance(solvePreparation, advanced.nodes)
             : undefined;
+        // The freshly seeded matrix includes any due Echo switch. Project
+        // a checked zero-time hold, never the transient winding voltages.
+        if (
+          driveAdvance &&
+          time < targetMicroseconds &&
+          !pwmDue &&
+          !pendingProgramLoads.size &&
+          time !== inputs[nextInputIndex]?.atMicroseconds
+        ) {
+          const components = driveAdvance.hold(physicalState);
+          if (components) driveSample = { state: physicalState, components };
+          else driveAdvance = undefined;
+        }
         // A sleeping CPU cannot consume ADC, pulse or interrupt inputs on
         // this tick. Still observe all peripherals at their normal timestamp.
         if (
@@ -2212,8 +2159,13 @@ function* iterateArduinoCircuitClock(
     const passive =
       !lazyPhysicsObservation &&
       (inputChanged ? undefined : (toneSample ?? heldPoint ?? passiveSample(time)));
+    let electricalEcho = false;
     if (driveSample) {
-      sensorOutputChanged = observeSensors(driveSample, time);
+      // The v1 barrier skips pre-MCU observations after a due sensor edge.
+      if (!dueSensorEdge)
+        sensorOutputChanged = observeSensors(driveSample, time, undefined, () => {
+          electricalEcho = true;
+        });
     } else if (passive) {
       observers?.observeRawDisplayState?.(time, passive.components);
     } else if (!lazyPhysicsObservation) {
@@ -2311,6 +2263,7 @@ function* iterateArduinoCircuitClock(
       pendingProgramLoads.delete(id);
     }
     let waveformOutputChanged = false;
+    let toneOutputChanged = false;
     for (const board of runnableBoards) {
       const state = states.get(board.id)!;
       const tones = { ...state.tones } as Partial<Record<Terminal, ArduinoToneState>>;
@@ -2326,6 +2279,7 @@ function* iterateArduinoCircuitClock(
         else delete tones[terminal];
         stateChanged = true;
         waveformOutputChanged ||= advanced.levelChanged;
+        toneOutputChanged ||= advanced.levelChanged;
       }
       let nextState = stateChanged ? { ...state, tones } : state;
       if (nextState.servo && arduinoServoNextDueMicroseconds(nextState.servo) === time) {
@@ -2336,6 +2290,18 @@ function* iterateArduinoCircuitClock(
       }
       if (stateChanged) states.set(board.id, nextState);
     }
+    // Only an isolated Servo edge can reuse the pre-MCU private sample.
+    // Writes, input, echo and tone transitions still use the full solver.
+    const servo =
+      driveSample &&
+      waveformOutputChanged &&
+      !electricalStateChanged &&
+      !toneOutputChanged &&
+      !electricalEcho &&
+      !inputChanged &&
+      states.get(runnableBoards[0]!.id)?.servo;
+    const projected =
+      servo && physicalState ? driveAdvance?.servoEdge(physicalState, servo) : undefined;
     if (waveformOutputChanged) {
       electricalStateChanged = true;
       cachedFrame = undefined;
@@ -2345,9 +2311,10 @@ function* iterateArduinoCircuitClock(
     // settled pre-MCU sample also passes the same drive checks. An edge
     // observed after the solve must still invalidate the replacement.
     if (
-      electricalStateChanged ||
+      (electricalStateChanged && !projected) ||
       inputChanged ||
       (sensorOutputChanged &&
+        (electricalEcho || !driveSample) &&
         !(dueSensorEdge && driveAdvance && frame?.quality.passed && driveProbe?.(frame)))
     )
       driveAdvance = undefined;
@@ -2375,43 +2342,57 @@ function* iterateArduinoCircuitClock(
           queryComponentId !== undefined
         )
           cachedFrame = undefined;
-        let postCommitFrame = sample(time);
-        if (!postCommitFrame.solved && !isNonFatalPassiveNoSource(postCommitFrame))
-          return fault(
-            'electrical_sample_failed',
-            postCommitFrame.diagnostics.map((entry) => entry.message).join(' '),
-          );
-        if (!postCommitFrame.quality.passed && !isNonFatalPassiveNoSource(postCommitFrame))
-          return fault(
-            'electrical_quality_failed',
-            'Не выполнены проверки конечности, KCL или напряжения источников.',
-          );
         let echoChanged = false;
-        const sensorChanged =
-          queryComponentId === undefined
-            ? observeSensors(postCommitFrame, time, undefined, () => {
-                echoChanged = true;
-              })
-            : yield* observeSensorsWithQuery(postCommitFrame, time, 'post-gpio');
-        if (sensorChanged) {
-          cachedFrame = undefined;
-          if (!driveProbe || pulseWaiters.length) postCommitFrame = sample(time);
+        const markEcho = () => {
+          echoChanged = true;
+        };
+        let postCommitFrame = projected ? undefined : sample(time);
+        if (postCommitFrame) {
+          if (!postCommitFrame.solved && !isNonFatalPassiveNoSource(postCommitFrame))
+            return fault(
+              'electrical_sample_failed',
+              postCommitFrame.diagnostics.map((entry) => entry.message).join(' '),
+            );
+          if (!postCommitFrame.quality.passed && !isNonFatalPassiveNoSource(postCommitFrame))
+            return fault(
+              'electrical_quality_failed',
+              'Не выполнены проверки конечности, KCL или напряжения источников.',
+            );
         }
-        // Servo travel only changes the mechanical observation. Echo drivers,
-        // in contrast, change the circuit and require a new operating point.
+        const changed =
+          queryComponentId === undefined
+            ? observeSensors(
+                postCommitFrame ?? { components: projected! },
+                time,
+                undefined,
+                markEcho,
+              )
+            : yield* observeSensorsWithQuery(postCommitFrame!, time, 'post-gpio');
+        if (changed) {
+          cachedFrame = undefined;
+          if (echoChanged) driveAdvance = undefined;
+          // Servo motion only changes the mechanical observation. A real Echo
+          // switch must be settled and validated before the MCU samples it.
+          if (!driveProbe || (echoChanged && pulseWaiters.length)) {
+            frame = undefined;
+            postCommitFrame = observe();
+            if (observationFault) return observationFault;
+          }
+        }
         if (
           driveProbe &&
           !echoChanged &&
-          postCommitFrame.quality.passed &&
+          postCommitFrame?.quality.passed &&
           driveProbe(postCommitFrame)
         )
           driveAdvance = takeDriveAdvance(solvePreparation, postCommitFrame.nodes);
+        const postCommitComponents = postCommitFrame?.components ?? projected!;
         const pulseUpdates: [string, ArduinoRuntimeState, string][] = [];
         for (const board of pulseWaiters) {
           const executionSource = executionSources.get(board.id)!;
           const advanced = advanceClockedArduinoRuntime(
             executionSource,
-            postCommitFrame.components.find((entry) => entry.componentId === board.id)
+            postCommitComponents.find((entry) => entry.componentId === board.id)
               ?.terminalVoltages ?? {},
             time / 1000,
             states.get(board.id),

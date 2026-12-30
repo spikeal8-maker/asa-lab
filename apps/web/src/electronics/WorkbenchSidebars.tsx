@@ -641,7 +641,9 @@ export function WorkbenchInspector({
   // The display's readout and diagnostics subscribe independently below.
   const c = useCommittedWorkbenchPresentation(
     controller,
-    controller.selectedEntry?.key === 'seven-segment-display' ? () => '' : undefined,
+    !controller.selectedComponent || controller.selectedEntry?.key === 'seven-segment-display'
+      ? () => ''
+      : undefined,
   );
   const [helpOpen, setHelpOpen] = useState(false);
   const [stateOpen, setStateOpen] = useState(false);

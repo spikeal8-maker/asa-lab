@@ -543,6 +543,62 @@ async function completeCanonicalStart(
   await flush();
 }
 
+it.each(['elapsed', 'reanchor', 'stop'] as const)(
+  'refills elapsed drive time once before paint (%s)',
+  async (action) => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    let host = 0;
+    const document: SchematicDocument = {
+      ...circuit,
+      components: [
+        ...circuit.components,
+        { ...circuit.components[0]!, id: 'driver', componentTypeId: 'l298n-motor-driver' },
+      ],
+    };
+    const onFailure = vi.fn();
+    const readHostHorizonMicroseconds = () => {
+      if (host === 55_000) {
+        if (action === 'reanchor') controller.reanchorHostDemand();
+        if (action === 'stop') controller.stop();
+      }
+      return host;
+    };
+    controller.start('drive', document, {
+      onResult: vi.fn(),
+      onFailure,
+      readHostHorizonMicroseconds,
+    });
+    await completeCanonicalStart(executor, 1);
+    host = 1_000;
+    controller.update(document, host);
+    const resolve = async (index: number, at: number) => {
+      const reply = timedAdvance('ready', at, at);
+      executor.advances[index]!.deferred.resolve({
+        ...reply,
+        state: {
+          ...reply.state,
+          continuation: { ...reply.state.continuation!, clockProfileId: 'electrothermal-v1' },
+        },
+      });
+      await flush();
+    };
+    host = 55_000;
+    await resolve(1, 1_000);
+    if (action === 'elapsed') {
+      expect(executor.advances[2]?.requestedHorizonMicroseconds).toBe(26_000);
+      await resolve(2, 26_000);
+      expect(executor.advances[3]?.requestedHorizonMicroseconds).toBe(51_000);
+      await resolve(3, 51_000);
+      host = 110_000;
+      await resolve(4, 55_000);
+      expect(executor.advances).toHaveLength(5);
+    } else expect(executor.advances).toHaveLength(2);
+    expect(onFailure).not.toHaveBeenCalled();
+    controller.dispose();
+  },
+);
+
 describe('Arduino wake reservation', () => {
   const document: SchematicDocument = {
     ...serialCircuit,

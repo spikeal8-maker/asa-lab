@@ -23,6 +23,26 @@ function observation(token = 'one'): NativeOpticalObservation {
   };
 }
 describe('mounted-owner native optical projection port', () => {
+  it('proposes the new vector and its exact rollback in one notification before ACK', () => {
+    const port = new NativeOpticalPresentation(),
+      first = observation(),
+      second = observation('second');
+    port.setObservation(first);
+    const changed = vi.fn(),
+      committed = vi.fn();
+    port.subscribe(changed);
+    port.subscribeCommitted(committed);
+    port.propose(second, first.ledAssets);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(committed).not.toHaveBeenCalled();
+    expect(port.getCommittedSnapshot()).toBe(first);
+    expect(port.getObservationSnapshot()).toBe(second);
+    expect(port.getSnapshot().rollback).toBe(first.ledAssets);
+    port.commit(second);
+    expect(port.getCommittedSnapshot()).toBe(second);
+    expect(committed).toHaveBeenCalledOnce();
+    expect(port.getSnapshot().rollback).toBeNull();
+  });
   it('isolates scalar clock subscribers from optical snapshots and releases them on unmount', () => {
     const port = new NativeOpticalPresentation(),
       optical = vi.fn(),

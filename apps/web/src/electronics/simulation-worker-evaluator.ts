@@ -11,6 +11,7 @@ import {
 import { simulationInputDigest, simulationModelSetDigest } from '@asa-lab/electronics/simulation';
 import type { SchematicDocument, SolveResult } from '../api';
 import { calculateSimulationPreflight } from './live-simulation';
+import { acknowledgedArduinoWake, type ArduinoWakeSnapshot } from './live-simulation-arduino-wake';
 import {
   ELECTRONICS_SIMULATION_ENGINE_REVISION,
   ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
@@ -292,6 +293,20 @@ const initialWake = new WeakMap<
   NonNullable<ReturnType<typeof prepareWake>> & { readonly current: () => boolean }
 >();
 
+function sameCheckpoint(
+  original: SimulationAdvanceRequest | SimulationPrepareRequest,
+  expected: SimulationPrepareRequest,
+) {
+  return (
+    original.generationId === expected.generationId &&
+    original.projectSessionId === expected.projectSessionId &&
+    original.protocolVersion === expected.protocolVersion &&
+    original.engineRevision === expected.engineRevision &&
+    sameMessageData(original.document, expected.document) &&
+    sameMessageData(original.state, expected.state)
+  );
+}
+
 function takeWake(original: SimulationPrepareRequest, owner: ElectricalTemplateOwner) {
   const warm = initialWake.get(owner);
   if (warm) {
@@ -301,12 +316,7 @@ function takeWake(original: SimulationPrepareRequest, owner: ElectricalTemplateO
     if (
       warm.current() &&
       original.requestedHorizonMicroseconds === expected.requestedHorizonMicroseconds &&
-      original.generationId === expected.generationId &&
-      original.projectSessionId === expected.projectSessionId &&
-      original.protocolVersion === expected.protocolVersion &&
-      original.engineRevision === expected.engineRevision &&
-      sameMessageData(original.document, expected.document) &&
-      sameMessageData(original.state, expected.state)
+      sameCheckpoint(original, expected)
     )
       return { expected, prefix, computeMs: warm.computeMs + (performance.now() - started) };
     prefix.dispose();
@@ -346,14 +356,7 @@ export function prepareDedicatedSimulationWorkerWake(
         return null;
       const session = prefix.claim(request.requestedHorizonMicroseconds);
       return session
-        ? evaluateBatches(
-            request,
-            isCurrent,
-            yieldWorkerTask,
-            undefined,
-            openDedicatedElectronicsAdvanceSession,
-            { session, computeMs },
-          )
+        ? continueWorker(request, isCurrent, electricalTemplateOwner, { session, computeMs })
         : null;
     },
   };
@@ -365,53 +368,106 @@ export function evaluateDedicatedSimulationWorkerRequest(
   isCurrent: () => boolean,
   electricalTemplateOwner?: ElectricalTemplateOwner,
 ): Promise<ElectronicsSimulationWorkerResponse | null> {
-  if (electricalTemplateOwner) {
-    initialWake.get(electricalTemplateOwner)?.prefix.dispose();
+  let prepared: PreparedWorkerAdvance | undefined;
+  const warm = electricalTemplateOwner && initialWake.get(electricalTemplateOwner);
+  if (warm && electricalTemplateOwner) {
     initialWake.delete(electricalTemplateOwner);
+    // A normal advance is the sole grant. Its request token has already
+    // superseded the previous reply, so validate the NEW live token and
+    // the entire owned snapshot. Only an import (no ticks) needs no hint id.
+    const start = performance.now();
+    try {
+      if (
+        request.kind === 'advance' &&
+        isCurrent() &&
+        request.preparedRequestId === undefined &&
+        (request.inputEvents === undefined ||
+          (Array.isArray(request.inputEvents) && !request.inputEvents.length)) &&
+        warm.expected.state.continuation?.clockProfileId === 'electrothermal-v1' &&
+        sameCheckpoint(request, warm.expected)
+      ) {
+        const session = warm.prefix.claim(request.requestedHorizonMicroseconds);
+        if (session)
+          prepared = { session, computeMs: warm.computeMs + (performance.now() - start) };
+      }
+    } finally {
+      if (!prepared) warm.prefix.dispose();
+    }
   }
+  return continueWorker(request, isCurrent, electricalTemplateOwner, prepared);
+}
+
+function nextPreparation(advance: SimulationTimedAdvancePayload): number | undefined {
+  const committed = advance.committedHorizonMicroseconds;
+  if (
+    advance.executionStatus !== 'ready' ||
+    !advance.result?.solved ||
+    !advance.result.quality?.passed ||
+    committed !== advance.requestedHorizonMicroseconds
+  )
+    return;
+  const state = advance.state.continuation;
+  if (state?.clockProfileId === 'electrothermal-v1') return committed + 1;
+  if (
+    state?.clockProfileId !== 'electrothermal-events-v2' ||
+    !advance.ledTemporal?.components.length
+  )
+    return;
+  if (!committed) return 1;
+  const wake = acknowledgedArduinoWake(
+    advance,
+    JSON.parse(state.serializedState) as ArduinoWakeSnapshot,
+    null,
+  );
+  if (wake?.coalesceIdlePolls && wake.dueMicroseconds <= committed + 25_000)
+    return Math.min(wake.dueMicroseconds + 1, committed + 25_000);
+  return undefined;
+}
+
+function continueWorker(
+  request: EvaluationRequest,
+  isCurrent: () => boolean,
+  owner?: ElectricalTemplateOwner,
+  prepared?: PreparedWorkerAdvance,
+) {
   const reply = evaluateBatches(
     request,
     isCurrent,
     yieldWorkerTask,
-    electricalTemplateOwner,
+    owner,
     openDedicatedElectronicsAdvanceSession,
+    prepared,
   );
-  if (
-    electricalTemplateOwner &&
-    request.kind === 'advance' &&
-    request.requestedHorizonMicroseconds === 0 &&
-    !request.state?.continuation &&
-    !request.inputEvents?.length
-  ) {
-    // Let the transport's then(postMessage) deliver H0 first. While the
-    // editor mounts that observation the Worker can import its checkpoint.
-    // The 1 µs prefix stops before the first instruction. A real request
-    // must still supply the elapsed horizon, matching state and grant.
+  if (owner && request.kind === 'advance' && !request.inputEvents?.length) {
+    // Reply delivery and the next import are independent of React/RAF.
+    // One grant only. Neither interpreter instructions nor input events
+    // execute until the next real host request claims this checkpoint.
     void reply.then((response) => {
       if (!response?.ok || response.kind !== 'advance') return;
-      const { advance } = response;
-      if (
-        advance.executionStatus !== 'ready' ||
-        advance.committedHorizonMicroseconds !== 0 ||
-        !advance.result?.solved ||
-        !advance.result.quality?.passed ||
-        advance.state.continuation?.clockProfileId !== 'electrothermal-events-v2' ||
-        !advance.ledTemporal?.components.length
-      )
-        return;
       queueMicrotask(() => {
         try {
           if (!isCurrent()) return;
+          if (
+            response.advance.state.continuation?.clockProfileId === 'electrothermal-v1' &&
+            !response.advance.ledTemporal?.sevenSegments?.length &&
+            !(
+              request.document.components.some((c) => c.componentTypeId === 'arduino-uno') &&
+              request.document.components.some((c) => c.componentTypeId === 'l298n-motor-driver')
+            )
+          )
+            return;
+          const horizon = nextPreparation(response.advance);
+          if (horizon === undefined) return;
           const warm = prepareWake(
             {
               ...request,
               kind: 'prepare-advance',
-              state: advance.state,
-              requestedHorizonMicroseconds: 1,
+              state: response.advance.state,
+              requestedHorizonMicroseconds: horizon,
             },
-            electricalTemplateOwner,
+            owner,
           );
-          if (warm) initialWake.set(electricalTemplateOwner, { ...warm, current: isCurrent });
+          if (warm) initialWake.set(owner, { ...warm, current: isCurrent });
         } catch {
           // A failed hint leaves the normal prepare and advance paths intact.
         }

@@ -1,4 +1,9 @@
-import { photoresistorIllumination } from '@asa-lab/electronics/rendering';
+import {
+  sameCanonicalStructure,
+  sameArduinoSources,
+  withEditorArduinoSources,
+  timedRuntimeEvents,
+} from './live-simulation-inputs';
 import { resetElectronicsTimedState } from '@asa-lab/electronics/timed-state';
 import type {
   ElectronicsArduinoSerialProjection,
@@ -6,7 +11,7 @@ import type {
   ElectronicsTimedInputEvent,
   ElectronicsTimedState,
 } from '@asa-lab/electronics/engine';
-import type { ProductionStateValue, SchematicDocument, SolveResult } from '../api';
+import type { SchematicDocument, SolveResult } from '../api';
 import {
   preflightFailure,
   SimulationFailure,
@@ -94,26 +99,6 @@ interface SimulationTarget {
   readonly requestedHorizonMicroseconds: number;
 }
 
-const TIMED_STATE_PROPERTIES = [
-  'temperatureCelsius',
-  'moisturePercent',
-  'motionDetected',
-  'distanceMeters',
-] as const;
-const TIMED_CONTROL_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
-  'dc-motor': ['outputLoadTorqueNewtonMeter', 'shaftLocked'],
-  gearmotor: ['outputLoadTorqueNewtonMeter', 'shaftLocked'],
-  'ultrasonic-hc-sr04': ['echoAvailable'],
-  'regulated-power-supply': ['voltageSetpointVolt', 'currentLimitAmp', 'outputEnabled'],
-  'signal-generator': ['waveform', 'frequencyHz', 'amplitudeVpp', 'dcOffsetVolt', 'outputEnabled'],
-  oscilloscope: ['voltsPerDivision', 'timePerDivisionMs', 'triggerLevelVolt', 'displayEnabled'],
-  multimeter: ['measurementMode'],
-};
-const DISPLAY_ONLY_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
-  multimeter: ['meterRange'],
-  'arduino-uno': ['arduinoSerialOpen'],
-};
-const ARDUINO_SOURCE_PROPERTY = 'arduinoSource' as const;
 const RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS = 100_000;
 // Limit complete observations to 25 ms of model time even during catch-up.
 // A 100 ms observation grid aliases a 50 ms HIGH / 50 ms LOW sketch.
@@ -130,202 +115,6 @@ function boundedInputObservationHorizon(
       eventAtMicroseconds + RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS,
     ),
   );
-}
-
-function stripTimedRuntimeInputs(document: SchematicDocument): unknown {
-  const withoutViewport = { ...document } as Partial<SchematicDocument>;
-  delete withoutViewport.viewport;
-  delete withoutViewport.annotations;
-  if (withoutViewport.schemaVersion === 5) withoutViewport.schemaVersion = 4;
-  return {
-    ...withoutViewport,
-    simulation: { ...document.simulation, running: false },
-    components: document.components.map((component) => {
-      const clone = { ...component } as typeof component & {
-        state?: boolean;
-        wiperPosition?: number;
-        stateProperties?: Readonly<Record<string, ProductionStateValue>>;
-      };
-      delete clone.state;
-      delete clone.wiperPosition;
-      if (clone.stateProperties) {
-        const stateProperties = { ...clone.stateProperties };
-        for (const property of TIMED_STATE_PROPERTIES) delete stateProperties[property];
-        if (component.kind === 'photoresistor') delete stateProperties.illumination;
-        for (const property of TIMED_CONTROL_PROPERTIES[component.componentTypeId ?? ''] ?? [])
-          delete stateProperties[property];
-        const displayType =
-          component.variantId === 'arduino-uno' ? 'arduino-uno' : (component.componentTypeId ?? '');
-        for (const property of DISPLAY_ONLY_PROPERTIES[displayType] ?? [])
-          delete stateProperties[property];
-        delete stateProperties[ARDUINO_SOURCE_PROPERTY];
-        if (Object.keys(stateProperties).length > 0) clone.stateProperties = stateProperties;
-        else delete clone.stateProperties;
-      }
-      // Explicit finite U owns PSU voltage; its equal numeric value is only
-      // the persisted alias. Keep legacy fallback and inconsistent aliases
-      // structural, and never normalize values belonging to another device.
-      const voltage = component.stateProperties?.voltageSetpointVolt;
-      return component.componentTypeId === 'regulated-power-supply' &&
-        typeof voltage === 'number' &&
-        Number.isFinite(voltage) &&
-        component.value === voltage
-        ? { ...clone, value: 'regulated-power-supply-voltage-alias' }
-        : clone;
-    }),
-  };
-}
-
-// A live edit shares topology, wires and untouched parts with the current
-// project. Serialize only the changed branches in that case. Preserve the
-// original comparison for replaced documents and structural edits.
-function sameCanonicalStructure(left: SchematicDocument, right: SchematicDocument): boolean {
-  if (left === right) return true;
-  const keys = Object.keys(left) as (keyof SchematicDocument)[];
-  const nextKeys = Object.keys(right);
-  if (
-    left.components.length === right.components.length &&
-    keys.length === nextKeys.length &&
-    keys.every(
-      (k, i) =>
-        k === nextKeys[i] && (k === 'simulation' || k === 'components' || left[k] === right[k]),
-    )
-  ) {
-    const changed = left.components.flatMap((part, i) => (part === right.components[i] ? [] : [i]));
-    const inputs = (d: SchematicDocument) =>
-      stripTimedRuntimeInputs({
-        schemaVersion: d.schemaVersion,
-        simulation: d.simulation,
-        components: changed.map((i) => d.components[i]!),
-        connections: [],
-        viewport: d.viewport,
-      });
-    return JSON.stringify(inputs(left)) === JSON.stringify(inputs(right));
-  }
-  return (
-    JSON.stringify(stripTimedRuntimeInputs(left)) === JSON.stringify(stripTimedRuntimeInputs(right))
-  );
-}
-
-function sameArduinoSources(left: SchematicDocument | null, right: SchematicDocument): boolean {
-  return (
-    left !== null &&
-    left.components.length === right.components.length &&
-    right.components.every(
-      (component, index) =>
-        component.id === left.components[index]?.id &&
-        component.stateProperties?.[ARDUINO_SOURCE_PROPERTY] ===
-          left.components[index]?.stateProperties?.[ARDUINO_SOURCE_PROPERTY],
-    )
-  );
-}
-
-function withEditorArduinoSources(
-  canonical: SchematicDocument,
-  editor: SchematicDocument,
-): SchematicDocument {
-  const editorById = new Map(editor.components.map((component) => [component.id, component]));
-  return {
-    ...canonical,
-    components: canonical.components.map((component) => {
-      const edited = editorById.get(component.id);
-      if (!edited) return component;
-      const previousSource = component.stateProperties?.[ARDUINO_SOURCE_PROPERTY];
-      const nextSource = edited.stateProperties?.[ARDUINO_SOURCE_PROPERTY];
-      if (previousSource === nextSource) return component;
-      const stateProperties = { ...component.stateProperties };
-      if (typeof nextSource === 'string') stateProperties[ARDUINO_SOURCE_PROPERTY] = nextSource;
-      else delete stateProperties[ARDUINO_SOURCE_PROPERTY];
-      return { ...component, stateProperties };
-    }),
-  };
-}
-
-function timedRuntimeEvents(
-  previous: SchematicDocument,
-  next: SchematicDocument,
-  atMicroseconds: number,
-): ElectronicsTimedInputEvent[] {
-  const previousById = new Map(previous.components.map((component) => [component.id, component]));
-  const events: ElectronicsTimedInputEvent[] = [];
-  for (const component of next.components) {
-    const before = previousById.get(component.id);
-    if (!before) continue;
-    if (component.state !== before.state && typeof component.state === 'boolean') {
-      events.push({
-        atMicroseconds,
-        targetId: component.id,
-        operation: 'state',
-        payload: component.state,
-      });
-    }
-    if (
-      component.wiperPosition !== before.wiperPosition &&
-      typeof component.wiperPosition === 'number' &&
-      Number.isFinite(component.wiperPosition)
-    ) {
-      events.push({
-        atMicroseconds,
-        targetId: component.id,
-        operation: 'wiperPosition',
-        payload: component.wiperPosition,
-      });
-    }
-    if (component.kind === 'photoresistor') {
-      const illumination = photoresistorIllumination(component);
-      if (illumination !== photoresistorIllumination(before)) {
-        events.push({
-          atMicroseconds,
-          targetId: component.id,
-          operation: 'illumination',
-          payload: illumination,
-        });
-      }
-    }
-    for (const property of TIMED_STATE_PROPERTIES) {
-      const value = component.stateProperties?.[property];
-      if (
-        value !== before.stateProperties?.[property] &&
-        (property === 'motionDetected'
-          ? typeof value === 'boolean'
-          : typeof value === 'number' && Number.isFinite(value))
-      ) {
-        events.push({
-          atMicroseconds,
-          targetId: component.id,
-          operation: property,
-          payload: value,
-        });
-      }
-    }
-    for (const property of TIMED_CONTROL_PROPERTIES[component.componentTypeId ?? ''] ?? []) {
-      // Materializing or removing an implicit default must preserve the trace.
-      const fallback =
-        property === 'echoAvailable'
-          ? true
-          : property === 'shaftLocked'
-            ? false
-            : property === 'outputLoadTorqueNewtonMeter'
-              ? 0
-              : undefined;
-      const value = component.stateProperties?.[property] ?? fallback;
-      const previousValue = before.stateProperties?.[property] ?? fallback;
-      if (
-        value !== previousValue &&
-        (typeof value === 'boolean' ||
-          typeof value === 'string' ||
-          (typeof value === 'number' && Number.isFinite(value)))
-      ) {
-        events.push({
-          atMicroseconds,
-          targetId: component.id,
-          operation: property,
-          payload: value,
-        });
-      }
-    }
-  }
-  return events;
 }
 
 export class ElectronicsLiveSimulationWorkerController {
@@ -353,6 +142,7 @@ export class ElectronicsLiveSimulationWorkerController {
   private acknowledgedWake: ArduinoWake | null = null;
   private balancedWakeDeadline: number | null = null;
   private hostDemandRevision = 0;
+  private refreshOnReceipt: object | null = null;
   private preparedWake: {
     readonly id: string;
     readonly document: SchematicDocument;
@@ -432,6 +222,7 @@ export class ElectronicsLiveSimulationWorkerController {
     const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     const eventAtMicroseconds = Math.max(committed + 1, this.lastInputEventAtMicroseconds + 1);
     let events = timedRuntimeEvents(previousDocument, document, eventAtMicroseconds);
+    this.refreshOnReceipt = !this.paused && !events.length ? {} : null;
     if (this.inputTiming === 'pointer' && events.length) {
       events = this.pointerTiming.place(
         previousDocument,
@@ -554,6 +345,7 @@ export class ElectronicsLiveSimulationWorkerController {
   /** A host transition drops obsolete wall demand, never input/continuation work. */
   reanchorHostDemand(): void {
     this.hostDemandRevision++;
+    this.refreshOnReceipt = null;
     this.pointerTiming.clearTravel();
     this.balancedWakeDeadline = null;
     this.releaseWakeReservation();
@@ -565,6 +357,7 @@ export class ElectronicsLiveSimulationWorkerController {
 
   setPaused(paused: boolean, reanchor?: (committedMicroseconds: number) => void): void {
     this.paused = paused;
+    this.refreshOnReceipt = null;
     if (paused) {
       this.pointerTiming.clearTravel();
       this.balancedWakeDeadline = null;
@@ -619,6 +412,7 @@ export class ElectronicsLiveSimulationWorkerController {
       return null;
     }
     this.balancedWakeDeadline = null;
+    this.refreshOnReceipt = null;
     this.pendingInputEvents.push(...events);
     const lastAt = events[events.length - 1]!.atMicroseconds;
     this.lastInputEventAtMicroseconds = Math.max(this.lastInputEventAtMicroseconds, lastAt);
@@ -634,6 +428,7 @@ export class ElectronicsLiveSimulationWorkerController {
   }
 
   private resetGenerationState(): void {
+    this.refreshOnReceipt = null;
     this.releaseWakeReservation();
     this.acknowledgedWake = null;
     this.balancedWakeDeadline = null;
@@ -848,7 +643,7 @@ export class ElectronicsLiveSimulationWorkerController {
     return true;
   }
 
-  private pump(trigger: 'ordinary' | 'reserved-wake' = 'ordinary'): void {
+  private pump(trigger: 'ordinary' | 'reserved-wake' | 'receipt' = 'ordinary'): void {
     const generationId = this.generationId;
     const document = this.canonicalDocument;
     let pendingTarget =
@@ -929,6 +724,7 @@ export class ElectronicsLiveSimulationWorkerController {
       document.components.some((c) => c.kind === 'seven-segment') &&
       this.pendingInputEvents.at(-1);
     if (
+      trigger !== 'receipt' &&
       (pendingTarget === this.latestTarget || wiper) &&
       this.callbacks?.readHostHorizonMicroseconds
     ) {
@@ -1077,6 +873,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.inFlight = false;
     this.inFlightKind = null;
     this.inFlightInputEventCount = 0;
+    const refresh = this.refreshOnReceipt;
     if (advance.executionStatus === 'fault') {
       this.fail(generationId, timedAdvanceFailure(advance));
       return;
@@ -1279,6 +1076,46 @@ export class ElectronicsLiveSimulationWorkerController {
       });
     }
     this.publishInputBudget();
+    // A real host tick may already be a whole interval old when the reply
+    // arrives. Supply the next bounded demand before any queued paint. At
+    // most one refill per external poll, never a self-renewing timer.
+    if (
+      !isStartup &&
+      refresh &&
+      this.refreshOnReceipt === refresh &&
+      callbacks?.readHostHorizonMicroseconds &&
+      advance.state.continuation?.clockProfileId === 'electrothermal-v1' &&
+      (compatible ||
+        completedDocument?.components.some((c) => c.componentTypeId === 'l298n-motor-driver'))
+    ) {
+      this.refreshOnReceipt = null;
+      const revision = this.hostDemandRevision;
+      const idle = () =>
+        generationId === this.generationId &&
+        revision === this.hostDemandRevision &&
+        this.refreshOnReceipt === null &&
+        completedDocument === this.canonicalDocument &&
+        this.timedState === advance.state &&
+        !this.inFlight &&
+        !this.resuming &&
+        !this.paused &&
+        !this.startupTarget &&
+        !this.latestTarget &&
+        !this.inputTarget &&
+        !this.continuationTarget &&
+        !this.pendingInputEvents.length;
+      const host = idle() ? callbacks.readHostHorizonMicroseconds() : null;
+      if (
+        host !== null &&
+        Number.isSafeInteger(host) &&
+        idle() &&
+        host - this.horizonOffsetMicroseconds - advance.committedHorizonMicroseconds >= 10_000
+      ) {
+        this.latestTarget = { requestedHorizonMicroseconds: host - this.horizonOffsetMicroseconds };
+        this.pump('receipt');
+        return;
+      }
+    }
     this.pump();
   }
 

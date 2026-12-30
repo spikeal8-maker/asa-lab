@@ -321,6 +321,9 @@ export class NativeOpticalPresentation {
     if (previous.committed !== next.committed && this.snapshot.committed === next.committed)
       for (const listener of [...this.committedListeners]) listener();
   }
+  propose(observation: NativeOpticalObservation, rollback: NativeOpticalSnapshot['rollback']) {
+    this.update({ observation, rollback });
+  }
   setObservation(observation: NativeOpticalObservation | null, proposed = false) {
     if (!observation) this.clearRenderWitness();
     this.update({ observation, ...(proposed ? {} : { committed: observation }) });

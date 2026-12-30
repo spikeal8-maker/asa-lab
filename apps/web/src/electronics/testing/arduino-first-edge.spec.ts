@@ -186,6 +186,147 @@ describe('Arduino startup observation', () => {
     },
   );
 
+  it('imports the next short delay during delivery but requires its own live grant', async () => {
+    const { owner, prepare, claim } = setup();
+    const start = zero();
+    const board = start.document.components[0]!;
+    const document = {
+      ...start.document,
+      components: [
+        {
+          ...board,
+          stateProperties: {
+            arduinoSource:
+              'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(20);digitalWrite(13,LOW);delay(20);}',
+          },
+        },
+        ...start.document.components.slice(1),
+      ],
+    };
+    const positive = { ...start, document, requestedHorizonMicroseconds: 1_000 };
+    const first = await evaluateDedicatedSimulationWorkerRequest(positive, () => true, owner);
+    if (!first?.ok || first.kind !== 'advance') throw Error('missing first pulse');
+    expect(prepare).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(claim).not.toHaveBeenCalled();
+    const target = prepare.mock.calls[0]![1].requestedHorizonMicroseconds;
+    expect(target).toBeGreaterThan(20_000);
+    const hint: SimulationPrepareRequest = {
+      ...positive,
+      kind: 'prepare-advance',
+      state: first.advance.state,
+      requestId: 'next',
+      requestedHorizonMicroseconds: target,
+    };
+    const wake = prepareDedicatedSimulationWorkerWake(structuredClone(hint), owner)!;
+    expect(prepare).toHaveBeenCalledOnce();
+    const actual: SimulationAdvanceRequest = {
+      ...hint,
+      kind: 'advance',
+      requestId: 'new',
+      preparedRequestId: 'next',
+      requestedHorizonMicroseconds: target + 500,
+    };
+    expect(wake.evaluate({ ...actual, preparedRequestId: 'stale' }, () => true)).toBeNull();
+    const response = await wake.evaluate(actual, () => true);
+    const canonical = await evaluateSimulationWorkerRequestBatched(actual, () => true);
+    expect(claim).toHaveBeenCalledExactlyOnceWith(target + 500);
+    if (
+      !response?.ok ||
+      response.kind !== 'advance' ||
+      !canonical?.ok ||
+      canonical.kind !== 'advance'
+    )
+      throw Error('missing edge');
+    expect(response.advance).toEqual(canonical.advance);
+    owner.dispose();
+  });
+
+  it.each(['same', 'project', 'edit', 'input', 'stop'] as const)(
+    'uses the mixed import only for an identical successor (%s)',
+    async (mode) => {
+      const { owner, prepare, claim, dispose } = setup();
+      const start = zero();
+      const document: SimulationAdvanceRequest['document'] = {
+        ...start.document,
+        components: [
+          start.document.components[0]!,
+          {
+            ...start.document.components[1]!,
+            kind: 'seven-segment' as const,
+            componentTypeId: 'seven-segment-display',
+            value: 0,
+            variantId: 'seven-segment-display',
+            pinIds: [
+              'top-1',
+              'top-2',
+              'top-3',
+              'top-4',
+              'top-5',
+              'bottom-1',
+              'bottom-2',
+              'bottom-3',
+              'bottom-4',
+              'bottom-5',
+            ],
+            internalConnections: [['top-3', 'bottom-3']],
+            stateProperties: { commonMode: 'common-cathode', segmentColor: 'red' },
+          },
+        ],
+        connections: [],
+      };
+      const request = { ...start, document };
+      const first = await evaluateDedicatedSimulationWorkerRequest(request, () => true, owner);
+      if (!first?.ok || first.kind !== 'advance' || first.advance.executionStatus !== 'ready')
+        throw Error(JSON.stringify(first).slice(0, 350));
+      expect(first.advance.state.continuation?.clockProfileId).toBe('electrothermal-v1');
+      await Promise.resolve();
+      expect(prepare).toHaveBeenCalledOnce();
+      expect(claim).not.toHaveBeenCalled();
+      const next: SimulationAdvanceRequest = {
+        ...request,
+        requestId: 'display',
+        state: first.advance.state,
+        requestedHorizonMicroseconds: 1_000,
+        ...(mode === 'input'
+          ? {
+              inputEvents: [
+                { atMicroseconds: 1, targetId: 'uno', operation: 'serialRx', payload: 'F' },
+              ],
+            }
+          : {}),
+        ...(mode === 'edit' ? { document: { ...document, annotations: [] } } : {}),
+        ...(mode === 'project' ? { projectSessionId: 'other' } : {}),
+      };
+      const response = await evaluateDedicatedSimulationWorkerRequest(
+        structuredClone(next),
+        () => mode !== 'stop',
+        owner,
+      );
+      if (mode === 'same') {
+        expect(claim).toHaveBeenCalledExactlyOnceWith(1_000);
+        expect(response?.ok && response.metrics.preparedComputeMs).toEqual(expect.any(Number));
+      } else {
+        expect(claim).not.toHaveBeenCalled();
+        expect(dispose).toHaveBeenCalledOnce();
+      }
+      const canonical = await evaluateSimulationWorkerRequestBatched(next, () => mode !== 'stop');
+      if (mode === 'stop') expect(response).toBeNull();
+      else {
+        if (
+          !response?.ok ||
+          response.kind !== 'advance' ||
+          !canonical?.ok ||
+          canonical.kind !== 'advance'
+        )
+          throw Error('missing scan');
+        expect(response.advance).toEqual(canonical.advance);
+      }
+      owner.dispose();
+    },
+  );
+
   it('ignores a stale generation after H0 has been sent', async () => {
     const { owner, prepare } = setup();
     let active = true;
