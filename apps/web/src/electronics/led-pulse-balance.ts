@@ -111,6 +111,7 @@ export interface OpticalPulse {
   skew: number;
   readonly rawSkew?: number;
   paintTail?: number;
+  missedRefreshGap?: number;
 }
 
 // For pulses just above one refresh, a delayed receipt can repeatedly
@@ -225,8 +226,6 @@ export function shouldHoldPulse({
   // still checks the full measured mount cost before holding a phase.
   const short = Math.max(last.duration, next.duration) < 1.5 * frame;
   const early = betweenFrames && !elapsedAck && short && next.visible < frame / 2;
-  const reserve =
-    !betweenFrames && elapsedAck && next.visible < frame ? Math.max(cost, frame / 2) : cost;
   // When each phase rounds to one refresh, the difference between
   // synchronous mount costs shortens one level and extends the other.
   // Account for both shifts, retaining half a frame of hysteresis.
@@ -243,25 +242,39 @@ export function shouldHoldPulse({
       ? Math.max(frame / 2, frame - 2 * loss)
       : next.duration;
   const skew = (last.high ? next.skew : -next.skew) + cost;
-  // Near two refreshes per phase, two equally short levels cancel in
-  // signed skew. Consider a spare refresh only if it brings both the
-  // phase and the whole cycle closer to their solved lengths. A long
-  // preceding level must still allow catch-up unless duty also improves.
   const phaseDeficit = next.duration - next.visible - cost;
   const cycleDeficit = phaseDeficit + last.duration - last.visible;
-  // A commit time alone cannot establish that the previous phase was
-  // actually short. Wait for its post-render observation before balancing.
+  // A refresh gap can compress a two-refresh level into a fraction of a
+  // frame. Its lost exposure does not cancel against an earlier long level.
+  // Wait for a measured mount and a complete cycle before spending a slot.
+  const tail = last.paintTail;
+  const closeToTwoFrames =
+    tail !== undefined && Math.min(last.duration, next.duration) >= 1.5 * frame;
+  const clipped =
+    closeToTwoFrames &&
+    last.missedRefreshGap !== undefined &&
+    last.missedRefreshGap > frame + tail + cost &&
+    last.visible >= last.duration &&
+    last.visible < 2 * frame &&
+    next.visible + cost < frame &&
+    (betweenFrames || phaseDeficit > frame);
+  // Declining an offer leaves the upcoming refresh available. On that
+  // refresh, use the witnessed tail of the reserved slot and the next
+  // mount estimate. Ordinary pulses keep their half-frame safety margin.
+  const reserve =
+    !betweenFrames && elapsedAck && next.visible < frame
+      ? Math.max(cost, clipped ? tail : frame / 2)
+      : cost;
   const balanceCycle =
-    last.paintTail !== undefined &&
-    Math.min(last.duration, next.duration) >= 1.5 * frame &&
+    closeToTwoFrames &&
     phaseDeficit > frame / 2 &&
     cycleDeficit > frame / 2 &&
-    (last.visible < last.duration || skew < -frame / 2);
+    (last.visible < last.duration || skew < -frame / 2 || clipped);
   return (
     next.visible > 0 &&
     next.visible + cost < next.duration &&
     next.visible + last.visible <= next.duration + last.duration &&
-    lateness + (early ? 0 : reserve) < frame + recovery &&
+    lateness + (early || (clipped && betweenFrames) ? 0 : reserve) < frame + recovery &&
     (skew < -threshold || balanceCycle)
   );
 }

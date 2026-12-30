@@ -270,6 +270,8 @@ export class LedTemporalPresentation {
     null;
   private elapsedAckSlot = -1;
   private rafStarted: number | null = null;
+  private heldSlot = -1;
+  private heldUntil = 0;
   private layout = new PulseLayout();
   private measuringLayout = false;
   private distinctCommitWallMicroseconds: number | null = null;
@@ -378,6 +380,7 @@ export class LedTemporalPresentation {
     this.elapsedFrame = null;
     this.elapsedAckSlot = -1;
     this.rafStarted = null;
+    this.heldSlot = -1;
     this.layout = new PulseLayout();
     this.measuringLayout = false;
     this.k = null;
@@ -831,7 +834,7 @@ export class LedTemporalPresentation {
     if (this.c.size !== 1 || !this.b.size || this.displays.size || this.pacingChanged || this.l)
       return null;
     const indicator = this.c.values().next().value!;
-    return sampleShortPulse(
+    const pulse = sampleShortPulse(
       indicator,
       this.b.values(),
       this.pulse,
@@ -839,6 +842,18 @@ export class LedTemporalPresentation {
       wall,
       LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS,
     );
+    // Only the immediately preceding completed refresh can prove that
+    // this edge was already due while the old level was still mounted.
+    if (
+      pulse?.duration &&
+      this.e &&
+      this.rafStarted !== null &&
+      this.h === this.i &&
+      this.heldSlot === this.h - 1 &&
+      this.heldUntil >= this.e.w - this.e.m + pulse.edge
+    )
+      pulse.missedRefreshGap = this.rafStarted - this.heldUntil;
+    return pulse;
   }
 
   confirmVisiblePulse(frame: LedPresentationFrame, wall: number): void {
@@ -981,6 +996,20 @@ export class LedTemporalPresentation {
       return false;
     const withinOneRefresh = elapsed + FAST_PHASE_MICROSECONDS >= to - from;
     if (path === 'offer' && established) {
+      // The old level occupied every expected refresh, including the one
+      // after this edge was due. Mount the confirmed successor between frames
+      // only if the measured work fits. Its ACK still reserves the next RAF.
+      if (
+        !first &&
+        measuredSteadySlot &&
+        this.rafStarted !== null &&
+        this.rafStarted >= transitionWall &&
+        wall >= this.rafStarted &&
+        (this.h - this.i + 1) * FAST_PHASE_MICROSECONDS >= to - from &&
+        sinceCommit + 2 * FAST_PHASE_MICROSECONDS >= to - from &&
+        wall - this.rafStarted + slotCost < FAST_PHASE_MICROSECONDS
+      )
+        return false;
       const filled =
         this.i === this.elapsedAckSlot &&
         filledOpticalPhase({
@@ -1100,7 +1129,14 @@ export class LedTemporalPresentation {
   finishOpticalFrame(wall: number, afterLayout?: () => number): void {
     if (!this.measuringLayout) return;
     this.measuringLayout = false;
-    if (this.i !== this.h || this.i === this.elapsedAckSlot || !this.j) return;
+    if (this.i !== this.h) {
+      if (this.j && !this.k && this.rafStarted !== null && wall >= this.rafStarted) {
+        this.heldSlot = this.h;
+        this.heldUntil = wall;
+      }
+      return;
+    }
+    if (this.i === this.elapsedAckSlot || !this.j) return;
     const ack = this.distinctCommitWallMicroseconds!;
     const frame = this.j;
     const slot = this.h;

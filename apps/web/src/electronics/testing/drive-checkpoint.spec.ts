@@ -1,0 +1,130 @@
+/* @vitest-environment jsdom */
+import { readFileSync } from 'node:fs';
+import { beforeAll, expect, it } from 'vitest';
+import { parseElectronicsDocument } from '@asa-lab/electronics';
+import {
+  advanceElectronicsToHorizon,
+  createElectronicsAdvanceSession,
+  type ElectronicsTimedState,
+} from '@asa-lab/electronics/engine';
+import { buildAssembly } from '../assemblies';
+import { rover } from '../robot-assembly';
+import {
+  configureProductionLibrary,
+  type OwnerCatalogManifest,
+} from '../production-manifest-adapter';
+
+beforeAll(() =>
+  configureProductionLibrary(
+    JSON.parse(
+      readFileSync('apps/web/public/assets/electronics/component-database/catalog.json', 'utf8'),
+    ) as OwnerCatalogManifest,
+  ),
+);
+
+function fixture(digital = false) {
+  const built = buildAssembly(
+    {
+      schemaVersion: 4,
+      components: [],
+      connections: [],
+      simulation: { running: false, maxIterations: 24 },
+      viewport: { x: 0, y: 0, zoom: 1 },
+    },
+    rover,
+  );
+  if (digital)
+    for (const part of built.components) {
+      if (part.kind === 'potentiometer')
+        part.stateProperties = {
+          ...part.stateProperties,
+          lineSensor: 'digital-v1',
+          lineThresholdPercent: part.id === 'lineL' ? 63 : 37,
+        };
+    }
+  return built;
+}
+
+type Input = [string, string, string | number];
+
+// The borrowed synchronous clock always performs the complete nonlinear solve.
+// The private session may retain a winding layout. Compare every serialized
+// continuation, not just the visible direction or a rounded RPM.
+function compare(circuit: ReturnType<typeof fixture>) {
+  const parsed = parseElectronicsDocument(JSON.parse(JSON.stringify(circuit)));
+  if (!parsed.ok) throw Error(parsed.message);
+  const document = parsed.document;
+  let state: ElectronicsTimedState | undefined;
+  let at = 0;
+  return (duration: number, ...changes: Input[]) => {
+    const requestedHorizonMicroseconds = at + duration;
+    const request = {
+      requestedHorizonMicroseconds,
+      ...(state ? { state } : {}),
+      inputEvents: changes.map(([targetId, operation, payload], i) => ({
+        atMicroseconds: at + i + 1,
+        targetId,
+        operation,
+        payload,
+      })),
+    };
+    let expected = advanceElectronicsToHorizon(document, request);
+    // The borrowed clock returns at a budget boundary, whereas session.step
+    // resumes it privately. Input history is already in that continuation.
+    for (let i = 0; i < 1000 && expected.executionStatus === 'yielded'; i++)
+      expected = advanceElectronicsToHorizon(document, {
+        requestedHorizonMicroseconds,
+        state: expected.state,
+      });
+    const session = createElectronicsAdvanceSession(document, request);
+    try {
+      let result = session.step();
+      for (let i = 0; i < 1000 && !result; i++) result = session.step();
+      if (!result) throw Error('Controller did not reach the requested horizon');
+      expect(result.executionStatus).toBe(expected.executionStatus);
+      expect(result.diagnostics).toEqual(expected.diagnostics);
+      expect(result.state).toEqual(expected.state);
+      expect(result.observation).toEqual(expected.observation);
+      if (result.executionStatus === 'ready') {
+        expect(result.observation.quality.passed).toBe(true);
+        state = JSON.parse(JSON.stringify(result.state)) as ElectronicsTimedState;
+        at = requestedHorizonMicroseconds;
+      }
+      return result;
+    } finally {
+      session.dispose();
+    }
+  };
+}
+
+it.each([false, true])(
+  'matches full drive, echo, load, ADC, braking and servo history (DO=%s)',
+  (digital) => {
+    const step = compare(fixture(digital));
+    const run = (duration: number, ...changes: Input[]) => {
+      const result = step(duration, ...changes);
+      expect(result.executionStatus).toBe('ready');
+      return result.observation?.components
+        .filter((c) => c.componentId === 'wheelL' || c.componentId === 'wheelR')
+        .map((c) => Math.sign(c.outputRpm!));
+    };
+    run(0);
+    expect(run(94_007)).toEqual([1, 1]);
+    run(519, ['lineL', 'wiperPosition', 0.9], ['uno', 'serialRx', 'UC']);
+    expect(run(98_433)).toEqual([-1, 1]);
+    expect(
+      run(104_005, ['lineL', 'wiperPosition', 0.1], ['front', 'distanceMeters', 0.12]),
+    ).toEqual([-1, -1]);
+    run(92_931, ['rear', 'distanceMeters', 0.1]);
+    expect(run(53_117, ['uno', 'serialRx', 'S'])).toEqual([0, 0]);
+  },
+  30000,
+);
+
+it('retains the electrical fault if a bridge enable wire is removed', () => {
+  const circuit = fixture();
+  circuit.connections = circuit.connections.filter((w) => w.to.terminal !== 'ENB');
+  const result = compare(circuit)(98_100);
+  expect(result.executionStatus).toBe('fault');
+  expect(result.diagnostics[0]?.code).toBe('physical_advance_failed');
+});

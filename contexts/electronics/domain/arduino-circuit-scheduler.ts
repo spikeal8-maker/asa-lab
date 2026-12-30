@@ -85,6 +85,7 @@ import {
   type SolveResult,
   type ArduinoThermalEpoch,
 } from './solver.js';
+import { takeDriveAdvance } from './drive-advance.js';
 import { resolveBrushedMotorProfileSelection } from './models/brushed-motor-profiles.js';
 import {
   createBrushedMotorExternalShaftState,
@@ -96,12 +97,8 @@ import {
   type CapacitorTransientState,
 } from './models/capacitor-transient-model.js';
 import {
-  advanceHcSr04Due,
-  hcSr04AcceptsTriggerFall,
   hcSr04DistanceMeters,
   hcSr04EchoAvailable,
-  hcSr04InputLevels,
-  hcSr04NextDueMicroseconds,
   initialHcSr04RuntimeState,
   isHcSr04,
   isHcSr04RuntimeState,
@@ -109,11 +106,9 @@ import {
   type HcSr04RuntimeState,
 } from './models/hc-sr04-runtime.js';
 import {
-  advancePingUltrasonicDue,
   initialPingUltrasonicRuntimeState,
   isPingUltrasonic,
   isPingUltrasonicRuntimeState,
-  pingNextDueMicroseconds,
   pingUltrasonicDistanceMeters,
   type PingUltrasonicRuntimeState,
 } from './models/ping-ultrasonic-runtime.js';
@@ -1538,15 +1533,17 @@ function* iterateArduinoCircuitClock(
     cachedFrameTime = time;
     return cachedFrame;
   };
-  const observeSensors = createClockSensorObserver(
-    () => activeDocument,
-    hcSr04Components,
-    pingUltrasonicComponents,
-    servoComponents,
-    hcSr04States,
-    pingUltrasonicStates,
-    servoStates,
-  );
+  const { observeSensors, selectedTriggerFall, nextSensorTime, advanceDueSensors } =
+    createClockSensorObserver(
+      () => activeDocument,
+      hcSr04Components,
+      pingUltrasonicComponents,
+      servoComponents,
+      hcSr04States,
+      pingUltrasonicStates,
+      servoStates,
+      queryComponentId,
+    );
   const sleepingDriveProbe =
     ownedPreparation &&
     !shaftPort &&
@@ -1555,21 +1552,18 @@ function* iterateArduinoCircuitClock(
     !usesInterrupts
       ? createSleepingDriveProbe(document)
       : undefined;
-  const selectedTriggerFall = (
-    frame: NonNullable<ArduinoCircuitClockAdvance['result']>,
-    time: number,
-  ): number | undefined => {
-    const selected =
-      queryComponentId === undefined ? undefined : hcSr04States.get(queryComponentId);
-    if (!selected) return undefined;
-    const voltages =
-      frame.components.find((entry) => entry.componentId === queryComponentId)?.terminalVoltages ??
-      {};
-    const { powered, triggerHigh } = hcSr04InputLevels(voltages);
-    return hcSr04AcceptsTriggerFall(selected, time, powered, triggerHigh)
-      ? selected.triggerHighSinceMicroseconds
+  // This template is confined to this private clock iteration. GPIO writes,
+  // echo changes, external events and a changed document invalidate it.
+  const driveProbe =
+    sleepingDriveProbe &&
+    boards.length === 1 &&
+    !eventPhysics &&
+    !usesPwm &&
+    !trackSquareWave &&
+    originalOwnedProducers()
+      ? sleepingDriveProbe
       : undefined;
-  };
+  let driveAdvance: ReturnType<typeof takeDriveAdvance>;
   function* observeSensorsWithQuery(
     frame: NonNullable<ArduinoCircuitClockAdvance['result']>,
     time: number,
@@ -1596,16 +1590,6 @@ function* iterateArduinoCircuitClock(
     frame.status === 'invalid' &&
     frame.diagnostics.some((entry) => entry.code === 'no_source') &&
     !frame.diagnostics.some((entry) => entry.severity === 'error' && entry.code !== 'no_source');
-  const nextSensorTime = (): number =>
-    Math.min(
-      ...hcSr04Components.map((component) =>
-        hcSr04NextDueMicroseconds(hcSr04States.get(component.id)!),
-      ),
-      ...pingUltrasonicComponents.map((component) =>
-        pingNextDueMicroseconds(pingUltrasonicStates.get(component.id)!),
-      ),
-      Number.POSITIVE_INFINITY,
-    );
   const nextPhysicsTime = (): number =>
     hasPhysics
       ? (Math.floor(
@@ -2064,28 +2048,28 @@ function* iterateArduinoCircuitClock(
       if (retainedBoard && clockEvents > budget) events.length = 0;
       continue;
     }
-    let sensorOutputChanged = false;
-    for (const component of hcSr04Components) {
-      const state = hcSr04States.get(component.id)!;
-      if (hcSr04NextDueMicroseconds(state) !== time) continue;
-      const step = advanceHcSr04Due(state, time);
-      hcSr04States.set(component.id, step.state);
-      sensorOutputChanged ||= step.echoChanged;
-    }
-    for (const component of pingUltrasonicComponents) {
-      const state = pingUltrasonicStates.get(component.id)!;
-      if (pingNextDueMicroseconds(state) !== time) continue;
-      const step = advancePingUltrasonicDue(state, time);
-      pingUltrasonicStates.set(component.id, step.state);
-      sensorOutputChanged ||= step.echoChanged;
-    }
+    let sensorOutputChanged = advanceDueSensors(time);
     if (sensorOutputChanged) cachedFrame = undefined;
     const failureDue = eventPhysics && failureTime === time;
     const physicsDue = nextPhysicsTime() === time || failureDue;
+    if (
+      sensorOutputChanged ||
+      pwmDue ||
+      pendingProgramLoads.size ||
+      time === inputs[nextInputIndex]?.atMicroseconds
+    )
+      driveAdvance = undefined;
+    const driveSample =
+      driveAdvance && physicalState && time < targetMicroseconds
+        ? driveAdvance(physicalState, time / 1000)
+        : undefined;
     let heldPoint: ReturnType<typeof passiveSample>;
     let toneSample: Pick<SolveResult, 'components'> | undefined;
     if (hasPhysics && eventPhysics) {
       if (!commitPhysics(time)) return fault('physical_advance_failed', 'Physical barrier failed.');
+    } else if (driveSample) {
+      physicalState = driveSample.state;
+      cachedFrame = undefined;
     } else if (hasPhysics && !winding) {
       heldPoint = passiveSample(time);
       if (heldPoint) {
@@ -2102,6 +2086,10 @@ function* iterateArduinoCircuitClock(
               'Не удалось согласовать токи, напряжения и мощность на этом шаге расчёта.',
           );
         physicalState = advanced.transientState;
+        if (driveProbe)
+          driveAdvance = driveProbe(advanced)
+            ? takeDriveAdvance(solvePreparation, advanced.nodes)
+            : undefined;
         // A sleeping CPU cannot consume ADC, pulse or interrupt inputs on
         // this tick. Still observe all peripherals at their normal timestamp.
         if (
@@ -2121,7 +2109,7 @@ function* iterateArduinoCircuitClock(
           nextToneTime() > time &&
           sleepingDriveProbe(advanced)
         ) {
-          observeSensors(advanced, time);
+          if (observeSensors(advanced, time)) driveAdvance = undefined;
           cachedFrame = undefined;
           reachedMicroseconds = time;
           clockEvents++;
@@ -2223,7 +2211,9 @@ function* iterateArduinoCircuitClock(
     const passive =
       !lazyPhysicsObservation &&
       (inputChanged ? undefined : (toneSample ?? heldPoint ?? passiveSample(time)));
-    if (passive) {
+    if (driveSample) {
+      sensorOutputChanged = observeSensors(driveSample, time);
+    } else if (passive) {
       observers?.observeRawDisplayState?.(time, passive.components);
     } else if (!lazyPhysicsObservation) {
       const observed = observe();
@@ -2270,7 +2260,8 @@ function* iterateArduinoCircuitClock(
       )
         continue;
       const executionSource = executionSources.get(board.id)!;
-      const sampledInputs = passive ? passive.components : frame?.components;
+      const sampledInputs =
+        driveSample?.components ?? (passive ? passive.components : frame?.components);
       const advanced = ownership?.runtime
         ? ownership.runtime.advance(time / 1000, 1)
         : stepInstruction(
@@ -2348,6 +2339,7 @@ function* iterateArduinoCircuitClock(
       electricalStateChanged = true;
       cachedFrame = undefined;
     }
+    if (electricalStateChanged || sensorOutputChanged || inputChanged) driveAdvance = undefined;
     if (electricalStateChanged) {
       const pulseWaiters = runnableBoards.filter((board) => {
         const runtime = states.get(board.id);
@@ -2383,14 +2375,26 @@ function* iterateArduinoCircuitClock(
             'electrical_quality_failed',
             'Не выполнены проверки конечности, KCL или напряжения источников.',
           );
+        let echoChanged = false;
         const sensorChanged =
           queryComponentId === undefined
-            ? observeSensors(postCommitFrame, time)
+            ? observeSensors(postCommitFrame, time, undefined, () => {
+                echoChanged = true;
+              })
             : yield* observeSensorsWithQuery(postCommitFrame, time, 'post-gpio');
         if (sensorChanged) {
           cachedFrame = undefined;
-          postCommitFrame = sample(time);
+          if (!driveProbe || pulseWaiters.length) postCommitFrame = sample(time);
         }
+        // Servo travel only changes the mechanical observation. Echo drivers,
+        // in contrast, change the circuit and require a new operating point.
+        if (
+          driveProbe &&
+          !echoChanged &&
+          postCommitFrame.quality.passed &&
+          driveProbe(postCommitFrame)
+        )
+          driveAdvance = takeDriveAdvance(solvePreparation, postCommitFrame.nodes);
         const pulseUpdates: [string, ArduinoRuntimeState, string][] = [];
         for (const board of pulseWaiters) {
           const executionSource = executionSources.get(board.id)!;
