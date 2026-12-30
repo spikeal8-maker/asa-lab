@@ -375,6 +375,31 @@ it('counts one editor visit across idle restarts and sums only active author tim
         f.one.author,
       ]);
       expect(card.rows[0]?.v).toEqual(usage);
+
+      // A quick reopen must not discard the final <5 s. Keep the two
+      // measured ranges separate so overlap merging remains observable.
+      const quick = randomUUID();
+      await db.exec('SET ROLE asalab_app');
+      await opened(f.one.author, randomUUID());
+      await start(quick);
+      await db.exec('RESET ROLE');
+      await db.query(
+        "UPDATE product_module_activity_slices SET started_at=started_at-interval '60 seconds',ended_at=ended_at-interval '60 seconds' WHERE session_id=$1",
+        [sessionId],
+      );
+      await db.query(
+        "UPDATE product_module_sessions SET started_at=now()-interval '2.5 seconds',last_seen_at=now()-interval '2.5 seconds' WHERE id=$1",
+        [quick],
+      );
+      await db.exec('SET ROLE asalab_app');
+      const quickSeconds = await close(quick);
+      expect(quickSeconds).toBeGreaterThanOrEqual(2);
+      const updated = await f.gallery({ room: f.one.id, search: title });
+      expect(updated?.items[0]?.usage?.openCount).toBe(2);
+      expect(updated?.items[0]?.usage?.activeSeconds).toBeGreaterThanOrEqual(
+        seconds + quickSeconds,
+      );
+      await db.exec('RESET ROLE');
     }
   } finally {
     await db.close();

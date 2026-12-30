@@ -101,6 +101,55 @@ describe('Public Projects anonymous projection', () => {
     );
   });
 
+  it.each([true, false])(
+    'checks the Seat before advertising a copy on list and detail (allowed %s)',
+    async (allowed) => {
+      const publication = { ...row, license: 'public-domain' };
+      const documents = [
+        {
+          ...publication,
+          document_json: createApiModuleRegistry()
+            .get('electronics')!
+            .provider!.createEmptyProject(),
+        },
+      ];
+      const { publicApi, query } = setup([publication], true, documents);
+      query.mockImplementation(async (sql: string) => ({
+        rows: sql.includes('classroom_public_copy_allowed')
+          ? [{ allowed }]
+          : sql.includes('public_project_copy_documents')
+            ? documents
+            : [publication],
+      }));
+      const current = request({
+        [STUDENT_SESSION_COOKIE]: 'seat-token',
+        [SESSION_COOKIE]: 'adult-token',
+      });
+      expect((await publicApi.detail(PUBLICATION, current)).publication.capabilities.canCopy).toBe(
+        allowed,
+      );
+      expect(
+        (
+          await publicApi.list(
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            current,
+          )
+        ).items[0]?.capabilities.canCopy,
+      ).toBe(allowed);
+      expect(query).toHaveBeenCalledWith(expect.stringContaining('classroom_public_copy_allowed'), [
+        hashSessionToken('seat-token'),
+      ]);
+      expect(
+        query.mock.calls.filter(([sql]) => sql.includes('public_project_copy_documents')),
+      ).toHaveLength(allowed ? 2 : 0);
+    },
+  );
+
   it.each(['electronics', 'three-d'])(
     'advertises copy for public-domain %s only',
     async (moduleKey) => {
