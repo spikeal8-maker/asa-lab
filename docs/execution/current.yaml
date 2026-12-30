@@ -6760,6 +6760,10 @@ parallel_lanes:
         to the isolated work for efficient presentation of the calculated result,
         with independent review and publication to main. Preserve the six existing paths.
         No deployment, live project access, peer edits or replacement of owner graphics.
+        On 2026-12-30 the owner approved isolated work on the three additional Worker transport
+        files listed below (client, protocol and worker entry) for issue 682. Process two already
+        elapsed observations without waiting for UI rendering between them. Preserve the seven
+        existing paths, independent review and delivery to main. No peer changes or deployment.
       shared_path_coordination:
         status: owner_approved
         purpose: isolated_development_only
@@ -6779,6 +6783,9 @@ parallel_lanes:
             apps/web/src/electronics/live-simulation-worker-controller.ts: e2191494a406cd83a712eae0ff51a08fb61b51cf86ca5287c569732af9dade3b
             apps/web/src/electronics/use-electronics-workbench.ts: b0864c4b4fdecd640e558da1b317b4c56bb4f200f3d313d71265a8b9223845a8
             apps/web/src/electronics/simulation-worker-evaluator.ts: 96cec41e658cae954ebc76bb317268db2b7abfa0b81f31e27816fc4aa0c90d32
+            apps/web/src/electronics/simulation-worker-client.ts: 2c9b7fbfffd767e8467e8a0cbda382ab2a43a93bcd66e47ad64bbf709ca22345
+            apps/web/src/electronics/simulation-worker-protocol.ts: b4919f01324c558fb17419746f73f76cdf6b6c47ba6a549725642294feefc07c
+            apps/web/src/electronics/simulation.worker.ts: f58a4100c7865fadbdf59f6b48c882aa82508a44fd76134c0f1f26f6fc673ce1
         paths:
         - contexts/electronics/domain/solver.ts
         - contexts/electronics/domain/arduino-circuit-scheduler.ts
@@ -6787,6 +6794,9 @@ parallel_lanes:
         - apps/web/src/electronics/live-simulation-worker-controller.ts
         - apps/web/src/electronics/use-electronics-workbench.ts
         - apps/web/src/electronics/simulation-worker-evaluator.ts
+        - apps/web/src/electronics/simulation-worker-client.ts
+        - apps/web/src/electronics/simulation-worker-protocol.ts
+        - apps/web/src/electronics/simulation.worker.ts
       selection_authority: Programme controller accepts independently reviewed R00 and GOV015 sources and selects only
         R10. This transition becomes authoritative on accepted main; neither the R00 author nor a feature branch selects
         product work. A NEW author starts only after fresh main preflight and required integration CI.
