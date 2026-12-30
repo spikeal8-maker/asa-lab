@@ -92,6 +92,115 @@ export function httpContract(clients: () => Clients, fixture: ReturnType<typeof 
     throw new Error(`No runtime lock wait observed for ${queryPart}`);
   }
 
+  it('applies independent game rules to modules, direct URLs, drafts and training admission', async () => {
+    const f = await fixture();
+    const saved = await create(f, 'chess');
+    const config = {
+      mode: 'allow',
+      threshold: null,
+      expectedVersion: 0,
+      gameRules: {
+        chess: { mode: 'deny', threshold: null },
+        memory: { mode: 'rating_threshold', threshold: 100 },
+      },
+    };
+    // A co-teacher retains a personal workspace in another tenant.
+    const colleague = await fixture();
+    const teacher = await teacherLogin(colleague);
+    expect(colleague.teacher.tenantId).not.toBe(f.teacher.tenantId);
+    const endpoint = '/api/games/classrooms/' + f.classroomId + '/policy';
+    const getRule = (url: string) =>
+      inject(clients().app, { method: 'GET', url, cookies: { asa_session: teacher } });
+    expect((await getRule(endpoint)).statusCode).toBe(403);
+    const invite = randomUUID();
+    await f.runtime.query(
+      "SELECT * FROM classroom_teacher_invitation_create($1,$2,$3,now()+interval '1 day')",
+      [f.account, f.classroomId, invite],
+    );
+    await f.runtime.query('SELECT * FROM classroom_teacher_invitation_accept($1,$2)', [
+      colleague.account,
+      invite,
+    ]);
+    expect((await getRule(endpoint)).statusCode).toBe(200);
+    const response = await inject(clients().app, {
+      method: 'PUT',
+      url: endpoint,
+      cookies: { asa_session: teacher },
+      payload: config,
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({ version: 1, gameRules: config.gameRules });
+    const inspected = await getRule(
+      '/api/games/classrooms/' + f.classroomId + '/seats/' + f.seatId,
+    );
+    expect(inspected.statusCode, inspected.body).toBe(200);
+    expect(inspected.json().admissions).toMatchObject({
+      chess: { granted: false },
+      checkers: { granted: true },
+    });
+    const catalog = await request(f, { method: 'GET', url: '/api/games/access?game=all' });
+    expect(catalog.json()).toMatchObject({
+      chess: { granted: false },
+      checkers: { granted: true },
+      schulte: { granted: true },
+      memory: { granted: false, threshold: 100 },
+    });
+    const modules = await request(f, { method: 'GET', url: '/api/modules' });
+    expect(modules.json().items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ moduleKey: 'chess', creatable: false }),
+        expect.objectContaining({ moduleKey: 'checkers', creatable: true }),
+      ]),
+    );
+    denied(
+      await request(f, { method: 'GET', url: '/api/projects/' + saved.project.id }),
+      'class_disabled',
+    );
+    denied(
+      await request(f, { method: 'GET', url: '/api/projects?scope=personal&module=chess' }),
+      'class_disabled',
+    );
+    expect(
+      (await request(f, { method: 'GET', url: '/api/projects?scope=personal&module=checkers' }))
+        .statusCode,
+    ).toBe(200);
+    const allowed = await create(f, 'checkers');
+    expect(allowed.project.moduleKey).toBe('checkers');
+    expect(
+      await f.write('class', { mode: 'allow', threshold: null, expectedVersion: 1 }),
+    ).toMatchObject({ version: 2, gameRules: config.gameRules });
+    expect(
+      await f.write('class', { mode: 'allow', threshold: null, expectedVersion: 2, gameRules: {} }),
+    ).toMatchObject({ version: 3 });
+    expect(
+      (await request(f, { method: 'GET', url: '/api/projects/' + saved.project.id })).statusCode,
+    ).toBe(200);
+    expect(
+      await f.write('class', {
+        mode: 'allow',
+        threshold: null,
+        expectedVersion: 3,
+        gameRules: { checkers: { mode: 'deny', threshold: null } },
+      }),
+    ).toMatchObject({ version: 4 });
+    const mixed = await request(f, {
+      method: 'GET',
+      url: '/api/projects?scope=personal&excludeGames=false',
+    });
+    expect(mixed.statusCode, mixed.body).toBe(200);
+    expect(mixed.json().items.map((item: { id: string }) => item.id)).not.toContain(
+      allowed.project.id,
+    );
+    denied(
+      await request(f, { method: 'GET', url: '/api/projects/' + allowed.project.id }),
+      'class_disabled',
+    );
+    expect(
+      (await request(f, { method: 'GET', url: '/api/projects?scope=personal&module=chess' })).json()
+        .items,
+    ).toContainEqual(expect.objectContaining({ id: saved.project.id }));
+  });
+
   it.each(['chess', 'checkers'])(
     'assembled API defaults to safe offline %s and persists a real draft',
     async (module) => {

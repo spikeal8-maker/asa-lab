@@ -363,6 +363,7 @@ export interface Classroom {
   ageBand: '6-8' | '9-10' | '11-12' | '13-15' | '16-18' | 'mixed';
   topicKeys: string[];
   safeModeDefault: boolean;
+  legacyProtection?: boolean;
   studentCount: number;
   /** Сдано и ещё не отвечено: сколько работ ждёт преподавателя. */
   awaitingReview?: number;
@@ -3550,10 +3551,17 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ timeZone, onlyIfUnset }),
     }),
-  updateClassroomPolicy: (classroomId: string, safeModeDefault: boolean) =>
+  updateClassroomPolicy: (
+    classroomId: string,
+    safeModeDefault: boolean,
+    resetStudentProtection = false,
+  ) =>
     call<{ classroom: Classroom }>(`/api/classrooms/${encodeURIComponent(classroomId)}/policies`, {
       method: 'PATCH',
-      body: JSON.stringify({ safeModeDefault }),
+      body: JSON.stringify({
+        safeModeDefault,
+        ...(resetStudentProtection ? { resetStudentProtection } : {}),
+      }),
     }),
   rotateClassroomJoinCode: (classroomId: string) =>
     call<{ classroom: Classroom }>(

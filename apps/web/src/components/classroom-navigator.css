@@ -50,7 +50,10 @@
 .teacher-open-compact .classroom-nav .classroom-nav-opener {
   width: 100%;
   border-color: transparent;
-  text-align: left;
+  /* Reserve the same space on both sides so the disclosure doesn't shift the name. */
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) 12px;
+  text-align: center;
   font-weight: inherit;
 }
 
@@ -63,8 +66,13 @@
   white-space: nowrap;
 }
 
+.teacher-open-compact .classroom-nav-opener .classroom-nav-name {
+  grid-column: 2;
+  text-align: center;
+}
+
 .teacher-open-compact .classroom-nav-chevron {
-  flex: 0 0 auto;
+  grid-column: 3;
   font-size: 14px;
 }
 

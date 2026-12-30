@@ -8,7 +8,7 @@ import { logFilter } from './admin-logs.controller.js';
 describe('editor log classification contract', () => {
   it('recognizes the real module registry names and keeps source and route authority', () => {
     expect(ANALYTICS_MODULES.map(logEditorModule).sort()).toEqual(
-      ['scratch', 'electronics', 'robotics', 'three-d', 'chess', 'checkers'].sort(),
+      ['scratch', 'electronics', 'robotics', 'three-d', 'chess', 'checkers', 'cad'].sort(),
     );
     for (const reported of ANALYTICS_MODULES) {
       const module = reported === 'blocks' ? 'scratch' : reported;
@@ -38,7 +38,7 @@ describe('editor log classification contract', () => {
     expect(logSubsystem('api', '', '', 'client_diagnostic', 'unknown')).toBe('api');
     expect(() => logFilter({ module: 'unknown' })).toThrow();
   });
-  it.each(['unknown', 'robotics-extra', 'robotics.invalid'])(
+  it.each(['unknown', 'robotics-extra', 'robotics.invalid', 'cad-extra'])(
     'keeps unregistered module and route %s outside the allowlists',
     (unregistered) => {
       expect(logEditorModule(unregistered)).toBeUndefined();
@@ -49,7 +49,7 @@ describe('editor log classification contract', () => {
       expect(() => logFilter({ subsystem: unregistered })).toThrow();
     },
   );
-  it('classifies stdout from the actual server error producer for all six route names', () => {
+  it('classifies stdout from the actual server error producer for every registered route', () => {
     const out = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
     try {
       for (const [index, route] of ANALYTICS_MODULES.entries()) {
@@ -62,7 +62,7 @@ describe('editor log classification contract', () => {
         recordServerFailure(new Error('synthetic failure'), request, 500, 'abcdef0', null);
       }
       const rows = out.mock.calls.map((call) => JSON.parse(String(call[0])));
-      expect(rows).toHaveLength(6);
+      expect(rows).toHaveLength(ANALYTICS_MODULES.length);
       expect(rows.map((row) => row.subsystem)).toEqual(ANALYTICS_MODULES.map(logEditorModule));
       for (const row of rows) {
         expect(row.kind).toBe('server_error');

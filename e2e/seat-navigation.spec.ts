@@ -82,7 +82,7 @@ async function seatFixture(page: Page, initialAdmission: AdmissionMode = 'deny')
     if (path === '/api/games/access') {
       const game = url.searchParams.get('game') ?? '';
       admissionReads.push(game);
-      if (!['chess', 'checkers'].includes(game))
+      if (!['chess', 'checkers', 'schulte', 'memory', 'all'].includes(game))
         return json({ error: { code: 'invalid_game', message: 'Unknown game' } }, 400);
       if (admission === 'pending') await admissionReady;
       if (admission === 'unavailable')
@@ -95,11 +95,16 @@ async function seatFixture(page: Page, initialAdmission: AdmissionMode = 'deny')
           },
           503,
         );
-      return json({
+      const decision = {
         granted: admission === 'allow',
         reason: admission === 'allow' ? 'allowed' : 'class_disabled',
         threshold: null,
-      });
+      };
+      return json(
+        game === 'all'
+          ? { chess: decision, checkers: decision, schulte: decision, memory: decision }
+          : decision,
+      );
     }
     if (path === '/api/projects') {
       if (route.request().method() !== 'GET') {
@@ -150,7 +155,7 @@ async function seatFixture(page: Page, initialAdmission: AdmissionMode = 'deny')
 }
 
 async function expectDeniedGames(page: Page): Promise<void> {
-  for (const title of ['Шахматы', 'Шашки']) {
+  for (const title of ['Шахматы', 'Шашки', 'Таблица Шульте', 'Запомни число']) {
     const card = page.getByRole('button', { name: `Сейчас недоступно: ${title}`, exact: true });
     await expect(card).toBeDisabled();
     await expect(card).toContainText('Учитель отключил игры для класса.');
@@ -195,7 +200,7 @@ for (const width of [1440, 1024, 390, 320]) {
     await expect(page).toHaveURL(/#\/games$/);
     await expect(page.getByRole('heading', { name: 'Игры', exact: true })).toBeVisible();
     await expectDeniedGames(page);
-    expect(state.admissionReads).toEqual(expect.arrayContaining(['chess', 'checkers']));
+    expect(state.admissionReads).toContain('all');
     expect(state.gameProjectReads).toEqual([]);
     expect(state.projectWrites).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -246,6 +251,24 @@ test('Seat rechecks admission at play time after an earlier allowed catalogue re
   expect(state.errors).toEqual([]);
 });
 
+test('Seat rechecks the selected training game independently before starting', async ({ page }) => {
+  const state = await seatFixture(page, 'allow');
+  await page.goto('/#/games');
+  const memory = page.getByRole('button', { name: 'Играть: Запомни число', exact: true });
+  await expect(memory).toBeEnabled();
+  state.setAdmission('deny');
+  await memory.click();
+  await expect(
+    page.getByRole('button', { name: 'Сейчас недоступно: Запомни число', exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole('button', { name: 'Играть: Таблица Шульте', exact: true }),
+  ).toBeEnabled();
+  expect(state.admissionReads.at(-1)).toBe('memory');
+  expect(state.gameProjectReads).toEqual([]);
+  expect(state.projectWrites).toEqual([]);
+});
+
 test('Seat cannot start active modules while admission is pending', async ({ page }) => {
   const state = await seatFixture(page, 'pending');
   await page.goto('/#/games');
@@ -253,7 +276,7 @@ test('Seat cannot start active modules while admission is pending', async ({ pag
     page.getByRole('button', { name: 'Загрузка…: Шахматы', exact: true }),
   ).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Загрузка…: Шашки', exact: true })).toBeDisabled();
-  await expect.poll(() => state.admissionReads.length).toBe(2);
+  await expect.poll(() => state.admissionReads.length).toBe(1);
   expect(state.projectWrites).toEqual([]);
   state.setAdmission('deny');
   await expectDeniedGames(page);
@@ -275,8 +298,7 @@ test('Seat keeps active games unavailable after an admission error and retries t
   state.setAdmission('deny');
   await page.getByRole('button', { name: 'Повторить', exact: true }).click();
   await expectDeniedGames(page);
-  expect(state.admissionReads.filter((game) => game === 'chess')).toHaveLength(2);
-  expect(state.admissionReads.filter((game) => game === 'checkers')).toHaveLength(2);
+  expect(state.admissionReads).toEqual(['all', 'all']);
   expect(state.gameProjectReads).toEqual([]);
   expect(state.projectWrites).toEqual([]);
   expect(state.errors).toEqual([]);

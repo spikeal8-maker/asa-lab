@@ -48,6 +48,27 @@ describe('Exact-class project distribution API', () => {
     ).rejects.toMatchObject({ status: 400 });
     expect(f.query).toHaveBeenCalledTimes(2);
   });
+  it('accepts inclusive rating bounds and rejects malformed or contradictory policies', async () => {
+    const f = fixture();
+    const policy = { publish: false, download: true, comments: true, expectedVersion: 7 };
+    for (const value of [0, 57, 100, null]) {
+      const body = { ...policy, downloadMinRating: value, commentsMinRating: value };
+      await f.controller.write(f.req, CLASS, body);
+      expect(f.query.mock.calls.at(-1)?.[1]?.[4]).toEqual(JSON.stringify(body));
+    }
+    for (const value of [-1, 101, 12.7, '33', false, {}]) {
+      await expect(
+        f.controller.write(f.req, CLASS, { ...policy, commentsMinRating: value }),
+      ).rejects.toMatchObject({ status: 400 });
+    }
+    await expect(
+      f.controller.write(f.req, CLASS, { ...policy, download: false, downloadMinRating: 30 }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      f.controller.writeSeat(f.req, CLASS, SEAT, { commentsMinRating: 0 }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(f.query).toHaveBeenCalledTimes(4);
+  });
   it.each(['', 'revoked'])(
     'never falls back to Account when a Seat cookie exists (%s)',
     async (token) => {

@@ -22,6 +22,7 @@ import { BlocksEditor } from '../blocks/BlocksEditor';
 import { analyticsSessionTransport } from '../analytics-runtime';
 import { actorKey, isTelemetryModule, type TelemetryActor } from '../telemetry-contract';
 import { trackInputActivity } from '../activity-lifecycle';
+import { trackEditorActivity } from './editor-activity';
 import { useEditorAvatar } from '../components/editor-chrome/EditorAvatar';
 
 interface ModuleEditorProps {
@@ -131,6 +132,7 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
   // A legacy URL can resolve to a read-only source or to an ASA-CAD document.
   // Neither path starts a classic editor session.
   const [classicOpen, setClassicOpen] = useState(false);
+  const [editorReady, setEditorReady] = useState(false);
   const returnToRef = useRef(props.returnTo);
   returnToRef.current = props.returnTo;
   // A nested Chess URL reconstructs this navigation object without changing
@@ -261,6 +263,15 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
       !Object.hasOwn(EDITORS, state.moduleKey)
     )
       return;
+    // A recognized URL can still lead to an unavailable document, a spinner
+    // or a read-only legacy preview. Only mounted editors signal readiness.
+    if (!isGameModule(state.moduleKey)) {
+      if (!editorReady) return;
+      return trackEditorActivity(
+        props.projectId,
+        analyticsSessionTransport(props.telemetryActor ?? null, state.moduleKey),
+      );
+    }
     const key = `${props.projectId}:${state.moduleKey}:${actorKey(props.telemetryActor ?? null)}`;
     if (recordedOpen.current === key) return;
     recordedOpen.current = key;
@@ -287,7 +298,7 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
       window.removeEventListener('keydown', interaction);
       activity.dispose();
     };
-  }, [props.projectId, state, props.telemetryActor, classicOpen]);
+  }, [props.projectId, state, props.telemetryActor, classicOpen, editorReady]);
 
   const game = isGameModule(props.moduleKey) || props.returnTo.kind === 'games';
   const backLabel = game ? 'К играм' : 'К проектам';
@@ -328,7 +339,11 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
 
   return (
     <EditorErrorBoundary onBack={props.onBack} backLabel={backLabel}>
-      <ProjectSaveEvidence key={props.projectId} projectId={props.projectId}>
+      <ProjectSaveEvidence
+        key={props.projectId}
+        projectId={props.projectId}
+        onReadyChange={setEditorReady}
+      >
         {/* What to make, while you are making it. Renders nothing for anyone
           whose project is not work a teacher set. */}
         <AssignmentBrief projectId={props.projectId} />

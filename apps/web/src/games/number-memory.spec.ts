@@ -7,7 +7,7 @@ import NumberMemory from './NumberMemory';
 const { call, standings } = vi.hoisted(() => ({ call: vi.fn(), standings: vi.fn() }));
 vi.mock('../api-call', () => ({
   call: async (path: string, init: RequestInit) => {
-    if (path === '/api/games/chess/access')
+    if (path === '/api/games/memory/access')
       return { ok: true, data: { allowed: true, scopes: ['platform'] } };
     if (path.startsWith('/api/games/champions/memory?')) {
       standings();

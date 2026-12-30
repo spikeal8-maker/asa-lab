@@ -10,15 +10,49 @@ const base: GamesPolicySnapshot = {
   rating: null,
 };
 describe('offline game admission evaluator', () => {
-  it.each(['chess', 'checkers'])('defaults to allow for %s independently of SafeMode', (game) => {
-    for (const safeMode of [false, true]) {
-      expect(evaluateGamesAccess(game, { ...base, ...{ safeMode } })).toEqual({
-        granted: true,
-        reason: 'allowed',
-        threshold: null,
-      });
-    }
+  it('narrows a shared threshold independently and keeps the selected Seat override', () => {
+    const policy: GamesPolicySnapshot = {
+      ...base,
+      mode: 'rating_threshold',
+      threshold: 40,
+      rating: 40,
+      gameRules: {
+        chess: { mode: 'deny', threshold: null },
+        memory: { mode: 'rating_threshold', threshold: 60 },
+        schulte: { mode: 'rating_threshold', threshold: 30 },
+      },
+    };
+    expect(evaluateGamesAccess('chess', policy).granted).toBe(false);
+    expect(evaluateGamesAccess('checkers', policy).granted).toBe(true);
+    expect(evaluateGamesAccess('memory', policy)).toEqual({
+      granted: false,
+      reason: 'rating_below_threshold',
+      threshold: 60,
+    });
+    expect(evaluateGamesAccess('schulte', policy)).toEqual({
+      granted: true,
+      reason: 'allowed',
+      threshold: 40,
+    });
+    expect(evaluateGamesAccess('memory', { ...policy, rating: null }).reason).toBe(
+      'rating_unavailable',
+    );
+    expect(evaluateGamesAccess('memory', { ...policy, rating: 60 }).granted).toBe(true);
+    expect(evaluateGamesAccess('memory', { ...policy, override: 'allow' }).granted).toBe(true);
+    expect(evaluateGamesAccess('schulte', { ...policy, override: 'deny' }).granted).toBe(false);
   });
+  it.each(['chess', 'checkers', 'schulte', 'memory'])(
+    'defaults to allow for %s independently of SafeMode',
+    (game) => {
+      for (const safeMode of [false, true]) {
+        expect(evaluateGamesAccess(game, { ...base, ...{ safeMode } })).toEqual({
+          granted: true,
+          reason: 'allowed',
+          threshold: null,
+        });
+      }
+    },
+  );
   it.each(['allow', 'deny', 'rating_threshold'] as const)(
     'defines all overrides for class %s',
     (mode) => {

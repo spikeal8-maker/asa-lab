@@ -39,7 +39,7 @@ import type {
 import type { ModuleRegistry } from '@asa-lab/module-sdk';
 import { SESSION_COOKIE, TOKENS } from './tokens.js';
 import { STUDENT_SESSION_COOKIE, SeatContextUseCase, type SeatContext } from './seat-context.js';
-import { currentSeatGamesAccess, isOfflineGame } from './games-access.js';
+import { currentSeatGamesSnapshot, evaluateGamesAccess, isOfflineGame } from './games-access.js';
 import { gamesProjectGuard, rejectGameAdmission } from './games-project-guard.js';
 import { withTenantContext } from '@asa-lab/database';
 import { FEEDBACK_BADGES, ProjectFeedbackService } from './project-feedback.js';
@@ -183,10 +183,28 @@ export class ProjectsController {
     };
   }
 
-  private async gameAdmission(context: ProjectRequestContext) {
-    return context.seat && context.studentSession
-      ? currentSeatGamesAccess(this.pool, context.seat, context.studentSession.tokenHash, 'chess')
-      : { granted: true as const, reason: 'allowed' as const, threshold: null };
+  private async gameAdmission(
+    context: ProjectRequestContext,
+    moduleKey: string | undefined,
+    excludeGames?: string,
+  ) {
+    // The normal portal explicitly excludes games. A non-game shelf never
+    // needs a pupil score. Legacy mixed lists must be safe for both boards.
+    if (
+      !context.seat ||
+      !context.studentSession ||
+      (!isOfflineGame(moduleKey) && (moduleKey !== undefined || excludeGames === 'true'))
+    ) {
+      return { granted: true as const, reason: 'allowed' as const, threshold: null };
+    }
+    const policy = await currentSeatGamesSnapshot(
+      this.pool,
+      context.seat,
+      context.studentSession.tokenHash,
+    );
+    if (isOfflineGame(moduleKey)) return evaluateGamesAccess(moduleKey, policy);
+    const chess = evaluateGamesAccess('chess', policy);
+    return chess.granted ? evaluateGamesAccess('checkers', policy) : chess;
   }
 
   private async guardProject(context: ProjectRequestContext, projectId: string): Promise<void> {
@@ -272,7 +290,7 @@ export class ProjectsController {
     @Query('excludeGames') excludeGames: string | undefined,
   ): Promise<{ items: unknown[]; nextCursor?: string | null }> {
     const context = await this.requireContext(request);
-    const admission = await this.gameAdmission(context);
+    const admission = await this.gameAdmission(context, moduleKey, excludeGames);
     if (!admission.granted && isOfflineGame(moduleKey)) rejectGameAdmission(admission);
     const result = await this.listUseCase.execute(
       context.tenantId,
@@ -438,7 +456,7 @@ export class ProjectsController {
   ): Promise<{ title: string; sequence: number }> {
     const context = await this.requireContext(request);
     if (isOfflineGame(moduleKey)) {
-      const admission = await this.gameAdmission(context);
+      const admission = await this.gameAdmission(context, moduleKey);
       if (!admission.granted) rejectGameAdmission(admission);
     }
     const result = await this.suggestTitleUseCase.execute({

@@ -131,6 +131,19 @@ test.describe('Classroom owner fixes', () => {
       await expect(page.getByRole('heading', { name: /7А Робототехника/, level: 1 })).toBeVisible();
       await expect(page.locator('.classroom-roster-index')).toHaveText(['1', '2', '3']);
       await expect(page.getByText('Место ученика', { exact: true })).toHaveCount(0);
+      const title = await page.locator('.classroom-nav').evaluate((nav) => {
+        const [left, right] = [...nav.querySelectorAll('.classroom-nav-neighbor')].map((button) =>
+          button.getBoundingClientRect(),
+        );
+        const name = nav.querySelector('.classroom-nav-opener .classroom-nav-name')!;
+        const box = name.getBoundingClientRect();
+        return {
+          offset: Math.abs((left!.right + right!.left - box.left - box.right) / 2),
+          align: getComputedStyle(name).textAlign,
+        };
+      });
+      expect(title.offset).toBeLessThan(1);
+      expect(title.align).toBe('center');
       if (width === 1440)
         expect(
           (await page.locator('.classroom-roster-row').first().boundingBox())!.height,
@@ -158,6 +171,37 @@ test.describe('Classroom owner fixes', () => {
       await expect(
         page.getByText('Шкала новых оцениваемых заданий', { exact: true }),
       ).toBeVisible();
+      const projects = page.getByRole('group', { name: 'Проекты класса', exact: true });
+      await projects.getByLabel('Скачивание проектов', { exact: true }).check();
+      await projects.getByLabel('Условие доступа · Скачивание проектов').selectOption('rating');
+      const limit = projects.getByLabel('Минимальный рейтинг · Скачивание проектов');
+      await limit.fill('65');
+      const jump = page.getByLabel('Раздел настроек класса', { exact: true });
+      for (const [value, name] of [
+        ['reminders', 'Напоминания'],
+        ['personal', 'Мои оповещения'],
+        ['projects', 'Проекты'],
+      ] as const) {
+        if (await jump.isVisible()) await jump.selectOption(value);
+        else
+          await page.getByRole('button', { name: 'К разделу «' + name + '»', exact: true }).click();
+        await expect(
+          page.locator('.class-settings-section[data-section="' + value + '"]'),
+        ).toBeFocused();
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            ),
+        );
+        await expect(jump).toHaveValue(value);
+      }
+      await expect(limit).toHaveValue('65');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: `${evidence}/settings-${width}.png`, fullPage: true });
       if (await page.getByLabel('Раздел класса', { exact: true }).isVisible())
         await page.getByLabel('Раздел класса', { exact: true }).selectOption('requests');
       else await page.getByRole('button', { name: 'Заявки', exact: true }).click();

@@ -1041,6 +1041,52 @@ describe('StudentSeat actual immutable publication and audited permissions', () 
     ]);
     await expect(service.issue(binding)).rejects.toMatchObject({ status: 404 });
   });
+  it('applies the class copy limit to the exact authenticated seat and respects personal locks in ordinary mode', async () => {
+    const viewer = await fixture();
+    const admission = async () =>
+      (
+        await runtime.query('SELECT classroom_project_admission_lock($1,$2,$3,$4,$5) data', [
+          viewer.principal,
+          viewer.teacher.tenantId,
+          viewer.classroomId,
+          viewer.seatId,
+          viewer.hash,
+        ])
+      ).rows[0].data;
+    const setSafe = (enabled: boolean) =>
+      runtime.query('SELECT public.classroom_manage_protection($1,$2,$3,false)', [
+        viewer.account,
+        viewer.classroomId,
+        enabled,
+      ]);
+    await setSafe(true);
+    await viewer.write({
+      publish: false,
+      download: true,
+      downloadMinRating: 100,
+      expectedVersion: 0,
+    });
+    expect(await admission()).toMatchObject({ download: false });
+    await setSafe(false);
+    expect(await admission()).toMatchObject({ download: true });
+    await viewer.write(
+      { publishOverride: 'inherit', downloadOverride: 'deny', expectedVersion: 1 },
+      viewer.seatId,
+    );
+    expect(await admission()).toMatchObject({ download: false });
+    await setSafe(true);
+    await viewer.write(
+      { publishOverride: 'inherit', downloadOverride: 'inherit', expectedVersion: 2 },
+      viewer.seatId,
+    );
+    await viewer.write({
+      publish: false,
+      download: true,
+      downloadMinRating: null,
+      expectedVersion: 3,
+    });
+    expect(await admission()).toMatchObject({ download: true });
+  });
   it('computes download rights independently of ownership of a foreign readable publication', async () => {
     const viewer = await fixture();
     const author = await fixture();

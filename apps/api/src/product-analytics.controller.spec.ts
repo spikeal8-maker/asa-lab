@@ -35,7 +35,7 @@ function fixture(account: boolean, seat: boolean) {
   } as unknown as FastifyRequest;
   return { controller, request, analytics, accountContext, seatContext };
 }
-describe.each(['blocks', 'robotics'] as const)(
+describe.each(['blocks', 'robotics', 'cad'] as const)(
   '%s uses authenticated ProductAnalytics endpoints',
   (moduleKey) => {
     it.each(['account', 'student'] as const)(

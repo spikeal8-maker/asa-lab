@@ -10,35 +10,17 @@ import {
   type Dispatch,
   type SetStateAction,
 } from 'react';
-import { newClientId } from '../client-id';
+import { sendEditorOpen } from './editor-activity';
 import { fetchWithSessionRefresh } from '../session-fetch';
 
-const EditorOpened = createContext<(() => void) | null>(null);
-
-async function sendEditorOpen(projectId: string): Promise<void> {
-  try {
-    // A best-effort receipt must not invalidate shared project reads or delay editing.
-    const receipt = await fetchWithSessionRefresh(
-      '/api/projects/' + encodeURIComponent(projectId) + '/editor-opened',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ openId: newClientId() }),
-        priority: 'low',
-        signal: AbortSignal.timeout(6000),
-      },
-    );
-    // Finish the small response in the background, including empty replies.
-    await receipt.arrayBuffer();
-  } catch {
-    // Do not queue a receipt for replay under a different account.
-  }
-}
+const EditorOpened = createContext<((ready: boolean) => void) | null>(null);
 
 export function useReportEditorOpen(ready: boolean) {
   const opened = useContext(EditorOpened);
   useEffect(() => {
-    if (ready) opened?.();
+    if (!ready || !opened) return;
+    opened(true);
+    return () => opened(false);
   }, [ready, opened]);
 }
 
@@ -48,18 +30,24 @@ const Report = createContext<Dispatch<SetStateAction<number | null>> | null>(nul
 export function ProjectSaveEvidence({
   children,
   projectId,
+  onReadyChange,
 }: {
   readonly children: ReactNode;
   readonly projectId?: string;
+  readonly onReadyChange?: (ready: boolean) => void;
 }) {
   const [revision, setRevision] = useState<number | null>(null);
   // One receipt per keyed editor, even if its document is restored, saved or reloaded.
   const recorded = useRef<string | null>(null);
-  const opened = useCallback(() => {
-    if (!projectId || recorded.current === projectId) return;
-    recorded.current = projectId;
-    void sendEditorOpen(projectId);
-  }, [projectId]);
+  const opened = useCallback(
+    (ready: boolean) => {
+      onReadyChange?.(ready);
+      if (!ready || !projectId || recorded.current === projectId) return;
+      recorded.current = projectId;
+      void sendEditorOpen(projectId, fetchWithSessionRefresh);
+    },
+    [onReadyChange, projectId],
+  );
   return (
     <EditorOpened.Provider value={opened}>
       <Report.Provider value={setRevision}>

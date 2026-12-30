@@ -18,7 +18,6 @@ import {
   type ClassroomSeatBatchStudentInput,
 } from '../api';
 import { ClassesIcon, PlusIcon } from '../electronics/workbench-icons';
-import { ClassroomAiAccess } from '../components/ClassroomAiAccess';
 import { ClassroomMetrics, useClassroomMetrics } from '../components/ClassroomMetrics';
 import { StudentCodeButton } from '../components/StudentCodeButton';
 import { useClassroomFeedback } from '../components/useClassroomFeedback';
@@ -29,20 +28,13 @@ import { ClassroomStudentHistory } from '../components/ClassroomStudentHistory';
 import { ClassroomAssignmentIssuer } from '../components/ClassroomAssignmentIssuer';
 import { ClassroomLearning } from '../components/ClassroomLearning';
 import { SystemTabs } from '../components/SystemTabs';
-import {
-  LearningNotificationPreferences,
-  ClassroomLearningReminders,
-} from '../components/LearningNotificationPreferences';
 import { useLearningDestination } from '../learning/use-learning-destination';
 import { ClassroomGradebook } from '../components/ClassroomGradebook';
 import { ClassroomStudentPage } from './ClassroomStudentPage';
 import { SAFE_MODE_PUBLICATION_HELP } from '../components/ClassroomFields';
-import { ClassroomProjectSettings } from '../components/ClassroomProjectSettings';
-import { ClassroomGamesSettings } from '../components/ClassroomGamesSettings';
 import { ClassShareScreen } from '../components/ClassShareScreen';
 import { Dropdown } from '../components/Dropdown';
 import { ClassroomPropertiesModal } from '../components/ClassroomPropertiesModal';
-import { ClassroomGradingScheme } from '../components/ClassroomGradingScheme';
 import { sortClassroomRoster, type ClassroomRosterSort } from '../components/classroom-roster-sort';
 import { classroomStudentNavigation } from '../components/classroom-student-navigation';
 import { ClassroomNavigator } from '../components/ClassroomNavigator';
@@ -60,10 +52,11 @@ import { StudentCodeDialog } from '../components/StudentCodeDialog';
 import { confirmedClassroomResult, runClassroomAction } from '../components/classroom-action';
 import { participantsApi, type ParticipantRoster } from '../classroom-participants-api';
 import {
-  ClassroomRatingSettings,
   ClassroomStaffProfile,
   ClassroomParticipantManagers,
 } from '../components/ClassroomParticipantPanels';
+
+const ClassroomSettings = lazy(() => import('../components/ClassroomSettings'));
 
 const StudentPublicationReviewQueue = lazy(() =>
   import('../projects-public/StudentPublicationReviewQueue').then((module) => ({
@@ -174,10 +167,12 @@ const MOBILE_ROSTER_SORTS = [
 /** 1 ученик, 2 ученика, 5 учеников — a class page that says "1 учеников" reads
  * as a machine, and this one is read by teachers every day. */
 function StudentDialog({
+  classSafeMode,
   student,
   onClose,
   onSaved,
 }: {
+  classSafeMode: boolean;
   student: ClassroomStudentSeat | null;
   onClose: () => void;
   onSaved: (input: {
@@ -187,7 +182,7 @@ function StudentDialog({
   }) => Promise<string | null>;
 }): JSX.Element {
   const [displayLabel, setDisplayLabel] = useState(student?.displayLabel ?? '');
-  const [safeMode, setSafeMode] = useState(student?.safeMode ?? true);
+  const [safeMode, setSafeMode] = useState(student?.safeMode ?? classSafeMode);
   const [avatarKey, setAvatarKey] = useState<string | null>(student?.avatarKey ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -304,11 +299,13 @@ function StudentDialog({
 }
 
 function BatchDialog({
+  classSafeMode,
   classroomId,
   onClose,
   onCommitted,
   onOpenCards,
 }: {
+  classSafeMode: boolean;
   classroomId: string;
   onClose: () => void;
   onCommitted: (created: number, skipped: number) => Promise<void>;
@@ -325,8 +322,8 @@ function BatchDialog({
         .split(/\r?\n/)
         .map((line) => line.trim())
         .filter(Boolean)
-        .map((displayLabel) => ({ displayLabel, safeMode: true })),
-    [text],
+        .map((displayLabel) => ({ displayLabel, safeMode: classSafeMode })),
+    [text, classSafeMode],
   );
 
   async function addStudents(event: FormEvent): Promise<void> {
@@ -384,6 +381,7 @@ function BatchDialog({
         <h2 id="classroom-batch-title">Добавить список учеников</h2>
         <form onSubmit={(event) => void addStudents(event)}>
           <p>Один ученик на строку. После добавления откроются карточки доступа для печати.</p>
+          <p>Для новых учеников безопасный режим {classSafeMode ? 'включён' : 'выключен'}.</p>
           <label htmlFor="seat-batch">Ученики</label>
           <textarea
             id="seat-batch"
@@ -1115,81 +1113,36 @@ function ClassroomPageContent({
           </section>
         ) : null}
         {tab === 'settings' ? (
-          <section className="classroom-tab-panel classroom-settings-panel">
-            <h2>Настройки класса</h2>
-            <div className="classroom-settings-columns">
-              <div className="classroom-settings-column">
-                <fieldset className="classroom-safety-settings">
-                  <legend>Свойства и безопасность</legend>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={archived}
-                    onClick={() => setPropertiesOpen(true)}
-                  >
-                    Название и свойства класса
-                  </button>
-                  <label className="classroom-safe-switch">
-                    <span>Безопасный режим для всех</span>
-                    <input
-                      type="checkbox"
-                      checked={classroom.safeModeDefault}
-                      disabled={Boolean(busy) || archived}
-                      aria-describedby="classroom-protection-help"
-                      onChange={async (event) => {
-                        const safeMode = event.currentTarget.checked;
-                        await action(
-                          'policy',
-                          'Не удалось сохранить безопасный режим класса.',
-                          async () => {
-                            const result = confirmedClassroomResult(
-                              await api.updateClassroomPolicy(classroomId, safeMode),
-                              'Не удалось сохранить безопасный режим класса.',
-                            );
-                            confirmClassroom(result.classroom);
-                            setNotice(
-                              result.classroom.safeModeDefault
-                                ? 'Безопасный режим включён для класса.'
-                                : 'Общий безопасный режим выключен. Индивидуальные настройки сохранены.',
-                            );
-                            await reload();
-                          },
-                        );
-                      }}
-                    />
-                    <i aria-hidden="true" />
-                  </label>
-                  <small id="classroom-protection-help">
-                    {SAFE_MODE_PUBLICATION_HELP} Личная защита ученика сохраняется.
-                  </small>
-                </fieldset>
-                <ClassroomProjectSettings
-                  classroomId={classroomId}
-                  readOnly={archived || Boolean(busy)}
-                />
-                <ClassroomGamesSettings
-                  classroomId={classroomId}
-                  readOnly={archived || Boolean(busy)}
-                />
-                <ClassroomRatingSettings
-                  classroomId={classroomId}
-                  readOnly={archived}
-                  onSaved={() => void reloadParticipants()}
-                />
-                <ClassroomAiAccess
-                  key={classroomId}
-                  classroomId={classroomId}
-                  readOnly={archived}
-                />
-                <LearningNotificationPreferences classroomId={classroomId} />
-              </div>
-              <div className="classroom-settings-column">
-                <ClassroomGradingScheme classroomId={classroomId} section="manual" />
-                <ClassroomGradingScheme classroomId={classroomId} section="assignments" />
-                <ClassroomLearningReminders classroomId={classroomId} />
-              </div>
-            </div>
-          </section>
+          <Suspense fallback={<p role="status">Загружаем настройки класса…</p>}>
+            <ClassroomSettings
+              key={classroomId}
+              classroomId={classroomId}
+              archived={archived}
+              busy={Boolean(busy)}
+              classSafeMode={classroom.safeModeDefault}
+              legacyProtection={classroom.legacyProtection === true}
+              protectedCount={students.filter((student) => student.safeMode).length}
+              onProperties={() => setPropertiesOpen(true)}
+              onRatingSaved={() => void reloadParticipants()}
+              onProtectionChange={(safeMode, resetStudents = false) => {
+                void action('policy', 'Не удалось сохранить безопасный режим класса.', async () => {
+                  const result = confirmedClassroomResult(
+                    await api.updateClassroomPolicy(classroomId, safeMode, resetStudents),
+                    'Не удалось сохранить безопасный режим класса.',
+                  );
+                  confirmClassroom(result.classroom);
+                  setNotice(
+                    result.classroom.safeModeDefault
+                      ? 'Безопасный режим включён для класса.'
+                      : resetStudents
+                        ? 'Обычный доступ включён для всех учеников класса.'
+                        : 'Общий безопасный режим выключен. Индивидуальные настройки сохранены.',
+                  );
+                  await reload();
+                });
+              }}
+            />
+          </Suspense>
         ) : null}
         {propertiesOpen ? (
           <ClassroomPropertiesModal
@@ -1855,6 +1808,7 @@ function ClassroomPageContent({
 
         {dialog === 'single' ? (
           <StudentDialog
+            classSafeMode={classroom.safeModeDefault}
             student={null}
             onClose={() => setDialog(null)}
             onSaved={async (input) => {
@@ -1874,6 +1828,7 @@ function ClassroomPageContent({
         ) : null}
         {dialog === 'batch' ? (
           <BatchDialog
+            classSafeMode={classroom.safeModeDefault}
             classroomId={classroomId}
             onClose={() => setDialog(null)}
             onCommitted={async (created, skipped) => {
@@ -1891,6 +1846,7 @@ function ClassroomPageContent({
       </main>
       {editing && !archived ? (
         <StudentDialog
+          classSafeMode={classroom.safeModeDefault}
           key={editing.id}
           student={editing}
           onClose={() => setEditing(null)}

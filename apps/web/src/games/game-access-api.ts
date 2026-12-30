@@ -1,5 +1,5 @@
 import { call, type ApiResult } from '../api-call';
-import type { GameKey } from './game-catalog';
+import { CLASSROOM_GAMES, type ClassroomGameKey } from './game-catalog';
 
 export type GameAccessReason =
   | 'allowed'
@@ -15,7 +15,16 @@ export interface GameAdmission {
   reason: GameAccessReason;
   threshold: number | null;
 }
+export type GameAdmissions = Record<ClassroomGameKey, GameAdmission>;
+export type GameRules = Partial<
+  Record<
+    ClassroomGameKey,
+    { mode: 'deny'; threshold: null } | { mode: 'rating_threshold'; threshold: number }
+  >
+>;
 export interface ClassroomGamesPolicy {
+  gameRules?: GameRules;
+  admissions?: GameAdmissions;
   mode: 'allow' | 'deny' | 'rating_threshold';
   threshold: number | null;
   state: 'active' | 'revoked';
@@ -47,6 +56,31 @@ function isAdmission(value: unknown): value is GameAdmission {
         data['threshold'] <= 100)) &&
     (data['granted'] === true ? data['reason'] === 'allowed' : data['reason'] !== 'allowed')
   );
+}
+
+function isCatalog(value: unknown): value is GameAdmissions {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    CLASSROOM_GAMES.every(({ key }) => isAdmission((value as Record<string, unknown>)[key]))
+  );
+}
+
+function validRules(value: unknown): value is GameRules {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.entries(value).every(([key, rule]) => {
+    if (!CLASSROOM_GAMES.some((game) => game.key === key) || !rule || typeof rule !== 'object')
+      return false;
+    const { mode, threshold } = rule as Record<string, unknown>;
+    return (
+      (mode === 'deny' && threshold === null) ||
+      (mode === 'rating_threshold' &&
+        typeof threshold === 'number' &&
+        Number.isFinite(threshold) &&
+        threshold >= 0 &&
+        threshold <= 100)
+    );
+  });
 }
 
 export function gameAccessMessage(admission: GameAdmission): string {
@@ -92,6 +126,8 @@ function checkedPolicy(
         threshold < 0 ||
         threshold > 100
       : threshold !== null) ||
+    (data['gameRules'] !== undefined && !validRules(data['gameRules'])) ||
+    (data['admissions'] !== undefined && !isCatalog(data['admissions'])) ||
     (individual &&
       (!['inherit', 'allow', 'deny'].includes(String(data['override'])) ||
         !isAdmission(data['admission'])))
@@ -114,7 +150,18 @@ const policyPath = (classroomId: string, seatId?: string) =>
   `/api/games/classrooms/${encodeURIComponent(classroomId)}/${seatId ? `seats/${encodeURIComponent(seatId)}` : 'policy'}`;
 
 export const gameAccessApi = {
-  async read(game: GameKey): Promise<ApiResult<GameAdmission>> {
+  async readCatalog(): Promise<ApiResult<GameAdmissions>> {
+    const result = await call<unknown>('/api/games/access?game=all', { cache: 'no-store' });
+    if (!result.ok) return result;
+    return isCatalog(result.data)
+      ? { ...result, data: result.data }
+      : {
+          ok: false,
+          status: 503,
+          error: { code: 'admission_unavailable', message: 'Не удалось проверить доступ к играм.' },
+        };
+  },
+  async read(game: ClassroomGameKey): Promise<ApiResult<GameAdmission>> {
     const result = await call<unknown>(`/api/games/access?game=${encodeURIComponent(game)}`, {
       cache: 'no-store',
     });
@@ -140,6 +187,7 @@ export const gameAccessApi = {
     classroomId: string,
     input: {
       mode: ClassroomGamesPolicy['mode'];
+      gameRules?: GameRules;
       threshold: number | null;
       expectedVersion: number;
     },
