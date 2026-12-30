@@ -162,6 +162,110 @@ describe('Personal v4 parts and legacy scenes', () => {
   });
 });
 
+describe('Shared CAD feature history', () => {
+  const base = {
+    id: 'plate',
+    name: 'Пластина',
+    type: 'extrude',
+    suppressed: false,
+    inputReferences: [],
+    parameters: { sketchId: 's1', distance: 12 },
+  };
+  const sketch = {
+    id: 's1',
+    name: 'Профиль',
+    support: 'XY',
+    entities: [{ id: 'circle', type: 'circle', data: { center: [0, 0], diameter: 20 } }],
+    constraintIds: [],
+    dimensionIds: [],
+  };
+  const mesh = (count: number) => ({
+    format: 'obj',
+    vertices: [0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1],
+    indices: Array(count).fill([0, 1, 2]).flat(),
+  });
+  const block = (source: unknown, id = 'added') => ({
+    id,
+    name: 'Импорт',
+    color: '#4433aa',
+    z: 12,
+    planeSupport: base.id,
+    shape: {
+      kind: 'imported',
+      source,
+      cut: false,
+      width: 1,
+      length: 1,
+      height: 1,
+      wall: 1,
+      angle: 0,
+      x: 0,
+      y: 0,
+    },
+  });
+  const objects = (source: unknown, excluded: unknown[] = []) => ({
+    ...base,
+    id: 'objects',
+    type: 'objects',
+    parameters: { objects: [block(source)], excluded },
+  });
+  const accept = (...features: unknown[]) =>
+    provider.validate({ ...part, sketches: [sketch], features }).ok;
+  it('keeps the first extrusion, one editable tree and a single budget for excluded objects', () => {
+    const tree = objects(mesh(10000));
+    expect(accept(base, tree)).toBe(true);
+    expect(accept(tree, base)).toBe(true);
+    expect(accept(base, tree, { ...tree, id: 'again' })).toBe(false);
+    expect(accept(base, objects(mesh(16384)))).toBe(true);
+    expect(accept(base, objects(mesh(16385)))).toBe(false);
+    expect(accept(base, objects(mesh(10000), [block(mesh(6385), 'hidden')]))).toBe(false);
+    expect(accept(base, objects(mesh(4), [block(mesh(4))]))).toBe(false);
+    const step = (size: number) => ({
+      format: 'step',
+      text: 'ISO-10303-21;' + ' '.repeat(size) + 'END-ISO-10303-21;',
+      shell: { ids: ['left', 'right'] },
+    });
+    expect(accept(base, objects(step(3 * 1024 * 1024)))).toBe(true);
+    expect(accept(base, objects(step(4 * 1024 * 1024)))).toBe(false);
+  });
+  it('validates upstream faces, split axes and replace cardinality', () => {
+    const stableReferences = ['a', 'b'].map((id) => ({
+      id,
+      ownerFeatureId: base.id,
+      semanticRole: 'face',
+      locator: { kind: 'face', surf: 'plane' },
+    }));
+    const supported = (operation: string, inputReferences: string[], axis = 0, offset = 0) =>
+      provider.validate({
+        ...part,
+        sketches: [sketch],
+        stableReferences,
+        features: [
+          base,
+          {
+            ...base,
+            id: 'edit',
+            type: 'edit-faces',
+            inputReferences,
+            parameters: { operation, axis, offset },
+          },
+        ],
+      }).ok;
+    expect(supported('replace', ['a', 'b'])).toBe(true);
+    expect(supported('remove', ['b'])).toBe(true);
+    expect(supported('split', ['a'], 2, 5)).toBe(true);
+    expect(supported('silhouette', ['a'])).toBe(true);
+    expect(supported('replace', ['a'])).toBe(false);
+    expect(supported('split', ['a'], 3)).toBe(false);
+    expect(supported('silhouette', ['a'], 1, 4)).toBe(false);
+    stableReferences[1]!.locator.surf = 'cylinder';
+    expect(supported('replace', ['a', 'b'])).toBe(true);
+    expect(supported('replace', ['b', 'a'])).toBe(false);
+    stableReferences[0]!.ownerFeatureId = 'edit';
+    expect(supported('replace', ['a', 'b'])).toBe(false);
+  });
+});
+
 describe('Large CAD envelopes', () => {
   it('confines extended parsing to the draft writer and enforces exact byte limits', async () => {
     const app = Fastify();

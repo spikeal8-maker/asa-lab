@@ -1,8 +1,8 @@
 import { isPlainObject } from './validation.js';
 
 export type ImportBudget = { triangles: number; step: number };
-const maxTriangles = 8192;
-const maxStepBytes = 2 * 1024 * 1024;
+const maxTriangles = 16384;
+const maxStepBytes = 4 * 1024 * 1024;
 
 function triples(value: unknown): value is number[] {
   return (
@@ -39,6 +39,13 @@ export function validImport(source: unknown, budget: ImportBudget) {
   return (
     budget.triangles <= maxTriangles &&
     vertices.every((n) => Math.abs(n) <= 100000) &&
-    indices.every((n) => Number.isInteger(n) && n >= 0 && n < vertices.length / 3)
+    indices.every(
+      (n, i) =>
+        Number.isInteger(n) &&
+        n >= 0 &&
+        n < vertices.length / 3 &&
+        (i % 3 !== 0 ||
+          (n !== indices[i + 1] && n !== indices[i + 2] && indices[i + 1] !== indices[i + 2])),
+    )
   );
 }
