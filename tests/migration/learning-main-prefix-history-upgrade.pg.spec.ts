@@ -847,7 +847,7 @@ const upgradeArtifacts = [
   [
     '0394',
     '0394_classroom_project_gallery.sql',
-    'f732bf9229101438f994c2077baec9590aa941219e82bd0863f0775d3e3dba93',
+    '7d421e8c3c9bc8df67ce2428da3ba2283f681844d247c5c1717df24691a94e5c',
   ],
 ] as const;
 

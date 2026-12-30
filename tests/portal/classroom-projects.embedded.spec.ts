@@ -102,6 +102,22 @@ it('scopes the cross-class gallery, orders before paging and checks permission a
   const db = new PGlite();
   try {
     const f = await seed(db);
+    // Exercise the real planner with unrelated projects. Count actual calls
+    // inside one transaction instead of asserting machine-dependent latency.
+    await db.query(
+      `INSERT INTO projects(id,tenant_id,project_scope,module_key,title,status,owner_principal_id)
+       SELECT gen_random_uuid(),$1,'personal','electronics','Посторонний','active',$2
+       FROM generate_series(1,180)`,
+      [f.teacher.tenantId, f.other.principal_id],
+    );
+    await db.exec("ANALYZE; BEGIN; SET LOCAL track_functions='all'; SET LOCAL ROLE asalab_app");
+    expect(await f.gallery()).toMatchObject({ total: 2 });
+    await db.exec('RESET ROLE');
+    const visits = await db.query<{ calls: number }>(
+      "SELECT calls::integer FROM pg_stat_xact_user_functions WHERE funcid='public.project_context_for_principal(uuid,uuid)'::regprocedure",
+    );
+    expect(visits.rows).toEqual([{ calls: 2 }]);
+    await db.exec('COMMIT');
     await db.exec('SET ROLE asalab_app');
     const profile = async (actor: string) =>
       (

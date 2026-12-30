@@ -186,8 +186,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET jit=
    LEFT JOIN public.project_drafts d ON d.project_id=p.id
    WHERE (p_archive OR p.status='active')
      AND (p_module IS NULL OR p.module_key=p_module OR (p_module='three-d' AND p.module_key='cad'))
-     AND EXISTS(SELECT 1 FROM public.project_context_for_principal(p_actor,p.id))
- ), unique_works AS (
+ ), unique_works AS MATERIALIZED (
    -- A linked account can occur in two classes. Prefer the actual assignment.
    SELECT DISTINCT ON(id) * FROM candidates
    WHERE p_search IS NULL OR strpos(lower(title),lower(p_search))>0
@@ -197,7 +196,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET jit=
    SELECT w.*,CASE WHEN p_sort='time' THEN
      public.classroom_project_usage(id,tenant_id,owner_principal_id) END AS measured
    FROM unique_works w
+   -- A materialization boundary keeps the expensive authorisation subplan
+   -- off unrelated rows of projects even when PostgreSQL selects a hash join.
    WHERE (p_assignment IS NULL OR assigned=(p_assignment='assigned'))
+     AND EXISTS(SELECT 1 FROM public.project_context_for_principal(p_actor,w.id))
  ), ranked AS (
    SELECT m.*,row_number() OVER (ORDER BY
      CASE WHEN p_sort='title' THEN lower(title) WHEN p_sort='student' THEN lower(display_label)
