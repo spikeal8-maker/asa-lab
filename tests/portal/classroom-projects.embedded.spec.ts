@@ -148,6 +148,43 @@ it('scopes the cross-class gallery, orders before paging and checks permission a
         { id: f.first, seatId: f.one.seat },
       ],
     });
+    await db.exec('RESET ROLE');
+    const custom = randomUUID();
+    await db.query(
+      "INSERT INTO classroom_custom_avatars(id,classroom_id,title,data_url,secret,created_by) VALUES($1,$2,'Сова','data:image/png;base64,AAAA',true,$3)",
+      [custom, f.one.id, f.actor.principal_id],
+    );
+    await db.query('INSERT INTO classroom_custom_avatar_choices(seat_id,avatar_id) VALUES($1,$2)', [
+      f.one.seat,
+      custom,
+    ]);
+    await db.exec('SET ROLE asalab_app');
+    const classAvatar = async () => (await f.gallery({ room: f.one.id }))?.items[0]?.avatarUrl;
+    expect(await classAvatar()).toBeNull();
+    await expect(
+      db.query('SELECT public.classroom_work_avatar($1,$2)', [f.one.id, f.one.seat]),
+    ).rejects.toMatchObject({ code: '42501' });
+    await db.exec('RESET ROLE');
+    await db.query('INSERT INTO classroom_custom_avatar_grants(seat_id,avatar_id) VALUES($1,$2)', [
+      f.one.seat,
+      custom,
+    ]);
+    await db.exec('SET ROLE asalab_app');
+    const url =
+      '/api/classrooms/' +
+      f.one.id +
+      '/participants/' +
+      f.one.seat +
+      '/avatars/' +
+      custom +
+      '/image';
+    expect(await classAvatar()).toBe(url);
+    const single = await db.query<{ v: ClassroomGalleryPage }>(
+      'SELECT classroom_observation_projects($1,$2,null,null,null,null,false,0,30) AS v',
+      [f.actor.principal_id, f.one.id],
+    );
+    expect(single.rows[0]?.v.items[0]?.avatarUrl).toBe(url);
+    expect((await f.gallery({ room: f.two.id }))?.items[0]?.avatarUrl).toBeNull();
     const count = async () => (await f.gallery({ room: f.one.id }))?.items[0]?.usage?.openCount;
     expect(await count()).toBeNull();
     const opened = async (actor: string, id: string) =>

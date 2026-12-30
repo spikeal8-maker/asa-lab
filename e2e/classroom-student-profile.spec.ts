@@ -2034,8 +2034,13 @@ test('touch and keyboard open the exact work snapshot and archive preview has no
     const card = page.locator('.classroom-work-card');
     const opener = card.getByRole('button', { name: /^Предпросмотр работы / });
     const editor = card.getByRole('link', { name: /^Открыть в редакторе:/ });
-    await expect(card.locator('img')).toHaveAttribute('src', snapshot);
-    await expect(card.locator('img')).toHaveAttribute('loading', 'lazy');
+    const snapshotImage = card.locator('.classroom-work-card-picture img');
+    await expect(snapshotImage).toHaveAttribute('src', snapshot);
+    await expect(snapshotImage).toHaveAttribute('loading', 'lazy');
+    const avatar = card.locator('.classroom-work-card-avatar');
+    await expect(avatar).toHaveAttribute('alt', '');
+    await expect(avatar).toHaveCSS('width', '18px');
+    await expect(avatar).toHaveCSS('border-radius', '50%');
     await expect(editor).toHaveAttribute('href', '#/projects/work-0-0');
     await opener.tap();
     const dialog = page.getByRole('dialog', { name: 'Работа: Открытая модель' });

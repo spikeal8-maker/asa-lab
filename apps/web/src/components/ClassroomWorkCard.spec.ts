@@ -72,6 +72,19 @@ describe('classroom work cards', () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the chosen class avatar, then the same seat fallback as the roster on failure', async () => {
+    const avatarUrl = '/api/classrooms/c/participants/s/avatars/a/image';
+    await render({ author: { seatId: 's', avatarKey: 'asa-avatar-08', avatarUrl } });
+    const avatar = host.querySelector<HTMLImageElement>('.classroom-work-card-person img')!;
+    expect(avatar.alt).toBe('');
+    expect(avatar.getAttribute('loading')).toBe('lazy');
+    expect(avatar.getAttribute('src')).toBe(avatarUrl);
+    await act(async () => {
+      avatar.dispatchEvent(new Event('error'));
+    });
+    expect(avatar.getAttribute('src')).toBe('/assets/avatars/default/avatar-08.webp');
+    expect(host.querySelector('.classroom-work-card-person')?.textContent).toBe('Лев · 6 Б');
+  });
   it('keeps the native editor link and an independent student preview on an absent snapshot', async () => {
     await render({
       classroom: undefined,

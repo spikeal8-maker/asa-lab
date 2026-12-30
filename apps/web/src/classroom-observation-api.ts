@@ -30,6 +30,7 @@ export interface ObservationProject {
   seatId: string;
   student: string;
   avatarKey: string | null;
+  avatarUrl?: string | null;
   createdAt?: string;
   usage?: ProjectCardUsage;
   updatedAt: string;

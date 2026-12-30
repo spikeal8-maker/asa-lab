@@ -289,6 +289,7 @@ export default function AllClassProjects({
               projectId={w.id}
               title={w.title}
               learner={w.student}
+              author={w}
               classroom={w.classroomTitle + (w.classroomArchived ? ' · архив' : '')}
               moduleKey={w.moduleKey}
               moduleLabel={modules[w.moduleKey] ?? w.moduleKey}

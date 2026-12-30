@@ -225,6 +225,7 @@ function ProjectList({
                   projectId={work.id}
                   title={work.title}
                   learner={work.student}
+                  author={work}
                   moduleKey={work.moduleKey}
                   moduleLabel={EDITORS[work.moduleKey] ?? work.moduleKey}
                   status={

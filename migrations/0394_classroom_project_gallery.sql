@@ -112,6 +112,18 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION public.classroom_project_usage(uuid,uuid,uuid) FROM PUBLIC,asalab_app;
 
+-- The project lists use the same class-specific choice and eligibility check
+-- as the pupil profile. Only an authenticated image URL leaves the database.
+CREATE FUNCTION public.classroom_work_avatar(p_class uuid,p_seat uuid)
+RETURNS text LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
+  SELECT '/api/classrooms/'||p_class||'/participants/'||p_seat||'/avatars/'||avatar.id||'/image'
+  FROM public.classroom_custom_avatar_choices choice
+  JOIN public.classroom_custom_avatars avatar ON avatar.id=choice.avatar_id
+  WHERE choice.seat_id=p_seat AND avatar.classroom_id=p_class
+    AND public.classroom_participant_avatar_available(p_seat,avatar.id);
+$$;
+REVOKE ALL ON FUNCTION public.classroom_work_avatar(uuid,uuid) FROM PUBLIC,asalab_app;
+
 DO $migration$
 DECLARE target regprocedure; definition text;
 BEGIN
@@ -122,6 +134,13 @@ BEGIN
     definition:=pg_get_functiondef(target);
     IF cardinality(string_to_array(definition,'public.project_card_usage(')) <> 2 THEN
       RAISE EXCEPTION 'Unexpected classroom project usage projection in %',target;
+    END IF;
+    IF target='public.classroom_observation_projects(uuid,uuid,text,uuid,text,text,boolean,integer,integer)'::regprocedure THEN
+      IF cardinality(string_to_array(definition,$old$'avatarKey',avatar_key$old$)) <> 2 THEN
+        RAISE EXCEPTION 'Unexpected classroom avatar projection in %',target;
+      END IF;
+      definition:=replace(definition,$old$'avatarKey',avatar_key$old$,
+        $new$'avatarKey',avatar_key,'avatarUrl',public.classroom_work_avatar(p_class,seat_id)$new$);
     END IF;
     EXECUTE replace(definition,'public.project_card_usage(','public.classroom_project_usage(');
   END LOOP;
@@ -196,7 +215,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET jit=
    'nextOffset',CASE WHEN p_offset+p_limit<total THEN p_offset+p_limit END,
    'items',COALESCE((SELECT jsonb_agg(jsonb_build_object(
        'id',id,'title',title,'moduleKey',module_key,'seatId',seat_id,
-       'student',display_label,'avatarKey',avatar_key,'classroomId',classroom_id,
+       'student',display_label,'avatarKey',avatar_key,'avatarUrl',public.classroom_work_avatar(classroom_id,seat_id),
+       'classroomId',classroom_id,
        'classroomTitle',class_title,'classroomArchived',class_status='archived',
        'createdAt',created_at,'updatedAt',updated_at,'status',status,'assigned',assigned,
        'usage',COALESCE(measured,public.classroom_project_usage(id,tenant_id,owner_principal_id))

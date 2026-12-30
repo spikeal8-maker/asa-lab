@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from 'react';
 import type { ProjectCardUsage } from '../api';
+import { seatAvatar } from '../creator-portal/default-avatars';
 import { ProjectModuleIcon } from '../modules/ProjectModuleIcon';
 import { PortalLink } from './PortalLink';
 import { useSchoolTime } from './school-time';
@@ -21,6 +22,7 @@ export function ClassroomWorkCard({
   projectId,
   title,
   learner,
+  author,
   classroom,
   moduleKey,
   moduleLabel,
@@ -39,6 +41,11 @@ export function ClassroomWorkCard({
   readonly projectId: string;
   readonly title: string;
   readonly learner?: string | undefined;
+  readonly author?: {
+    readonly seatId: string;
+    readonly avatarKey: string | null;
+    readonly avatarUrl?: string | null | undefined;
+  };
   readonly classroom?: string | undefined;
   readonly moduleKey: string;
   readonly moduleLabel: string;
@@ -73,6 +80,7 @@ export function ClassroomWorkCard({
     </span>
   ) : null;
   const previewId = useId();
+  const fallbackAvatar = author && seatAvatar(author.seatId, author.avatarKey).src;
   const person = [learner, classroom].filter(Boolean).join(' · ');
   const previewLabel = 'Предпросмотр работы ' + title + (person ? ', ' + person : '');
   const time = useSchoolTime();
@@ -93,6 +101,21 @@ export function ClassroomWorkCard({
         <strong title={title}>{title}</strong>
         {person ? (
           <span className="classroom-work-card-person" title={person}>
+            {learner && fallbackAvatar ? (
+              <img
+                className="classroom-work-card-avatar"
+                src={author?.avatarUrl ?? fallbackAvatar}
+                alt=""
+                width={18}
+                height={18}
+                loading="lazy"
+                decoding="async"
+                onError={(event) => {
+                  const image = event.currentTarget;
+                  if (image.getAttribute('src') !== fallbackAvatar) image.src = fallbackAvatar;
+                }}
+              />
+            ) : null}
             {learner ? <span>{learner}</span> : null}
             {learner && classroom ? ' · ' : null}
             {classroom ? <span>{classroom}</span> : null}

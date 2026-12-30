@@ -154,6 +154,9 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
     const found = gallery.locator('li').filter({ hasText: projectTitle });
     await expect(found).toContainText('Анна Наблюдаемая');
     await expect(found).toContainText('Своя работа');
+    const galleryAvatar = found.locator('.classroom-work-card-avatar');
+    await expect(galleryAvatar).toBeVisible();
+    await expect(galleryAvatar).toHaveCSS('border-radius', '50%');
     await expect(found.getByRole('link', { name: /Открыть в редакторе/ })).toBeVisible();
     await gallery.getByLabel('Класс', { exact: true }).selectOption(classId);
     await gallery.getByLabel('Сортировка проектов').selectOption('opens');
@@ -193,7 +196,8 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
     await expect(works.getByText('По этим фильтрам доступных работ нет.')).toBeVisible();
     await works.getByLabel('Задание', { exact: true }).selectOption('unassigned');
     await expect(workRow).toBeVisible();
-    const cardPicture = workRow.locator('img');
+    const cardPicture = workRow.locator('.classroom-work-card-picture img');
+    await expect(workRow.locator('.classroom-work-card-avatar')).toHaveCount(1);
     await expect(cardPicture).toHaveAttribute(
       'src',
       new RegExp(`^${snapshotPath}\\?refresh=\\d+$`),

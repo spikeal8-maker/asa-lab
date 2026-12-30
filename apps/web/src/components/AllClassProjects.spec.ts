@@ -29,6 +29,7 @@ const work = {
   classroomTitle: '8 Б',
   classroomId: 'b',
   student: 'Лена',
+  avatarKey: 'asa-avatar-11',
   classroomArchived: true,
   status: 'active',
   assigned: true,
@@ -81,6 +82,9 @@ describe('teacher gallery', () => {
     expect(prepare).toHaveBeenCalledExactlyOnceWith(['a', 'b']);
     expect(host.textContent).not.toContain('9 В');
     expect(host.querySelector('li')?.textContent).toContain('Лена · 8 Б · архив');
+    expect(host.querySelector('.classroom-work-card-avatar')?.getAttribute('src')).toBe(
+      '/assets/avatars/default/avatar-11.webp',
+    );
     await click('.classroom-work-card-preview');
     expect(previewScope).toHaveBeenCalledWith('electronics', 'b', 's', true, false);
     await click('.classroom-work-card-editor');

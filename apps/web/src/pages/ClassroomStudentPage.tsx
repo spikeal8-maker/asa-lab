@@ -1213,6 +1213,11 @@ export function ClassroomStudentPage({
                   projectId={work.id}
                   title={work.title}
                   learner={student.displayLabel}
+                  author={{
+                    seatId: student.id,
+                    avatarKey: student.avatarKey,
+                    avatarUrl: metrics.avatarUrl,
+                  }}
                   moduleKey={work.moduleKey}
                   moduleLabel={
                     modules.find((entry) => entry.moduleKey === work.moduleKey)?.displayName ??

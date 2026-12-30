@@ -151,8 +151,16 @@
 }
 .classroom-work-card.has-editor .classroom-work-card-person {
   display: flex;
+  align-items: center;
   gap: 4px;
   min-width: 0;
+}
+.classroom-work-card-person > img.classroom-work-card-avatar {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
 }
 .classroom-work-card-person > span {
   overflow: hidden;
@@ -160,7 +168,7 @@
   white-space: nowrap;
 }
 .classroom-work-card-person > span + span {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   max-width: 48%;
 }
 .classroom-work-card.has-editor .classroom-work-card-title {
