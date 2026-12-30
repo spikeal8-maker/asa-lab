@@ -220,6 +220,13 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
         }
         const textBox = title.getBoundingClientRect();
         const actionBox = action.getBoundingClientRect();
+        const label = action
+          .querySelector('.classroom-work-card-edit-label')!
+          .getBoundingClientRect();
+        const status = row.querySelector('.classroom-work-card-meta > span')!;
+        const transparent = (el: Element) =>
+          getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+          getComputedStyle(el).boxShadow === 'none';
         const picture = row.querySelector('.classroom-work-card-picture')!.getBoundingClientRect();
         const badge = row.querySelector('.classroom-work-card-meta')!.getBoundingClientRect();
         const module = row.querySelector('.classroom-work-card-module')!.getBoundingClientRect();
@@ -233,6 +240,12 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
           brokenWords,
           overlap,
           actionHeight: actionBox.height,
+          compact:
+            label.height <= 17 &&
+            label.width <= 86 &&
+            status.getBoundingClientRect().height <= 14 &&
+            transparent(status) &&
+            transparent(action),
           actionOverPreview:
             actionBox.left >= picture.left &&
             actionBox.right < picture.right &&
@@ -258,6 +271,7 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
       expect(geometry.actionWithinViewport, `Open action visible at ${width}px`).toBe(true);
       expect(geometry.documentWithinViewport, `No page overflow at ${width}px`).toBe(true);
       expect(geometry.actionOverPreview, `Editor on preview at ${width}px`).toBe(true);
+      expect(geometry.compact, `Compact editor label and status at ${width}px`).toBe(true);
       expect(geometry.badgeOverPreview, `Status on preview at ${width}px`).toBe(true);
       expect(geometry.metricsFit, `Metrics fit at ${width}px`).toBe(true);
       expect(geometry.actionHeight).toBeGreaterThanOrEqual(width <= 600 ? 44 : 32);

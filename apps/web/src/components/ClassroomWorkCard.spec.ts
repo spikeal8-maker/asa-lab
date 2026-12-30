@@ -61,6 +61,8 @@ describe('classroom work cards', () => {
     );
     expect(opener.contains(editor)).toBe(false);
     expect(editor.getAttribute('aria-label')).toBe('Открыть в редакторе: Ветряк');
+    expect(editor.textContent).toBe('В редактор');
+    expect(editor.querySelector('span')?.title).toBe('Открыть в редакторе');
     await act(async () => editor.click());
     expect(open).toHaveBeenCalledTimes(1);
     expect(preview).not.toHaveBeenCalled();

@@ -55,6 +55,23 @@ export function ClassroomWorkCard({
   readonly editor?: EditorAction | undefined;
 }): JSX.Element {
   const editorLabel = 'Открыть в редакторе: ' + title;
+  const editorAction = editor ? (
+    <span className="classroom-work-card-edit-label" title="Открыть в редакторе">
+      <svg
+        width="11"
+        height="11"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="m2 14 1-4L11.5 1.5l3 3L6 13l-4 1Z M9.5 3.5l3 3" />
+      </svg>
+      В редактор
+    </span>
+  ) : null;
   const previewId = useId();
   const person = [learner, classroom].filter(Boolean).join(' · ');
   const previewLabel = 'Предпросмотр работы ' + title + (person ? ', ' + person : '');
@@ -158,7 +175,7 @@ export function ClassroomWorkCard({
           href={editor.href}
           onNavigate={editor.onOpen}
         >
-          Открыть в редакторе
+          {editorAction}
         </PortalLink>
       ) : editor ? (
         <button
@@ -167,7 +184,7 @@ export function ClassroomWorkCard({
           aria-label={editorLabel}
           onClick={editor.onOpen}
         >
-          Открыть в редакторе
+          {editorAction}
         </button>
       ) : null}
     </li>
