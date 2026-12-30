@@ -1,3 +1,4 @@
+import type { DrivePoint } from './studio-calibration.js';
 import {
   STUDIO_DEAD_ZONE,
   STUDIO_MOTION_RPM,
@@ -63,13 +64,18 @@ export function createStudioAxle(
   side = 0,
   supply?: number,
   massPerMotor = world.physics.robotMassKg / 2,
+  point?: DrivePoint,
 ) {
   const powered = supply !== undefined && model !== 'ev3';
   const ideal = world.physics.driveMode === 'ideal';
+  const operating = !ideal && (powered || model === 'ev3') ? point : undefined;
   const calibration =
-    !ideal && (powered || model === 'ev3') ? world.physics.motors?.[model] : undefined;
+    !ideal && (powered || model === 'ev3')
+      ? (operating ?? world.physics.motors?.[model])
+      : undefined;
   const commandRpm = powered ? STUDIO_MOTION_RPM[model] : profiles[model].rpm;
-  const rpm = calibration?.freeRpm ?? commandRpm;
+  // A missing supply leaves a passive shaft. Keep the denominator finite.
+  const rpm = calibration?.freeRpm || commandRpm;
   const stallNm = calibration
     ? calibration.stallMilliNm / 1000
     : powered
@@ -78,18 +84,27 @@ export function createStudioAxle(
   const radius = world.robot.wheelRadiusMeters;
   // The measured-RPM Arduino path already receives the electrical model's
   // loaded shaft speed. Apply the Studio tyre model only to power commands.
-  const resistance =
-    !ideal && (powered || model === 'ev3')
+  const resistance = operating
+    ? operating.rolling / 0.025
+    : !ideal && (powered || model === 'ev3')
       ? ROBOTICS_FIELD_SURFACES.find((road) => road.id === world.field.surface)!
           .resistanceMultiplier
       : 0;
   const response = powered
-    ? studioMotorResponse(supply, massPerMotor, radius, stallNm, ideal)
+    ? studioMotorResponse(
+        supply,
+        massPerMotor,
+        radius,
+        stallNm,
+        ideal,
+        !!operating && !operating.legacy,
+      )
     : undefined;
   const factor = ideal ? 1 : 1 + (Math.sign(side) * (world.physics.driveMismatch ?? 0)) / 200;
   const commandScale = factor * (rpm / commandRpm);
   const free = ((rpm * Math.PI) / 30) * factor;
-  const coldLimit = Math.min(stallNm, world.physics.maxWheelForceNewton * radius);
+  const shaftCap = operating ? operating.forceLimitN : world.physics.maxWheelForceNewton;
+  const coldLimit = shaftCap === undefined ? stallNm : Math.min(stallNm, shaftCap * radius);
   // Effective inertia referred to a single wheel, including the reduction gear.
   const inertia =
     wheelInertia && wheelInertia > 0
@@ -98,6 +113,7 @@ export function createStudioAxle(
   const canCoast = world.physics.stopMode === 'coast' && (powered || model === 'ev3') && !ideal;
   const freeSpinSeconds = 1;
   const wheelMass = inertia / radius ** 2;
+  const coupleRotor = !!operating && !operating.legacy;
   const reducedMass = (massPerMotor * wheelMass) / (massPerMotor + wheelMass);
   let omega = 0,
     turns = 0,
@@ -158,7 +174,7 @@ export function createStudioAxle(
         target === 0 ||
         desired === 0 ||
         (powered && !ideal && Math.abs(requestedOmega / free) <= STUDIO_DEAD_ZONE);
-      coasting = canCoast && neutral;
+      coasting = (canCoast && neutral) || !stallNm;
       unloaded = coasting && traction <= 0;
       gearDrag = 0;
       if (coasting) {
@@ -228,7 +244,13 @@ export function createStudioAxle(
       // rotor off the ground have no rolling loss.
       rolling = rollingTorque(supportedN, radius, resistance, contactSpeed);
       const applied = available + (inertia * (omega - hub)) / seconds;
-      const force = (applied - rolling) / radius;
+      // With static grip the motor must accelerate both the chassis and
+      // I/R² at the rim. Deduct the rotor impulse before the traction test.
+      // A curb, slope or other wheels can also accelerate the hub.
+      const driveForce = (applied - rolling) / radius;
+      const force = coupleRotor
+        ? (driveForce - wheelMass * externalAcceleration) * (reducedMass / wheelMass)
+        : driveForce;
       const transmitted = clamp(force, traction);
       slipping = Math.abs(force) > traction + 1e-8;
       transmittedN = transmitted;
@@ -259,7 +281,7 @@ export function createStudioAxle(
         torque = available;
         omega = hub;
       }
-      const rms = torque / (continuous * stallNm);
+      const rms = stallNm > 0 ? torque / (continuous * stallNm) : 0;
       heat += (rms * rms - heat) * -Math.expm1(-seconds / cooling);
       stalledFor =
         Math.abs(desired) > free * 0.08 &&
@@ -273,7 +295,7 @@ export function createStudioAxle(
       // Remove the previous wheel reaction to estimate the local external
       // acceleration. An absent or sliding contact has no rolling constraint.
       externalAcceleration =
-        coasting && !slipping && !unloaded
+        (coasting || coupleRotor) && !slipping && !unloaded
           ? (speed - startSpeed) / seconds - transmittedN / massPerMotor
           : 0;
       if (!ideal && !slipping && !unloaded) omega = speed / radius;
@@ -301,7 +323,7 @@ export function createStudioAxle(
         ...(resistance ? { rollingLossJ } : {}),
         ...(canCoast ? { gearLossJ } : {}),
         heatRatio: heat,
-        utilization: Math.abs(torque) / stallNm,
+        utilization: stallNm > 0 ? Math.abs(torque) / stallNm : 0,
         derated: maxTorque < coldLimit,
         stalled: stalledFor >= 0.15,
         slipping,

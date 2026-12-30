@@ -30,6 +30,12 @@ it('shares constructor geometry across observers, keeps independent wheel pivots
   try {
     const base = { version: 1, selected: 'user', arms: {} } as const;
     expect(usesPresetCad(base)).toBe(true);
+    const tuned = {
+      ...base,
+      rovers: { user: { calibration: { motor: 'kit' as const, radialNPerMm: 25 } } },
+    };
+    expect(usesPresetCad(tuned)).toBe(true);
+    expect(studioFieldKey(tuned)).toBe(studioFieldKey(base));
     expect(usesPresetCad({ ...base, selected: 'round' })).toBe(true);
     const edited = { ...base, rovers: { user: { parts: { sensor: null } } } };
     expect(usesPresetCad(edited)).toBe(false);

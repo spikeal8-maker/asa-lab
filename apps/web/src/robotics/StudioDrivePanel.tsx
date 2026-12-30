@@ -673,6 +673,7 @@ export const StudioDrivePanel = forwardRef<
             </button>
           )}
           <StudioExampleLibrary
+            assembly={instruments?.assembly}
             model={model}
             mode={mode}
             running={running}

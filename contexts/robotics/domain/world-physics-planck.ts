@@ -1,3 +1,4 @@
+import type { DrivePoint } from './studio-calibration.js';
 import { addRoundBorder, isRoundTable } from './field-perimeter.js';
 import { forkFront, forkPad, forkPatches, forkPivot } from './studio-fork.js';
 import {
@@ -49,6 +50,7 @@ export function createPlanckRoboticsPhysics(
   source: RoboticsWorldV3Document,
   model?: StudioChassis,
   assembly?: import('./studio-dynamics.js').DriveAssembly,
+  point?: DrivePoint,
 ): {
   setLift: (degrees: number) => void;
   read(): RoboticsMechanicalSnapshot;
@@ -61,6 +63,7 @@ export function createPlanckRoboticsPhysics(
   const frictionAnchor = engine.createBody();
   const brakes = new Map<Body, { joint: MotorJoint; force: number; torque: number }>();
   const surface = ROBOTICS_FIELD_SURFACES.find((item) => item.id === source.field.surface)!;
+  const friction = point?.grip ?? source.physics.tireFrictionCoefficient * surface.gripMultiplier;
   const accuracy = ROBOTICS_ACCURACY_PRESETS.find((item) => item.id === source.physics.accuracy)!;
   let parkedEnvelope: import('planck').Fixture | undefined;
   const balls = new Map<string, Body>();
@@ -259,6 +262,7 @@ export function createPlanckRoboticsPhysics(
             1,
             assembly?.motorSupplyVolt,
             measured / 2,
+            point,
           ),
           createStudioAxle(
             model,
@@ -267,6 +271,7 @@ export function createPlanckRoboticsPhysics(
             -1,
             assembly?.motorSupplyVolt,
             measured / 2,
+            point,
           ),
         ] as const)
       : undefined;
@@ -357,7 +362,7 @@ export function createPlanckRoboticsPhysics(
       contact: true,
       loadN,
       forceN: forces[index]!,
-      tractionN: loadN * source.physics.tireFrictionCoefficient * surface.gripMultiplier,
+      tractionN: loadN * friction,
       slipMetersPerSecond: ((sample.rpm * Math.PI) / 30) * source.robot.wheelRadiusMeters - speed,
     };
   };
@@ -445,8 +450,7 @@ export function createPlanckRoboticsPhysics(
       return;
     }
     const mass = chassis.getMass() + (carried?.mass ?? 0);
-    const grip =
-      (source.physics.tireFrictionCoefficient * surface.gripMultiplier * mass * GRAVITY) / 2;
+    const grip = (friction * mass * GRAVITY) / 2;
     for (const [side, target] of [
       [1, left],
       [-1, right],

@@ -13,6 +13,7 @@ import './studio-examples.css';
 import { studioExamples, exampleWorkspace, type StudioExample } from './studio-lessons';
 
 interface Props {
+  readonly assembly?: StudioAssemblyDocument | undefined;
   readonly model?: StudioAssemblyDocument['selected'] | undefined;
   readonly running: boolean;
   readonly mode: NonNullable<StudioDriveProgram['mode']>;
@@ -20,7 +21,7 @@ interface Props {
 }
 
 /** Program-only opening preserves the project field, assembly and inactive text/blocks. */
-export function StudioExampleLibrary({ running, mode, onApply, model = 'user' }: Props) {
+export function StudioExampleLibrary({ running, mode, onApply, assembly, model = 'user' }: Props) {
   const first = ['drive-ramp', 'encoder-one-turn', 'distance-stop', 'keyboard-drive'];
   const examples = studioExamples
     .filter((e) => e.family === (model.startsWith('arm-') ? 'arm' : 'mobile'))
@@ -43,7 +44,10 @@ export function StudioExampleLibrary({ running, mode, onApply, model = 'user' }:
   const library = useRef<HTMLDivElement>(null);
   const lastChoice = useRef('');
   const title = useId();
-  const graph = useMemo(() => selected && exampleWorkspace(selected, model), [selected, model]);
+  const graph = useMemo(
+    () => selected && exampleWorkspace(selected, model, assembly),
+    [selected, model, assembly],
+  );
   const source = useMemo(() => (graph ? generateStudioSimple(graph, false) : ''), [graph]);
   const cpp = useMemo(() => (graph ? generateStudioSimple(graph, true) : ''), [graph]);
   function close() {

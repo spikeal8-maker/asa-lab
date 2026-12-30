@@ -10,7 +10,7 @@ import {
 import { createSpatialPhysics } from '@asa-lab/robotics/runtime';
 import { legacySealedTop } from './studio-field-library';
 import { isRoboticsWorldV3 } from './world';
-import { STUDIO_ARM_TOOLS } from '@asa-lab/robotics/document';
+import { STUDIO_ARM_TOOLS, type StudioGripCalibration } from '@asa-lab/robotics/document';
 import type { RoboticsWorldState } from './world';
 import type { RoboticsProject } from './robotics-project';
 import { getAssemblyParts, getManipulatorPose, type ArmConfig } from './studio-arm-model.js';
@@ -21,13 +21,34 @@ const gravity = 9.81;
 // Finger pads in studio-arm-model are 18 mm wide and extend 58 mm from
 // the tool centre. The gearbox begins 55 mm above the fingertip.
 const halfPad = 0.009;
+export const defaultGrip: StudioGripCalibration = {
+  lining: 'studio',
+  jawForceN: 3,
+  cup: 'studio',
+  vacuumKPa: 8,
+};
+// Rogers PORON 4701-40, typical compressive stress at 25% deflection.
+// Choose one available thickness per density, within the original jaw envelope.
+// https://www.rogerscorp.com/Elastomeric-Material-Solutions/PORON-Industrial-Polyurethanes/PORON-4701-40
+export const linings = {
+  poron240: { density: 240, mm: 3.18, kPa: 41 },
+  poron320: { density: 320, mm: 3.18, kPa: 76 },
+  poron480: { density: 480, mm: 1, kPa: 173 },
+} as const;
+// Schmalz SGA 16 SI-55 N029, article 10.01.01.00452. Theoretical force
+// on a smooth dry surface is 6.9 N at -600 mbar. Dmax(S) is 17.5 mm,
+// Ds is 15 mm. The footprint, moment arm and effective area differ.
+export const cups = {
+  studio: { rim: 0.008, lever: 0.008, area: Math.PI * 0.008 ** 2, stroke: 0.002 },
+  sga16: { rim: 0.0175 / 2, lever: 0.015 / 2, area: 6.9 / 60000, stroke: 0.002 },
+};
 type Patch = readonly [number, number, number];
-type Contact = { span: number; points: Patch[] };
+type Contact = { span: number; bothAt: number; points: Patch[]; area: number };
 type Face = ReturnType<typeof graspSurface>;
 
 // Clip the footprint to the actual finger strip. A corner outside the
 // strip cannot stop a finger, even when it is the widest point of the box.
-function padEdges(face: Face, across: number, along: number, yaw: number) {
+function padEdges(face: Face, across: number, along: number, yaw: number, depth: number) {
   const c = Math.cos(face.heading - yaw),
     s = Math.sin(face.heading - yaw);
   const corners = [
@@ -51,12 +72,24 @@ function padEdges(face: Face, across: number, along: number, yaw: number) {
     }
   }
   if (!ends.length) return [];
-  function edge(u: number) {
+  function edge(u: number, sign: number) {
     const points = ends.filter((p) => Math.abs(p.u - u) < 1e-9);
-    return { u, v: points.reduce((sum, p) => sum + p.v, 0) / points.length };
+    // At the reference compression only the strip within one deflection
+    // of this edge bears on the lining. Clip again for a rotated corner.
+    const strip = ends.filter((p) => sign * (p.u - u) <= depth).map((p) => p.v);
+    if (depth > 0) {
+      for (const [i, p] of corners.entries()) {
+        const q = corners[(i + 1) % 4]!;
+        if (p.u === q.u) continue;
+        const t = (u + sign * depth - p.u) / (q.u - p.u);
+        if (t > 0 && t < 1) strip.push(p.v + t * (q.v - p.v));
+      }
+    }
+    const width = Math.min(halfPad, Math.max(...strip)) - Math.max(-halfPad, Math.min(...strip));
+    return { u, v: points.reduce((sum, p) => sum + p.v, 0) / points.length, width };
   }
   const projections = ends.map((p) => p.u);
-  return [edge(Math.min(...projections)), edge(Math.max(...projections))];
+  return [edge(Math.min(...projections), 1), edge(Math.max(...projections), -1)];
 }
 
 function jawContact(
@@ -69,6 +102,7 @@ function jawContact(
   yaw: number,
   tip: number,
   bottom: number,
+  depth: number,
 ): Contact | undefined {
   const c = Math.cos(yaw),
     s = Math.sin(yaw);
@@ -82,33 +116,52 @@ function jawContact(
   const start = Math.max(bottom, tip);
   const levels = ball ? [middle] : [start + (top - start) / 4, top - (top - start) / 4];
   let edges;
+  let area = 0;
   if (!ball && shape.kind === 'box') {
-    edges = padEdges(face, across, along, yaw);
+    edges = padEdges(face, across, along, yaw, depth);
+    if (edges.length) area = (top - start) * Math.min(...edges.map((edge) => edge.width));
   } else {
     // A round load needs opposed normals across a diameter. Beyond the
     // pad ends both edges press on the same side and push the load away.
     if (Math.abs(along) > halfPad + 1e-9) return;
     edges = [-1, 1].map((side) => ({ u: across + side * shape.radiusMeters, v: along }));
+    if (depth > 0) {
+      const chord = Math.sqrt(depth * (2 * shape.radiusMeters - depth));
+      const lo = Math.max(-chord, -halfPad - along);
+      const hi = Math.min(chord, halfPad - along);
+      if (!ball) area = (hi - lo) * (top - start);
+      else {
+        // Midpoint integration of the circular footprint clipped by the fingertip.
+        const step = (hi - lo) / 32;
+        for (let i = 0; i < 32; i++) {
+          const height = Math.sqrt(Math.max(0, chord ** 2 - (lo + (i + 0.5) * step) ** 2));
+          area += step * (height + Math.min(height, middle - tip));
+        }
+      }
+    }
   }
   const [lo, hi] = edges;
   // At most a millimetre of compliance on either side. An off-centre
   // load must be pushed into place by the solver before both pads hold.
   if (!lo || !hi || Math.abs(lo.u + hi.u) > 0.002) return;
   const span = hi.u - lo.u;
-  if (span < 0.006 || span > 0.066) return;
+  if (span < 0.006 || span > 0.066 || (depth > 0 && !(area > 0))) return;
   const points = edges.flatMap(({ u, v }) =>
     levels.map((z): Patch => [px + u * c - v * s, py + u * s + v * c, z]),
   );
-  return { span, points };
+  // With an eccentric load one jaw touches first. The other must
+  // cross the nearer edge before opposed contact can carry weight.
+  return { span, bothAt: span - Math.abs(hi.u + lo.u), points, area };
 }
 
 function canSeal(
   shape: RoboticsBody,
   face: Face,
-  dx: number,
-  dy: number,
+  position: Patch,
+  up: Patch,
   rotation: ReturnType<typeof bodyRotation>,
   legacyTop: boolean,
+  cup: (typeof cups)[keyof typeof cups],
 ) {
   const finish = shape.appearance;
   const prepared = finish?.suctionSurface === 'sealed-top' || legacyTop;
@@ -118,16 +171,30 @@ function canSeal(
   )
     return false;
   const axes = basis(rotation);
-  // A seal needs the whole 16 mm rim on one flat face. Turning a treated
+  // A seal needs the whole rim on one flat face. Turning a treated
   // cube on its side exposes untreated foam.
-  if (prepared ? axes[2][2] < 0.999 : !axes.some((axis) => Math.abs(axis[2]) > 0.999)) return false;
-  const c = Math.cos(face.heading),
-    s = Math.sin(face.heading);
+  const top = axes.findIndex((axis) => Math.abs(axis[2]) > 0.999);
+  if (top < 0 || (prepared && axes[2][2] < 0.999)) return false;
+  const normal = axes[top]!;
+  const dot = (a: Patch, b: Patch) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const sign = Math.sign(normal[2]);
+  const alignment = sign * dot(normal, up);
+  const clearance = sign * dot(normal, position) - face.height / 2;
+  // The entire rim must reach the face, even when the lip or the box
+  // tilts. Stroke is available only in compression after contact.
+  // 10 nm covers the six-decimal joint targets in saved lessons.
+  const rise = cup.rim * Math.sqrt(Math.max(0, 1 - alignment ** 2));
+  if (clearance + rise > 1e-8 || clearance - rise < -cup.stroke * alignment - 1e-8) return false;
+  const coordinate = (axis: Patch) => dot(position, axis) - (clearance * dot(up, axis)) / alignment;
+  const x = coordinate(axes[(top + 1) % 3]!);
+  const y = coordinate(axes[(top + 2) % 3]!);
+  // Circumscribed radius of the lip projected along the cup axis.
+  const rim = cup.rim / alignment;
   const usable = prepared ? 0.94 : 1;
   return shape.kind === 'can'
-    ? Math.hypot(dx, dy) + 0.008 <= shape.radiusMeters
-    : Math.abs(dx * c + dy * s) + 0.008 <= (face.width * usable) / 2 &&
-        Math.abs(dy * c - dx * s) + 0.008 <= (face.depth * usable) / 2;
+    ? Math.hypot(x, y) + rim <= shape.radiusMeters
+    : Math.abs(x) + rim <= (face.width * usable) / 2 &&
+        Math.abs(y) + rim <= (face.depth * usable) / 2;
 }
 
 // Estimated local spring rates (N/m) under the 18 mm pads. These are
@@ -144,16 +211,23 @@ const surfaceRate: Record<RoboticsObjectMaterial, number> = {
   aluminium: 180000,
   ceramic: 250000,
 };
-const padRate = 12000;
-const maxClamp = 3;
-
-function squeeze(span: number, gap: number, rate: number) {
-  // Both pad linings and the load compress in series. The servo cannot
-  // exceed 3 N per jaw, the mechanical end stop, or 10% local strain.
+function squeeze(
+  span: number,
+  gap: number,
+  rate: number,
+  area: number,
+  profile: StudioGripCalibration,
+) {
+  // Use the secant to the specified 25% point, with no extrapolation
+  // beyond that force. Both linings and the load compress in series.
+  const lining = profile.lining === 'studio' ? undefined : linings[profile.lining];
+  const force25 = lining ? lining.kPa * 1000 * area : Infinity;
+  const padRate = lining ? force25 / ((0.25 * lining.mm) / 1000) : 12000;
+  const maxClamp = Math.min(profile.jawForceN, force25);
   const stiffness = 1 / (2 / padRate + 1 / rate);
   const compressionMeters = Math.max(
     0,
-    Math.min(span - gap, span - 0.006, span * 0.1, maxClamp / stiffness),
+    Math.min(span - gap < 1e-10 ? 0 : span - gap, span - 0.006, span * 0.1, maxClamp / stiffness),
   );
   const clampN = Math.min(maxClamp, stiffness * compressionMeters);
   return {
@@ -164,7 +238,11 @@ function squeeze(span: number, gap: number, rate: number) {
 }
 
 type Grip = NonNullable<RoboticsWorldState['grasp']>;
-export function armTable({ world }: RoboticsProject) {
+export function armTable({ world, studioAssembly }: RoboticsProject) {
+  const profile = studioAssembly?.gripCalibration ?? defaultGrip;
+  const depth = profile.lining === 'studio' ? 0 : (linings[profile.lining].mm * 0.25) / 1000;
+  const cup = cups[profile.cup];
+  const vacuumForce = profile.vacuumKPa * 1000 * cup.area;
   const spatial =
     isRoboticsWorldV3(world) && world.physicsProfile === 'rigid-body-3d-v1'
       ? createSpatialPhysics(world, undefined, true)
@@ -184,6 +262,8 @@ export function armTable({ world }: RoboticsProject) {
         id: string;
         tool: string;
         opening: number;
+        bothAt: number;
+        area: number;
         stiffness: number;
         points?: Patch[];
         dx: number;
@@ -201,7 +281,7 @@ export function armTable({ world }: RoboticsProject) {
     { x: number; y: number; z: number; vx: number; vy: number; vz: number } | undefined;
   const falling = new Map<string, number>();
   let previousGap: number | undefined;
-  let unloading: { id: string; span: number } | undefined;
+  let unloading: { id: string; span: number; bothAt: number; area: number } | undefined;
   return function update(
     state: RoboticsWorldState,
     arm: ArmConfig,
@@ -216,7 +296,7 @@ export function armTable({ world }: RoboticsProject) {
     const lateral = tcp.clone().set(1, 0, 0).applyQuaternion(toolRotation);
     const yaw = a + Math.atan2(-lateral.x, -lateral.z);
     const suction = arm.tool === 'suction';
-    const vacuum = suction && arm.toolActive;
+    const vacuum = suction && arm.toolActive && vacuumForce > 0;
     if (held && held.tool !== arm.tool) {
       held = undefined;
       previousTarget = undefined;
@@ -240,7 +320,13 @@ export function armTable({ world }: RoboticsProject) {
             })),
           ]
         : state.bodies;
-    const vertical = tcp.clone().set(0, 1, 0).applyQuaternion(toolRotation).y;
+    const axis = tcp.clone().set(0, 1, 0).applyQuaternion(toolRotation);
+    const vertical = axis.y;
+    const up: Patch = [
+      -axis.z * Math.cos(a) + axis.x * Math.sin(a),
+      -axis.z * Math.sin(a) - axis.x * Math.cos(a),
+      vertical,
+    ];
     const bodies = candidates?.map((body) => {
       const shape = items.get(body.id);
       if (!shape || ('kind' in shape && shape.kind === 'box' && shape.fixed)) return body;
@@ -270,40 +356,52 @@ export function armTable({ world }: RoboticsProject) {
         previousGap !== undefined &&
         (gap < previousGap || missed === body.id) &&
         vertical > 0.99
-          ? jawContact(shape, face, body.xMeters, body.yMeters, px, py, yaw, tcp.y, z)
+          ? jawContact(shape, face, body.xMeters, body.yMeters, px, py, yaw, tcp.y, z, depth)
           : undefined;
       const friction = shape.contactFrictionCoefficient ?? 0.3;
       const rate = surfaceRate[shape.appearance?.material ?? 'plastic'];
       const span = held?.id === body.id ? held.opening : (contact?.span ?? 0);
-      const pads = span ? squeeze(span, gap, rate) : undefined;
-      // A nominal 8 kPa pressure difference on a 16 mm cup, or two
-      // 3 N pads limited by Coulomb friction. Limits are estimates.
+      const area = held?.id === body.id ? held.area : (contact?.area ?? 0);
+      const bothAt = held?.id === body.id ? held.bothAt : (contact?.bothAt ?? 0);
+      // The first jaw takes up the offset before the second can carry a load.
+      // Count only paired compression, including as the jaws reopen.
+      const pads = span ? squeeze(bothAt, gap, rate, area, profile) : undefined;
+      const opposed = pads && gap <= bothAt + 1e-9;
       // A cup must support both the normal load and its overturning
       // moment about the rim. The lever is fixed at first contact.
       const eccentricity = held?.id === body.id ? Math.hypot(held.dx, held.dy) : Math.hypot(dx, dy);
-      const vacuumForce = 8000 * Math.PI * 0.008 ** 2;
       const support = Math.min(
         rating,
         suction
-          ? (vacuumForce * 0.008) / (0.008 + eccentricity)
-          : 2 * (pads?.clampN ?? 0) * friction,
+          ? (vacuumForce * cup.lever) / (cup.lever + eccentricity)
+          : opposed
+            ? 2 * pads.clampN * friction
+            : 0,
       );
       const weight = shape.massKg * gravity;
       const closing =
         contact &&
+        opposed &&
         previousGap !== undefined &&
         gap < previousGap &&
-        gap <= span + 1e-9 &&
-        previousGap >= span - 1e-9;
-      const failedContact = contact && missed === body.id && gap <= span + 1e-9;
+        previousGap >= contact.bothAt - 1e-9;
+      const failedContact = contact && opposed && missed === body.id;
       const sealed =
         vacuum &&
         !ball &&
         !held &&
         face.flat &&
         vertical > 0.999 &&
-        Math.abs(tcp.y - z - face.height) <= 0.002 &&
-        canSeal(shape, face, dx, dy, rotation, legacy.has(body.id));
+        canSeal(
+          shape,
+          face,
+          // A resting body can sink slightly into the floor in the solver.
+          [-dx, -dy, tcp.y - Math.max(bodyExtents(shape, rotation).z, z + face.height / 2)],
+          up,
+          rotation,
+          legacy.has(body.id),
+          cup,
+        );
       if (!held && !dropped && (sealed || closing || failedContact)) {
         const overload = weight > support;
         missed = overload ? body.id : undefined;
@@ -319,6 +417,8 @@ export function armTable({ world }: RoboticsProject) {
             id: body.id,
             tool: arm.tool,
             opening: span,
+            bothAt,
+            area,
             // Pad shear and the flexible suction skirt act in series with
             // the object surface. Static sag under gravity is mg/k.
             stiffness: 1 / (1 / (suction ? 1500 : 2400) + 1 / rate),
@@ -372,7 +472,7 @@ export function armTable({ world }: RoboticsProject) {
               previousTarget.y - body.yMeters,
               previousTarget.z - z,
             ) > 0.014;
-          if (requiredN <= support && !blocked) {
+          if ((suction || opposed) && requiredN <= support && !blocked) {
             previousTarget = { x: nx, y: ny, z: nz, vx, vy, vz };
             falling.set(body.id, vz);
             grasp = {
@@ -396,7 +496,8 @@ export function armTable({ world }: RoboticsProject) {
           // Retain the last free velocity and keep the peak visible until
           // the jaws reopen or the vacuum is turned off.
           const releasing = !suction && previousGap !== undefined && gap > previousGap;
-          if (spatial && !suction) unloading = { id: body.id, span: held.opening };
+          if (spatial && !suction)
+            unloading = { id: body.id, span: held.opening, bothAt: held.bothAt, area };
           if (!releasing || blocked)
             dropped = grasp = { massKg: shape.massKg, forceN: support, requiredN, overload: true };
         }
@@ -515,7 +616,10 @@ export function armTable({ world }: RoboticsProject) {
               const [u, v, w] = part.center;
               return {
                 id: part.id,
-                size: part.size,
+                size:
+                  part.style === 'suction-cup'
+                    ? ([cup.rim * 2, part.size[1], cup.rim * 2] as const)
+                    : part.size,
                 center: [
                   x - w * Math.cos(a) + u * Math.sin(a),
                   y - w * Math.sin(a) - u * Math.cos(a),
@@ -582,7 +686,8 @@ export function armTable({ world }: RoboticsProject) {
     // A blocked part can slip out while the programmed TCP continues.
     // Release the constraints before the next substep and require reopening.
     if (hand && spatial?.releaseIfSeparated()) {
-      if (!hand.contact.cup) unloading = { id: hand.id, span: hand.contact.span };
+      if (!hand.contact.cup && held)
+        unloading = { id: hand.id, span: hand.contact.span, bothAt: held.bothAt, area: held.area };
       dropped = grasp = {
         massKg: grip.massKg,
         forceN: grip.forceN,
@@ -623,7 +728,13 @@ export function armTable({ world }: RoboticsProject) {
         else if (dropped)
           grasp = {
             ...dropped,
-            ...squeeze(span, gap, surfaceRate[shape.appearance?.material ?? 'plastic']),
+            ...squeeze(
+              unloading.bothAt,
+              gap,
+              surfaceRate[shape.appearance?.material ?? 'plastic'],
+              unloading.area,
+              profile,
+            ),
           };
       } else unloading = undefined;
     }

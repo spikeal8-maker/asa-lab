@@ -1,3 +1,5 @@
+import type { StudioDriveCalibration } from './studio-calibration.js';
+import { MOTOR_LIMITS } from './world-document.js';
 import { parseStudioArmProgram, type StudioArmProgram } from './studio-arm-program.js';
 import { roverSlots } from './studio-rover-slots.js';
 
@@ -138,7 +140,63 @@ interface StudioFastener {
   readonly y: number;
   readonly z: number;
 }
+export interface StudioGripCalibration {
+  readonly lining: 'studio' | 'poron240' | 'poron320' | 'poron480';
+  readonly jawForceN: number;
+  readonly cup: 'studio' | 'sga16';
+  readonly vacuumKPa: number;
+}
+function parseGrip(value: unknown): StudioGripCalibration {
+  const grip = record(value, ['lining', 'jawForceN', 'cup', 'vacuumKPa']);
+  const { lining, cup } = grip;
+  if (
+    (lining !== 'studio' &&
+      lining !== 'poron240' &&
+      lining !== 'poron320' &&
+      lining !== 'poron480') ||
+    (cup !== 'studio' && cup !== 'sga16')
+  )
+    throw Error('Неизвестный материал захвата или тип присоски.');
+  return {
+    lining,
+    cup,
+    jawForceN: numberIn(grip.jawForceN, 0.1, 5),
+    vacuumKPa: numberIn(grip.vacuumKPa, 0, 60),
+  };
+}
+function parseDrive(value: unknown): StudioDriveCalibration {
+  const o = record(value, ['motor', 'forceLimitN', 'radialNPerMm', 'surfaces']);
+  const v = o.motor;
+  const pair = typeof v === 'string' ? undefined : record(v, ['freeRpm', 'stallMilliNm']);
+  if (!pair && v !== 'kit' && v !== 'studio') throw Error('Неизвестный привод.');
+  const surfaces: NonNullable<StudioDriveCalibration['surfaces']> = {};
+  if ('surfaces' in o) {
+    const all = record(o.surfaces, ['smooth', 'wood', 'carpet']);
+    for (const id of ['smooth', 'wood', 'carpet'] as const)
+      if (Object.hasOwn(all, id)) {
+        const item = record(all[id], ['grip', 'rolling']);
+        surfaces[id] = { grip: numberIn(item.grip, 0, 2), rolling: numberIn(item.rolling, 0, 0.2) };
+      }
+  }
+  return {
+    motor:
+      v === 'kit' || v === 'studio'
+        ? v
+        : {
+            freeRpm: numberIn(pair!.freeRpm, MOTOR_LIMITS.freeRpm.min, MOTOR_LIMITS.freeRpm.max),
+            stallMilliNm: numberIn(
+              pair!.stallMilliNm,
+              MOTOR_LIMITS.stallMilliNm.min,
+              MOTOR_LIMITS.stallMilliNm.max,
+            ),
+          },
+    ...('forceLimitN' in o ? { forceLimitN: numberIn(o.forceLimitN, 0.01, 100) } : {}),
+    ...('radialNPerMm' in o ? { radialNPerMm: numberIn(o.radialNPerMm, 2, 100) } : {}),
+    ...(Object.keys(surfaces).length ? { surfaces } : {}),
+  };
+}
 export interface StudioRoverSettings {
+  readonly calibration?: StudioDriveCalibration;
   readonly fittings?: readonly StudioFastener[];
   readonly parts?: Readonly<Record<string, string | null>>;
   readonly placements?: Readonly<Record<string, StudioRoverPlacement>>;
@@ -167,6 +225,8 @@ interface StudioGarage {
 
 export interface StudioAssemblyDocument {
   readonly ev3S2?: boolean;
+  readonly ev3Calibration?: StudioDriveCalibration;
+  readonly gripCalibration?: StudioGripCalibration;
   readonly garage?: StudioGarage;
   readonly armProgram?: StudioArmProgram;
   readonly rovers?: Readonly<Partial<Record<StudioRoverPreset, StudioRoverSettings>>>;
@@ -264,6 +324,8 @@ export function parseStudioAssembly(value: unknown): StudioAssemblyDocument {
     'garage',
     'armProgram',
     'ev3S2',
+    'ev3Calibration',
+    'gripCalibration',
   ]);
   const { selected, version } = source;
   if ('ev3S2' in source && typeof source.ev3S2 !== 'boolean')
@@ -324,6 +386,8 @@ export function parseStudioAssembly(value: unknown): StudioAssemblyDocument {
   return {
     version,
     selected: selected as StudioAssemblyPreset,
+    ...('ev3Calibration' in source ? { ev3Calibration: parseDrive(source.ev3Calibration) } : {}),
+    ...('gripCalibration' in source ? { gripCalibration: parseGrip(source.gripCalibration) } : {}),
     ...(typeof source.ev3S2 === 'boolean' ? { ev3S2: source.ev3S2 } : {}),
     arms,
     ...(Object.keys(rovers).length ? { rovers } : {}),
@@ -364,6 +428,7 @@ function parseStudioRover(id: StudioRoverPreset, value: unknown): StudioRoverSet
     'parts',
     'placements',
     'fittings',
+    'calibration',
     'explode',
     'lineSensorCount',
     'servoAngle',
@@ -409,6 +474,7 @@ function parseStudioRover(id: StudioRoverPreset, value: unknown): StudioRoverSet
     ...source,
     ...('parts' in source ? { parts } : {}),
     ...('placements' in source ? { placements } : {}),
+    ...('calibration' in source ? { calibration: parseDrive(source.calibration) } : {}),
     ...('fittings' in source ? { fittings: parseFasteners(id, source.fittings) } : {}),
   } as StudioRoverSettings;
 }

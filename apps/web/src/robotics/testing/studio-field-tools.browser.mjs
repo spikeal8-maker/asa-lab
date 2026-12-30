@@ -581,6 +581,20 @@ export async function checkFieldTools(p) {
   assert.equal(await idle.inputValue(), '115');
   await scope.getByRole('button', { name: /Вернуть параметры/ }).click();
   assert.equal(await idle.inputValue(), original);
+  const preset = scope.getByLabel('Профиль двигателя');
+  assert.equal(await preset.inputValue(), 'kit');
+  const limit = scope.getByLabel('Свой предел тяги');
+  await limit.check();
+  await scope.getByLabel('Предел тяги колеса, Н').waitFor();
+  await limit.uncheck();
+  await group('Шины ·');
+  const tyreGrip = scope.getByLabel('Сцепление шин');
+  const factory = await tyreGrip.inputValue();
+  await tyreGrip.fill('0.78');
+  await tyreGrip.press('Enter');
+  assert.equal(await tyreGrip.inputValue(), '0.78');
+  await scope.getByRole('button', { name: 'Сбросить настройки шин' }).click();
+  assert.equal(await tyreGrip.inputValue(), factory);
   assert.ok(await scope.evaluate((el) => el.clientWidth === el.scrollWidth));
   console.log('PASS phone settings, separate sensor modes and drive choices');
 }

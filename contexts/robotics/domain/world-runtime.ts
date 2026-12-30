@@ -1,3 +1,4 @@
+import type { DrivePoint } from './studio-calibration.js';
 import { crossCourse } from './world-course.js';
 /** The only package entry importing Planck. No world state lives in React/render clocks. */
 import { isRoboticsWorldV3, type RoboticsWorldDocument } from './world-document.js';
@@ -28,6 +29,7 @@ export function createRoboticsRuntime(
   input: RoboticsWorldDocument,
   model?: import('./studio-actuators.js').StudioChassis,
   assembly?: import('./studio-dynamics.js').DriveAssembly,
+  point?: DrivePoint,
 ): RoboticsRuntime {
   const parsed = parseRoboticsWorldDocument(input);
   if (!parsed.ok) throw new Error(parsed.message);
@@ -44,8 +46,8 @@ export function createRoboticsRuntime(
     };
   const physics =
     world.physicsProfile === 'rigid-body-3d-v1'
-      ? createSpatialPhysics(world, model, false, assembly)
-      : createPlanckRoboticsPhysics(world, model, assembly);
+      ? createSpatialPhysics(world, model, false, assembly, point)
+      : createPlanckRoboticsPhysics(world, model, assembly, point);
   if (world.physicsProfile === 'rigid-body-3d-v1') state = { ...state, ...physics.read() };
   const complete = 'Завершены 40 секунд модельного времени. Для нового опыта нажмите «Сбросить».';
   const fail = (message: string): RoboticsWorldState => {

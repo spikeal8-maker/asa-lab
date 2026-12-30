@@ -1,6 +1,7 @@
 /* global document,console,process,HTMLCanvasElement,window */
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
+import { checkCalibration } from './studio-calibration.browser.mjs';
 import { checkLiveControls } from './studio-controls.browser.mjs';
 import { checkDriveParity } from './studio-drive-parity.browser.mjs';
 import { checkFieldItems } from './studio-field-items.browser.mjs';
@@ -560,6 +561,7 @@ try {
       await checkDriveReset(touchReset);
       await checkDriveParity(touchReset);
       await checkLiveControls(touchReset);
+      await checkCalibration(touchReset);
     } finally {
       await touchReset.close();
     }

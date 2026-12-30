@@ -1,4 +1,13 @@
 export {
+  assemblyCalibration,
+  drivePoint,
+  kitName,
+  kitMotor,
+  tyrePoint,
+  type StudioDriveCalibration,
+  type DrivePoint,
+} from './studio-calibration.js';
+export {
   rangeSockets,
   rearLineCount,
   rearProbe,
@@ -39,6 +48,7 @@ export {
   STUDIO_ARM_SENSORS,
   STUDIO_ARM_TOOLS,
   STUDIO_ASSEMBLY_PARTS,
+  type StudioGripCalibration,
   type StudioArmSensor,
   type StudioArmTool,
   type StudioAssemblyDocument,
