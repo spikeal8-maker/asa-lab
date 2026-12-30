@@ -4410,6 +4410,43 @@ describe('Electronics canonical Worker controller', () => {
     controller.stop();
   });
 
+  it.each([false, true])(
+    'bounds a slow poll and keeps the next tick (in flight=%s)',
+    async (during) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor);
+      let host = 0;
+      controller.start('slow', circuit, {
+        readHostHorizonMicroseconds: () => host,
+        onResult: vi.fn(),
+        onFailure: vi.fn(),
+      });
+      await completeCanonicalStart(executor, 1);
+      const finish = async (at: number) => {
+        const current = executor.advances.at(-1)!;
+        expect(current.requestedHorizonMicroseconds).toBe(at);
+        current.deferred.resolve(timedAdvance('ready', at, at));
+        await flush();
+      };
+      host = 5000;
+      controller.update(circuit, host);
+      host = 40000;
+      if (during) controller.update(circuit, host);
+      await finish(1000);
+      if (!during) {
+        await finish(5000);
+        expect(executor.advances).toHaveLength(3);
+        controller.update(circuit, host);
+      }
+      host = 80000;
+      await finish(during ? 26000 : 30000);
+      await finish(40000);
+      expect(executor.advances).toHaveLength(during ? 4 : 5);
+      expect(controller.committedHorizonMicroseconds).toBe(40000);
+      controller.stop();
+    },
+  );
+
   it('retains refreshed host demand through the unchanged 25ms observation ceiling', async () => {
     const executor = new FakeExecutor();
     const controller = new ElectronicsLiveSimulationWorkerController(executor);

@@ -102,6 +102,7 @@ export interface LiveSimulationWorkerCallbacks {
 }
 
 interface SimulationTarget {
+  readonly sampled?: boolean;
   readonly clockRevision?: number;
   readonly requestedHorizonMicroseconds: number;
 }
@@ -802,8 +803,8 @@ export class ElectronicsLiveSimulationWorkerController {
     // Only a new host sample can grant a second, already elapsed slice.
     // Saved targets may outlive a reanchor or a change in playback rate.
     let elapsed = trigger === 'receipt' ? pendingTarget.requestedHorizonMicroseconds : 0;
-    // During a drag the previous timer tick can be stale at dispatch.
-    // Refresh bounded demand without changing any input timestamp.
+    // Refresh once per external poll. A slow reply must not keep
+    // extending the same target faster than the Worker can reach it.
     const wiper =
       pendingTarget === this.inputTarget &&
       this.pendingInputEvents.every((e) => e.operation === 'wiperPosition') &&
@@ -824,12 +825,15 @@ export class ElectronicsLiveSimulationWorkerController {
         const demand = wiper
           ? boundedInputObservationHorizon(wiper.atMicroseconds, horizon)
           : horizon;
-        // A reserved wake replaces its earlier poll. Other demand accumulates.
+        const prior = pendingTarget.requestedHorizonMicroseconds;
         pendingTarget = {
+          sampled: true,
           requestedHorizonMicroseconds:
             !wiper && trigger === 'reserved-wake'
               ? demand
-              : Math.max(pendingTarget.requestedHorizonMicroseconds, demand),
+              : pendingTarget.sampled
+                ? prior
+                : Math.max(prior, demand),
         };
         if (wiper) this.inputTarget = pendingTarget;
         else this.latestTarget = pendingTarget;
@@ -1282,7 +1286,10 @@ export class ElectronicsLiveSimulationWorkerController {
         idle() &&
         host - this.horizonOffsetMicroseconds - advance.committedHorizonMicroseconds >= 10_000
       ) {
-        this.latestTarget = { requestedHorizonMicroseconds: host - this.horizonOffsetMicroseconds };
+        this.latestTarget = {
+          sampled: true,
+          requestedHorizonMicroseconds: host - this.horizonOffsetMicroseconds,
+        };
         this.pump('receipt');
         return;
       }
