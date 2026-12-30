@@ -172,6 +172,7 @@ const expectedPending = [
   '0391', // 0391_knowledge_review_followup.sql
   '0392', // 0392_publication_controls.sql
   '0393', // 0393_admin_publication_cleanup.sql
+  '0394', // 0394_classroom_project_gallery.sql
 ];
 
 interface Identity {

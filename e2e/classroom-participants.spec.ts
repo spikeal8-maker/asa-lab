@@ -848,13 +848,13 @@ test('real participant works, persisted rating, merits, avatars and mixed-cookie
       .getByRole('region', { name: 'Настройки ученика', exact: true })
       .getByRole('button', { name: /^Данные и роль/ });
     await identity.click();
-    const role = page.getByRole('combobox', { name: 'Роль ученика в настройках' });
+    const role = page.getByRole('button', { name: 'Назначить помощником' });
     const roleResponse = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
         response.url().endsWith(`/api/classrooms/${classId}/participants/actions/role`),
     );
-    await role.selectOption('helper');
+    await role.click();
     const changedRole = await roleResponse;
     expect(changedRole.ok(), await changedRole.text()).toBe(true);
     const savedRoleResponse = await page.request.get(
@@ -863,7 +863,7 @@ test('real participant works, persisted rating, merits, avatars and mixed-cookie
     expect(savedRoleResponse.status(), await savedRoleResponse.text()).toBe(200);
     const savedRole = (await savedRoleResponse.json()) as { metrics: { role: string } };
     expect(savedRole.metrics.role).toBe('helper');
-    await expect(role).toHaveValue('helper');
+    await expect(page.getByRole('button', { name: 'Снять роль помощника' })).toBeEnabled();
     await expectDenied(student.request, 401, 'learner helper without educator capability');
     await page
       .getByRole('navigation', { name: 'Разделы профиля' })

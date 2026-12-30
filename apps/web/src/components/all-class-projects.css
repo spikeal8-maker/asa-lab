@@ -1,0 +1,134 @@
+.all-class-projects {
+  container: class-projects / inline-size;
+  min-width: 0;
+  scroll-margin-top: 68px;
+  padding: 4px 0 24px;
+  color: var(--classroom-ink, #183447);
+}
+.all-class-projects .acp-filters {
+  display: grid;
+  gap: 8px;
+  grid-template-columns:
+    minmax(180px, 1.8fr) minmax(135px, 1fr) minmax(140px, 1fr) minmax(132px, 1fr)
+    minmax(185px, 1.1fr);
+}
+.all-class-projects .acp-filters :is(input, select) {
+  height: 38px;
+  width: 100%;
+  min-width: 0;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #c5d6e2;
+  background-color: white;
+  color: #18374e;
+  font: inherit;
+  font-size: 14px;
+  box-sizing: border-box;
+  text-overflow: ellipsis;
+}
+.all-class-projects select {
+  cursor: pointer;
+}
+.all-class-projects :is(button, input, select):focus-visible {
+  outline: 2px solid #0c78b4;
+  outline-offset: 2px;
+}
+.all-class-projects .acp-count,
+.all-class-projects .acp-pages {
+  display: flex;
+  align-items: center;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  font-size: 14px;
+}
+.all-class-projects .acp-count label {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  cursor: pointer;
+  font-size: 13px;
+  color: #3e5a71;
+}
+.acp-count input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #076ca3;
+}
+.all-class-projects :is(.acp-empty, .acp-count, .acp-pages) button {
+  min-height: 32px;
+  width: auto;
+  padding: 4px 10px;
+  color: #085e90;
+  font: inherit;
+  border-radius: 7px;
+  border: 1px solid #c9dce7;
+  background: white;
+  cursor: pointer;
+}
+.all-class-projects .acp-count button {
+  border: none;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.all-class-projects .acp-pages {
+  justify-content: center;
+  margin-top: 10px;
+}
+.all-class-projects button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.all-class-projects .acp-empty {
+  text-align: center;
+  padding: 36px 12px;
+}
+.all-class-projects .acp-empty h2 {
+  margin: 0 0 10px;
+  font-size: 18px;
+}
+.all-class-projects .classroom-work-card-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 235px), 1fr));
+  gap: 14px;
+}
+@container class-projects (max-width:855px) {
+  .all-class-projects .acp-filters {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .acp-filters > * {
+    grid-column: span 2;
+  }
+  .acp-filters > :nth-child(-n + 2) {
+    grid-column: span 3;
+  }
+}
+@container class-projects (max-width:565px) {
+  .all-class-projects .acp-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .acp-filters > :nth-child(n) {
+    grid-column: span 1;
+  }
+  .acp-filters > :first-child {
+    grid-column: 1/-1;
+  }
+  .all-class-projects .acp-filters :is(input, select) {
+    height: 42px;
+    padding-inline: 5px;
+    font-size: 13px;
+  }
+  .all-class-projects .acp-count {
+    gap: 4px 10px;
+    font-size: 13px;
+  }
+  .all-class-projects .acp-count label {
+    min-height: 32px;
+  }
+  .all-class-projects .classroom-work-card-list {
+    gap: 10px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  }
+}

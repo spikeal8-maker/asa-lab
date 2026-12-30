@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import type { ProjectCardUsage } from '../api';
 import { ProjectModuleIcon } from '../modules/ProjectModuleIcon';
 import { PortalLink } from './PortalLink';
@@ -9,17 +9,19 @@ import './classroom-work-card.css';
 type EditorAction = { readonly href?: string; readonly onOpen: () => void };
 
 function activeDuration(seconds: number | null | undefined): string {
-  if (seconds == null) return '—';
+  if (seconds == null || !Number.isSafeInteger(seconds) || seconds < 0) return '—';
   if (seconds > 0 && seconds < 60) return '<1 мин';
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return String(minutes) + ' мин';
-  return String(Math.floor(minutes / 60)) + ' ч ' + String(minutes % 60) + ' мин';
+  const hours = String(Math.floor(minutes / 60)) + ' ч';
+  return minutes % 60 === 0 ? hours : hours + ' ' + String(minutes % 60) + ' мин';
 }
 
 export function ClassroomWorkCard({
   projectId,
   title,
   learner,
+  classroom,
   moduleKey,
   moduleLabel,
   status,
@@ -37,6 +39,7 @@ export function ClassroomWorkCard({
   readonly projectId: string;
   readonly title: string;
   readonly learner?: string | undefined;
+  readonly classroom?: string | undefined;
   readonly moduleKey: string;
   readonly moduleLabel: string;
   readonly status?: ReactNode;
@@ -52,13 +55,58 @@ export function ClassroomWorkCard({
   readonly editor?: EditorAction | undefined;
 }): JSX.Element {
   const editorLabel = 'Открыть в редакторе: ' + title;
-  const previewLabel = 'Предпросмотр работы ' + title + (learner ? ', ' + learner : '');
+  const previewId = useId();
+  const person = [learner, classroom].filter(Boolean).join(' · ');
+  const previewLabel = 'Предпросмотр работы ' + title + (person ? ', ' + person : '');
   const time = useSchoolTime();
   const [failedSnapshot, setFailedSnapshot] = useState<string | null>(null);
   const empty = fallback ?? <span>Без снимка</span>;
+  const count = usage?.openCount;
+  const openings = count != null && Number.isSafeInteger(count) && count >= 0 ? count : '—';
+  const badges =
+    status || archived ? (
+      <span className="classroom-work-card-meta">
+        {status}
+        {archived ? <span>Архив</span> : null}
+      </span>
+    ) : null;
+  const caption = (
+    <>
+      <span className="classroom-work-card-title">
+        <strong title={title}>{title}</strong>
+        {person ? (
+          <span className="classroom-work-card-person" title={person}>
+            {learner ? <span>{learner}</span> : null}
+            {learner && classroom ? ' · ' : null}
+            {classroom ? <span>{classroom}</span> : null}
+          </span>
+        ) : null}
+        {!editor ? badges : null}
+      </span>
+      <span className="classroom-work-card-details" id={previewId + '-details'}>
+        <span title={time.date(createdAt)}>
+          Создан <time dateTime={createdAt}>{time.shortDate(createdAt)}</time>
+        </span>
+        <span title={time.date(updatedAt)}>
+          Изменён <time dateTime={updatedAt}>{time.shortDate(updatedAt)}</time>
+        </span>
+        <span title="Открытия редактора автором">
+          Открытий <span>{openings}</span>
+        </span>
+        <span title="Активное время автора за все сеансы">
+          Время <span>{activeDuration(usage?.activeSeconds)}</span>
+        </span>
+      </span>
+    </>
+  );
   return (
-    <li className="classroom-work-card" data-project-id={projectId}>
+    <li
+      className={editor ? 'classroom-work-card has-editor' : 'classroom-work-card'}
+      data-project-id={projectId}
+    >
       <button
+        id={previewId}
+        aria-describedby={previewId + '-details'}
         type="button"
         className="classroom-work-card-preview"
         aria-label={previewLabel}
@@ -86,28 +134,15 @@ export function ClassroomWorkCard({
           ) : (
             empty
           )}
+          {editor ? badges : null}
         </span>
-        <span className="classroom-work-card-title">
-          <strong title={title}>{title}</strong>
-          {learner ? <span title={learner}>{learner}</span> : null}
-          {status || archived ? (
-            <span className="classroom-work-card-meta">
-              {status}
-              {archived ? <span>Архив</span> : null}
-            </span>
-          ) : null}
-        </span>
-        <span className="classroom-work-card-details">
-          <span title={time.date(createdAt)}>
-            Создан <time dateTime={createdAt}>{time.shortDate(createdAt)}</time>
-          </span>
-          <span title={time.date(updatedAt)}>
-            Изменён <time dateTime={updatedAt}>{time.shortDate(updatedAt)}</time>
-          </span>
-          <span>Открытий {usage?.openCount ?? '—'}</span>
-          <span title="Активное время автора">Время {activeDuration(usage?.activeSeconds)}</span>
-        </span>
+        {!editor ? caption : null}
       </button>
+      {editor ? (
+        <label className="classroom-work-card-caption" htmlFor={previewId}>
+          {caption}
+        </label>
+      ) : null}
       <span
         className="classroom-work-card-module"
         role="img"

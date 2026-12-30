@@ -243,6 +243,7 @@ async function setup(
         status: options.archived ? 'archived' : 'active',
         student: {
           ...student,
+          lastLoginAt: '2026-03-12T12:00:00Z',
         },
         settings: {
           revision: 0,
@@ -488,7 +489,7 @@ async function openTeacherSettings(page: Page, name: string) {
   const category = region
     .getByRole('group', { name: 'Категории настроек ученика' })
     .getByRole('button', { name: new RegExp('^' + name) });
-  if ((await category.getAttribute('aria-expanded')) !== 'true') await category.click();
+  if ((await category.getAttribute('aria-pressed')) !== 'true') await category.click();
   return region;
 }
 
@@ -891,9 +892,7 @@ test('Account and archive keep Code absent and teacher mutations disabled', asyn
   ).toBeDisabled();
   settings = await openTeacherSettings(page, 'Данные и роль');
   await expect(settings.getByRole('button', { name: 'Изменить имя и аватар' })).toBeDisabled();
-  await expect(
-    settings.getByRole('combobox', { name: 'Роль ученика в настройках' }),
-  ).toBeDisabled();
+  await expect(settings.getByRole('button', { name: 'Назначить помощником' })).toBeDisabled();
   settings = await openTeacherSettings(page, 'Коды и доступ');
   await expect(settings).toContainText('Student Code не используется');
   await expect(settings.getByRole('button', { name: 'Изменить Student Code' })).toHaveCount(0);
@@ -1013,7 +1012,7 @@ test('UI-04 compact teacher profile has only context-specific controls and real 
       'Игровые разрешения',
       'Публикация и скачивание',
     ]);
-    await expect(region.locator('.classroom-student-settings-editor')).toHaveCount(0);
+    await expect(region.locator('.classroom-student-settings-editor')).toHaveCount(1);
     await expect(main.locator('.classroom-games-settings')).toHaveCount(0);
     const first = (await region
       .locator('.classroom-student-settings-category')
@@ -1055,6 +1054,8 @@ test('teacher profile summary stays by the selected name and reports effective p
   await expect(summary.getByText('Помощник', { exact: true })).toBeVisible();
   await expect(summary).toContainText('Рейтинг 39.05 №1');
   await expect(summary).toContainText('Работ 10');
+  await expect(summary.getByText('Последний вход', { exact: false })).toBeVisible();
+  await expect(summary.locator('time')).toHaveAttribute('datetime', '2026-03-12T12:00:00Z');
   await expect(summary).toContainText('Сдано 0');
   await expect(summary).toContainText('Ждут 0');
   // Class protection applies even when the learner's individual switch is off.
@@ -1066,8 +1067,17 @@ test('teacher profile summary stays by the selected name and reports effective p
     await page.setViewportSize({ width, height: 900 });
     const identityBox = (await identity.boundingBox())!;
     const summaryBox = (await summary.boundingBox())!;
-    expect(summaryBox.y - identityBox.y - identityBox.height).toBeLessThanOrEqual(4);
-    expect(summaryBox.height).toBeLessThanOrEqual(20);
+    if (width === 1440) {
+      expect(summaryBox.x).toBeGreaterThanOrEqual(identityBox.x + identityBox.width);
+      expect(summaryBox.y).toBeGreaterThanOrEqual(identityBox.y);
+      expect(summaryBox.y + summaryBox.height).toBeLessThanOrEqual(
+        identityBox.y + identityBox.height,
+      );
+    } else {
+      expect(summaryBox.y - identityBox.y - identityBox.height).toBeLessThanOrEqual(4);
+      expect(summaryBox.height).toBeLessThanOrEqual(28);
+      expect(await summary.evaluate((strip) => strip.scrollWidth <= strip.clientWidth)).toBe(true);
+    }
     if (width <= 390) {
       const protection = identity.getByText('Защита вкл.', { exact: true });
       await expect(protection).toBeVisible();
@@ -1089,8 +1099,8 @@ test('teacher profile summary stays by the selected name and reports effective p
   await expect(identity.getByText('Защита вкл.', { exact: true })).toBeVisible();
   await expect(summary).toBeVisible();
   // Wider platform fonts or larger counters must stay in one accessible strip.
-  await page.addStyleTag({ content: '.classroom-student-work-summary { letter-spacing: 0.8px; }' });
-  expect((await summary.boundingBox())!.height).toBeLessThanOrEqual(20);
+  await page.addStyleTag({ content: '.classroom-student-work-summary { letter-spacing: 3px; }' });
+  expect((await summary.boundingBox())!.height).toBeLessThanOrEqual(28);
   expect(await summary.evaluate((strip) => strip.scrollWidth > strip.clientWidth)).toBe(true);
   await summary.press('ArrowRight');
   await expect.poll(() => summary.evaluate((strip) => strip.scrollLeft)).toBeGreaterThan(0);
@@ -1230,8 +1240,8 @@ test('all ten section labels, honest loaded-only filtering, private works, archi
   await expect(suspended).toBeVisible();
   currentSettings = await openTeacherSettings(page, 'Данные и роль');
   await expect(
-    currentSettings.getByRole('combobox', { name: 'Роль ученика в настройках' }),
-  ).toHaveValue('helper');
+    currentSettings.getByRole('button', { name: 'Снять роль помощника' }),
+  ).toBeDisabled();
   await openTeacherTab(page, 'all');
   const tabs = page.getByRole('navigation', { name: 'Разделы профиля' });
   for (const width of [1440, 1024, 390, 320]) {
@@ -1293,7 +1303,7 @@ test('all ten section labels, honest loaded-only filtering, private works, archi
         const region = page.getByRole('region', { name: 'Настройки ученика' });
         await expect(region).toBeVisible();
         const identityCategory = region.getByRole('button', { name: /^Данные и роль/ });
-        if ((await identityCategory.getAttribute('aria-expanded')) !== 'true')
+        if ((await identityCategory.getAttribute('aria-pressed')) !== 'true')
           await identityCategory.click();
         await expect(region.getByRole('button', { name: 'Изменить имя и аватар' })).toBeDisabled();
       } else if (name !== 'Оценки')
@@ -1368,7 +1378,7 @@ test('single learner is disabled, archived is read-only, profile loading/error/r
   await expect(page.locator('.classroom-student-navigation button:disabled')).toHaveCount(2);
   let archivedSettings = await openTeacherSettings(page, 'Данные и роль');
   await expect(
-    archivedSettings.getByRole('combobox', { name: 'Роль ученика в настройках' }),
+    archivedSettings.getByRole('button', { name: 'Назначить помощником' }),
   ).toBeDisabled();
   archivedSettings = await openTeacherSettings(page, 'Защита ученика');
   await expect(
@@ -1860,7 +1870,7 @@ test('mobile work filters share a row and one card fills the grid while multiple
       await expect(link).toBeVisible();
       await link.focus();
       const box = (await link.boundingBox())!;
-      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(width <= 600 ? 44 : 32);
       expect(box.width).toBeGreaterThanOrEqual(44);
       expect(await link.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(
         true,
@@ -1922,8 +1932,7 @@ test('class projects and learner profile show full-width project covers in a wra
       const otherBox = (await cards.nth(1).boundingBox())!;
       const titleBox = (await card.locator('.classroom-work-card-title').boundingBox())!;
       const previewBox = (await opener.boundingBox())!;
-      // The editor is a separate, persistent action below the work. A touch
-      // user must see it without hovering or covering the student's picture.
+      // A separate touch target overlays the lower-left of the snapshot.
       await expect(editor).toBeVisible();
       await expect(editor).toHaveCSS('opacity', '1');
       const editorBox = (await editor.boundingBox())!;
@@ -1931,12 +1940,17 @@ test('class projects and learner profile show full-width project covers in a wra
       expect(Math.abs(coverBox.height - (coverBox.width * 3) / 4)).toBeLessThanOrEqual(1);
       expect(coverBox.height).toBeGreaterThan(previewBox.height / 2);
       expect(coverBox.y + coverBox.height).toBeLessThanOrEqual(titleBox.y);
-      expect(editorBox.y).toBeGreaterThanOrEqual(previewBox.y + previewBox.height);
-      expect(editorBox.y + editorBox.height).toBeLessThanOrEqual(cardBox.y + cardBox.height);
-      expect(editorBox.x).toBeGreaterThanOrEqual(coverBox.x);
+      expect(editorBox.y).toBeGreaterThanOrEqual(coverBox.y + coverBox.height / 2);
+      expect(editorBox.y + editorBox.height).toBeLessThanOrEqual(coverBox.y + coverBox.height);
+      expect(editorBox.x - coverBox.x).toBeGreaterThanOrEqual(0);
+      expect(editorBox.x - coverBox.x).toBeLessThanOrEqual(10);
       expect(editorBox.x + editorBox.width).toBeLessThanOrEqual(coverBox.x + coverBox.width);
-      expect(editorBox.width).toBeGreaterThanOrEqual(cardBox.width - 2);
-      expect(editorBox.height).toBeGreaterThanOrEqual(44);
+      expect(editorBox.height).toBeGreaterThanOrEqual(width <= 600 ? 44 : 32);
+      const status = (await card.locator('.classroom-work-card-meta').boundingBox())!;
+      expect(status.x).toBeGreaterThanOrEqual(coverBox.x);
+      expect(status.x - coverBox.x).toBeLessThanOrEqual(10);
+      expect(status.y).toBeGreaterThanOrEqual(coverBox.y);
+      expect(status.y + status.height).toBeLessThanOrEqual(editorBox.y);
       const brokenWords = await card
         .locator('strong')
         .first()
@@ -2104,32 +2118,24 @@ test('pending role mutations cannot repopulate another learner or a logged-out p
   });
   await state.open();
   let roleRegion = await openTeacherSettings(page, 'Данные и роль');
-  await roleRegion
-    .getByRole('combobox', { name: 'Роль ученика в настройках' })
-    .selectOption('helper');
+  await roleRegion.getByRole('button', { name: 'Назначить помощником' }).click();
   await expect.poll(() => roles.length).toBe(1);
   await expect(page.getByRole('button', { name: /История/ })).toHaveCount(0);
   await page.getByRole('button', { name: /Следующий ученик:/ }).click();
   await expect(page.locator('.classroom-student-picker-name')).toHaveText('Ученик 02');
   roleRegion = await openTeacherSettings(page, 'Данные и роль');
-  await expect(roleRegion.getByRole('combobox', { name: 'Роль ученика в настройках' })).toHaveValue(
-    'student',
-  );
+  await expect(roleRegion.getByRole('button', { name: 'Назначить помощником' })).toBeEnabled();
   const beforeOldReply = state.requests.filter((request) => request.kind === 'profile').length;
   const oldReply = page.waitForResponse((response) =>
     response.url().endsWith('/participants/actions/role'),
   );
   roles[0]!.release();
   await (await oldReply).finished();
-  await expect(roleRegion.getByRole('combobox', { name: 'Роль ученика в настройках' })).toHaveValue(
-    'student',
-  );
+  await expect(roleRegion.getByRole('button', { name: 'Назначить помощником' })).toBeEnabled();
   expect(state.requests.filter((request) => request.kind === 'profile')).toHaveLength(
     beforeOldReply,
   );
-  await roleRegion
-    .getByRole('combobox', { name: 'Роль ученика в настройках' })
-    .selectOption('helper');
+  await roleRegion.getByRole('button', { name: 'Назначить помощником' }).click();
   await expect.poll(() => roles.length).toBe(2);
   expect(roles.map(({ seatId, role }) => ({ seatId, role }))).toEqual([
     { seatId: 'seat-0', role: 'helper' },
@@ -2146,7 +2152,7 @@ test('pending role mutations cannot repopulate another learner or a logged-out p
   await (await lastReply).finished();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.locator('main.classroom-student')).toHaveCount(0);
-  await expect(page.getByRole('combobox', { name: 'Роль ученика в настройках' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Назначить помощником' })).toHaveCount(0);
   expect(state.requests).toHaveLength(beforeLogoutReply);
   expect(state.errors).toEqual([]);
 });
@@ -2338,25 +2344,25 @@ test('UI-03: five real student settings categories preserve permissions and one 
     'Игровые разрешения',
     'Публикация и скачивание',
   ]);
-  await expect(categories.locator('button[aria-expanded="true"]')).toHaveCount(0);
-  await expect(region.getByRole('group', { name: 'Активный редактор ученика' })).toHaveCount(0);
+  await expect(categories.locator('button[aria-pressed="true"]')).toHaveCount(1);
+  await expect(region.getByRole('group', { name: 'Активный редактор ученика' })).toBeVisible();
 
   const identity = categories.getByRole('button', { name: /^Данные и роль/ });
   await identity.click();
-  await expect(identity).toHaveAttribute('aria-expanded', 'true');
-  const role = region.getByRole('combobox', { name: 'Роль ученика в настройках' });
-  await expect(role).toHaveValue('student');
-  await role.selectOption('helper');
+  await expect(identity).toHaveAttribute('aria-pressed', 'true');
+  const role = region.getByRole('button', { name: 'Назначить помощником' });
+  await expect(role).toBeEnabled();
+  await role.click();
   await expect.poll(() => roleAction).toMatchObject({ seatId: 'seat-0', role: 'helper' });
   // The synthetic profile GET still reports "student"; the UI must not forge a role.
-  await expect(role).toHaveValue('student');
+  await expect(role).toBeEnabled();
   await expect(region).not.toContainText('Рейтинг класса');
 
   const access = categories.getByRole('button', { name: /^Коды и доступ/ });
   await access.click();
-  await expect(identity).toHaveAttribute('aria-expanded', 'false');
-  await expect(region.getByRole('combobox', { name: 'Роль ученика в настройках' })).toHaveCount(0);
-  await expect(access).toHaveAttribute('aria-expanded', 'true');
+  await expect(identity).toHaveAttribute('aria-pressed', 'false');
+  await expect(region.getByRole('button', { name: 'Назначить помощником' })).toHaveCount(0);
+  await expect(access).toHaveAttribute('aria-pressed', 'true');
   await expect(region.getByRole('button', { name: 'Изменить Student Code' })).toBeEnabled();
   await region.getByRole('button', { name: 'Карточка доступа' }).click();
   const cards = page.getByRole('dialog', { name: 'Карточки доступа', exact: true });
@@ -2379,7 +2385,7 @@ test('UI-03: five real student settings categories preserve permissions and one 
 
   const games = categories.getByRole('button', { name: /^Игровые разрешения/ });
   await games.click();
-  await expect(categories.locator('button[aria-expanded="true"]')).toHaveCount(1);
+  await expect(categories.locator('button[aria-pressed="true"]')).toHaveCount(1);
   await expect(page.locator('.classroom-student-games-region')).toHaveCount(0);
   await expect(region.locator('.classroom-games-settings')).toHaveCount(1);
   await expect(region.getByRole('group', { name: 'Игры ученика', exact: true })).toBeVisible();
@@ -2488,7 +2494,7 @@ test('UI-03: archived student settings stay read-only including Code, protection
   const categories = region.getByRole('group', { name: 'Категории настроек ученика' });
   await categories.getByRole('button', { name: /^Данные и роль/ }).click();
   await expect(region.getByRole('button', { name: 'Изменить имя и аватар' })).toBeDisabled();
-  await expect(region.getByRole('combobox', { name: 'Роль ученика в настройках' })).toBeDisabled();
+  await expect(region.getByRole('button', { name: 'Назначить помощником' })).toBeDisabled();
   await categories.getByRole('button', { name: /^Коды и доступ/ }).click();
   await expect(region.getByRole('button', { name: 'Изменить Student Code' })).toBeDisabled();
   await expect(region.getByRole('button', { name: 'Карточка доступа' })).toBeDisabled();

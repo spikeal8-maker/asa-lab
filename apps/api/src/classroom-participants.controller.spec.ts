@@ -132,6 +132,26 @@ describe('participant credential routes', () => {
       status: 404,
     });
   });
+  it.each([null, '2026-10-10T12:34:00Z'])(
+    'preserves the sign-in timestamp %s separately from activity when adding helper classes',
+    async (lastLoginAt) => {
+      const f = fixture();
+      const student = { id: seatId, lastLoginAt, lastActiveAt: '2026-10-10T15:00:00Z' };
+      f.query
+        .mockResolvedValueOnce({ rows: [{ data: true }] })
+        .mockResolvedValueOnce({ rows: [{ data: { student } }] })
+        .mockResolvedValueOnce({ rows: [{ data: [] }] });
+      await expect(f.controller.profile(f.request, classId, seatId)).resolves.toEqual({
+        student,
+        helperClasses: [],
+      });
+      expect(f.query).toHaveBeenNthCalledWith(
+        2,
+        expect.stringContaining('classroom_participant_profile('),
+        ['account-principal', classId, seatId],
+      );
+    },
+  );
   it('Seat profile and avatar use only the Seat cookie despite a neighbouring Account', async () => {
     const f = fixture();
     await f.controller.seatProfile(f.request);

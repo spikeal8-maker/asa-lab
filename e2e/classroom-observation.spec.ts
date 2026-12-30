@@ -148,7 +148,24 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
       data: { status: 'archived' },
     });
     expect(archived.ok(), await archived.text()).toBe(true);
-    await page.reload();
+    await page.goto('/#/classrooms');
+    await page.getByRole('button', { name: 'Проекты', exact: true }).click();
+    const gallery = page.getByRole('region', { name: 'Проекты всех классов' });
+    const found = gallery.locator('li').filter({ hasText: projectTitle });
+    await expect(found).toContainText('Анна Наблюдаемая');
+    await expect(found).toContainText('Своя работа');
+    await expect(found.getByRole('link', { name: /Открыть в редакторе/ })).toBeVisible();
+    await gallery.getByLabel('Класс', { exact: true }).selectOption(classId);
+    await gallery.getByLabel('Сортировка проектов').selectOption('opens');
+    await gallery.getByLabel('Включить архивные работы').check();
+    await expect(gallery.locator('li').filter({ hasText: blankTitle })).toContainText('Архив');
+    await gallery.getByRole('searchbox').fill(projectTitle);
+    await expect(gallery.locator('li')).toHaveCount(1);
+    await found.getByRole('button', { name: /Предпросмотр работы/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Работа: ' + projectTitle });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click();
+    await page.goto(classUrl);
     await page.getByRole('button', { name: 'Проекты', exact: true }).first().click();
     const works = page.getByRole('region', { name: 'Работы учеников' });
     const workRow = works.locator('li').filter({ hasText: projectTitle });
@@ -203,6 +220,12 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
         }
         const textBox = title.getBoundingClientRect();
         const actionBox = action.getBoundingClientRect();
+        const picture = row.querySelector('.classroom-work-card-picture')!.getBoundingClientRect();
+        const badge = row.querySelector('.classroom-work-card-meta')!.getBoundingClientRect();
+        const module = row.querySelector('.classroom-work-card-module')!.getBoundingClientRect();
+        const details = [
+          ...row.querySelectorAll<HTMLElement>('.classroom-work-card-details > span'),
+        ];
         const overlap =
           Math.min(textBox.right, actionBox.right) - Math.max(textBox.left, actionBox.left) > 1 &&
           Math.min(textBox.bottom, actionBox.bottom) - Math.max(textBox.top, actionBox.top) > 1;
@@ -210,6 +233,22 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
           brokenWords,
           overlap,
           actionHeight: actionBox.height,
+          actionOverPreview:
+            actionBox.left >= picture.left &&
+            actionBox.right < picture.right &&
+            actionBox.bottom <= picture.bottom &&
+            actionBox.bottom >= picture.bottom - 12 &&
+            actionBox.left <= picture.left + 12,
+          badgeOverPreview:
+            badge.top >= picture.top &&
+            badge.top <= picture.top + 12 &&
+            badge.left >= picture.left &&
+            badge.left <= picture.left + 12 &&
+            badge.right <= module.left &&
+            badge.bottom < actionBox.top,
+          metricsFit:
+            details.length === 4 &&
+            details.every((item) => item.scrollWidth <= item.clientWidth + 1),
           actionWithinViewport: actionBox.left >= -1 && actionBox.right <= innerWidth + 1,
           documentWithinViewport: document.documentElement.scrollWidth <= innerWidth + 1,
         };
@@ -218,7 +257,10 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
       expect(geometry.overlap, `Title/action overlap at ${width}px`).toBe(false);
       expect(geometry.actionWithinViewport, `Open action visible at ${width}px`).toBe(true);
       expect(geometry.documentWithinViewport, `No page overflow at ${width}px`).toBe(true);
-      if (width <= 430) expect(geometry.actionHeight).toBeGreaterThanOrEqual(44);
+      expect(geometry.actionOverPreview, `Editor on preview at ${width}px`).toBe(true);
+      expect(geometry.badgeOverPreview, `Status on preview at ${width}px`).toBe(true);
+      expect(geometry.metricsFit, `Metrics fit at ${width}px`).toBe(true);
+      expect(geometry.actionHeight).toBeGreaterThanOrEqual(width <= 600 ? 44 : 32);
       await page.screenshot({
         path: `e2e/artifacts/owner-preview/classroom-observation/projects-${width}.png`,
         fullPage: true,

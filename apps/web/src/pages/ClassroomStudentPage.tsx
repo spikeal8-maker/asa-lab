@@ -110,7 +110,7 @@ export function ClassroomStudentPage({
   const [loadedScope, setLoadedScope] = useState('');
   const [profileError, setProfileError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('all');
-  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory | null>(null);
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('identity');
   const gamesDirtyRef = useRef(false);
   const [gamesDirty, setGamesDirty] = useState(false);
   const [archive, setArchive] = useState(false);
@@ -125,6 +125,7 @@ export function ClassroomStudentPage({
   const [onlyAwaiting, setOnlyAwaiting] = useState(false);
   const [awardKeys, setAwardKeys] = useState<readonly string[]>([]);
   const [roleBusy, setRoleBusy] = useState(false);
+  const roleRequest = useRef(0);
   const [safeBusy, setSafeBusy] = useState(false);
   const safeRequest = useRef(0);
   const avatarSection = useRef<HTMLElement>(null);
@@ -148,6 +149,8 @@ export function ClassroomStudentPage({
   const learnerPickerId = useId();
   const protectionDescriptionId = useId();
   const protectionHelpId = useId();
+  const helperHelpId = useId();
+  const settingsEditorId = useId();
   const generation = useRef(0);
   const profileGeneration = useRef(0);
   const sessionEnded = useRef(false);
@@ -166,13 +169,13 @@ export function ClassroomStudentPage({
   const confirmDiscard = useCallback(
     () =>
       !gamesDirtyRef.current ||
-      window.confirm('Изменения игровых разрешений не сохранены. Закрыть без сохранения?'),
+      window.confirm('Разрешения ученика изменены. Выйти без сохранения?'),
     [],
   );
   const changeTab = (nextTab: Tab) => {
     if (nextTab === tab || !confirmDiscard()) return;
     setTab(nextTab);
-    setSettingsCategory(null);
+    setSettingsCategory('identity');
   };
   useEffect(() => registerAuxiliarySettingsDraft(() => gamesDirtyRef.current), []);
   useEffect(() => {
@@ -194,7 +197,7 @@ export function ClassroomStudentPage({
     setSafeBusy(false);
     safeRequest.current++;
     setFocusAvatar(false);
-    setSettingsCategory(null);
+    setSettingsCategory('identity');
     gamesDirtyRef.current = false;
     setGamesDirty(false);
   }, [classroomId, seatId]);
@@ -317,6 +320,7 @@ export function ClassroomStudentPage({
     const unsubscribe = onSessionLoggedOut(() => {
       sessionEnded.current = true;
       safeRequest.current++;
+      roleRequest.current++;
       profileGeneration.current++;
       generation.current++;
       setProfile(null);
@@ -330,6 +334,7 @@ export function ClassroomStudentPage({
     });
     return () => {
       safeRequest.current++;
+      roleRequest.current++;
       profileGeneration.current++;
       window.removeEventListener('focus', refresh);
       unsubscribe();
@@ -715,6 +720,11 @@ export function ClassroomStudentPage({
           ))}
         </select>
       </label>
+      {tab !== 'merits' && profileReady && (
+        <span className="classroom-student-compact-role">
+          {profile.metrics.role === 'helper' ? 'Помощник' : 'Учащийся'}
+        </span>
+      )}
       {tab === 'merits' ? (
         <button
           className="classroom-student-section-action"
@@ -760,24 +770,28 @@ export function ClassroomStudentPage({
   const previewReadOnly = readOnly || responding?.status === 'archived';
   const settingsLocked = readOnly || student.status === 'suspended';
   const controlsBusy = roleBusy || safeBusy || Boolean(seatActions?.busy);
-  const updateRole = (role: string): void => {
-    if (settingsLocked || controlsBusy) return;
-    const token = profileGeneration.current;
+  const isHelper = metrics.role === 'helper';
+  const updateRole = (): void => {
+    if (settingsLocked || controlsBusy || sessionEnded.current) return;
+    const token = ++roleRequest.current;
+    const currentScope = scope.current;
+    const isCurrent = () =>
+      token === roleRequest.current && scope.current === currentScope && !sessionEnded.current;
+    const role = isHelper ? 'student' : 'helper';
     setRoleBusy(true);
     setProfileError(null);
     void participantsApi
       .mutate(classroomId, 'role', { seatId, role }, newClientId())
       .then(async (result) => {
-        if (token !== profileGeneration.current) return;
+        if (!isCurrent()) return;
         if (result.ok) await load();
         else setProfileError(result.error.message);
       })
       .catch(() => {
-        if (token === profileGeneration.current && !sessionEnded.current)
-          setProfileError('Не удалось сохранить роль ученика.');
+        if (isCurrent()) setProfileError('Не удалось сохранить роль ученика.');
       })
       .finally(() => {
-        if (scope.current === `${classroomId}:${seatId}`) setRoleBusy(false);
+        if (isCurrent()) setRoleBusy(false);
       });
   };
   const updateSafeMode = (value: boolean): void => {
@@ -817,29 +831,53 @@ export function ClassroomStudentPage({
       id="main-content"
       tabIndex={-1}
       data-student-section={tab}
-      data-settings-category={settingsCategory ?? 'none'}
+      data-settings-category={tab === 'settings' ? settingsCategory : 'none'}
     >
-      {navigationRow}
-      <div
-        className="classroom-student-work-summary"
-        role="group"
-        aria-label="Сводка ученика"
-        tabIndex={0}
-      >
-        <span>{metrics.role === 'helper' ? 'Помощник' : 'Учащийся'}</span>
-        <span title={metrics.score === null ? 'Рейтинг выключен' : undefined}>
-          Рейтинг <strong>{metrics.score ?? '—'}</strong>
-          {metrics.rank !== null ? ` №${metrics.rank}` : null}
-        </span>
-        <span>
-          Работ <strong>{metrics.totalWorks}</strong>
-        </span>
-        <span>
-          Сдано <strong>{profile.submittedCount}</strong>
-        </span>
-        <span>
-          Ждут <strong>{profile.awaitingReview}</strong>
-        </span>
+      <div className="classroom-student-header">
+        {navigationRow}
+        <div
+          className="classroom-student-work-summary"
+          role="group"
+          aria-label="Сводка ученика"
+          tabIndex={0}
+        >
+          <span className="classroom-student-login" data-empty={!student.lastLoginAt}>
+            {student.lastLoginAt ? (
+              <>
+                Последний вход{' '}
+                <strong>
+                  <time
+                    dateTime={student.lastLoginAt}
+                    title={time.date(student.lastLoginAt) + ' · ' + time.timeZone}
+                  >
+                    {time.dateTime(student.lastLoginAt)}
+                  </time>
+                </strong>
+              </>
+            ) : (
+              'Нет данных о входе'
+            )}
+          </span>
+          <span>
+            Работ <strong>{metrics.totalWorks}</strong>
+          </span>
+          <span>
+            Сдано <strong>{profile.submittedCount}</strong>
+          </span>
+          <span title="Ожидают проверки">
+            Ждут <strong>{profile.awaitingReview}</strong>
+          </span>
+          <span title={metrics.score === null ? 'Рейтинг выключен' : undefined}>
+            Рейтинг{' '}
+            <strong>
+              {metrics.score ?? '—'}
+              {metrics.rank !== null ? ' №' + metrics.rank : null}
+            </strong>
+          </span>
+          <span className="classroom-student-summary-role">
+            {isHelper ? 'Помощник' : 'Учащийся'}
+          </span>
+        </div>
       </div>
       {sectionRail}
       <SystemTabs
@@ -875,175 +913,171 @@ export function ClassroomStudentPage({
                 type="button"
                 key={key}
                 className="classroom-student-settings-category"
-                aria-expanded={settingsCategory === key}
+                aria-pressed={settingsCategory === key}
+                aria-controls={settingsEditorId}
                 onClick={() => {
-                  if (!confirmDiscard()) return;
-                  setSettingsCategory((current) => (current === key ? null : key));
+                  if (settingsCategory !== key && confirmDiscard()) setSettingsCategory(key);
                 }}
               >
                 <span>{label}</span>
-                <span className="classroom-student-settings-category-state">
-                  {key === 'identity'
-                    ? metrics.role === 'helper'
-                      ? 'Помощник'
-                      : 'Учащийся'
-                    : key === 'access'
-                      ? student.status === 'suspended'
-                        ? 'Приостановлен'
-                        : 'Активен'
-                      : key === 'safety'
-                        ? student.safeMode
-                          ? 'Включена'
-                          : 'Выключена'
-                        : 'Правило класса / ученика'}
-                </span>
-                <span className="classroom-student-settings-chevron" aria-hidden="true">
-                  {settingsCategory === key ? '⌃' : '⌄'}
-                </span>
               </button>
             ))}
           </div>
-          {settingsCategory !== null ? (
-            <div
-              className="classroom-student-settings-editor"
-              role="group"
-              aria-label="Активный редактор ученика"
-            >
-              {settingsCategory === 'identity' ? (
-                <>
-                  <dl className="classroom-student-settings-facts">
-                    <div>
-                      <dt>Ученик</dt>
-                      <dd>{student.displayLabel}</dd>
-                    </div>
-                  </dl>
-                  <div className="classroom-student-settings-actions">
-                    <button
-                      type="button"
-                      disabled={!seatActions || settingsLocked || controlsBusy}
-                      onClick={() => seatActions?.onSettings()}
-                    >
-                      Изменить имя и аватар
-                    </button>
-                    <label className="classroom-student-settings-select">
-                      Роль ученика
-                      <select
-                        aria-label="Роль ученика в настройках"
-                        value={metrics.role}
-                        disabled={settingsLocked || controlsBusy}
-                        onChange={(event) => updateRole(event.target.value)}
-                      >
-                        <option value="student">Учащийся</option>
-                        <option value="helper">Помощник</option>
-                      </select>
-                    </label>
+          <div
+            id={settingsEditorId}
+            className="classroom-student-settings-editor"
+            role="group"
+            aria-label="Активный редактор ученика"
+          >
+            {settingsCategory === 'identity' ? (
+              <>
+                <div className="classroom-student-settings-profile">
+                  <img
+                    alt=""
+                    width={42}
+                    height={42}
+                    src={metrics.avatarUrl ?? seatAvatar(student.id, student.avatarKey).src}
+                  />
+                  <div>
+                    <h3>{student.displayLabel}</h3>
+                    <span>
+                      {isHelper ? 'Помощник' : 'Учащийся'} · {classroomTitle}
+                    </span>
+                  </div>
+                </div>
+                <div className="classroom-student-settings-actions">
+                  <button
+                    type="button"
+                    disabled={!seatActions || settingsLocked || controlsBusy}
+                    onClick={() => seatActions?.onSettings()}
+                  >
+                    Изменить имя и аватар
+                  </button>
+                  <button
+                    type="button"
+                    disabled={settingsLocked || controlsBusy}
+                    onClick={() => {
+                      changeTab('merits');
+                      setFocusAvatar(true);
+                    }}
+                  >
+                    Аватары и заслуги класса
+                  </button>
+                </div>
+                <div className="classroom-student-helper">
+                  <div>
+                    <h3>Помощник в классе</h3>
+                    <p id={helperHelpId} className="classroom-student-settings-note">
+                      Помощник может объяснить задание одноклассникам или показать пример на своей
+                      работе. Роль действует только в этом классе. Оценки, чужие работы и управление
+                      доступом остаются у учителя.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-describedby={helperHelpId}
+                    disabled={settingsLocked || controlsBusy}
+                    onClick={updateRole}
+                    aria-busy={roleBusy}
+                  >
+                    {isHelper ? 'Снять роль помощника' : 'Назначить помощником'}
+                  </button>
+                </div>
+                {isHelper ? (
+                  <div className="classroom-student-settings-helper-classes">
+                    <strong>Где ученик назначен помощником</strong>
+                    {(profile.helperClasses ?? []).length === 0 ? (
+                      <p>Нет доступных общих классов.</p>
+                    ) : (
+                      <ul>
+                        {profile.helperClasses.map((entry) => (
+                          <li key={entry.id}>
+                            <a href={`#/classrooms/${entry.id}`}>{entry.title}</a>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+            {settingsCategory === 'access' ? (
+              <>
+                <p className="classroom-student-settings-fact">
+                  Доступ: {student.status === 'suspended' ? 'приостановлен' : 'активен'}
+                </p>
+                <div className="classroom-student-settings-actions">
+                  {seatActions?.studentCode ? (
                     <button
                       type="button"
                       disabled={settingsLocked || controlsBusy}
-                      onClick={() => {
-                        changeTab('merits');
-                        setFocusAvatar(true);
-                      }}
+                      onClick={() => seatActions.onCode()}
                     >
-                      Аватары и заслуги класса
+                      Изменить Student Code
                     </button>
-                  </div>
-                  {metrics.role === 'helper' ? (
-                    <div className="classroom-student-settings-helper-classes">
-                      <strong>Классы помощника</strong>
-                      {(profile.helperClasses ?? []).length === 0 ? (
-                        <p>Нет доступных общих классов.</p>
-                      ) : (
-                        <ul>
-                          {profile.helperClasses.map((entry) => (
-                            <li key={entry.id}>
-                              <a href={`#/classrooms/${entry.id}`}>{entry.title}</a>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  ) : null}
-                </>
-              ) : null}
-              {settingsCategory === 'access' ? (
-                <>
-                  <p className="classroom-student-settings-fact">
-                    Доступ: {student.status === 'suspended' ? 'приостановлен' : 'активен'}
-                  </p>
-                  <div className="classroom-student-settings-actions">
-                    {seatActions?.studentCode ? (
-                      <button
-                        type="button"
-                        disabled={settingsLocked || controlsBusy}
-                        onClick={() => seatActions.onCode()}
-                      >
-                        Изменить Student Code
-                      </button>
-                    ) : (
-                      <p className="classroom-student-settings-note">
-                        {seatActions
-                          ? 'Вход через аккаунт — Student Code не используется.'
-                          : 'Управление Student Code недоступно.'}
-                      </p>
-                    )}
-                    <button
-                      type="button"
-                      disabled={
-                        !seatActions || settingsLocked || controlsBusy || !seatActions.canOpenCard
-                      }
-                      onClick={() => seatActions?.onAccessCard()}
-                    >
-                      Карточка доступа
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!seatActions || readOnly || controlsBusy}
-                      onClick={() => seatActions?.onSuspend()}
-                    >
-                      {student.status === 'suspended' ? 'Вернуть доступ' : 'Приостановить доступ'}
-                    </button>
-                  </div>
-                </>
-              ) : null}
-              {settingsCategory === 'safety' ? (
-                <>
-                  <label className="classroom-student-settings-safety">
-                    <input
-                      type="checkbox"
-                      aria-label={`Защита ученика в настройках: ${student.displayLabel}`}
-                      aria-describedby={protectionHelpId}
-                      checked={student.safeMode}
-                      disabled={!seatActions || settingsLocked || controlsBusy}
-                      onChange={(event) => updateSafeMode(event.target.checked)}
-                    />
-                    Защита ученика {student.safeMode ? 'включена' : 'выключена'}
-                  </label>
-                  <p id={protectionHelpId} className="classroom-student-settings-note">
-                    Защита действует, если включена здесь или для всего класса.{' '}
-                    {SAFE_MODE_PUBLICATION_HELP}
-                  </p>
-                </>
-              ) : null}
-              {settingsCategory === 'projects' ? (
-                <ClassroomProjectSettings
-                  classroomId={classroomId}
-                  seatId={seatId}
-                  readOnly={settingsLocked || controlsBusy}
-                  onDirtyChange={gamesChanged}
-                />
-              ) : null}
-              {settingsCategory === 'games' ? (
-                <ClassroomGamesSettings
-                  key={`${classroomId}:${seatId}:games`}
-                  classroomId={classroomId}
-                  seatId={seatId}
-                  readOnly={settingsLocked || controlsBusy}
-                  onDirtyChange={gamesChanged}
-                />
-              ) : null}
-            </div>
-          ) : null}
+                  ) : (
+                    <p className="classroom-student-settings-note">
+                      {seatActions
+                        ? 'Вход через аккаунт — Student Code не используется.'
+                        : 'Управление Student Code недоступно.'}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    disabled={
+                      !seatActions || settingsLocked || controlsBusy || !seatActions.canOpenCard
+                    }
+                    onClick={() => seatActions?.onAccessCard()}
+                  >
+                    Карточка доступа
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!seatActions || readOnly || controlsBusy}
+                    onClick={() => seatActions?.onSuspend()}
+                  >
+                    {student.status === 'suspended' ? 'Вернуть доступ' : 'Приостановить доступ'}
+                  </button>
+                </div>
+              </>
+            ) : null}
+            {settingsCategory === 'safety' ? (
+              <>
+                <label className="classroom-student-settings-safety">
+                  <input
+                    type="checkbox"
+                    aria-label={`Защита ученика в настройках: ${student.displayLabel}`}
+                    aria-describedby={protectionHelpId}
+                    checked={student.safeMode}
+                    disabled={!seatActions || settingsLocked || controlsBusy}
+                    onChange={(event) => updateSafeMode(event.target.checked)}
+                  />
+                  Защита ученика {student.safeMode ? 'включена' : 'выключена'}
+                </label>
+                <p id={protectionHelpId} className="classroom-student-settings-note">
+                  Защита действует, если включена здесь или для всего класса.{' '}
+                  {SAFE_MODE_PUBLICATION_HELP}
+                </p>
+              </>
+            ) : null}
+            {settingsCategory === 'projects' ? (
+              <ClassroomProjectSettings
+                classroomId={classroomId}
+                seatId={seatId}
+                readOnly={settingsLocked || controlsBusy}
+                onDirtyChange={gamesChanged}
+              />
+            ) : null}
+            {settingsCategory === 'games' ? (
+              <ClassroomGamesSettings
+                key={`${classroomId}:${seatId}:games`}
+                classroomId={classroomId}
+                seatId={seatId}
+                readOnly={settingsLocked || controlsBusy}
+                onDirtyChange={gamesChanged}
+              />
+            ) : null}
+          </div>
           {!seatActions || settingsLocked ? (
             <small role="status">
               {readOnly
@@ -1168,7 +1202,9 @@ export function ClassroomStudentPage({
                     ? (BADGE_LABELS[work.feedback.badge] ?? 'Отклик есть')
                     : work.lastEditedByTeacher
                       ? 'Правил педагог'
-                      : 'Работа');
+                      : work.assignment || work.originActivityRunId
+                        ? 'По заданию'
+                        : 'Своя работа');
               const tone = awaiting ? 'redo' : markTone(work.feedback, work.lastEditedByTeacher);
               const figure = work.preview?.descriptor.figure;
               return (
@@ -1183,7 +1219,10 @@ export function ClassroomStudentPage({
                     work.moduleKey
                   }
                   status={
-                    <span className={tone ? `project-card-mark tone-${tone}` : undefined}>
+                    <span
+                      data-assigned={Boolean(work.assignment || work.originActivityRunId)}
+                      className={tone ? `project-card-mark tone-${tone}` : undefined}
+                    >
                       {label}
                     </span>
                   }
@@ -1275,8 +1314,12 @@ export function ClassroomStudentPage({
           <h2>Активность</h2>
           <ParticipantRating metrics={metrics} settings={settings} />
           <p>
-            Последний вход:{' '}
-            {student.lastActiveAt ? time.longDateTime(student.lastActiveAt) : 'ещё не входил'}
+            Последняя активность{' '}
+            {student.lastActiveAt ? (
+              <time dateTime={student.lastActiveAt}>{time.longDateTime(student.lastActiveAt)}</time>
+            ) : (
+              'не зафиксирована'
+            )}
           </p>
           <ClassroomActivityList entries={profile.activity} emptyText="Пока никаких действий." />
         </section>

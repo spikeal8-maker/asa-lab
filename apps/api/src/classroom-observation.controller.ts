@@ -130,6 +130,64 @@ export class ClassroomObservationController {
       this.classes(body),
     ]);
   }
+  @Get('observation/projects')
+  @Header('Cache-Control', 'private, no-store')
+  async gallery(@Req() request: FastifyRequest, @Query() query: Record<string, unknown>) {
+    const shape = checkBodyShape(query, [
+      'classroom',
+      'group',
+      'module',
+      'search',
+      'assignment',
+      'archive',
+      'sort',
+      'offset',
+      'limit',
+    ]);
+    if (!shape.ok || Object.values(shape.body).some((value) => typeof value !== 'string')) {
+      fail('validation_error', 'Некорректный фильтр работ.', 400);
+    }
+    const {
+      classroom,
+      group = 'all',
+      module,
+      search,
+      assignment,
+      archive = 'false',
+      sort = 'updated',
+      offset = '0',
+      limit = '30',
+    } = shape.body as Record<string, string>;
+    if (
+      !['all', 'active', 'archived', 'shared', 'own'].includes(group) ||
+      (classroom !== undefined && group !== 'all') ||
+      (module !== undefined &&
+        !['three-d', 'cad', 'electronics', 'blocks', 'robotics'].includes(module)) ||
+      (assignment !== undefined && !['assigned', 'unassigned'].includes(assignment)) ||
+      !['true', 'false'].includes(archive) ||
+      !['updated', 'created', 'oldest', 'student', 'class', 'title', 'time', 'opens'].includes(
+        sort,
+      ) ||
+      !/^\d{1,7}$/.test(offset) ||
+      Number(offset) > 1000000 ||
+      !['30', '50'].includes(limit) ||
+      (search?.length ?? 0) > 100 ||
+      search?.includes('\0')
+    )
+      fail('validation_error', 'Некорректный фильтр работ.', 400);
+    return this.db().read('classroom_project_gallery', [
+      await this.actor(request),
+      classroom === undefined ? null : uuid(classroom),
+      group,
+      module ?? null,
+      search?.trim() || null,
+      assignment ?? null,
+      archive === 'true',
+      sort,
+      Number(offset),
+      Number(limit),
+    ]);
+  }
   @Get(':classroomId/observation/projects')
   async projects(
     @Req() request: FastifyRequest,

@@ -1541,6 +1541,21 @@ export function App(): JSX.Element {
                 ) : null}
                 {view.kind === 'classrooms' && canManageClasses ? (
                   <DashboardPage
+                    showProjects={view.tab === 'projects'}
+                    initialFilters={view.filters}
+                    onProjectsTab={(open) =>
+                      setView(
+                        open ? { kind: 'classrooms', tab: 'projects' } : { kind: 'classrooms' },
+                      )
+                    }
+                    onOpenStudentProject={(projectId, moduleKey, filters) =>
+                      setView({
+                        kind: 'editor',
+                        projectId,
+                        moduleKey,
+                        returnTo: { kind: 'classrooms', tab: 'projects', filters },
+                      })
+                    }
                     onAttendClasses={() => setView({ kind: 'attending' })}
                     onOpenProjects={(classroomId, classroomTitle) =>
                       setView({ kind: 'classroom', classroomId, classroomTitle })

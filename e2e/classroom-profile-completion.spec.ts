@@ -180,7 +180,7 @@ async function openTeacherProfileCategory(
   await selectTeacherProfileTab(page, 'settings');
   const settings = page.getByRole('region', { name: 'Настройки ученика', exact: true });
   const category = settings.getByRole('button', { name: new RegExp('^' + name) });
-  if ((await category.getAttribute('aria-expanded')) !== 'true') await category.click();
+  if ((await category.getAttribute('aria-pressed')) !== 'true') await category.click();
   return settings;
 }
 async function assertLayout(page: Page, width: number, file: string) {
@@ -228,9 +228,13 @@ async function assertLayout(page: Page, width: number, file: string) {
   const summary = page.getByRole('group', { name: 'Сводка ученика', exact: true });
   await expect(summary).toBeVisible();
   const summaryBox = (await summary.boundingBox())!;
-  expect(summaryBox.height, 'one compact summary row').toBeLessThanOrEqual(20);
-  expect(summaryBox.y - navBox.y - navBox.height).toBeGreaterThanOrEqual(0);
-  expect(summaryBox.y - navBox.y - navBox.height).toBeLessThanOrEqual(4);
+  if (summaryBox.y < navBox.y + navBox.height) {
+    expect(summaryBox.x).toBeGreaterThanOrEqual(navBox.x + navBox.width);
+    expect(summaryBox.height).toBeLessThanOrEqual(navBox.height);
+  } else {
+    expect(summaryBox.height, 'one compact summary row').toBeLessThanOrEqual(28);
+    expect(summaryBox.y - navBox.y - navBox.height).toBeLessThanOrEqual(4);
+  }
   const tabs = page.getByRole('navigation', { name: 'Разделы профиля' });
   if (await mobileSectionRail.isVisible()) {
     const railBox = (await mobileSectionRail.boundingBox())!;
@@ -847,9 +851,8 @@ test('assigned without a project stays one row through start, submission and rev
     expect((await counts()).projects).toBe(before.projects + 1);
 
     const settings = await openTeacherProfileCategory(page, 'Данные и роль');
-    const role = settings.getByRole('combobox', { name: 'Роль ученика в настройках' });
-    await role.selectOption('helper');
-    await expect(role).toHaveValue('helper');
+    await settings.getByRole('button', { name: 'Назначить помощником' }).click();
+    await expect(settings.getByRole('button', { name: 'Снять роль помощника' })).toBeEnabled();
     await expect(settings.locator('.classroom-student-settings-helper-classes')).toContainText(
       classroom.title,
     );

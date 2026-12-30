@@ -986,7 +986,8 @@ describe('participant completion DOM behavior', () => {
     const identity = [
       ...host.querySelectorAll<HTMLButtonElement>('.classroom-student-settings-category'),
     ].find((button) => button.textContent?.startsWith('Данные и роль'))!;
-    await act(async () => identity.click());
+    expect(identity.getAttribute('aria-pressed')).toBe('true');
+    expect(host.textContent).toContain('Снять роль помощника');
     expect(host.textContent).toContain('Доступный класс помощника');
     expect(host.querySelector('.classroom-student-settings-helper-classes')).not.toBeNull();
     await click('Оценки');
