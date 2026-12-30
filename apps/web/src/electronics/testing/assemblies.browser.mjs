@@ -1,11 +1,12 @@
-/* global window,document,console,innerWidth */
+/* global window,document,console,innerWidth,process */
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 
 async function buildFromMenu({ open, out }, width, height, id) {
   const page = await open(width, height);
   page.setDefaultTimeout(30000);
-  const title = id === 'four-digits' ? 'Четыре цифры' : 'Два мотор-редуктора';
+  const title =
+    id === 'rover' ? 'Робот' : id === 'four-digits' ? 'Четыре цифры' : 'Два мотор-редуктора';
   await page.evaluate(
     ({ id, title }) => {
       window.cases.push({
@@ -49,7 +50,7 @@ async function buildFromMenu({ open, out }, width, height, id) {
       window.wb.document.connections.length,
     ]);
   const before = await count();
-  assert.deepEqual(before, id === 'four-digits' ? [23, 58] : [8, 16]);
+  assert.deepEqual(before, id === 'rover' ? [11, 33] : id === 'four-digits' ? [23, 58] : [8, 16]);
   await page.evaluate(() => window.wb.undo());
   await page.waitForFunction(() => window.wb.canRedo);
   assert.deepEqual(await count(), [0, 0]);
@@ -74,9 +75,34 @@ async function buildFromMenu({ open, out }, width, height, id) {
   await page.evaluate(() => {
     delete window.previous;
   });
-  assert.ok(await (await choose()).isDisabled());
-  await page.getByRole('button', { name: 'Свернуть библиотеку' }).click();
-  await page.waitForFunction(() => !window.wb.libraryOpen);
+  const second = await choose();
+  assert.ok(await second.isEnabled());
+  const viewport = await page.evaluate(() => window.wb.viewport);
+  await second.scrollIntoViewIfNeeded();
+  if (width <= 980) await second.tap();
+  else await second.click();
+  await page.waitForFunction(() => window.wb.canUndo && !window.wb.libraryOpen);
+  const combined = await content();
+  assert.deepEqual(
+    await count(),
+    before.map((n) => 2 * n),
+  );
+  assert.deepEqual(combined.components.slice(0, before[0]), snapshot.components);
+  assert.deepEqual(combined.connections.slice(0, before[1]), snapshot.connections);
+  assert.deepEqual(await page.evaluate(() => window.wb.viewport), viewport);
+  await page.evaluate(() => window.wb.undo());
+  await page.waitForFunction(() => window.wb.canRedo);
+  assert.deepEqual(await content(), snapshot);
+  await page.evaluate(() => window.wb.redo());
+  await page.waitForFunction(() => !window.wb.canRedo);
+  assert.deepEqual(await content(), combined);
+  await page.evaluate(() => window.wb.saveNow());
+  assert.equal(await page.evaluate(() => window.wb.saveStatus), 'saved');
+  await page.evaluate(() => window.wb.undo());
+  await page.waitForFunction(() => window.wb.canRedo);
+  assert.deepEqual(await content(), snapshot);
+  await page.evaluate(() => window.wb.saveNow());
+  assert.equal(await page.evaluate(() => window.wb.saveStatus), 'saved');
   // Exercise the restored viewport without manually re-fitting the project.
   await page.waitForFunction(() => {
     const parts = Array.from(
@@ -104,6 +130,17 @@ async function buildFromMenu({ open, out }, width, height, id) {
     assert.equal(await page.evaluate(() => window.wb.simulationStatus), 'running');
   };
   await advance(140);
+  assert.ok(await (await choose()).isDisabled());
+  await page.getByRole('button', { name: 'Свернуть библиотеку' }).click();
+  await page.waitForFunction(() => !window.wb.libraryOpen);
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .querySelector('.workbench-stage')
+        .getAnimations()
+        .map((a) => a.finished),
+    ),
+  );
   const point = async (part, x = 0.5, y = 0.5) => {
     const b = await page
       .locator(
@@ -238,7 +275,10 @@ async function drive(host, w, h) {
       await advance(350);
       const rpm = await speeds();
       assert.equal(rpm.length, 2);
-      assert.ok(rpm.every((x) => x * (side === 'left' ? 1 : -1) > 100));
+      assert.ok(
+        rpm.every((x) => x * (side === 'left' ? 1 : -1) > 100),
+        [w, side, ...rpm].join(' '),
+      );
       await shot(side);
       if (touch)
         await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
@@ -251,7 +291,165 @@ async function drive(host, w, h) {
     await page.close();
   }
 }
+async function rover(host, w, h) {
+  const { page, point, shot } = await buildFromMenu(host, w, h, 'rover');
+  const mobile = w <= 980;
+  const press = (control) => (mobile ? control.tap() : control.click());
+  const closePanel = async () => {
+    const collapse = page.getByRole('button', { name: 'Свернуть параметры компонента' });
+    if (await collapse.isVisible()) await press(collapse);
+  };
+  const select = async (id) => {
+    await closePanel();
+    const { x, y } = await point(id);
+    if (mobile) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    await page.waitForFunction((id) => window.wb.selectedComponent?.id === id, id);
+    if (mobile) await press(page.getByRole('button', { name: 'Открыть параметры компонента' }));
+  };
+  const speeds = (left, right) =>
+    page.waitForFunction(
+      (expected) => {
+        const frames = Array.from(document.querySelectorAll('[data-output-rpm]'));
+        return (
+          frames.length === 2 &&
+          frames.every((el, i) => {
+            const rpm = Number(el.dataset.outputRpm);
+            return expected[i] === 0 ? Math.abs(rpm) < 1 : rpm * expected[i] > 100;
+          })
+        );
+      },
+      [left, right],
+    );
+  const surface = (name) =>
+    press(page.getByTestId('line-sensor-controls').getByRole('button', { name, exact: true }));
+  const distance = (value) =>
+    page.getByLabel('Расстояние ультразвукового датчика, м', { exact: true }).fill(value);
+  try {
+    await speeds(1, 1);
+    await shot('running');
+    await select('lineL');
+    await surface('Линия');
+    await speeds(-1, 1);
+    await shot('line');
+    await surface('Фон');
+    await speeds(1, 1);
+    await select('lineR');
+    await surface('Линия');
+    await speeds(1, -1);
+    await select('lineL');
+    await surface('Линия');
+    await speeds(0, 0);
+    await surface('Фон');
+    await speeds(1, -1);
+    await select('lineR');
+    await surface('Фон');
+    await speeds(1, 1);
+    await select('front');
+    await distance('0.12');
+    await speeds(-1, -1);
+    await shot('distance');
+    await select('rear');
+    await distance('0.1');
+    await speeds(0, 0);
+    await select('front');
+    await distance('1.2');
+    await speeds(1, 1);
+    await select('rear');
+    await distance('0.5');
+    await closePanel();
+    await press(page.getByRole('button', { name: 'Открыть редактор кода' }));
+    const editor = page.getByLabel('Код Arduino C++', { exact: true });
+    await editor.waitFor();
+    assert.match(await editor.inputValue(), /pulseIn/);
+    const serial = page.locator('.arduino-serial-title');
+    if ((await serial.getAttribute('aria-expanded')) === 'false') await press(serial);
+    const input = page.getByLabel('Сообщение в последовательный порт');
+    const send = async (text) => {
+      await input.fill(text);
+      await press(page.getByRole('button', { name: 'Отпр.', exact: true }));
+    };
+    const angles = (lift, claw) =>
+      page.waitForFunction(
+        (expected) =>
+          ['lift', 'claw'].every((name, i) => {
+            const servo = document.querySelector(
+              '[data-component-id="' + name + '"] [data-servo-angle-degrees]',
+            );
+            return servo && Math.abs(Number(servo.dataset.servoAngleDegrees) - expected[i]) < 1;
+          }),
+        [lift, claw],
+      );
+    for (const [command, left, right] of [
+      ['L', -1, 1],
+      ['R', 1, -1],
+      ['F', 1, 1],
+      ['B', -1, -1],
+      ['S', 0, 0],
+    ]) {
+      await send(command);
+      await speeds(left, right);
+    }
+    await send('UC');
+    await angles(130, 40);
+    await send('DO');
+    await angles(45, 130);
+    await send('A');
+    await speeds(1, 1);
+    await page.evaluate(() => window.wb.saveNow());
+    await page.waitForFunction(() => window.wb.saveStatus === 'saved');
+    // The sketch prints once per 200 ms. Wait for telemetry from the restored
+    // automatic mode, so the last displayed speed agrees with both wheels.
+    await page.waitForFunction(() =>
+      /cm 120\/50\s+A0\/A1 102\/102\s+L\/R 1\/1\s*$/.test(
+        document.querySelector('.arduino-serial-output').textContent,
+      ),
+    );
+    assert.equal(await page.evaluate(() => window.wb.simulationStatus), 'running');
+    await page.waitForFunction(() => {
+      const row = Array.from(document.querySelectorAll('.arduino-serial-monitor.open form > *'));
+      return (
+        row.length === 4 &&
+        row.every((el) => {
+          const b = el.getBoundingClientRect();
+          return (
+            b.width > 0 &&
+            b.height > 0 &&
+            b.left >= 0 &&
+            b.right <= innerWidth + 1 &&
+            b.bottom <= window.innerHeight + 1
+          );
+        }) &&
+        document.querySelector('.arduino-serial-output').clientHeight >= 38
+      );
+    });
+    const fits = await input.evaluate((field) => {
+      const style = window.getComputedStyle(field);
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.font = style.font;
+      return (
+        ctx.measureText(field.placeholder).width +
+          parseFloat(style.paddingLeft) +
+          parseFloat(style.paddingRight) <=
+        field.clientWidth
+      );
+    });
+    assert.ok(fits, 'Serial input placeholder clipped at ' + w);
+    await shot('serial');
+    console.log('Rover', w, 'line L/R, front, rear, Serial, lift, claw');
+  } finally {
+    await page.close();
+  }
+}
 export async function checkAssemblies(host) {
+  for (const [w, h] of [
+    [320, 568],
+    [390, 844],
+    [568, 320],
+    [1440, 900],
+  ])
+    await rover(host, w, h);
+  if (process.argv.includes('--rover')) return;
   for (const [w, h] of [
     [320, 568],
     [390, 844],

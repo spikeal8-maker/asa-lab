@@ -11,6 +11,7 @@
     "contexts/electronics/domain/arduino-capabilities.ts",
     "contexts/electronics/domain/arduino-circuit-scheduler.ts",
     "contexts/electronics/domain/arduino-clock-admission.ts",
+    "contexts/electronics/domain/arduino-clock-peripherals.ts",
     "contexts/electronics/domain/arduino-clock-physics.ts",
     "contexts/electronics/domain/arduino-expressions.ts",
     "contexts/electronics/domain/arduino-live-input.ts",

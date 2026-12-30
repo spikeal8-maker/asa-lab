@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { ComponentResult } from '../api';
 
 interface Props {
@@ -8,25 +9,43 @@ interface Props {
 }
 
 export function ServoLoadControls({ running, load, onLoad, measurement }: Props) {
-  // Saved circuits may use any percentage between the editor presets.
-  const loads = [...new Set([0, 25, 50, 75, 100, load])].sort((a, b) => a - b);
+  const [drag, setDrag] = useState<number | null>(null);
+  const position = drag ?? load;
+  const caption = position === 100 ? '100 % · вал зажат' : Number(position.toFixed(2)) + ' %';
+  const commit = () => {
+    if (!running && drag !== null && drag !== load) onLoad(drag);
+    setDrag(null);
+  };
   return (
     <fieldset className="workbench-state-controls workbench-primary-controls" disabled={running}>
       <legend>Сервопривод</legend>
-      <label>
-        <span>Нагрузка на вал</span>
-        <select
-          aria-label="Нагрузка на вал сервопривода"
-          value={load}
-          onChange={(event) => onLoad(Number(event.target.value))}
-        >
-          {loads.map((load) => (
-            <option key={load} value={load}>
-              {load === 0 ? 'Без нагрузки' : load === 100 ? '100 % · вал зажат' : load + ' %'}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="workbench-motor-load">
+        <label>
+          <span>{position === 100 ? 'Вал зажат' : 'Нагрузка на вал'}</span>
+          <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+            {Number(position.toFixed(2))} %
+          </span>
+          <input
+            style={{ gridColumn: '1/-1' }}
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            aria-label="Нагрузка на вал сервопривода"
+            aria-valuetext={caption}
+            value={position}
+            onPointerDown={() => setDrag(load)}
+            onChange={(event) => {
+              const next = event.currentTarget.valueAsNumber;
+              if (drag === null) onLoad(next);
+              else setDrag(next);
+            }}
+            onPointerUp={commit}
+            onPointerCancel={() => setDrag(null)}
+            onBlur={commit}
+          />
+        </label>
+      </div>
       {running && measurement?.servoShaftAngleDegrees !== undefined ? (
         <p className="workbench-component-note">
           Вал {Math.round(measurement.servoShaftAngleDegrees)}° · команда{' '}

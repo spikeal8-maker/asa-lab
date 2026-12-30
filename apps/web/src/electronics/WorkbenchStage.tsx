@@ -1,4 +1,5 @@
 import { ScopeSamples } from './ScopeSamples';
+import { isLineSensor } from './line-sensor';
 import { createWireLayout, type WireRoutes } from './wire-layout';
 import { SPST_COMPONENT_TYPE } from './component-catalog';
 import { computeSupplySwitchClipGeometry } from './supply-switch-hit-geometry';
@@ -539,7 +540,7 @@ export function WorkbenchComponentBody({
             height={baseSize.height}
           />
         ) : null}
-        {component.kind === 'potentiometer' && c.simulationRunning ? (
+        {component.kind === 'potentiometer' && !isLineSensor(component) && c.simulationRunning ? (
           <circle
             className="workbench-potentiometer-hit"
             data-hit-surface="potentiometer-knob-face"

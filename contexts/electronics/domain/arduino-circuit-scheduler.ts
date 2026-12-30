@@ -1,3 +1,7 @@
+import {
+  createClockSensorObserver,
+  createSleepingDriveProbe,
+} from './arduino-clock-peripherals.js';
 import { type ScanBank, sameScanDocument } from './passive-scan.js';
 import { validInputValue, applyInput, sameInput } from './arduino-live-input.js';
 import {
@@ -101,7 +105,6 @@ import {
   initialHcSr04RuntimeState,
   isHcSr04,
   isHcSr04RuntimeState,
-  observeHcSr04Inputs,
   type HcSr04EnvironmentSample,
   type HcSr04RuntimeState,
 } from './models/hc-sr04-runtime.js';
@@ -110,18 +113,14 @@ import {
   initialPingUltrasonicRuntimeState,
   isPingUltrasonic,
   isPingUltrasonicRuntimeState,
-  observePingUltrasonicSignal,
   pingNextDueMicroseconds,
   pingUltrasonicDistanceMeters,
-  pingUltrasonicInputLevels,
   type PingUltrasonicRuntimeState,
 } from './models/ping-ultrasonic-runtime.js';
 import {
   initialServoMotorRuntimeState,
   isServoMotor,
   isServoMotorRuntimeState,
-  observeServoMotorInputs,
-  servoMotorInputLevels,
   type ServoMotorRuntimeState,
 } from './models/servo-runtime.js';
 
@@ -1539,67 +1538,23 @@ function* iterateArduinoCircuitClock(
     cachedFrameTime = time;
     return cachedFrame;
   };
-  const observeSensors = (
-    frame: NonNullable<ArduinoCircuitClockAdvance['result']>,
-    time: number,
-    environment?: HcSr04EnvironmentSample,
-  ): boolean => {
-    let echoChanged = false;
-    for (const component of hcSr04Components) {
-      const terminalVoltages =
-        frame.components.find((entry) => entry.componentId === component.id)?.terminalVoltages ??
-        {};
-      const levels = hcSr04InputLevels(terminalVoltages);
-      const activeComponent =
-        activeDocument.components.find((entry) => entry.id === component.id) ?? component;
-      const step = observeHcSr04Inputs(
-        hcSr04States.get(component.id)!,
-        time,
-        levels.powered,
-        levels.triggerHigh,
-        environment?.kind === 'echo'
-          ? environment.distanceMeters
-          : hcSr04DistanceMeters(activeComponent)!,
-        environment ? environment.kind === 'echo' : hcSr04EchoAvailable(activeComponent)!,
-      );
-      hcSr04States.set(component.id, step.state);
-      echoChanged ||= step.echoChanged;
-    }
-    for (const component of pingUltrasonicComponents) {
-      const terminalVoltages =
-        frame.components.find((entry) => entry.componentId === component.id)?.terminalVoltages ??
-        {};
-      const levels = pingUltrasonicInputLevels(terminalVoltages);
-      const activeComponent =
-        activeDocument.components.find((entry) => entry.id === component.id) ?? component;
-      const step = observePingUltrasonicSignal(
-        pingUltrasonicStates.get(component.id)!,
-        time,
-        levels.powered,
-        levels.signalHigh,
-        pingUltrasonicDistanceMeters(activeComponent)!,
-      );
-      pingUltrasonicStates.set(component.id, step.state);
-      echoChanged ||= step.echoChanged;
-    }
-    for (const component of servoComponents) {
-      const terminalVoltages =
-        frame.components.find((entry) => entry.componentId === component.id)?.terminalVoltages ??
-        {};
-      const levels = servoMotorInputLevels(terminalVoltages);
-      const previousServo = servoStates.get(component.id)!;
-      const nextServo = observeServoMotorInputs(
-        previousServo,
-        time,
-        levels.powered,
-        levels.signalHigh,
-        Number(component.stateProperties?.['servoLoadPercent'] ?? 0),
-      );
-      servoStates.set(component.id, nextServo);
-      echoChanged ||= nextServo !== previousServo;
-    }
-    return echoChanged;
-  };
+  const observeSensors = createClockSensorObserver(
+    () => activeDocument,
+    hcSr04Components,
+    pingUltrasonicComponents,
+    servoComponents,
+    hcSr04States,
+    pingUltrasonicStates,
+    servoStates,
+  );
+  const sleepingDriveProbe =
+    ownedPreparation &&
+    !shaftPort &&
+    !queryComponentId &&
+    runnableBoards.length === 1 &&
+    !usesInterrupts
+      ? createSleepingDriveProbe(document)
+      : undefined;
   const selectedTriggerFall = (
     frame: NonNullable<ArduinoCircuitClockAdvance['result']>,
     time: number,
@@ -2147,6 +2102,31 @@ function* iterateArduinoCircuitClock(
               'Не удалось согласовать токи, напряжения и мощность на этом шаге расчёта.',
           );
         physicalState = advanced.transientState;
+        // A sleeping CPU cannot consume ADC, pulse or interrupt inputs on
+        // this tick. Still observe all peripherals at their normal timestamp.
+        if (
+          sleepingDriveProbe &&
+          physicsDue &&
+          !failureDue &&
+          !sensorOutputChanged &&
+          !pwmDue &&
+          time < targetMicroseconds &&
+          time < (inputs[nextInputIndex]?.atMicroseconds ?? Number.POSITIVE_INFINITY) &&
+          currentRuntime &&
+          !pendingProgramLoads.size &&
+          !currentRuntime.pulseWait &&
+          !currentRuntime.interrupts &&
+          !currentRuntime.ultrasonicAdapter &&
+          Math.round(currentRuntime.resumeAtMs * 1000) > time &&
+          nextToneTime() > time &&
+          sleepingDriveProbe(advanced)
+        ) {
+          observeSensors(advanced, time);
+          cachedFrame = undefined;
+          reachedMicroseconds = time;
+          clockEvents++;
+          continue;
+        }
         // In this passive load only a failure can change a resistance while
         // integrating. Reuse the checked pre-instruction voltages, never a
         // previous tone edge or a frame after a GPIO/input change.
@@ -2379,7 +2359,19 @@ function* iterateArduinoCircuitClock(
         pingUltrasonicComponents.length > 0 ||
         servoComponents.length > 0
       ) {
-        cachedFrame = undefined;
+        // At a PWM-only edge the pre-MCU sample already verified the new
+        // level. Keep it only inside this private, unchanged clock barrier.
+        if (
+          !ownedPreparation ||
+          !pwmDue ||
+          !frame ||
+          updates.length ||
+          inputChanged ||
+          sensorOutputChanged ||
+          waveformOutputChanged ||
+          queryComponentId !== undefined
+        )
+          cachedFrame = undefined;
         let postCommitFrame = sample(time);
         if (!postCommitFrame.solved && !isNonFatalPassiveNoSource(postCommitFrame))
           return fault(

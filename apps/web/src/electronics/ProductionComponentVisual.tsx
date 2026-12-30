@@ -14,6 +14,7 @@ import {
 import type { ComponentResult, SchematicComponent } from '../api';
 import type { CatalogEntry, ComponentVisualState } from './component-catalog';
 import { visualAsset, SPST_COMPONENT_TYPE } from './component-catalog';
+import { LINE_SENSOR, lineReflectance } from './line-sensor';
 import { OwnerServoVisual } from './OwnerServoVisual';
 import { L298nLedOverlay } from './L298nLedOverlay';
 import {
@@ -2436,6 +2437,35 @@ export function ProductionComponentVisual({
         <>
           {entry.familyId === 'piezo' ? (
             <OwnerPiezoVisual asset={asset} width={width} height={height} viewBox={entry.viewBox} />
+          ) : entry.familyId === LINE_SENSOR ? (
+            <svg width={width} height={height} viewBox="0 0 12 43" pointerEvents="none">
+              <image href={asset} width={12} height={43} />
+              <g
+                data-testid="line-sensor-surface"
+                data-reflectance={lineReflectance(component.wiperPosition)}
+              >
+                <rect
+                  x={0.25}
+                  y={38.25}
+                  width={11.5}
+                  height={4.5}
+                  rx={0.85}
+                  fill={`hsl(213 15% ${10 + lineReflectance(component.wiperPosition) * 0.88}%)`}
+                  stroke="#8a9eae"
+                  strokeWidth={0.32}
+                />
+                <text
+                  x={6}
+                  y={41.25}
+                  textAnchor="middle"
+                  fontSize={2.2}
+                  fontWeight={700}
+                  fill={lineReflectance(component.wiperPosition) >= 50 ? '#102032' : '#f8fafc'}
+                >
+                  {lineReflectance(component.wiperPosition)}%
+                </text>
+              </g>
+            </svg>
           ) : entry.key === 'potentiometer' ? (
             <OwnerPotentiometerVisual
               asset={asset}
@@ -2728,7 +2758,7 @@ export function ProductionComponentVisual({
         </g>
       ) : null}
 
-      {entry.key === 'potentiometer' ? (
+      {entry.key === 'potentiometer' && entry.familyId !== LINE_SENSOR ? (
         <g
           data-testid="potentiometer-legacy-vector-contract"
           data-owner-svg-state-angle={potentiometerKnobAngle(component.wiperPosition ?? 0.5)}

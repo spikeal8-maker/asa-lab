@@ -3785,46 +3785,40 @@ function solveElectricalStep(
     logicalNode: nodeIndex,
     physicalNode: physicalNodeIndex,
   };
-  const resolveL298nInputDrive =
+  const inputDrive =
     l298nDevices.length === 0 ? undefined : createL298nInputDriveResolver(l298nDriveContext);
-  const resolveL298nLogicSource =
+  const logicSource =
     l298nDevices.length === 0 ? undefined : createL298nLogicSourceResolver(l298nDriveContext);
-  const l298nConnectedTerminals =
-    l298nDevices.length === 0
-      ? undefined
-      : new Map(
-          l298nDevices.map(
-            ({ component }) =>
-              [
-                component.id,
-                new Set(
-                  terminalsForComponent(component).filter(
-                    (pin) =>
-                      (netlist.terminalsByNode.get(physicalNodeIndex(component, pin))?.length ??
-                        0) > 1,
-                  ),
-                ),
-              ] as const,
-          ),
-        );
+  // Reuse pins, never voltages.
+  const l298nPins = l298nDevices.length
+    ? new Map(
+        l298nDevices.map(({ component }) => {
+          const pins = terminalsForComponent(component);
+          const nodes = pins.map((pin) => physicalNodeIndex(component, pin));
+          const connected = new Set(
+            pins.filter((_, i) => (netlist.terminalsByNode.get(nodes[i]!)?.length ?? 0) > 1),
+          );
+          const driven = inputDrive!(component, pins);
+          return [component.id, { pins, nodes, connected, driven }] as const;
+        }),
+      )
+    : undefined;
   const l298nOperatingPoint = (
     component: SchematicComponent,
     values: number[],
   ): L298nOperatingPoint => {
-    const terminals = terminalsForComponent(component);
+    const { pins, nodes, connected, driven } = l298nPins!.get(component.id)!;
+    const terminalVoltages: Record<string, number> = Object.create(null);
+    for (let i = 0; i < pins.length; i++)
+      terminalVoltages[pins[i]!] = voltageFrom(values, nodes[i]!);
     const held = options.heldStartFailures?.find((e) => e.componentId === component.id);
     return {
       ...(held ? { heldStartInputs: held.inputs } : {}),
-      terminalVoltages: Object.fromEntries(
-        terminals.map((terminal) => [
-          terminal,
-          voltageFrom(values, physicalNodeIndex(component, terminal)),
-        ]),
-      ),
-      drivenTerminals: resolveL298nInputDrive?.(component, terminals) ?? new Set<Terminal>(),
-      connectedTerminals: l298nConnectedTerminals!.get(component.id)!,
+      terminalVoltages,
+      drivenTerminals: driven,
+      connectedTerminals: connected,
       externalLogicSourcePresent:
-        resolveL298nLogicSource?.(component, (other, terminal) =>
+        logicSource?.(component, (other, terminal) =>
           voltageFrom(values, physicalNodeIndex(other, terminal)),
         ) ?? false,
     };
@@ -4345,7 +4339,7 @@ function solveElectricalStep(
   for (const device of l298nDevices) {
     const value = l298nObservations.get(device.componentId)!;
     if (!value.unsupported && !value.motorPowered) {
-      const connected = l298nConnectedTerminals?.get(device.componentId);
+      const connected = l298nPins?.get(device.componentId)?.connected;
       const vs =
         physicalVoltageAt(device.component, '+12V') - physicalVoltageAt(device.component, 'GND');
       if (
@@ -4623,7 +4617,7 @@ function solveElectricalStep(
           l298n &&
           ((l298n.channelA === 'unknown' && (terminal === 'OUT1' || terminal === 'OUT2')) ||
             (l298n.channelB === 'unknown' && (terminal === 'OUT3' || terminal === 'OUT4'))) &&
-          !l298nConnectedTerminals?.get(component.id)?.has(terminal)
+          !l298nPins?.get(component.id)?.connected.has(terminal)
         )
           continue;
         terminalVoltages[terminal] = node === undefined ? 0 : nodes[node]!.voltage;

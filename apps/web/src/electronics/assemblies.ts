@@ -1,9 +1,11 @@
+import { roverBends } from './robot-wiring';
 import type { SchematicDocument, SchematicComponent } from '../api';
 import {
   FOUR_AA_PACKS,
   addComponentToDocument,
   terminalPositionInDocument,
 } from './workbench-document';
+import { rover } from './robot-assembly';
 import { assemblyRouter } from './assembly-routing';
 import { fourDigitAssembly, fourDigitBends } from './four-digit-assembly';
 
@@ -12,7 +14,7 @@ type Part = [
   string,
   number,
   number,
-  Partial<Pick<SchematicComponent, 'value' | 'state' | 'stateProperties' | 'rotation'>>?,
+  Partial<Pick<SchematicComponent, 'value' | 'state' | 'stateProperties' | 'rotation' | 'name'>>?,
 ];
 type Wire = [string, string, string, string, string?];
 export interface Assembly {
@@ -207,6 +209,7 @@ function pairedGearmotors(): Assembly {
 export const assemblies: Assembly[] = [
   fourDigitAssembly(),
   pairedGearmotors(),
+  rover,
   motorAssembly('dc-motor', true),
   motorAssembly('gearmotor', true),
   motorAssembly('vibration-motor', true),
@@ -346,6 +349,15 @@ export function buildAssembly(base: SchematicDocument, recipe: Assembly): Schema
       ...patch,
       stateProperties: { ...component.stateProperties, ...patch?.stateProperties },
     });
+    if (type === 'l298n-motor-driver') {
+      for (const [pin, key] of [
+        ['ENA', 'enaJumperInstalled'],
+        ['ENB', 'enbJumperInstalled'],
+      ] as const) {
+        if (component.stateProperties?.[key] === false && !component.pinIds?.includes(pin))
+          component.pinIds = [...(component.pinIds ?? []), pin];
+      }
+    }
     doc = document;
   }
   const route = assemblyRouter(doc.components);
@@ -359,6 +371,7 @@ export function buildAssembly(base: SchematicDocument, recipe: Assembly): Schema
   function bends(a: string, p: string, b: string, q: string) {
     const start = point(a, p),
       end = point(b, q);
+    if (recipe.id === 'rover') return roverBends(a, p, b, start, end);
     if (recipe.id === 'four-digits') return fourDigitBends(a, p, b, q, start, end);
     if (
       ![

@@ -295,6 +295,7 @@ const OSCILLOSCOPE_MODEL: ElectricalModelDescriptor = {
 };
 
 export const peripheralTerminalsAreOriginal = captureDeviceModelDefinition([
+  MODELS.potentiometer.requiredTerminals,
   MODELS.button.requiredTerminals,
   MODELS.piezo.requiredTerminals,
   L298N_MODEL.requiredTerminals,

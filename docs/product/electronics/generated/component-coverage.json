@@ -6,7 +6,7 @@
     "modelIdentityPath": "contexts/electronics/domain/model-identity.ts",
     "modelIdentitySha256": "63c0da536a3eb7769707a557108eea8d31e2ac5473c5c8656af45c899d0dcc40",
     "modelRegistryPath": "contexts/electronics/domain/model-registry.ts",
-    "modelRegistrySha256": "6fb6a670b2e3e247a22091099b1df28982760177e1a0f5b1604be9aa3a5f2909",
+    "modelRegistrySha256": "24ec8e61c9a71cb1add3627964e80ccd7a8e15e34c6a5525dd9f997aa07a550e",
     "inspectorProfilePath": "apps/web/src/electronics/component-information.ts",
     "inspectorProfileSha256": "703d733155a79817781cd97ca7b9034b4ba315c1479ff6e19901005ad630acd6",
     "helpContentPath": "apps/web/src/electronics/component-help-content.ts",

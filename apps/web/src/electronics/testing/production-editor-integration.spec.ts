@@ -505,7 +505,19 @@ describe('owner SVG integration in the real Electronics document', () => {
     for (const family of families) {
       for (const variant of family.variants) {
         const entry = variant.entry;
-        if (entry.asset) {
+        if (family.familyId === 'line-sensor') {
+          expect(entry).toMatchObject({
+            variantId: 'line-sensor',
+            provenance: 'asa-original',
+            sourceFile: 'line-sensor.ts',
+            sourceOwnerPath: '',
+            runtimePath: '',
+          });
+          expect(entry.asset).toMatch(/^data:image\/svg\+xml;charset=utf-8,%3Csvg%20/);
+          const svg = decodeURIComponent(entry.asset.slice(entry.asset.indexOf(',') + 1));
+          expect(svg).toContain('viewBox="0 0 12 43"');
+          expect(svg).not.toMatch(/<script|<foreignObject|\shref=|\son\w+=/i);
+        } else if (entry.asset) {
           expect(entry.asset, variant.variantId).toMatch(
             /^\/assets\/electronics\/component-database\/components\/.*\.svg$/,
           );
