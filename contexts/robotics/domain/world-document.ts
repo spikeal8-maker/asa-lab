@@ -69,6 +69,11 @@ export interface RoboticsBall extends RoboticsPoint, ObjectRotation {
   readonly restitution: number;
   /** V3: floor rolling resistance and tangential object contact are separate. */
   readonly rollingResistanceCoefficient?: number;
+  readonly slidingFrictionCoefficient?: number;
+  /** Spin torque divided by normal force and radius. */
+  readonly spinResistanceCoefficient?: number;
+  /** I/(m r²), from a uniform sphere to a thin shell. */
+  readonly inertiaFactor?: number;
   readonly contactFrictionCoefficient?: number;
 }
 
@@ -84,6 +89,10 @@ export const MOTOR_LIMITS = {
   freeRpm: { min: 20, max: 450 },
   stallMilliNm: { min: 5, max: 1500 },
 } as const;
+export interface SurfaceTuning {
+  readonly grip?: number;
+  readonly resistance?: number;
+}
 export interface RoboticsPhysicsParameters {
   readonly accuracy: RoboticsPhysicsAccuracy;
   /** Studio motor pair only. Independent of chassis and contact model. */
@@ -110,7 +119,10 @@ export interface RoboticsBodyBase extends RoboticsPose {
   /** Initial distance from Z=0 to the lowest point after rotation. */
   readonly baseHeightMeters?: number;
   readonly heightMeters: number;
+  /** I/(m r²) about the cylinder axis. */
+  readonly inertiaFactor?: number;
   readonly slidingFrictionCoefficient: number;
+  readonly rollingResistanceCoefficient?: number;
   readonly contactFrictionCoefficient: number;
   readonly restitution: number;
 }
@@ -324,6 +336,8 @@ export interface RoboticsWorldDocument {
     readonly visuals?: readonly RoboticsFieldDecoration[];
     readonly bodies?: readonly RoboticsBody[];
     readonly surface?: RoboticsFieldSurface;
+    /** Travels with a saved or exported field, independently of robot calibration. */
+    readonly surfaceTuning?: SurfaceTuning;
     readonly tiles?: { readonly enabled: boolean; readonly sizeMeters: number };
   };
   readonly robot: {
@@ -402,6 +416,24 @@ export const ROBOTICS_FIELD_SURFACES = [
   { id: 'wood', label: 'Деревянное покрытие', resistanceMultiplier: 1, gripMultiplier: 1 },
   { id: 'carpet', label: 'Ковровое покрытие', resistanceMultiplier: 2, gripMultiplier: 1.1 },
 ] as const;
+/** The Studio catalogue sports balls have a thin shell. End caps reduce
+ * the axial inertia of an empty can relative to an open cylindrical shell.
+ * A full can is approximated as a uniform cylinder without fluid slosh. */
+export function objectInertiaFactor(item: RoboticsBall | RoboticsBody) {
+  if (item.inertiaFactor !== undefined) return item.inertiaFactor;
+  const variant = item.appearance?.variantId;
+  if ('kind' in item) return variant?.endsWith('-empty') ? 0.85 : 0.5;
+  return variant?.startsWith('ball-') ? 2 / 3 : 0.4;
+}
+
+export function fieldSurface(surface: RoboticsFieldSurface, tuning?: SurfaceTuning) {
+  const preset = ROBOTICS_FIELD_SURFACES.find((road) => road.id === surface)!;
+  return {
+    gripMultiplier: tuning?.grip ?? preset.gripMultiplier,
+    resistanceMultiplier: tuning?.resistance ?? preset.resistanceMultiplier,
+    gripRatio: (tuning?.grip ?? preset.gripMultiplier) / preset.gripMultiplier,
+  };
+}
 export const ROBOTICS_ACCURACY_PRESETS = [
   { id: 'balanced', label: 'Обычная', substeps: 2, velocityIterations: 10, positionIterations: 6 },
   {
@@ -1046,6 +1078,36 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       restitution: limited(ball.restitution, 'упругость мяча', ROBOTICS_BALL_LIMITS.restitution),
       ...(extended
         ? {
+            ...(ball.slidingFrictionCoefficient === undefined
+              ? {}
+              : {
+                  slidingFrictionCoefficient: bounded(
+                    ball.slidingFrictionCoefficient,
+                    'скольжение мяча',
+                    0,
+                    1,
+                  ),
+                }),
+            ...(ball.spinResistanceCoefficient === undefined
+              ? {}
+              : {
+                  spinResistanceCoefficient: bounded(
+                    ball.spinResistanceCoefficient,
+                    'сопротивление вращению',
+                    0,
+                    1,
+                  ),
+                }),
+            ...(ball.inertiaFactor === undefined
+              ? {}
+              : {
+                  inertiaFactor: bounded(
+                    ball.inertiaFactor,
+                    'коэффициент инерции мяча',
+                    0.4,
+                    2 / 3,
+                  ),
+                }),
             rollingResistanceCoefficient: limited(
               ball.rollingResistanceCoefficient ?? 0.02,
               'сопротивление качению',
@@ -1326,6 +1388,21 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
           return {
             ...common,
             kind: 'can',
+            ...(body.inertiaFactor === undefined
+              ? {}
+              : {
+                  inertiaFactor: bounded(body.inertiaFactor, 'коэффициент инерции банки', 0.5, 1),
+                }),
+            ...(body.rollingResistanceCoefficient === undefined
+              ? {}
+              : {
+                  rollingResistanceCoefficient: bounded(
+                    body.rollingResistanceCoefficient,
+                    'качение банки',
+                    0,
+                    1,
+                  ),
+                }),
             radiusMeters: limited(
               body.radiusMeters,
               'радиус банки',
@@ -1423,7 +1500,21 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       throw new Error('Неизвестное покрытие поля.');
     const tiles = record(field.tiles, 'плитки');
     if (typeof tiles.enabled !== 'boolean') throw new Error('Некорректная видимость плиток.');
+    const tuning =
+      field.surfaceTuning === undefined ? undefined : record(field.surfaceTuning, 'покрытие поля');
     extraField = {
+      ...(tuning
+        ? {
+            surfaceTuning: {
+              ...(tuning.grip === undefined
+                ? {}
+                : { grip: bounded(tuning.grip, 'сцепление покрытия', 0, 2) }),
+              ...(tuning.resistance === undefined
+                ? {}
+                : { resistance: bounded(tuning.resistance, 'сопротивление покрытия', 0, 4) }),
+            },
+          }
+        : {}),
       bodies: bodies.map((body) => restoreRampContact(obstacles, body)),
       surface: field.surface as RoboticsFieldSurface,
       tiles: {

@@ -97,11 +97,27 @@ describe('Studio spatial contact and storage', () => {
     expect(Math.abs(vertical(upper.spatial!.rotation))).toBeLessThan(0.1);
   });
   it('transfers EV3 impact into a real change of attitude, including pitch or roll', () => {
-    // On centre the raised fork supports the second level. Strike the
-    // bottom cube with the outboard sensor housing, clear of the tines.
+    // A rough stack now transmits the load of both upper cubes. Check
+    // that the original glancing blow can carry the full stack sideways.
     const source = tower();
-    const impact = run(
+    const together = run(
       { ...source, initialPose: { ...source.initialPose, yMeters: 0.58 } },
+      1800,
+      150,
+    );
+    expect(together.bodies![0]!.yMeters).toBeLessThan(0.35);
+    expect(together.bodies![2]!.spatial!.centerZMeters).toBeCloseTo(0.15, 3);
+    // Slip the two polished upper cubes off the lower one with a direct
+    // strike to the sensor housing. Preserve the impact and tipping bounds.
+    const bodies = source.field.bodies.map((item, i) =>
+      i === 0 ? item : { ...item, contactFrictionCoefficient: 0.05 },
+    );
+    const impact = run(
+      {
+        ...source,
+        field: { ...source.field, bodies },
+        initialPose: { ...source.initialPose, yMeters: 0.575 },
+      },
       1800,
       150,
     );

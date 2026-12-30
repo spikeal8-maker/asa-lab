@@ -9,6 +9,7 @@ import {
   ContactMaterial,
   ConvexPolyhedron,
   Cylinder,
+  Equation,
   FrictionEquation,
   GSSolver,
   Material,
@@ -28,7 +29,8 @@ import {
   type StudioChassis,
 } from './studio-actuators.js';
 import {
-  ROBOTICS_FIELD_SURFACES,
+  fieldSurface,
+  objectInertiaFactor,
   type RoboticsWorldV3Document,
   type RoboticsBody,
 } from './world-document.js';
@@ -43,6 +45,7 @@ import type { RoboticsMechanicalSnapshot } from './world-physics-planck.js';
 // scale this keeps solver noise alive until even a centred tower slides.
 // Require a quiet period in metres at the centre AND at the outer edge.
 class StudioBody extends Body {
+  round?: { radius: number; can: boolean; rolling: number; spin: number };
   private quietSince: number | undefined;
   drivenContact() {
     this.quietSince = undefined;
@@ -52,7 +55,7 @@ class StudioBody extends Body {
     if (
       !this.allowSleep ||
       this.sleepState === Body.SLEEPING ||
-      this.velocity.length() > 0.012 ||
+      this.velocity.length() > (this.round ? 0.001 : 0.012) ||
       this.angularVelocity.length() * this.boundingRadius > 0.035
     ) {
       this.quietSince = undefined;
@@ -70,10 +73,10 @@ const g = 9.81;
 // In Cannon GS the multiplier is published only after the last iteration.
 // Track the live impulses instead, so a corner can only resist sliding
 // while it actually bears weight, even during an impact or a rollover.
-class DeckTangent extends FrictionEquation {
+class ContactTangent extends FrictionEquation {
   impulse = 0;
   constructor(
-    readonly contact: DeckContact,
+    readonly contact: LoadedContact,
     dt: number,
   ) {
     super(contact.bi, contact.bj, 0);
@@ -94,10 +97,10 @@ class DeckTangent extends FrictionEquation {
     this.impulse += delta;
   }
 }
-class DeckContact extends ContactEquation {
+class LoadedContact extends ContactEquation {
   impulse = 0;
-  readonly along: DeckTangent;
-  readonly across: DeckTangent;
+  readonly along: ContactTangent;
+  readonly across: ContactTangent;
   constructor(
     readonly source: ContactEquation,
     readonly mu: number,
@@ -108,23 +111,108 @@ class DeckContact extends ContactEquation {
     this.rj = source.rj;
     this.ni = source.ni;
     this.restitution = source.restitution;
-    // Estimated local frame stiffness: 5 N indents a cover by 25 µm.
-    // A perfectly rigid shell chatters between adjacent support points.
-    this.setSpookParams(200000, 4, dt);
-    this.along = new DeckTangent(this, dt);
-    this.across = new DeckTangent(this, dt);
+    this.a = source.a;
+    this.b = source.b;
+    this.eps = source.eps;
+    this.along = new ContactTangent(this, dt);
+    this.across = new ContactTangent(this, dt);
     const a = source.bi.getVelocityAtWorldPoint(source.bi.position.vadd(source.ri), new Vec3());
     const b = source.bj.getVelocityAtWorldPoint(source.bj.position.vadd(source.rj), new Vec3());
     const t = this.along.t;
     a.vsub(b, t);
-    t.addScaledVector(-t.dot(this.ni), this.ni, t);
-    if (t.normalize() > 1e-8) this.ni.cross(t, this.across.t);
-    else this.ni.tangents(t, this.across.t);
+    tangents(this.ni, t, this.across.t);
   }
   override addToWlambda(delta: number) {
     super.addToWlambda(delta);
     this.impulse += delta;
   }
+}
+function tangents(n: Vec3, along: Vec3, across: Vec3) {
+  along.addScaledVector(-along.dot(n), n, along);
+  if (along.normalize() < 1e-8) {
+    n.tangents(along, across);
+    along.normalize();
+  }
+  n.cross(along, across);
+}
+
+// Rolling and spin resistance are moments. The lever is in metres and the
+// normal impulse is updated as the solver distributes the load over the patch.
+class ContactMoment extends Equation {
+  impulse = 0;
+  other?: ContactMoment;
+  constructor(
+    readonly contact: LoadedContact,
+    axis: Vec3,
+    readonly lever: number,
+    dt: number,
+  ) {
+    super(contact.bi, contact.bj, 0, 0);
+    axis.negate(this.jacobianElementA.rotational);
+    this.jacobianElementB.rotational.copy(axis);
+    this.setSpookParams(1e8, 3, dt);
+  }
+  override computeB(dt: number) {
+    return -this.computeGW() * this.b - dt * this.computeGiMf();
+  }
+  override computeGiMGt() {
+    // Cannon assumes unit linear Jacobians. This row is a pure couple.
+    return super.computeGiMGt() - this.bi.invMassSolve - this.bj.invMassSolve;
+  }
+  override computeGWlambda() {
+    const limit = this.lever * this.contact.impulse;
+    this.maxForce = this.other
+      ? Math.sqrt(Math.max(0, limit ** 2 - this.other.impulse ** 2))
+      : limit;
+    this.minForce = -this.maxForce;
+    return super.computeGWlambda();
+  }
+  override addToWlambda(delta: number) {
+    super.addToWlambda(delta);
+    this.impulse += delta;
+  }
+}
+
+// On the side of a can the actual point of support follows the circular
+// cross-section continuously. A polygon vertex would act as a wheel chock.
+function sideContact(c: ContactEquation, body: StudioBody) {
+  if (!body.round?.can) return;
+  const axis = body.vectorToWorldFrame(Z);
+  const tilt = c.ni.dot(axis);
+  if (Math.abs(tilt) > 0.02) return;
+  const offset = body === c.bi ? c.ri : c.rj;
+  const axial = offset.dot(axis);
+  const radial = c.ni.addScaledVector(-tilt, axis);
+  radial.normalize();
+  radial.scale(body === c.bi ? body.round.radius : -body.round.radius, offset);
+  offset.addScaledVector(axial, axis, offset);
+  return axis;
+}
+function resistRotation(
+  solver: GSSolver,
+  c: LoadedContact,
+  body: StudioBody,
+  axis: Vec3 | undefined,
+  factor: number,
+  dt: number,
+) {
+  const round = body.round;
+  if (!round || (round.can && !axis)) return;
+  const roll = round.radius * round.rolling * factor;
+  if (roll > 0 && axis) solver.addEquation(new ContactMoment(c, axis, roll, dt));
+  else if (roll > 0) {
+    const a = c.bi.angularVelocity.vsub(c.bj.angularVelocity),
+      b = new Vec3();
+    tangents(c.ni, a, b);
+    const along = new ContactMoment(c, a, roll, dt);
+    const across = new ContactMoment(c, b, roll, dt);
+    along.other = across;
+    across.other = along;
+    solver.addEquation(along);
+    solver.addEquation(across);
+  }
+  const spin = round.radius * Math.min(c.mu, round.spin * factor);
+  if (spin > 0) solver.addEquation(new ContactMoment(c, c.ni, spin, dt));
 }
 const Z = new Vec3(0, 0, 1);
 const pitch = new Quaternion().setFromAxisAngle(new Vec3(1, 0, 0), Math.PI / 2);
@@ -163,6 +251,7 @@ export function createSpatialPhysics(
   arm = false,
   assembly?: import('./studio-dynamics.js').DriveAssembly,
   point?: DrivePoint,
+  ev3S2 = true,
 ) {
   let contactAudio: RoboticsWorldState['contactAudio'];
   let impactJ = 0,
@@ -170,42 +259,42 @@ export function createSpatialPhysics(
   const approach: number[] = [];
   class ImpulseSolver extends GSSolver {
     override solve(dt: number, world: World) {
-      // Cannon's GS solver clamps impulses before converting them to N.
-      // Contact friction starts as mu*m*g in N for each tangent. Split the
-      // impulse budget over contact points on each pair of surfaces.
-      const count = new Map<number, number>();
-      const pair = (eq: World['frictionEquations'][number]) =>
-        Math.min(eq.bi.index, eq.bj.index) * world.bodies.length +
-        Math.max(eq.bi.index, eq.bj.index);
-      for (const eq of world.frictionEquations)
-        count.set(pair(eq), (count.get(pair(eq)) ?? 0) + 0.5);
-      for (const eq of world.frictionEquations) {
-        const scale = dt / count.get(pair(eq))!;
-        eq.maxForce *= scale;
-        eq.minForce *= scale;
-      }
-      // The generic chassis/road material has no sliding drag because
-      // working tyres and the caster already have a separate drive law.
-      const sliding: DeckContact[] = [];
-      if (!arm) {
-        const up = chassis.vectorToWorldFrame(Z);
-        for (const c of world.contacts) {
-          if (!c.enabled) continue;
-          if (driveModel.treads.has(c.si) || driveModel.treads.has(c.sj))
-            c.setSpookParams(driveModel.radial, 3, dt);
-          if (
-            !((c.bi === chassis && deck.has(c.bj)) || (c.bj === chassis && deck.has(c.bi))) ||
-            driveModel.isRolling(c, up)
-          )
-            continue;
-          const index = this.equations.indexOf(c);
-          if (index < 0) continue;
-          const contact = new DeckContact(c, 0.35 * surface.gripMultiplier, dt);
-          this.equations[index] = contact;
-          this.addEquation(contact.along);
-          this.addEquation(contact.across);
-          sliding.push(contact);
+      // Replace the default m*g rows with a single circular friction budget
+      // per patch, proportional to its actual normal impulse.
+      if (world.frictionEquations.length)
+        this.equations = this.equations.filter((row) => !(row instanceof FrictionEquation));
+      const sliding: LoadedContact[] = [];
+      const up = chassis.vectorToWorldFrame(Z);
+      const indices = new Map(this.equations.map((row, i) => [row, i]));
+      for (const c of world.contacts) {
+        if (!c.enabled) continue;
+        if (driveModel.treads.has(c.si) || driveModel.treads.has(c.sj))
+          c.setSpookParams(driveModel.radial, 3, dt);
+        const load = deck.has(c.bi) ? c.bj : deck.has(c.bj) ? c.bi : undefined;
+        const cargo = load ?? (isSupport(c.bi) ? c.bj : isSupport(c.bj) ? c.bi : undefined);
+        const axis = cargo instanceof StudioBody ? sideContact(c, cargo) : undefined;
+        const { bi, bj } = c;
+        const pair =
+          bi.material && bj.material && world.getContactMaterial(bi.material, bj.material);
+        let mu = (pair ?? world.defaultContactMaterial).friction;
+        // The drive law also handles rolling on a box or a moving platform.
+        // Adding dry sliding friction here would brake the wheel twice.
+        if ((bi === chassis || bj === chassis) && driveModel.isRolling(c, up)) continue;
+        if (load === chassis) {
+          mu = 0.35 * surface.gripMultiplier;
+          // Estimated frame stiffness: 5 N indents a cover by 25 µm.
+          c.setSpookParams(200000, 4, dt);
         }
+        if (mu <= 0) continue;
+        const index = indices.get(c);
+        if (index === undefined) continue;
+        const contact = new LoadedContact(c, mu, dt);
+        this.equations[index] = contact;
+        this.addEquation(contact.along);
+        this.addEquation(contact.across);
+        if (cargo instanceof StudioBody && cargo.round)
+          resistRotation(this, contact, cargo, axis, load ? surface.resistanceMultiplier : 1, dt);
+        sliding.push(contact);
       }
       // Measure approach before the solver removes the normal velocity.
       // Resting weight and sustained pressure at a stop are not impacts.
@@ -228,11 +317,6 @@ export function createSpatialPhysics(
           const slip = eq.computeGW();
           if (Math.abs(slip) > 0.025) slidingW += Math.max(0, -slip * eq.multiplier);
         }
-      for (const eq of world.frictionEquations) {
-        if (!eq.enabled || !eq.multiplier) continue;
-        const slip = eq.computeGW();
-        if (Math.abs(slip) > 0.025) slidingW += Math.max(0, -slip * eq.multiplier);
-      }
       slideW = Math.max(slideW, slidingW);
       held?.joint.project(dt);
       manipulator?.project(dt);
@@ -241,17 +325,20 @@ export function createSpatialPhysics(
   }
   const solver = new ImpulseSolver();
   const precise = source.physics.accuracy === 'precise';
-  solver.iterations = precise ? 36 : 18;
+  // Stacks transfer the normal load across multiple moving surfaces.
+  // Allow the extra tangential rows to converge before testing for rest.
+  solver.iterations = precise ? 36 : source.field.bodies.length > 1 ? 24 : 18;
   solver.tolerance = 1e-8;
   const engine = new World({ gravity: vector(0, 0, -g), allowSleep: true, solver });
   const ground = new Material();
   const floor = new Body({ material: ground, shape: new Plane(), collisionFilterMask: 1 });
   engine.addBody(floor);
-  const surface = ROBOTICS_FIELD_SURFACES.find((s) => s.id === source.field.surface)!;
+  const surface = fieldSurface(source.field.surface, source.field.surfaceTuning);
   const { field, robot, initialPose: p } = source;
   const { widthMeters: w, heightMeters: h } = field;
   const deck = new Set([floor]);
   const walls = new Material();
+  const isSupport = (b: Body) => b.material === walls || (b instanceof StudioBody && !b.round);
   function fixed(
     x: number,
     y: number,
@@ -340,7 +427,7 @@ export function createSpatialPhysics(
       material: material(
         contact,
         item.restitution,
-        ball ? contact : item.slidingFrictionCoefficient * surface.resistanceMultiplier,
+        (item.slidingFrictionCoefficient ?? contact) * surface.gripMultiplier,
       ),
       sleepSpeedLimit: 0.012,
       sleepTimeLimit: 0.28,
@@ -348,12 +435,29 @@ export function createSpatialPhysics(
       angularDamping: 0.012,
     });
     body.addShape(shape, vector(), !box && !ball ? pitch : undefined);
-    // Body.updateMassProperties approximates every shape by its bounding box.
-    // Use the sphere's own I = 2mr²/5 for rolling and tangential impulses.
-    if (shape instanceof Sphere && body.mass > 0) {
-      shape.calculateLocalInertia(body.mass, body.inertia);
-      const inverse = 1 / body.inertia.x;
-      body.invInertia.set(inverse, inverse, inverse);
+    // Use the object's own axes. Inertia derived from a world-aligned
+    // bounding box would change merely by turning a box on the field.
+    if (body.mass > 0) {
+      const m = body.mass;
+      if ('radiusMeters' in item) {
+        const radius = item.radiusMeters;
+        body.round = {
+          radius,
+          can: !ball,
+          rolling: item.rollingResistanceCoefficient ?? (ball ? 0.02 : 0.002),
+          spin: ball ? (item.spinResistanceCoefficient ?? 0.01) : 0,
+        };
+        const axial = m * radius ** 2 * objectInertiaFactor(item);
+        const transverse = ball ? axial : axial / 2 + (m * height ** 2) / 12;
+        body.inertia.set(transverse, transverse, axial);
+      } else {
+        const w = item.widthMeters,
+          d = item.depthMeters;
+        body.inertia.set(d * d + height * height, w * w + height * height, w * w + d * d);
+        body.inertia.scale(m / 12, body.inertia);
+      }
+      const { x, y, z } = body.inertia;
+      body.invInertia.set(1 / x, 1 / y, 1 / z);
       body.updateInertiaWorld(true);
     }
     engine.addBody(body);
@@ -362,18 +466,17 @@ export function createSpatialPhysics(
   const bodies = [...field.bodies].sort(byId),
     balls = [...field.balls].sort(byId);
   for (const item of [...bodies, ...balls].sort(byId)) add(item);
-  const driveModel = buildDrive(source, model, engine, material(0.35, 0, 0), assembly, point);
+  const driveModel = buildDrive(
+    source,
+    model,
+    engine,
+    material(0.35, 0, 0),
+    assembly,
+    point,
+    ev3S2,
+  );
   const { chassis, halfZ, axle, actuate, observe, updateFork } = driveModel;
   if (arm) engine.removeBody(chassis);
-  function supportNormal(body: Body) {
-    const sum = vector();
-    for (const c of engine.contacts) {
-      if (!c.enabled || c.multiplier <= 0) continue;
-      const sign = c.bi === body && deck.has(c.bj) ? -1 : c.bj === body && deck.has(c.bi) ? 1 : 0;
-      if (sign * c.ni.z > 1e-6) sum.addScaledVector(sign * c.multiplier, c.ni, sum);
-    }
-    return sum.normalize() > 0 ? sum : undefined;
-  }
   let drive: DriveSample | undefined;
   let degrees = EV3_PARK,
     target = EV3_PARK,
@@ -682,26 +785,6 @@ export function createSpatialPhysics(
             ...observe(dt),
             ...(fork ? { lift: fork } : {}),
           };
-        for (const spec of balls) {
-          const body = objects.get(spec.id)!;
-          if (body.sleepState === Body.SLEEPING || !spec.rollingResistanceCoefficient) continue;
-          const normal = supportNormal(body);
-          if (!normal) continue;
-          // Rolling loss acts along the support, without damping rebound or spin about its normal.
-          const lateral = (u: Vec3) => u.addScaledVector(-u.dot(normal), normal);
-          const tangent = lateral(body.velocity),
-            speed = tangent.length();
-          if (speed < 1e-10) continue;
-          const loss =
-            spec.rollingResistanceCoefficient * surface.resistanceMultiplier * g * normal.z * dt;
-          const change = -Math.min(1, loss / speed);
-          body.velocity.addScaledVector(change, tangent, body.velocity);
-          body.angularVelocity.addScaledVector(
-            change,
-            lateral(body.angularVelocity),
-            body.angularVelocity,
-          );
-        }
       }
       // Use physical time and a short peak hold, independent of RAF and
       // solver subdivisions. Replace records so earlier snapshots stay immutable.

@@ -15,7 +15,7 @@ import { terrainHeight } from './world-terrain.js';
 import { World, Vec2, Box, Circle, MotorJoint, type Body } from 'planck';
 import {
   ROBOTICS_ACCURACY_PRESETS,
-  ROBOTICS_FIELD_SURFACES,
+  fieldSurface,
   usesAssemblyMass,
   type RoboticsWorldV3Document,
 } from './world-document.js';
@@ -63,7 +63,7 @@ export function createPlanckRoboticsPhysics(
   // A joint's connected-body exclusion must never exclude boundary/wall fixtures.
   const frictionAnchor = engine.createBody();
   const brakes = new Map<Body, { joint: MotorJoint; force: number; torque: number }>();
-  const surface = ROBOTICS_FIELD_SURFACES.find((item) => item.id === source.field.surface)!;
+  const surface = fieldSurface(source.field.surface, source.field.surfaceTuning);
   const friction = point?.grip ?? source.physics.tireFrictionCoefficient * surface.gripMultiplier;
   const accuracy = ROBOTICS_ACCURACY_PRESETS.find((item) => item.id === source.physics.accuracy)!;
   let parkedEnvelope: import('planck').Fixture | undefined;
@@ -145,7 +145,11 @@ export function createPlanckRoboticsPhysics(
         I: (spherical ? 0.4 : 1) * mass * radius ** 2 * SCALE ** 2,
       });
     if (resistance > 0) {
-      const force = resistance * surface.resistanceMultiplier * mass * GRAVITY;
+      const force =
+        resistance *
+        (spherical ? surface.resistanceMultiplier : surface.gripMultiplier) *
+        mass *
+        GRAVITY;
       const contactRadius = radius === null ? Math.hypot(width, depth) / 3 : (radius * 2) / 3;
       // Zero bias means no position spring. Planck 1.4.2 FrictionJoint aliases oldImpulse;
       // its supported MotorJoint equivalent copies it and resolves static resistance correctly.

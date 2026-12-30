@@ -15,6 +15,8 @@ import {
   PlaneGeometry,
   Scene,
 } from 'three';
+import { createFieldTrail } from '../studio-field-trail';
+import { createRoboticsWorldState, createStudioEmptyField } from '../world';
 import { StudioCpuRenderer, studioRenderer } from '../studio-3d-renderer';
 
 function target() {
@@ -43,6 +45,75 @@ function target() {
 }
 
 describe('Studio software 3D', () => {
+  it.each([
+    new OrthographicCamera(-0.5, 0.5, 0.5, -0.5, 0.01, 5),
+    new PerspectiveCamera(28, 1, 0.01, 5),
+  ])('keeps subpixel samples visible on a deck but not through it in $type', (camera) => {
+    const { renderer, pixel } = target();
+    const scene = new Scene();
+    const path = createFieldTrail([], 0.004);
+    const deck = new Mesh(
+      new BoxGeometry(0.38, 0.4, 0.08),
+      new MeshBasicMaterial({ color: 0xff0000 }),
+    );
+    deck.position.z = 0.16;
+    scene.add(path.group, deck);
+    camera.position.z = 2;
+    const base = createRoboticsWorldState(createStudioEmptyField());
+    function paint(surfaceZMeters: number) {
+      const trail = Array.from({ length: 161 }, (_, n) => ({
+        xMeters: -0.4 + n * 0.005,
+        yMeters: 0,
+        headingRadians: 0,
+        surfaceZMeters,
+      }));
+      path.update({ ...base, trail }, true);
+      path.prepare(camera, 64, 64);
+      renderer.render(scene, camera);
+    }
+    paint(0);
+    // The line reaches the left edge of the bridge and disappears underneath.
+    for (let x = 12; x < 18; x++) expect(pixel(x, 32)[2]).toBeGreaterThan(170);
+    expect(pixel(32, 32)).toEqual([255, 0, 0, 255]);
+    paint(0.2);
+    for (let x = 24; x < 40; x++) expect(pixel(x, 32)[2]).toBeGreaterThan(170);
+    path.update(undefined, false);
+    renderer.render(scene, camera);
+    expect(pixel(32, 32)).toEqual([255, 0, 0, 255]);
+    renderer.dispose();
+  });
+
+  it('keeps pen lifts and changes between disconnected decks separate', () => {
+    const trace = createFieldTrail([], 0.004);
+    const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 10);
+    camera.position.z = 2;
+    const state = createRoboticsWorldState(createStudioEmptyField());
+    const trail = [0, 0, 0.15, 0.15].map((surfaceZMeters, i) => ({
+      xMeters: i * 0.005,
+      yMeters: 0,
+      headingRadians: 0,
+      surfaceZMeters,
+    }));
+    const line = trace.group.getObjectByName('robot-motion-trace') as Mesh;
+    trace.update({ ...state, trail }, true);
+    expect(line.geometry.drawRange.count).toBe(12);
+    trace.update(
+      {
+        ...state,
+        penTrace: true,
+        trail: trail.map((p, i) => ({
+          ...p,
+          surfaceZMeters: 0.08,
+          ...(i === 2 ? { penStart: true as const } : {}),
+        })),
+      },
+      true,
+    );
+    trace.prepare(camera, 360, 360);
+    expect(line.geometry.drawRange.count).toBe(12);
+    expect(line.geometry.getAttribute('position').getZ(6)).toBeCloseTo(0.084, 7);
+  });
+
   it('switches on missing or rejected WebGL and fails explicitly if both contexts are blocked', () => {
     const { canvas, context } = target();
     delete canvas.dataset.studioRenderer;

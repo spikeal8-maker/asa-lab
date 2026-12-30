@@ -270,12 +270,13 @@ export async function checkFieldItems(p) {
           await card.waitFor({ state: 'hidden', timeout: 3500 });
         }
         if (tab === 'objects') {
+          // The same locations on the 5 m square, in Studio's centred frame.
           for (const id of ['ball-football-5', 'ramp-30', 'hill-30']) {
             await open();
             await click(area.locator('[data-robotics-palette-tool="' + id + '"]'));
             await click(controls('Увеличить карточку'));
-            await set('X, см', 50);
-            await set('Y, см', 85);
+            await set('X, см', -200);
+            await set('Y, см', 165);
             const axis = controls('Ось точного поворота');
             for (const [direction, angle] of [
               ['X', 17],
@@ -308,8 +309,8 @@ export async function checkFieldItems(p) {
             // A world X quarter turn after yaw also changes pitch and heading.
             await axis.selectOption('Y');
             assert.notEqual(Number(await controls('Угол, °').inputValue()), -24);
-            assert.equal(Number(await controls('X, см').inputValue()), 50);
-            assert.equal(Number(await controls('Y, см').inputValue()), 85);
+            assert.equal(Number(await controls('X, см').inputValue()), -200);
+            assert.equal(Number(await controls('Y, см').inputValue()), 165);
             await click(controls('Защитить от случайного перемещения'));
             await controls('Разблокировать редактирование').waitFor();
             for (const direction of ['X', 'Y', 'Z'])
@@ -323,8 +324,8 @@ export async function checkFieldItems(p) {
           await open();
           await click(area.locator('[data-robotics-palette-tool="ball-football-5"]'));
           await click(controls('Увеличить карточку'));
-          await set('X, см', 230);
-          await set('Y, см', 185);
+          await set('X, см', -20);
+          await set('Y, см', 65);
           await click(card.locator('.studio-place-object'));
           await controls('Убрать с поля').waitFor();
           await click(p.getByRole('button', { name: 'Повернуть предмет', exact: true }).first());
@@ -398,14 +399,14 @@ export async function checkFieldItems(p) {
           await open();
           await click(area.locator('[data-robotics-palette-tool="ramp-30"]'));
           await click(controls('Увеличить карточку'));
-          await set('X, см', 5);
-          await set('Y, см', 80);
+          await set('X, см', -245);
+          await set('Y, см', 170);
           await controls('Ось точного поворота').selectOption('Y');
           await set('Угол, °', 90);
           await click(card.locator('.studio-place-object'));
           await controls('Убрать с поля').waitFor();
           await click(controls('Увеличить карточку'));
-          assert.equal(Number(await controls('X, см').inputValue()), 5);
+          assert.equal(Number(await controls('X, см').inputValue()), -245);
           await controls('Ось точного поворота').selectOption('Y');
           await expectAngle(90);
           await click(controls('Убрать с поля'));
@@ -413,8 +414,8 @@ export async function checkFieldItems(p) {
           await open();
           await click(area.locator('[data-robotics-palette-tool="can-330-empty"]'));
           await click(controls('Увеличить карточку'));
-          await set('X, см', 41.2);
-          await set('Y, см', 80.1);
+          await set('X, см', -208.8);
+          await set('Y, см', 169.9);
           await controls('Ось точного поворота').selectOption('X');
           await set('Угол, °', 31);
           await click(card.locator('.studio-place-object'));
@@ -423,15 +424,15 @@ export async function checkFieldItems(p) {
           await variant.selectOption('can-500-full');
           assert.equal(Number(await controls('Масса, г').inputValue()), 517);
           for (const [name, n] of [
-            ['X, см', 41.2],
-            ['Y, см', 80.1],
+            ['X, см', -208.8],
+            ['Y, см', 169.9],
           ])
             assert.equal(Number(await controls(name).inputValue()), n);
           await controls('Ось точного поворота').selectOption('X');
           assert.equal(Number(await controls('Угол, °').inputValue()), 31);
           await controls('Расчёт массы').selectOption('manual');
           await set('Масса, г', 456);
-          await set('X, см', 42.3);
+          await set('X, см', -207.7);
           assert.equal(Number(await controls('Масса, г').inputValue()), 456);
           await click(controls('Защитить от случайного перемещения'));
           await controls('Разблокировать редактирование').waitFor();

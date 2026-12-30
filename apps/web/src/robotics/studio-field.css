@@ -2079,3 +2079,50 @@
   line-height: 1.35;
   align-self: center;
 }
+
+.studio-v29 .studio-field-options .studio-road label {
+  white-space: normal;
+}
+.studio-v29 .studio-field-options .studio-road .studio-field-metric {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+}
+.studio-v29 .studio-field-options .studio-road button {
+  height: auto;
+  min-height: 30px;
+  padding: 4px 8px;
+  white-space: normal;
+}
+.studio-v29 .studio-finish-row button[aria-pressed='true'] {
+  outline: 2px solid #4965ec;
+  outline-offset: 1px;
+}
+.studio-v29 .studio-load-readout {
+  padding: 8px 10px;
+  background: #f2f6ff;
+  border-radius: 8px;
+  border: 1px solid #d5deed;
+}
+.studio-v29 .studio-load-readout dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+  margin: 6px 0 0;
+}
+.studio-v29 .studio-load-readout dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (pointer: coarse) {
+  .studio-v29
+    .studio-field-options
+    :is(
+      .studio-road input,
+      .studio-road button,
+      .studio-finish-row button,
+      .studio-drive-settings select
+    ) {
+    min-height: 36px;
+  }
+}

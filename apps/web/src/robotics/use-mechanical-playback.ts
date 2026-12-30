@@ -23,7 +23,7 @@ import {
   usesStudioPing,
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
-import { ROBOTICS_FIELD_SURFACES, usesAssemblyMass } from '@asa-lab/robotics/world-document';
+import { fieldSurface, usesAssemblyMass } from '@asa-lab/robotics/world-document';
 import { createJointDrive, createRoboticsRuntime } from '@asa-lab/robotics/runtime';
 import { studioLineProbe } from './studio-line-probe';
 import { sampleEv3Floor } from './studio-ev3-preview';
@@ -152,7 +152,12 @@ export function createPusherSession(
     project.world,
     project.world.physicsProfile === 'rigid-body-3d-v1' ? 'user' : undefined,
     poweredChassis(project),
-    assemblyPoint(assembly, project.world.physics, project.world.field.surface),
+    assemblyPoint(
+      assembly,
+      project.world.physics,
+      project.world.field.surface,
+      project.world.field.surfaceTuning,
+    ),
   ));
   if (!runtime.sweepUpperServo) throw new Error('Откройте поле с расширенной физикой.');
   let shown = experiment.shown ?? assembly;
@@ -329,7 +334,12 @@ export function createMechanicalSession(
       if (!value) throw Error('Для этой программы установите датчик линии № ' + (index + 1) + '.');
       return value;
     };
-    const point = assemblyPoint(assembly, world.physics, world.field.surface);
+    const point = assemblyPoint(
+      assembly,
+      world.physics,
+      world.field.surface,
+      world.field.surfaceTuning,
+    );
     const runtime =
       experiment.runtime ??
       createRoboticsRuntime(
@@ -337,6 +347,7 @@ export function createMechanicalSession(
         model === 'ev3' || model === 'round' || model === 'user' ? model : undefined,
         dynamics,
         point,
+        assembly.ev3S2,
       );
     if (!arm) experiment.runtime = runtime;
     let liftCommand: number | undefined;
@@ -374,8 +385,8 @@ export function createMechanicalSession(
             world.physics.driveMode === 'ideal',
             point
               ? point.rolling / 0.025
-              : (ROBOTICS_FIELD_SURFACES.find((s) => s.id === world.field.surface)
-                  ?.resistanceMultiplier ?? 1),
+              : fieldSurface(world.field.surface ?? 'wood', world.field.surfaceTuning)
+                  .resistanceMultiplier,
             point ?? world.physics.motors?.[model],
             !!point && !point.legacy,
           )

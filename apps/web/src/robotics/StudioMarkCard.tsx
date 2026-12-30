@@ -1,3 +1,4 @@
+import { studioAxis } from './studio-field-frame';
 import { useState } from 'react';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { StudioIcon } from './StudioIcon';
@@ -7,6 +8,7 @@ import { transformTile, type FieldMarking } from './studio-marking';
 import type { RoboticsFieldDecoration } from '@asa-lab/robotics/world-document';
 
 export function StudioMarkCard({
+  field,
   tileSize,
   onPlace,
   marking,
@@ -19,6 +21,7 @@ export function StudioMarkCard({
   onRemove,
   onRotate,
 }: {
+  field: { widthMeters: number; heightMeters: number };
   tileSize: number;
   onPlace?: () => void;
   marking: FieldMarking;
@@ -255,12 +258,16 @@ export function StudioMarkCard({
                     <RoboticsNumberField
                       key={key}
                       label={i ? 'Y, см' : 'X, см'}
-                      min={0}
-                      max={1200}
+                      min={studioAxis(field, key).min}
+                      max={studioAxis(field, key).max}
                       step={0.1}
                       disabled={locked}
-                      value={first.groupPivot![key] * 100}
-                      onCommit={(v) => resize({ center: { ...first.groupPivot!, [key]: v / 100 } })}
+                      value={studioAxis(field, key).read(first.groupPivot![key])}
+                      onCommit={(v) =>
+                        resize({
+                          center: { ...first.groupPivot!, [key]: studioAxis(field, key).write(v) },
+                        })
+                      }
                     />
                   ))}
                   <RoboticsNumberField

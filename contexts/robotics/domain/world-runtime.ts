@@ -4,6 +4,7 @@ import { crossCourse } from './world-course.js';
 import { isRoboticsWorldV3, type RoboticsWorldDocument } from './world-document.js';
 import {
   advanceRoboticsWorld,
+  drawingSurface,
   createRoboticsWorldState,
   parseRoboticsWorldDocument,
   ROBOTICS_PHYSICS_LIMITS,
@@ -31,6 +32,7 @@ export function createRoboticsRuntime(
   model?: import('./studio-actuators.js').StudioChassis,
   assembly?: import('./studio-dynamics.js').DriveAssembly,
   point?: DrivePoint,
+  ev3S2 = true,
 ): RoboticsRuntime {
   const parsed = parseRoboticsWorldDocument(input);
   if (!parsed.ok) throw new Error(parsed.message);
@@ -55,7 +57,7 @@ export function createRoboticsRuntime(
     };
   const physics =
     world.physicsProfile === 'rigid-body-3d-v1'
-      ? createSpatialPhysics(world, model, false, assembly, point)
+      ? createSpatialPhysics(world, model, false, assembly, point, ev3S2)
       : createPlanckRoboticsPhysics(world, model, assembly, point);
   if (world.physicsProfile === 'rigid-body-3d-v1') state = { ...state, ...physics.read() };
   // Keep the solver, contact bodies, checkpoints, trail and clock alive
@@ -151,7 +153,7 @@ export function createRoboticsRuntime(
             Math.round((travel / (tick / 1_000_000)) * 1e12) / 1e12;
           const snapshot: ReturnType<typeof physics.step> & Pick<RoboticsWorldState, 'chassis'> =
             physics.step(command(pendingLeft), command(pendingRight));
-          const trail = [...state.trail];
+          let trail = state.trail;
           const last = trail[trail.length - 1]!;
           if (
             Math.hypot(
@@ -159,8 +161,20 @@ export function createRoboticsRuntime(
               snapshot.pose.yMeters - last.yMeters,
             ) >= 0.005
           ) {
-            trail.push(snapshot.pose);
-            if (trail.length > 800) trail.shift();
+            const pose = snapshot.pose;
+            let sample: RoboticsWorldState['trail'][number] = pose;
+            if (snapshot.chassis) {
+              // Cast down from the real axle, not the top of the course. A deck
+              // above the rover must not receive the trace of an underpass.
+              const z = snapshot.chassis.centerZMeters;
+              sample = {
+                ...pose,
+                surfaceZMeters: drawingSurface(world, pose.xMeters, pose.yMeters, z),
+              };
+            }
+            const next = trail.slice(trail.length === 800 ? 1 : 0);
+            next.push(sample);
+            trail = next;
           }
           state = {
             ...state,
