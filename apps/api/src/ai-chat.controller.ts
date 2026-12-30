@@ -219,7 +219,7 @@ export class AiChatController {
         ...admission,
         providerEnabled: runtime.enabled,
         enabled: runtime.enabled && admission.canGenerate,
-        reason: runtime.enabled ? admission.reason : 'ai_disabled',
+        reason: !admission.canGenerate || runtime.enabled ? admission.reason : 'ai_disabled',
       };
     });
   }

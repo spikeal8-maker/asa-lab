@@ -39,12 +39,18 @@ export function trackInputActivity(projectId: string, api: ActivityTransport, id
   let lastInput = -Infinity;
   let lastAttempt = -Infinity;
   let idleTimer: number | null = null;
+  let timer: number | null = null;
+  const stopPolling = () => {
+    if (timer !== null) window.clearInterval(timer);
+    timer = null;
+  };
   let current: { id: string; accepted: boolean; pending: boolean; lastTouch: number } | null = null;
   let binding = api.bindingVersion?.();
   const renewBinding = (): void => {
     const next = api.bindingVersion?.();
     if (next === binding) return;
     binding = next;
+    stopPolling();
     // Authentication recovery is no observation of the old period's end or new input.
     current = null;
     if (idleTimer !== null) window.clearTimeout(idleTimer);
@@ -56,6 +62,7 @@ export function trackInputActivity(projectId: string, api: ActivityTransport, id
   const close = (): void => {
     renewBinding();
     const session = current;
+    stopPolling();
     current = null;
     if (idleTimer !== null) window.clearTimeout(idleTimer);
     idleTimer = null;
@@ -82,13 +89,16 @@ export function trackInputActivity(projectId: string, api: ActivityTransport, id
     }
     const session = { id, accepted: false, pending: true, lastTouch: Date.now() };
     current = session;
+    // Align heartbeats with the first input, not mounting or a late HTTP
+    // acknowledgement. Otherwise the first 30 s can be skipped entirely.
+    stopPolling();
+    timer = window.setInterval(poll, 30_000);
     void api
       .start(session.id, projectId)
       .catch(() => false)
       .then((accepted) => {
         session.pending = false;
         session.accepted = accepted;
-        session.lastTouch = Date.now();
         if (current !== session || !eligible()) {
           if (current === session) {
             current = null;
@@ -99,7 +109,7 @@ export function trackInputActivity(projectId: string, api: ActivityTransport, id
       });
   };
 
-  const timer = window.setInterval(() => {
+  function poll() {
     renewBinding();
     if (!eligible()) {
       close();
@@ -120,7 +130,7 @@ export function trackInputActivity(projectId: string, api: ActivityTransport, id
         session.pending = false;
         if (!accepted && current === session) close();
       });
-  }, 30_000);
+  }
   // A tab switch can end a successful interval within seconds. Allow fresh
   // input on return, retaining the retry delay for denied/pending starts and
   // the existing page navigation (BFCache) rate limit.
@@ -164,7 +174,6 @@ export function trackInputActivity(projectId: string, api: ActivityTransport, id
       if (disposed) return;
       disposed = true;
       pagehideCallbacks.delete(pagehide);
-      window.clearInterval(timer);
       document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('pagehide', pagehide);
       window.removeEventListener('pageshow', pageshow);

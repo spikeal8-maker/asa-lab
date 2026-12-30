@@ -533,6 +533,41 @@ describe('real PostgreSQL observability delivery receipts', () => {
     await expect(ingest(owner, startId, 'start', start)).rejects.toMatchObject({ code: '42501' });
   });
 
+  it.each([-180, 0, 30])(
+    'credits partial final editor time with a stable %i second clock offset',
+    async (offset) => {
+      const projectId = await project();
+      const sessionId = randomUUID();
+      const visitId = randomUUID();
+      const epoch = Date.now() - 150_000;
+      const send = async (operation: string, elapsed: number) => {
+        const semantic = {
+          sessionId,
+          visitId,
+          clientOccurredAt: new Date(epoch + elapsed + offset * 1000).toISOString(),
+          ...(operation === 'start' ? { moduleKey: 'blocks', projectId } : {}),
+        };
+        return ingest(
+          owner,
+          randomUUID(),
+          operation,
+          semantic,
+          new Date(epoch + elapsed).toISOString(),
+        );
+      };
+      await send('start', 0);
+      expect((await send('touch', 2100)).result.creditedSeconds).toBe(0);
+      expect((await send('touch', 30850)).result.creditedSeconds).toBe(30);
+      expect((await send('close', 33050)).result.creditedSeconds).toBe(2);
+      expect((await send('close', 35000)).result.creditedSeconds).toBe(0);
+      const card = await admin.query(
+        'SELECT project_card_usage($1,tenant_id,owner_principal_id) AS usage FROM projects WHERE id=$1',
+        [projectId],
+      );
+      expect(card.rows[0].usage.activeSeconds).toBe(33);
+    },
+  );
+
   it('does not credit stale offline heartbeats or future client clocks as fresh activity', async () => {
     const projectId = await project();
     const sessionId = randomUUID();

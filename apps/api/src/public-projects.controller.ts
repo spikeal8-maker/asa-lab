@@ -269,6 +269,22 @@ export class PublicProjectsController {
     }
   }
 
+  // Match the Seat-first identity of the copy command. The source and actor
+  // are independently rechecked under lock when the copy is actually made.
+  private async copyAdmission(rows: PublicProjectRow[], request?: FastifyRequest) {
+    const pool = requirePool(this.pool);
+    if (rows.length && request && Object.hasOwn(request.cookies, STUDENT_SESSION_COOKIE)) {
+      const token = request.cookies[STUDENT_SESSION_COOKIE];
+      if (!token) return new Set<string>();
+      const allowed = await pool.query<{ allowed: boolean }>(
+        'SELECT public.classroom_public_copy_allowed($1) AS allowed',
+        [hashSessionToken(token)],
+      );
+      if (allowed.rows[0]?.allowed !== true) return new Set<string>();
+    }
+    return readPublicCopyAdmission(pool, this.registry, rows);
+  }
+
   @Get()
   @Header('Cache-Control', 'no-store')
   async list(
@@ -278,6 +294,7 @@ export class PublicProjectsController {
     @Query('limit') limit?: string,
     @Query('catalog') catalog?: string,
     @Query('sort') sort?: string,
+    @Req() request?: FastifyRequest,
   ) {
     if (query !== undefined && (typeof query !== 'string' || query.length > 120)) {
       throw publicationError('validation_error', 'Поисковый запрос слишком длинный.', 400);
@@ -310,7 +327,7 @@ export class PublicProjectsController {
       ],
     );
     const page = result.rows.slice(0, take);
-    const admitted = await readPublicCopyAdmission(requirePool(this.pool), this.registry, page);
+    const admitted = await this.copyAdmission(page, request);
     return {
       items: page.map((row) => publicProject(row, admitted.has(row.publication_id))),
       nextOffset: result.rows.length > take ? skip + take : null,
@@ -381,7 +398,7 @@ export class PublicProjectsController {
 
   @Get(':publicationId')
   @Header('Cache-Control', 'no-store')
-  async detail(@Param('publicationId') publicationId: string) {
+  async detail(@Param('publicationId') publicationId: string, @Req() request?: FastifyRequest) {
     requireUuid(publicationId);
     const result = await requirePool(this.pool).query<PublicProjectRow>(
       "SELECT entry.*, public.project_publication_author_avatar(entry.publication_id,false)->>'url' AS author_avatar_url, public.publication_like_count(entry.publication_id) AS like_count, public.publication_copy_count(entry.publication_id) AS copy_count, public.project_publication_featured(entry.publication_id, entry.revision_id) AS featured, public.project_publication_pinned(entry.publication_id, entry.revision_id) AS pinned FROM public.public_projects_read($1, $2, $3, $4, $5) entry",
@@ -389,7 +406,7 @@ export class PublicProjectsController {
     );
     const row = result.rows[0];
     if (!row) throw publicationError('not_available', 'Публикация недоступна.', 404);
-    const admitted = await readPublicCopyAdmission(requirePool(this.pool), this.registry, [row]);
+    const admitted = await this.copyAdmission([row], request);
     return { publication: publicProject(row, admitted.has(row.publication_id)) };
   }
 

@@ -188,9 +188,11 @@ export function confirmedAnalytics(value: unknown, envelope: AnalyticsEnvelope):
   if (r.creditedSeconds === 0) return r.creditedFrom === null && r.creditedTo === null;
   const from = receiptMicroseconds(r.creditedFrom);
   const to = receiptMicroseconds(r.creditedTo);
-  // Migration 0207 credits floor(elapsed seconds) only when that integer is between 5 and 90.
+  // Heartbeats are coalesced below five seconds. A final editor close
+  // can acknowledge the remaining one to four whole seconds (0396).
   return (
-    (r.creditedSeconds as number) >= 5 &&
+    ((r.creditedSeconds as number) >= 5 ||
+      (envelope.operation === 'close' && r.sessionState === 'closed')) &&
     from !== null &&
     to !== null &&
     to > from &&
