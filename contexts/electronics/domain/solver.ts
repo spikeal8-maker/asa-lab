@@ -66,6 +66,17 @@ import {
 } from './models/l298n-pwm-model.js';
 import { GMIN, emitNumericalNodes, copyNumericalNode } from './numerical-shunt-power.js';
 import { solveLinear } from './linear-system.js';
+import { brushedMotorProfile, brushedMotorStepInput } from './motor-checkpoint.js';
+import { registerDriveSeed } from './drive-advance.js';
+import {
+  round,
+  roundCurrent,
+  electricalNumericalQuality,
+  CURRENT_DEADBAND_AMP,
+  CLOSED_RESISTANCE,
+  SHORT_CIRCUIT_CURRENT_A,
+  MOTOR_TRANSIENT_STEP_MS,
+} from './solver-numerics.js';
 import { planCapacitorConstraints, recoverCapacitorCurrents } from './capacitor-constraints.js';
 import {
   electricalModelFor,
@@ -191,10 +202,7 @@ import {
   INCANDESCENT_LAMP_PROFILE,
   type IncandescentLampFilamentState,
 } from './models/incandescent-lamp-model.js';
-import {
-  resolveBrushedMotorProfileSelection,
-  type BrushedMotorAssemblyProfile,
-} from './models/brushed-motor-profiles.js';
+import { resolveBrushedMotorProfileSelection } from './models/brushed-motor-profiles.js';
 import {
   advanceBrushedMotorTransientState,
   brushedMotorCompanion,
@@ -206,7 +214,6 @@ import {
   type BrushedMotorExternalShaftResult,
   type BrushedMotorExternalShaftState,
   type BrushedMotorObservation,
-  type BrushedMotorStepInput,
   type BrushedMotorStepResult,
   type BrushedMotorTransientStateEntry,
 } from './models/brushed-motor-transient-model.js';
@@ -1143,16 +1150,13 @@ export function prepareCircuitSolve(
 
 type CircuitSolvePreparation = ReturnType<typeof prepareCircuitSolve>;
 
-const CLOSED_RESISTANCE = 1e-4;
 const LED_WARNING_RATIO = 0.8;
-const SHORT_CIRCUIT_CURRENT_A = 5;
 const FET_DEFAULT_THRESHOLD_VOLTAGE = 2;
 const FET_DEFAULT_TRANSCONDUCTANCE_FACTOR = 0.05;
 const FET_DEFAULT_MAX_DRAIN_CURRENT_A = 0.5;
 
 const MULTIMETER_EXTERNAL_VOLTAGE_THRESHOLD_VOLT = 1e-3;
 const TRANSIENT_TARGET_STEP_MS = 5;
-const MOTOR_TRANSIENT_STEP_MS = 1;
 const SWITCHED_BJT_TRANSIENT_STEP_MS = 1;
 const TRANSIENT_MAX_STEP_MS = 100;
 const TRANSIENT_MIN_STEP_MS = 0.01;
@@ -1209,31 +1213,6 @@ function nonlinearBranchStress(
             )
           ? 'warning'
           : 'normal';
-}
-
-function electricalNumericalQuality(
-  solution: readonly number[],
-  matrix: readonly (readonly number[])[] | null,
-  rhs: readonly number[] | null,
-) {
-  // MNA creates dense rows and RHS entries, and solveLinear returns a dense solution.
-  let numericalResidual = 0;
-  if (matrix !== null) {
-    for (let rowIndex = 0; rowIndex < matrix.length; rowIndex += 1) {
-      const row = matrix[rowIndex]!;
-      let product = 0;
-      for (let columnIndex = 0; columnIndex < row.length; columnIndex += 1) {
-        product += row[columnIndex]! * (solution[columnIndex] ?? 0);
-      }
-      numericalResidual = Math.max(numericalResidual, Math.abs(product - (rhs?.[rowIndex] ?? 0)));
-    }
-  }
-  let numericalScale = 1;
-  if (rhs !== null) {
-    for (const value of rhs) numericalScale = Math.max(numericalScale, Math.abs(value));
-  }
-  for (const value of solution) numericalScale = Math.max(numericalScale, Math.abs(value));
-  return { numericalResidual, numericalTolerance: 1e-9 * numericalScale };
 }
 
 function controllerObservation(
@@ -1377,29 +1356,6 @@ function isBrushedMotor(component: SchematicComponent): boolean {
     component.componentTypeId === 'gearmotor' ||
     component.componentTypeId === 'vibration-motor'
   );
-}
-
-function brushedMotorProfile(component: SchematicComponent): BrushedMotorAssemblyProfile | null {
-  const selection = resolveBrushedMotorProfileSelection(component);
-  return selection.ok ? selection.profile : null;
-}
-
-function brushedMotorStepInput(
-  component: SchematicComponent,
-  voltageVolt: number,
-  stepSeconds: number,
-): BrushedMotorStepInput {
-  return {
-    voltageVolt,
-    stepSeconds,
-    outputLoadTorqueNewtonMeter: Number(
-      component.stateProperties?.['outputLoadTorqueNewtonMeter'] ?? 0,
-    ),
-    shaftLocked: component.stateProperties?.['shaftLocked'] === true,
-    ambientTemperatureCelsius: Number(
-      component.stateProperties?.['ambientTemperatureCelsius'] ?? 25,
-    ),
-  };
 }
 
 function motorStateAfterResult(
@@ -1694,19 +1650,6 @@ function isSimulated(component: SchematicComponent): boolean {
   );
 }
 
-/**
- * Presentation rounding for solved values. The default must stay far below the
- * verification tolerances in `simulation.ts` (1 µA KCL, 1 nV source voltage):
- * the quality check reads these rounded numbers, so rounding at 6 digits
- * leaked up to 0.5 µA per branch and rejected an eight-branch seven-segment
- * display as nonconvergent although the solve itself was exact.
- */
-function round(value: number, digits = 12): number {
-  const factor = 10 ** digits;
-  const result = Math.round(value * factor) / factor;
-  return Object.is(result, -0) ? 0 : result;
-}
-
 function signalGeneratorRisingTriggerPhase(
   settings: SignalGeneratorSettings,
   triggerLevelVolt: number,
@@ -1724,17 +1667,6 @@ function signalGeneratorRisingTriggerPhase(
     previous = current;
   }
   return null;
-}
-
-/**
- * An open switch or a reverse-biased junction conducts nothing. The linear
- * solve still returns GMIN-scale residue (~pA) there; reporting it as a
- * measured current would be inventing a value, so anything below the
- * deadband — a thousand times tighter than the 1 µA KCL tolerance — is zero.
- */
-const CURRENT_DEADBAND_AMP = 1e-9;
-function roundCurrent(value: number): number {
-  return Math.abs(value) < CURRENT_DEADBAND_AMP ? 0 : round(value);
 }
 
 function propertyError(component: SchematicComponent): string | null {
@@ -5948,6 +5880,43 @@ function solveElectricalStep(
           }
         : {}),
     };
+  }
+
+  // A scheduler may adopt the last full point only after its quality and wiring
+  // checks. No matrix is shared between requests or exposed in the result.
+  if (
+    preparation &&
+    options.preparation &&
+    options.heldArduinoSnapshots &&
+    !options.externalShaft &&
+    !failedComponentIds.size &&
+    preparation.orderedMotors.length === 2 &&
+    l298nDevices.length === 1 &&
+    sources.length === 1 &&
+    finalMatrix &&
+    finalRhs &&
+    !options.heldStartFailures?.length &&
+    maxIterations >= 8
+  ) {
+    const device = l298nDevices[0]!;
+    registerDriveSeed(
+      options.preparation,
+      nodes,
+      {
+        matrix: finalMatrix,
+        rhs: finalRhs,
+        solution,
+        bridge: l298nStates.get(device.componentId)!,
+        device,
+        operatingPoint: (sample) => l298nOperatingPoint(device.component, sample),
+        source: sources[0]!,
+        sourceIndex: nodeVariableCount,
+        nodeCount: netlist.nodeCount,
+        variable: nodeVariables,
+        voltage: voltageFrom,
+      },
+      { preparation, document, nodeIndex, physicalNodeIndex, ultrasonicBranches, arduinoBranches },
+    );
   }
   return {
     solved: true,
