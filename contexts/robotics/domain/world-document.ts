@@ -75,11 +75,23 @@ export interface RoboticsBall extends RoboticsPoint, ObjectRotation {
 export type RoboticsPhysicsMode = 'educational' | 'dynamic' | 'spatial';
 export type RoboticsPhysicsAccuracy = 'balanced' | 'precise';
 export type RoboticsFieldSurface = 'smooth' | 'wood' | 'carpet';
+export type CalibratedMotor = 'user' | 'round' | 'ev3';
+export interface MotorCalibration {
+  readonly freeRpm: number;
+  readonly stallMilliNm: number;
+}
+export const MOTOR_LIMITS = {
+  freeRpm: { min: 20, max: 450 },
+  stallMilliNm: { min: 5, max: 1500 },
+} as const;
 export interface RoboticsPhysicsParameters {
   readonly accuracy: RoboticsPhysicsAccuracy;
   /** Studio motor pair only. Independent of chassis and contact model. */
   readonly driveMode?: 'realistic' | 'ideal';
   readonly driveMismatch?: number;
+  readonly stopMode?: 'brake' | 'coast';
+  /** Output shaft at rated voltage, one measured profile per kit, not per field object. */
+  readonly motors?: Partial<Record<CalibratedMotor, MotorCalibration>>;
   readonly robotMassKg: number;
   /** Persist an explicit choice even when the weighed value equals the default. */
   readonly massSource?: 'assembly' | 'manual';
@@ -713,6 +725,20 @@ function record(value: unknown, label: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error(`Некорректные данные: ${label}.`);
   return value as Record<string, unknown>;
+}
+
+function motorProfiles(value: unknown): NonNullable<RoboticsPhysicsParameters['motors']> {
+  const profiles = record(value, 'калибровка привода');
+  const result: NonNullable<RoboticsPhysicsParameters['motors']> = {};
+  for (const [id, entry] of Object.entries(profiles)) {
+    if (id !== 'user' && id !== 'round' && id !== 'ev3') throw Error('Неизвестный тип двигателя.');
+    const item = record(entry, 'характеристики двигателя');
+    result[id] = {
+      freeRpm: limited(item.freeRpm, 'обороты холостого хода', MOTOR_LIMITS.freeRpm),
+      stallMilliNm: limited(item.stallMilliNm, 'момент остановки', MOTOR_LIMITS.stallMilliNm),
+    };
+  }
+  return result;
 }
 
 function bounded(value: unknown, label: string, minimum: number, maximum: number): number {
@@ -1362,8 +1388,16 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       parameters.driveMode !== 'ideal'
     )
       throw new Error('Неизвестная модель привода.');
+    if (
+      parameters.stopMode !== undefined &&
+      parameters.stopMode !== 'brake' &&
+      parameters.stopMode !== 'coast'
+    )
+      throw new Error('Неизвестный режим остановки.');
     physics = {
+      ...(parameters.stopMode === undefined ? {} : { stopMode: parameters.stopMode }),
       ...(parameters.driveMode === undefined ? {} : { driveMode: parameters.driveMode }),
+      ...(parameters.motors === undefined ? {} : { motors: motorProfiles(parameters.motors) }),
       ...(parameters.driveMismatch === undefined
         ? {}
         : { driveMismatch: bounded(parameters.driveMismatch, 'разброс пары', 0, 12) }),

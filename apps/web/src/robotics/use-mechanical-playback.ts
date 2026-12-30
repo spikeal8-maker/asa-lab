@@ -1,4 +1,4 @@
-import { parseStudioProgram } from './studio-text';
+import { parseStudioProgram, studioKeyCode } from './studio-text';
 import { armExecutable, checkArmInputs } from './studio-program-dock';
 import { readArmSensor } from './studio-arm-sensors';
 import { rangeMount, projectDrive, driveAssembly, studioMotorSupply } from './studio-dynamics';
@@ -54,6 +54,20 @@ function settling(state: RoboticsWorldState) {
   )
     return true;
   if (state.movingIn3D) return true;
+  // A locked wheel can still slide. Preserve the descent or rollover after
+  // the last instruction until the chassis itself has come to rest.
+  if (
+    state.chassis &&
+    state.drive &&
+    state.robotVelocity &&
+    (Math.hypot(
+      state.robotVelocity.velocityXMetersPerSecond,
+      state.robotVelocity.velocityYMetersPerSecond,
+      state.chassis.velocityZMetersPerSecond,
+    ) > 0.001 ||
+      Math.hypot(...state.chassis.spin) > 0.015)
+  )
+    return true;
   const lift = state.drive?.lift;
   if (lift && lift.target !== lift.degrees && !lift.blocked) return true;
   if (state.grasp && state.movingIn3D === undefined)
@@ -76,7 +90,7 @@ function lessonProgram(project: RoboticsProject) {
   if (id.startsWith('arm-')) return { workspace: armExecutable(project.studioAssembly, d) };
   if (d.mode === 'blocks') {
     if (!d.workspace) throw Error('Откройте блоки программы.');
-    return { workspace: parseStudioBlockWorkspace(d.workspace) };
+    return { workspace: parseStudioBlockWorkspace(d.workspace), standalone: true };
   }
   const cpp = d.mode === 'cpp';
   const text = cpp ? d.cppSource : d.source;
@@ -320,6 +334,7 @@ export function createMechanicalSession(
             world.physics.driveMode === 'ideal',
             ROBOTICS_FIELD_SURFACES.find((s) => s.id === world.field.surface)
               ?.resistanceMultiplier ?? 1,
+            world.physics.motors?.[model],
           )
         : undefined;
     const sampleField = () =>
@@ -339,6 +354,7 @@ export function createMechanicalSession(
     if (initialError) throw new Error(initialError);
     const machine = createLessonMachine(ws, {
       powerForSpeed,
+      allowKeyBindings: !arm && 'standalone' in program && program.standalone === true,
       holdOutputs:
         program && 'holdOutputs' in program && program.holdOutputs
           ? true
@@ -369,6 +385,12 @@ export function createMechanicalSession(
           }
         : {}),
       input,
+      measuredRpm:
+        powerForSpeed &&
+        world.physics?.driveMode !== 'ideal' &&
+        (model === 'user' || model === 'round' || model === 'ev3')
+          ? world.physics?.motors?.[model]?.freeRpm
+          : undefined,
       rpm: model === 'ev3' || model === 'round' || model === 'user' ? STUDIO_MOTION_RPM[model] : 0,
       ...(arm
         ? {
@@ -465,7 +487,15 @@ export function createMechanicalSession(
           (step.finished &&
             !jawsMoving &&
             servoAngle === servoTarget &&
-            !(elapsed === 0 && liftCommand !== undefined) &&
+            // At t=0 no tyre has been loaded yet. Even an immediate stop on
+            // a grade may start a descent, slip or rollover on the first step.
+            !(
+              elapsed === 0 &&
+              (liftCommand !== undefined ||
+                (!arm &&
+                  state.chassis &&
+                  Math.hypot(state.chassis.rotation[0], state.chassis.rotation[1]) > 1e-8))
+            ) &&
             !settling(state)) ||
           !!state.haltReason;
       }
@@ -522,9 +552,11 @@ export function useMechanicalPlayback(
     if (!active) return;
     const data = input.current;
     const hardware = new Set<string>();
-    const keyboard = controls.length > 0;
+    const keyboard = new Set(controls);
+    let paused = !pacing.read().rate;
     let codePad: string[] = [];
     const codeScreen = (e: Event) => {
+      if (paused) return;
       codePad = (e as CustomEvent<string[]>).detail;
       sync();
     };
@@ -534,37 +566,44 @@ export function useMechanicalPlayback(
       for (const key of hardware) data.keys.add(key);
       for (const key of pad) data.keys.add(key);
       for (const key of codePad) data.keys.add(key);
+      window.dispatchEvent(new CustomEvent('studio-held-keys', { detail: [...hardware] }));
     };
     const screen = (e: Event) => {
+      if (paused) return;
       pad = (e as CustomEvent<string[]>).detail;
       sync();
     };
+    function codeFor(e: KeyboardEvent) {
+      // Physical keys work in any layout. Some embedded keyboards supply only key.
+      if (e.code && e.code !== 'Unidentified') return e.code;
+      return studioKeyCode(e.key);
+    }
     const down = (e: KeyboardEvent) => {
+      const code = codeFor(e);
+      if (!keyboard.has(code) || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+      const target = e.target instanceof Element ? e.target : undefined;
       if (
-        e.target instanceof HTMLElement &&
-        e.target.closest(
-          'input,textarea,select,[contenteditable=true],.studio-field-pad,dialog,[role=dialog]',
-        )
+        target?.closest('input,textarea:not([readonly]),select,[contenteditable=true]') ||
+        (target?.closest('dialog,[role=dialog]') && !target.closest('.saved-robot-viewer')) ||
+        (target?.closest('[data-pad-move="true"]') && code.startsWith('Arrow')) ||
+        ((code === 'Space' || code === 'Enter') &&
+          target?.closest('button') &&
+          !target.closest('.robotics-run-buttons .primary,.public-robotics-tools > button'))
       )
         return;
-      if (!e.ctrlKey && !e.altKey && !e.metaKey && lessonKeys.includes(e.code)) {
-        if (
-          keyboard &&
-          (e.code.startsWith('Arrow') || e.code === 'Space') &&
-          !(e.code === 'Space' && e.target instanceof HTMLElement && e.target.closest('button'))
-        ) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-        hardware.add(e.code);
-        sync();
-      }
-    };
-    const up = (e: KeyboardEvent) => {
-      hardware.delete(e.code);
+      // In particular, Enter and Space must not click the focused Start/Stop
+      // button again. Unused keys and keyboard activation of the pad stay native.
+      e.preventDefault();
+      e.stopPropagation();
+      if (paused || e.repeat || hardware.has(code)) return;
+      hardware.add(code);
       sync();
     };
+    const up = (e: KeyboardEvent) => {
+      if (hardware.delete(codeFor(e))) sync();
+    };
     const pointer = (e: Event) => {
+      if (paused) return;
       data.pointer = (e as CustomEvent<LessonInput['pointer']>).detail ?? undefined;
     };
     const clear = () => {
@@ -574,24 +613,30 @@ export function useMechanicalPlayback(
       sync();
       data.pointer = undefined;
     };
+    const unsubscribe = pacing.subscribe(() => {
+      const next = !pacing.read().rate;
+      if (next && !paused) clear();
+      paused = next;
+    });
     window.addEventListener('studio-field-keys', screen);
     window.addEventListener('studio-code-keys', codeScreen);
     document.addEventListener('visibilitychange', clear);
     window.addEventListener('keydown', down, true);
-    window.addEventListener('keyup', up);
+    window.addEventListener('keyup', up, true);
     window.addEventListener('blur', clear);
     window.addEventListener('studio-field-pointer', pointer);
     return () => {
+      unsubscribe();
       clear();
       window.removeEventListener('studio-field-keys', screen);
       window.removeEventListener('studio-code-keys', codeScreen);
       document.removeEventListener('visibilitychange', clear);
       window.removeEventListener('keydown', down, true);
-      window.removeEventListener('keyup', up);
+      window.removeEventListener('keyup', up, true);
       window.removeEventListener('blur', clear);
       window.removeEventListener('studio-field-pointer', pointer);
     };
-  }, [active, controls]);
+  }, [active, controls, pacing]);
   const frame = useRef(0);
   const launched = useRef<RoboticsProject>();
   const stop = useCallback(() => {

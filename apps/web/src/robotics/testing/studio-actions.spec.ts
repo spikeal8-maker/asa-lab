@@ -86,6 +86,27 @@ describe('Studio simple palette', () => {
         inputs: { CONDITION: { shadow: { type: 'lesson_boolean' } } },
       });
   });
+  it.each([true, false])('offers runnable keyboard drive templates (C++ %s)', (cpp) => {
+    const available = shortCommands(wheels, cpp).filter(([text]) => /^(?:if|while)\b/.test(text));
+    expect(available).toHaveLength(2);
+    for (const [text] of available) {
+      const workspace = parseStudioText(text, cpp);
+      const keys = new Set<string>();
+      const sim = createLessonMachine(workspace, {
+        input: { keys },
+        rpm: 200,
+        allowKeyBindings: true,
+        distance: () => 0,
+        mark: () => false,
+        reflection: () => 0,
+      });
+      expect(sim.step(0)).toMatchObject({ leftRpm: 0, rightRpm: 0, finished: false });
+      keys.add('ArrowUp');
+      expect(sim.step(0.02)).toMatchObject({ leftRpm: 80, rightRpm: 80 });
+      keys.clear();
+      expect(sim.step(0.02)).toMatchObject({ leftRpm: 0, rightRpm: 0 });
+    }
+  });
   it('only offers connected hardware while keeping numeric arguments editable', () => {
     const h = { ...wheels, ports: [2, 4], rear: 1 };
     const options = (code: string) =>

@@ -154,6 +154,20 @@ function messageText(token: string): string {
   return token.slice(1, -1);
 }
 const enumValue = (t: string) => t.replace(/^.*::/, '').replace(/^["']|["']$/g, '');
+// Studio stores physical codes. Accept a Russian key label both in a
+// short command and when a keyboard supplies only KeyboardEvent.key.
+export function studioKeyCode(label: string) {
+  const name = label.toLowerCase().replace(/^(?:arrow|key|digit)/, '');
+  if (name === ' ') return 'Space';
+  if (name.length === 1) {
+    const ru = 'йцукенгшщзфывапролдячсмить'.indexOf(name);
+    if (ru >= 0) return 'Key' + 'QWERTYUIOPASDFGHJKLZXCVBNM'.charAt(ru);
+    if (/^[a-z]$/.test(name)) return 'Key' + name.toUpperCase();
+    if (/^\d$/.test(name)) return 'Digit' + name;
+  }
+  const token = name.charAt(0).toUpperCase() + name.slice(1);
+  return ['space', 'escape', 'enter'].includes(name) ? token : 'Arrow' + token;
+}
 const binary = (op: string, a: Block, b: Block) =>
   block('lesson_' + operators.get(op)![1], { A: a, B: b });
 
@@ -460,18 +474,7 @@ function expression(tokens: string[], line: number, cpp: boolean): Block {
         case 'keyboard.pressed':
         case 'input.key_pressed':
         case 'input.keyPressed': {
-          const name = field()
-            .toLowerCase()
-            .replace(/^(?:arrow|key|digit)/, '');
-          const token = name.charAt(0).toUpperCase() + name.slice(1);
-          const key = /^[a-z]$/.test(name)
-            ? 'Key' + token
-            : /^\d$/.test(name)
-              ? 'Digit' + name
-              : ['space', 'escape', 'enter'].includes(name)
-                ? token
-                : 'Arrow' + token;
-          left = block('lesson_key_pressed', {}, { KEY: key });
+          left = block('lesson_key_pressed', {}, { KEY: studioKeyCode(field()) });
           break;
         }
         case 'pointer.available':
@@ -1058,6 +1061,7 @@ export function parseStudioProgram(source: string, cpp: boolean) {
   });
   return {
     workspace: checkStudioTextWorkspace(roots),
+    standalone: methods.size === 0,
     holdOutputs:
       (methods.has('loop') || (cpp && methods.has('setup'))) &&
       !roots.blocks.blocks[1]!.inputs?.DO?.block,

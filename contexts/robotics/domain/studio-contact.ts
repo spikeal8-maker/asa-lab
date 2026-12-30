@@ -28,6 +28,8 @@ export interface ArmTarget {
     span: number;
     cup: boolean;
     points?: readonly (readonly [number, number, number])[];
+    /** Combined shear stiffness of the contact patches in N/m. */
+    stiffness?: number;
   };
 }
 export interface ArmPart {
@@ -41,7 +43,19 @@ export interface ArmPart {
 
 // The patches are material points of the load. A couple at separated
 // patches rotates it through impulses. Do not prescribe its angular speed.
-export function grip(engine: World, parent: Body, body: Body, points: Vec3[], group: number) {
+export function grip(
+  engine: World,
+  parent: Body,
+  body: Body,
+  points: Vec3[],
+  group: number,
+  stiffness?: number,
+) {
+  // Parallel contact patches share one spring. In Cannon's SPOOK equations
+  // damping/stiffness = relaxation * dt. Keep that time constant unchanged
+  // when the solver subdivides a step or switches accuracy.
+  const patchRate = stiffness ? stiffness / points.length : 1e7;
+  const dampingTime = stiffness ? 2 * Math.sqrt(body.mass / stiffness) : 0;
   const masks = body.shapes.map((s) => s.collisionFilterMask);
   const sleep = body.allowSleep;
   body.allowSleep = false;
@@ -76,7 +90,7 @@ export function grip(engine: World, parent: Body, body: Body, points: Vec3[], gr
       budget = max;
       for (const link of links)
         for (const row of link.equations) {
-          row.setSpookParams(1e7, 1, dt);
+          row.setSpookParams(patchRate, dampingTime ? dampingTime / dt : 1, dt);
           row.minForce = -max;
           row.maxForce = max;
         }
@@ -204,7 +218,7 @@ export function armMechanism(engine: World, objects: Map<string, Body>) {
               );
         // Preserve the orientation at pickup when the horizontal wrist rotates.
         const relative = yaw(-hand.angle).mult(body.quaternion);
-        held = { body, patch: grip(engine, tool, body, points, PAD_GROUP), relative };
+        held = { body, patch: grip(engine, tool, body, points, PAD_GROUP, c.stiffness), relative };
       }
       return Math.max(
         speed,
