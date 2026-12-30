@@ -1,6 +1,7 @@
 /* global document,console,process,HTMLCanvasElement,window */
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
+import { checkLiveControls } from './studio-controls.browser.mjs';
 import { checkDriveParity } from './studio-drive-parity.browser.mjs';
 import { checkFieldItems } from './studio-field-items.browser.mjs';
 import { checkDriveReset, checkFieldTools } from './studio-field-tools.browser.mjs';
@@ -364,24 +365,7 @@ try {
     await button('Сбросить').click();
     await p.setViewportSize({ width: 1440, height: 900 });
     await nav('Поле');
-    for (const vw of [1440, 390, 320]) {
-      await p.setViewportSize({ width: vw, height: vw === 1440 ? 900 : 760 });
-      const toggle = button('Экранные клавиши');
-      await toggle.click();
-      const upKey = p
-        .getByRole('group', { name: 'Управление программой' })
-        .getByRole('button', { name: 'Вверх', exact: true });
-      const rect = await upKey.boundingBox();
-      assert.ok(rect && rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= vw);
-      await upKey.click();
-      await upKey.focus();
-      await p.keyboard.down('Enter');
-      assert.equal(await upKey.getAttribute('aria-pressed'), 'true');
-      await p.keyboard.up('Enter');
-      assert.equal(await upKey.getAttribute('aria-pressed'), 'false');
-      await p.keyboard.press('Escape');
-      await upKey.waitFor({ state: 'hidden' });
-    }
+    assert.equal(await p.locator('.studio-field-pad').count(), 0);
     // Start picking a file on the phone and finish after switching to
     // desktop. Resizing must not detach the native input during selection.
     const input = p.getByLabel('Файл JSON поля', { exact: true });
@@ -575,6 +559,7 @@ try {
       await touchReset.goto(url, { timeout: 90000 });
       await checkDriveReset(touchReset);
       await checkDriveParity(touchReset);
+      await checkLiveControls(touchReset);
     } finally {
       await touchReset.close();
     }

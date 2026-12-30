@@ -1,12 +1,7 @@
-import { lessonKeys } from '@asa-lab/robotics/document';
+import { keyLabel } from './studio-actions';
 import { useLayoutEffect, useEffect, useRef, useState } from 'react';
-const keys = [
-  ['ArrowUp', 'Вверх', 0],
-  ['ArrowLeft', 'Влево', -90],
-  ['ArrowDown', 'Вниз', 180],
-  ['ArrowRight', 'Вправо', 90],
-  ['Space', 'Пробел', 0],
-] as const;
+const arrows = ['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'];
+const letters = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
 function publish(pressed: Map<number, string>) {
   window.dispatchEvent(
     new CustomEvent('studio-field-keys', { detail: [...new Set(pressed.values())] }),
@@ -15,9 +10,23 @@ function publish(pressed: Map<number, string>) {
 
 // This is the lesson keyboard, including chords. The program itself decides
 // which motors or joints to operate, just as with a physical keyboard.
-export function StudioFieldPad({ running }: { running: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [extraKey, setExtraKey] = useState('KeyA');
+export function StudioFieldPad({ keys }: { keys: readonly string[] }) {
+  const [open, setOpen] = useState(true);
+  const [hardware, setHardware] = useState<readonly string[]>([]);
+  const layout = keys.some((k) => arrows.includes(k))
+    ? arrows
+    : letters.filter((k) => keys.includes(k)).length >= 2
+      ? letters
+      : [];
+  const directions = layout.filter((k) => keys.includes(k));
+  const others = keys.filter((k) => !directions.includes(k));
+  const cross = directions.length > 1 && directions.includes(layout[0]!);
+  const extras = [...(cross ? [] : directions), ...others];
+  const [page, setPage] = useState(0);
+  const perPage = cross ? 2 : 4;
+  const pages = Math.ceil(extras.length / perPage);
+  const current = page < pages ? page : 0;
+  const visible = extras.slice(current * perPage, (current + 1) * perPage);
   const panel = useRef<HTMLDivElement>(null);
   const position = useRef<{ x: number; y: number } | undefined>(undefined);
   const drag = useRef<{
@@ -28,7 +37,6 @@ export function StudioFieldPad({ running }: { running: boolean }) {
     dy: number;
     moved: boolean;
   } | null>(null);
-  const ignoreClick = useRef(false);
   function place(x?: number, y?: number) {
     const node = panel.current,
       area = node?.parentElement;
@@ -78,7 +86,7 @@ export function StudioFieldPad({ running }: { running: boolean }) {
     resize.observe(area);
     return () => resize.disconnect();
   }, []);
-  useLayoutEffect(() => place(), [open, running]);
+  useLayoutEffect(() => place(), [open, keys]);
   function save() {
     const area = panel.current?.parentElement;
     if (!area || !position.current) return;
@@ -95,7 +103,6 @@ export function StudioFieldPad({ running }: { running: boolean }) {
     onPointerDown(e: React.PointerEvent<HTMLButtonElement>) {
       if (e.button !== 0 || drag.current) return;
       const rect = panel.current!.getBoundingClientRect();
-      ignoreClick.current = false;
       drag.current = {
         id: e.pointerId,
         startX: e.clientX,
@@ -116,7 +123,6 @@ export function StudioFieldPad({ running }: { running: boolean }) {
     },
     onLostPointerCapture(e: React.PointerEvent<HTMLButtonElement>) {
       if (drag.current?.id !== e.pointerId) return;
-      ignoreClick.current = drag.current.moved;
       if (drag.current.moved) save();
       drag.current = null;
     },
@@ -143,21 +149,26 @@ export function StudioFieldPad({ running }: { running: boolean }) {
       setDown([]);
     }
     function escape(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape' && !keys.includes('Escape')) setOpen(false);
     }
-    clear();
+    function reflect(e: Event) {
+      setHardware((e as CustomEvent<string[]>).detail);
+    }
     if (!open) return;
+    window.addEventListener('studio-held-keys', reflect);
+    clear();
     window.addEventListener('keydown', escape);
     window.addEventListener('blur', clear);
     document.addEventListener('visibilitychange', clear);
     return () => {
+      window.removeEventListener('studio-held-keys', reflect);
       held.clear();
       publish(held);
       window.removeEventListener('keydown', escape);
       window.removeEventListener('blur', clear);
       document.removeEventListener('visibilitychange', clear);
     };
-  }, [open, running]);
+  }, [open, keys]);
   function change(id: number, code?: string) {
     const held = pointers.current;
     if (code) held.set(id, code);
@@ -165,143 +176,161 @@ export function StudioFieldPad({ running }: { running: boolean }) {
     publish(held);
     setDown([...held.values()]);
   }
+
+  function control(code: string) {
+    const arrow = arrows.indexOf(code);
+    const label = keyLabel(code).replace(/^[↑←↓→] /, '');
+    const active = hardware.includes(code) || down.includes(code);
+    return (
+      <button
+        type="button"
+        className="studio-pad-key"
+        data-pad-code={code}
+        data-dir={cross ? layout.indexOf(code) : -1}
+        key={code}
+        aria-label={label}
+        aria-pressed={active}
+        title={label + ' · удерживайте'}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          change(e.pointerId, code);
+        }}
+        onPointerMove={(e) => {
+          if (!pointers.current.has(e.pointerId)) return;
+          const el = document
+            .elementFromPoint(e.clientX, e.clientY)
+            ?.closest<HTMLElement>('[data-pad-code]');
+          const next = el && panel.current?.contains(el) ? el.dataset.padCode : undefined;
+          if (!next) {
+            const area = panel.current?.getBoundingClientRect();
+            if (
+              !area ||
+              e.clientX < area.left ||
+              e.clientX > area.right ||
+              e.clientY < area.top ||
+              e.clientY > area.bottom
+            )
+              change(e.pointerId);
+            return;
+          }
+          if (next !== pointers.current.get(e.pointerId)) change(e.pointerId, next);
+        }}
+        onPointerUp={(e) => change(e.pointerId)}
+        onLostPointerCapture={(e) => change(e.pointerId)}
+        onPointerCancel={(e) => change(e.pointerId)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!e.repeat) change(-1, code);
+          }
+        }}
+        onKeyUp={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') change(-1);
+        }}
+        onBlur={() => change(-1)}
+      >
+        {arrow >= 0 ? (
+          <svg
+            width="23"
+            height="23"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            style={{ transform: 'rotate(' + [0, -90, 180, 90][arrow] + 'deg)' }}
+          >
+            <path d="M12 19V5m-6 6 6-6 6 6" />
+          </svg>
+        ) : (
+          label
+        )}
+      </button>
+    );
+  }
   return (
     <div
-      className="studio-field-pad"
       ref={panel}
-      data-open={open}
+      className="studio-field-pad"
       role="group"
-      aria-label="Управление программой"
+      aria-label="Клавиши программы"
+      data-open={open}
+      data-cross={cross}
+      onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className="studio-pad-head">
-        <button
-          {...handle}
-          type="button"
-          aria-label="Экранные клавиши"
-          aria-expanded={open}
-          title="Экранные клавиши · потяните, чтобы переместить"
-          onClick={(e) => {
-            if (e.detail && ignoreClick.current) {
-              ignoreClick.current = false;
-              return;
-            }
-            setOpen(!open);
-          }}
-        >
-          <svg
-            viewBox="0 0 24 24"
-            width="19"
-            height="19"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <rect x="2" y="5" width="20" height="14" rx="3" />
-            <path d="M6 9h.2M10 9h.2M14 9h.2M18 9h.2M6 12h.2M10 12h.2M14 12h.2M18 12h.2M8 15h8" />
-          </svg>
-        </button>
         {open && (
           <button
-            type="button"
             {...handle}
-            aria-label="Переместить экранные клавиши"
+            type="button"
+            data-pad-move="true"
+            aria-label="Переместить пульт"
             title="Потяните или перемещайте стрелками"
           >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="1.75"
-              aria-hidden="true"
-            >
-              <path d="M3 12h18m-9-9v18M6 9l-3 3 3 3m12-6 3 3-3 3M9 6l3-3 3 3M9 18l3 3 3-3" />
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              {[4, 10, 16].map((x) => (
+                <g key={x}>
+                  <circle cx={x} cy="7" r="1.6" />
+                  <circle cx={x} cy="13" r="1.6" />
+                </g>
+              ))}
             </svg>
           </button>
         )}
-      </div>
-      {open && (
-        <div className="studio-field-keys">
-          {[...keys, [extraKey, extraKey.replace(/^(?:Key|Digit)/, ''), 0] as const].map(
-            ([code, label, angle]) => (
-              <button
-                type="button"
-                key={code}
-                className={
-                  code === 'Space'
-                    ? 'studio-pad-space'
-                    : code === extraKey
-                      ? 'studio-pad-extra'
-                      : undefined
-                }
-                aria-label={label}
-                aria-pressed={down.includes(code)}
-                onPointerDown={(e) => {
-                  if (e.button !== 0) return;
-                  e.preventDefault();
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  change(e.pointerId, code);
-                }}
-                onPointerUp={(e) => change(e.pointerId)}
-                onLostPointerCapture={(e) => change(e.pointerId)}
-                onPointerCancel={(e) => change(e.pointerId)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (!e.repeat) change(-1, code);
-                  }
-                }}
-                onKeyUp={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') change(-1);
-                }}
-                onBlur={() => change(-1)}
-              >
-                {code === 'Space' || code === extraKey ? (
-                  label
-                ) : (
-                  <svg
-                    viewBox="0 0 24 24"
-                    width="20"
-                    height="20"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                    style={{ transform: 'rotate(' + angle + 'deg)' }}
-                  >
-                    <path d="M12 19V5m-6 6 6-6 6 6" />
-                  </svg>
-                )}
-              </button>
-            ),
-          )}
-          <select
-            aria-label="Дополнительная клавиша"
-            title="Назначить клавишу"
-            value={extraKey}
-            onChange={(e) => {
-              for (const [id, code] of pointers.current) if (code === extraKey) change(id);
-              setExtraKey(e.target.value);
+        {open && pages > 1 && (
+          <button
+            type="button"
+            aria-label="Следующие клавиши"
+            title="Следующие клавиши"
+            onClick={() => {
+              pointers.current.clear();
+              publish(pointers.current);
+              setDown([]);
+              setPage((current + 1) % pages);
             }}
           >
-            {lessonKeys
-              .filter((code) => !code.startsWith('Arrow') && code !== 'Space')
-              .map((code) => (
-                <option key={code} value={code}>
-                  {code.replace(/^(?:Key|Digit)/, '')}
-                </option>
-              ))}
-          </select>
-          {!running && <small>Для блока «Клавиша нажата»</small>}
+            {current + 1}/{pages}
+          </button>
+        )}
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          aria-label={open ? 'Свернуть пульт' : 'Показать пульт'}
+          title={open ? 'Свернуть пульт' : 'Показать пульт'}
+        >
+          <svg
+            width="23"
+            height="23"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            {open ? (
+              <path d="m6 9 6 6 6-6" />
+            ) : (
+              <path d="M6 6h12q3 0 4 11c0 3-3 3-6-1H8c-3 4-6 4-6 1Q3 6 6 6Zm0 5h4m-2-2v4m7-1h.1M18 10h.1" />
+            )}
+          </svg>
+        </button>
+      </div>
+      {open && cross && <div className="studio-pad-arrows">{directions.map(control)}</div>}
+      {open && extras.length > 0 && (
+        <div
+          className="studio-pad-buttons"
+          data-many={visible.length > 2 || (cross && visible.length > 1)}
+        >
+          {visible.map(control)}
         </div>
       )}
     </div>

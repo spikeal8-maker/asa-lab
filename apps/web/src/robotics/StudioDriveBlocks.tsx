@@ -4,6 +4,7 @@ import {
   simplePalette,
   numberRule,
   type NumberRule,
+  keyLabel,
   blockHints,
   blockTemplate,
   choices,
@@ -278,16 +279,10 @@ function registerDriveBlocks() {
     reporter('motor_rpm', 'скорость %1 · об/мин', [dropdown('MOTOR', motorSides)]),
     reporter('motor_turns', 'обороты · %1 мотор', [dropdown('MOTOR', motorSides)]),
     reporter('key_pressed', 'клавиша %1 нажата?', [
-      dropdown('KEY', [
-        ['↑ Вверх', 'ArrowUp'],
-        ['↓ Вниз', 'ArrowDown'],
-        ['← Влево', 'ArrowLeft'],
-        ['→ Вправо', 'ArrowRight'],
-        ['Пробел', 'Space'],
-        ...lessonKeys
-          .filter((code) => !code.startsWith('Arrow') && code !== 'Space')
-          .map((code) => [code.replace(/^(?:Key|Digit)/, ''), code]),
-      ]),
+      dropdown(
+        'KEY',
+        lessonKeys.map((code) => [keyLabel(code), code]),
+      ),
     ]),
     reporter('pointer_available', 'указатель на поле?'),
     reporter('pointer_x', 'указатель X, см'),

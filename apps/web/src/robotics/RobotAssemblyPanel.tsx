@@ -213,20 +213,25 @@ export function StudioInstruments({
     );
   const fallback = !hasRange && auxiliary.find((mount) => mount.enabled);
   const pinned = options.find(([key]) => key === preference);
-  const status =
-    lift?.blocked ||
-    grip?.overload ||
-    state.joints?.some((j) => j.blocked) ||
-    state.drive?.left.stalled ||
-    state.drive?.right.stalled ||
-    state.drive?.left.derated ||
-    state.drive?.right.derated
+  const upsideDown =
+    state.chassis && 2 * (state.chassis.rotation[0] ** 2 + state.chassis.rotation[1] ** 2) > 1;
+  const status = upsideDown
+    ? 'Робот опрокинулся'
+    : lift?.blocked ||
+        grip?.overload ||
+        state.joints?.some((j) => j.blocked) ||
+        state.drive?.left.stalled ||
+        state.drive?.right.stalled ||
+        state.drive?.left.derated ||
+        state.drive?.right.derated
       ? 'Перегрузка'
       : lift?.carried || grip?.id
         ? motorValue((lift?.loadKg ?? grip?.massKg ?? 0) * 1000) + ' г'
-        : state.drive?.left.slipping || state.drive?.right.slipping
-          ? 'Пробуксовка'
-          : '';
+        : state.drive?.left.lateralSliding || state.drive?.right.lateralSliding
+          ? 'Боковое скольжение'
+          : state.drive?.left.slipping || state.drive?.right.slipping
+            ? 'Пробуксовка'
+            : '';
   return (
     <>
       <button
@@ -418,6 +423,16 @@ export function StudioInstruments({
                   <p>
                     Предел удержания<b>{motorValue(grip.forceN, 2)} Н</b>
                   </p>
+                  {grip.clampN !== undefined && (
+                    <p>
+                      Усилие одной губки<b>{motorValue(grip.clampN, 2)} Н</b>
+                    </p>
+                  )}
+                  {grip.compressionMeters !== undefined && (
+                    <p>
+                      Сжатие в захвате<b>{motorValue(grip.compressionMeters * 1000, 2)} мм</b>
+                    </p>
+                  )}
                 </>
               ) : (
                 <p>
@@ -453,6 +468,17 @@ export function StudioInstruments({
                           <p>
                             Мощность на валу<b>{motorValue(m.powerW, 3)} Вт</b>
                           </p>
+                          {m.compressionMeters !== undefined && (
+                            <p title="Максимальное сжатие шины на этой стороне">
+                              Сжатие шины<b>{motorValue(m.compressionMeters * 1000, 2)} мм</b>
+                            </p>
+                          )}
+                          {m.lateralForceN !== undefined && (
+                            <p>
+                              {m.lateralSliding ? 'Боковое скольжение' : 'Боковая сила'}
+                              <b>{motorValue(m.lateralForceN, 2)} Н</b>
+                            </p>
+                          )}
                           {m.contact !== undefined && (
                             <>
                               <p>
@@ -479,6 +505,11 @@ export function StudioInstruments({
                           {m.brakingJ !== undefined && (
                             <p>
                               Торможение<b>{motorValue(m.brakingJ, 3)} Дж</b>
+                            </p>
+                          )}
+                          {m.gearLossJ !== undefined && (
+                            <p>
+                              Потери в редукторе<b>{motorValue(m.gearLossJ, 3)} Дж</b>
                             </p>
                           )}
                           {m.rollingLossJ !== undefined && (

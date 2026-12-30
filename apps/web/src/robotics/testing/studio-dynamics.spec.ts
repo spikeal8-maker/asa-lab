@@ -86,7 +86,16 @@ describe('Constructor physics', () => {
       );
       if (!parsed.ok) throw Error(parsed.message);
       const runtime = createRoboticsRuntime(parsed.world, 'user', drive);
-      const load = runtime.advance(frame(250)).drive!.left.loadN!;
+      const still = runtime.advance(frame(250));
+      // Compression pitches the chassis. Project the weight and caster
+      // along gravity onto the plane through the two tread sphere centres.
+      const [x, y, z, w] = still.chassis!.rotation;
+      const slope = (2 * (x * z - y * w)) / (1 - 2 * (x * x + y * y));
+      const radius = Math.min(world.robot.wheelWidthMeters / 2, world.robot.wheelRadiusMeters);
+      const caster = drive.caster!;
+      const lever = caster.x - (caster.z + caster.radius - radius) * slope;
+      const axleShare = 1 - (drive.center.x - (drive.center.z - radius) * slope) / lever;
+      const load = (still.drive!.left.loadN! + still.drive!.right.loadN!) / axleShare;
       runtime.advance(frame(250, 120));
       return { load, x: runtime.advance(frame(400, 120)).pose.xMeters };
     }
@@ -211,7 +220,9 @@ describe('Constructor physics', () => {
         throw Error('N20 did not stop');
       }
       const original = displacement(offset, 0);
-      expect(original).toBeCloseTo(0.000033, 6);
+      // The contact patch now deforms during load transfer. Confirm the
+      // sub-millimetre drift independently at both solver step sizes.
+      expect(original).toBeCloseTo(accuracy === 'balanced' ? 0.00003064 : 0.00003244, 6);
       expect(displacement(offset, Math.PI / 2)).toBeCloseTo(original, 8);
       expect(displacement(-offset, 0)).toBeCloseTo(-original, 8);
       expect(displacement(0, 0)).toBeCloseTo(0, 8);

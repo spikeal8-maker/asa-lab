@@ -211,7 +211,9 @@ try {
     await page.locator('.studio-active-step').first().waitFor();
     await expect(terminal).toBeVisible();
     await expect(terminal.getByRole('log')).toHaveText(/^\d/, { timeout: 10000 });
-    if (await button('Остановить').isVisible()) await click('Остановить');
+    // This finite program stops after printing. Braking may finish between
+    // locating Stop and clicking it. Verify natural completion in every layout.
+    await expect(button('Запустить')).toBeEnabled({ timeout: 10000 });
     await press(terminal.locator('header button'));
     await click('Только блоки');
     assert(await py.isHidden());

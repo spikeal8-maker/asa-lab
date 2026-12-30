@@ -145,8 +145,11 @@ export function buildDrive(
       traction: 0,
       force: 0,
       contact: false,
+      lateralForce: 0,
+      lateralSliding: false,
+      deflection: 0,
+      compression: 0,
       surfaceSpeed: 0,
-      slip: 0,
     })),
   );
   let caster: Shape | undefined;
@@ -221,7 +224,8 @@ export function buildDrive(
       const supports: { body: Body; offset: Vec3; force: number }[] = [];
       const normal = v(),
         offset = v();
-      let load = 0;
+      let load = 0,
+        compression = 0;
       for (const c of engine.contacts) {
         if (!c.enabled || c.multiplier <= 0) continue;
         // Narrowphase dispatch may reorder the shape pair independently
@@ -236,6 +240,13 @@ export function buildDrive(
         const first = c.bi === chassis;
         const n = first ? c.ni.negate() : c.ni;
         if (n.dot(up) < 0.45 || n.z < 0.3) continue;
+        // The soft tread overlaps the supporting plane under normal load.
+        // Measure the actual contact depth, including the hard stop when
+        // the recessed shoulder touches down.
+        if (c.si === wheel.tread || c.sj === wheel.tread) {
+          const delta = c.bi.position.vadd(c.ri).vsub(c.bj.position.vadd(c.rj));
+          compression = Math.max(compression, delta.dot(c.ni));
+        }
         const force = c.multiplier;
         load += force;
         normal.vadd(n.scale(force), normal);
@@ -274,6 +285,7 @@ export function buildDrive(
           ? wheel.load + (load - wheel.load) * -Math.expm1(-dt / 0.009)
           : load
         : 0;
+      wheel.compression = contact ? compression : 0;
       wheel.contact = contact;
       const grip = wheel.load * physics.tireFrictionCoefficient * road.gripMultiplier;
       const command = wheel.side > 0 ? left : right;
@@ -290,13 +302,28 @@ export function buildDrive(
             Math.min(grip, physics.maxWheelForceNewton),
           );
       const remaining = Math.sqrt(Math.max(0, grip * grip - fx * fx));
-      const fy = clamp(
-        (-relative.dot(lateral) * chassis.mass) / (0.055 * offsets.length),
-        remaining,
-      );
+      // Shear of the contact patch. Fresh tread relaxes the stored
+      // deflection as it rolls. Sliding cannot build up additional shear.
+      const sideSpeed = relative.dot(lateral);
+      const mass = chassis.mass / wheels.length;
+      // Estimated lateral stiffness (N/m), limited to 100 rad/s.
+      // The contact half-length is sqrt(2 R d) for small deflection d.
+      const k = Math.min(2200, mass * 100 ** 2);
+      const patch = Math.sqrt(2 * radius * wheel.compression);
+      wheel.deflection =
+        contact && patch > 0
+          ? clamp(
+              (wheel.deflection + dt * sideSpeed) / (1 + (dt * Math.abs(hub)) / patch),
+              remaining / k,
+            )
+          : 0;
+      const requested = -k * wheel.deflection - (sideSpeed * mass) / 0.0275;
+      const fy = clamp(requested, remaining);
+      wheel.lateralForce = fy;
+      wheel.lateralSliding =
+        contact && Math.abs(sideSpeed) > 1e-4 && Math.abs(requested) > remaining + 1e-8;
       wheel.traction = grip;
       wheel.force = fx;
-      wheel.slip = hub;
       if (contact) {
         const force = ahead.scale(fx).vadd(lateral.scale(fy));
         chassis.applyForce(force, offset);
@@ -310,14 +337,19 @@ export function buildDrive(
   }
   function sampleWheel(index: number, dt: number): WheelSample {
     const wheel = wheels[index]!;
-    const sample = wheel.motor!.observe(speed(wheel), dt);
+    // Compare rim and hub velocities at the same end of the substep.
+    const hubSpeed = speed(wheel);
+    const sample = wheel.motor!.observe(hubSpeed, dt);
     return {
       ...sample,
       contact: wheel.contact,
       loadN: wheel.load,
+      compressionMeters: wheel.compression,
+      lateralForceN: wheel.lateralForce,
+      lateralSliding: wheel.lateralSliding,
       tractionN: wheel.traction,
       forceN: wheel.force,
-      slipMetersPerSecond: ((sample.rpm * Math.PI) / 30) * radius - wheel.slip,
+      slipMetersPerSecond: ((sample.rpm * Math.PI) / 30) * radius - hubSpeed,
     };
   }
   function observe(dt: number) {
@@ -341,8 +373,12 @@ export function buildDrive(
         brakingJ: sum((w) => w.brakingJ ?? 0),
         slipLossJ: sum((w) => w.slipLossJ ?? 0),
         rollingLossJ: sum((w) => w.rollingLossJ ?? 0),
+        ...(samples[0]?.gearLossJ !== undefined ? { gearLossJ: sum((w) => w.gearLossJ ?? 0) } : {}),
         heatRatio: Math.max(...samples.map((w) => w.heatRatio ?? 0)),
         loadN: sum((w) => w.loadN ?? 0),
+        compressionMeters: Math.max(...samples.map((w) => w.compressionMeters ?? 0)),
+        lateralForceN: sum((w) => w.lateralForceN ?? 0),
+        lateralSliding: samples.some((w) => w.lateralSliding),
         tractionN: sum((w) => w.tractionN ?? 0),
         forceN: sum((w) => w.forceN ?? 0),
         slipMetersPerSecond: sum((w) => w.slipMetersPerSecond ?? 0) / samples.length,
@@ -355,8 +391,8 @@ export function buildDrive(
     }
     return { left: combine('left'), right: combine('right'), axles };
   }
-  // Three rigid axles on a plane are statically indeterminate. Give the
-  // tread a small radial compliance so solver ordering cannot unload a pair.
-  const treads = new Set<Shape>(offsets.length > 1 ? wheels.map((w) => w.tread) : []);
+  // Use the solver's soft normal contact on every tyre. The hard
+  // shoulders remain available for kerbs and large compression.
+  const treads = new Set<Shape>(wheels.map((w) => w.tread));
   return { treads, chassis, axle, frame, actuate, observe, updateFork, halfZ };
 }

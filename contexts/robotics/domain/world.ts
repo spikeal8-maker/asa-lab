@@ -41,6 +41,12 @@ export interface RoboticsWorldState {
   /** Measured mechanical state. The original RPM fields remain controller setpoints. */
   readonly chassis?: import('./world-physics.js').SpatialTransform;
   readonly movingIn3D?: boolean;
+  /** Latest audible contact samples, timestamped on the fixed physics clock.
+   * Keep the last impulse across ticks so a slow viewport cannot miss it. */
+  readonly contactAudio?: {
+    readonly impact?: { atMicroseconds: number; energyJ: number };
+    readonly slide?: { atMicroseconds: number; powerW: number };
+  };
   readonly drive?: import('./studio-actuators.js').DriveSample;
   readonly jointReactionsNm?: readonly number[];
   readonly joints?: readonly import('./studio-joints.js').JointSample[];
@@ -51,6 +57,10 @@ export interface RoboticsWorldState {
     requiredN: number;
     overload: boolean;
     opening?: number;
+    /** Total closure of both pad linings and the contact region in the load. */
+    compressionMeters?: number;
+    /** Normal clamping force per jaw, before applying surface friction. */
+    clampN?: number;
   };
 
   readonly pose: RoboticsPose;

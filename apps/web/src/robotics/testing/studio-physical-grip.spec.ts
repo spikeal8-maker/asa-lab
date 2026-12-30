@@ -14,7 +14,8 @@ function scene(
     rotated?: boolean;
     ball?: boolean;
     canOffset?: number;
-    material?: 'foam' | 'paper' | 'wood' | 'felt';
+    material?: 'foam' | 'paper' | 'wood' | 'felt' | 'aluminium' | 'plastic' | 'rubber';
+    accuracy?: 'balanced' | 'precise';
     sealed?: boolean;
     tiltXRadians?: number;
   } = {},
@@ -64,6 +65,7 @@ function scene(
         };
   const world = {
     ...base,
+    physics: { ...base.physics, accuracy: options.accuracy ?? ('balanced' as const) },
     initialPose: { xMeters: 0.6, yMeters: 0.5, headingRadians: 0 },
     field: {
       ...base.field,
@@ -98,6 +100,143 @@ function approach(tool: 'gripper' | 'suction', offset: number, height = 0, massK
 }
 
 describe('Contact at the tool surfaces', () => {
+  it('builds force with closure and does not lift at zero compression', () => {
+    const { advance, arm } = scene('gripper', 0, 0, 0.04, { material: 'foam' });
+    const close = (gap: number) => advance({ ...arm, gripper: (gap - 0.006) / 0.06 }).grasp!;
+    advance({ ...arm, gripper: 1 }, 0);
+    const touch = close(0.04);
+    expect(touch.id).toBeUndefined();
+    expect(touch.clampN).toBeCloseTo(0, 8);
+    const shallow = close(0.03985);
+    expect(shallow.id).toBeUndefined();
+    expect(shallow.clampN).toBeCloseTo(0.18, 2);
+    expect(shallow.forceN).toBeCloseTo(0.216, 2);
+    const secure = close(0.039);
+    expect(secure.id).toBe('load');
+    expect(secure.clampN).toBeCloseTo(1.2, 2);
+    expect(secure.forceN).toBeCloseTo(1.44, 2);
+    expect(secure.compressionMeters).toBeCloseTo(0.001, 5);
+    const released = close(0.0399);
+    expect(released.id).toBeUndefined();
+    expect(released.overload).toBe(false);
+  });
+  it('does not eject the resting load when compressed pads open', () => {
+    const { advance, arm, box } = scene('gripper', 0, 0, 0.04, { material: 'foam' });
+    advance({ ...arm, gripper: 1 }, 0);
+    const grip = advance(arm).grasp!;
+    expect(grip.compressionMeters).toBeCloseTo(0.0025, 6);
+    // Re-open with the same 0.75 mm travel per physical tick as the servo.
+    for (let i = 1; i <= 12; i++) {
+      const result = advance({ ...arm, gripper: grip.opening! + i * 0.0125 });
+      const body = result.bodies![0]!;
+      expect(body.xMeters).toBeCloseTo(box.xMeters, 4);
+      expect(body.yMeters).toBeCloseTo(box.yMeters, 4);
+      expect(body.elevationMeters ?? 0).toBeLessThan(0.0001);
+      expect(result.grasp?.overload).toBe(false);
+      if (i >= 4) expect(result.grasp?.id).toBeUndefined();
+    }
+  });
+  it.each(['balanced', 'precise'] as const)(
+    'lets a compressed load slip out without a closing impulse on overload (%s)',
+    (accuracy) => {
+      const { advance, arm, box } = scene('gripper', 0, 0, 0.17, { material: 'foam', accuracy });
+      advance({ ...arm, gripper: 1 }, 0);
+      const held = advance({ ...arm, gripper: (0.0375 - 0.006) / 0.06 }).grasp!;
+      expect(held.id).toBe('load');
+      expect(held.compressionMeters).toBeCloseTo(0.0025, 7);
+      // The servo requests another 0.75 mm of travel per 5 ms while the
+      // shoulder accelerates beyond the remaining lifting capacity.
+      const lift = (degrees: number) =>
+        advance({ ...arm, gripper: held.opening! - 0.0125, angles: [0, degrees, 0, 0] });
+      const dropped = lift(59.8);
+      expect(dropped.grasp?.id).toBeUndefined();
+      expect(dropped.grasp?.overload).toBe(true);
+      expect(dropped.grasp!.requiredN).toBeGreaterThan(dropped.grasp!.forceN);
+      expect(dropped.bodies![0]!.elevationMeters ?? 0).toBeLessThan(0.0001);
+      expect(dropped.contactAudio?.impact).toBeUndefined();
+      expect(dropped.grasp?.opening).toBeCloseTo(held.opening!, 7);
+      for (let i = 0; i < 10; i++) {
+        const state = lift(59.8);
+        const load = state.bodies![0]!;
+        expect(state.grasp?.opening).toBeCloseTo(held.opening!, 7);
+        expect(load.xMeters).toBeCloseTo(box.xMeters, 4);
+        expect(load.yMeters).toBeCloseTo(box.yMeters, 4);
+        expect(load.elevationMeters ?? 0).toBeLessThan(0.0001);
+      }
+      for (let i = 1; i < 40; i++) lift(59.8 - 0.15 * i);
+      const clear = lift(53.8);
+      expect(clear.grasp?.opening).toBeUndefined();
+      expect(clear.grasp?.overload).toBe(true);
+      expect(clear.bodies![0]!.elevationMeters ?? 0).toBeLessThan(0.0001);
+      expect(advance({ ...arm, gripper: 1, angles: [0, 53.8, 0, 0] }).grasp?.overload).toBe(false);
+    },
+  );
+  it('compresses softer surfaces farther at the same clamp limit', () => {
+    function press(material: 'foam' | 'rubber' | 'aluminium') {
+      const { advance, arm } = scene('gripper', 0, 0, 0.04, { material });
+      advance({ ...arm, gripper: 1 }, 0);
+      const grip = advance(arm).grasp!;
+      expect(grip.id).toBe('load');
+      expect(grip.clampN).toBeCloseTo(3);
+      expect(0.006 + 0.06 * grip.opening! + grip.compressionMeters!).toBeCloseTo(0.04, 8);
+      return grip.compressionMeters!;
+    }
+    const foam = press('foam'),
+      rubber = press('rubber'),
+      metal = press('aluminium');
+    expect(foam).toBeCloseTo(0.0025, 7);
+    expect(foam).toBeGreaterThan(rubber);
+    expect(rubber).toBeGreaterThan(metal);
+    expect(metal).toBeCloseTo(0.00051667, 7);
+  });
+  it('requires sufficient pressure on the selected material for the same load', () => {
+    function press(material: 'foam' | 'plastic') {
+      const { advance, arm } = scene('gripper', 0, 0, 0.08, { material });
+      advance({ ...arm, gripper: 1 }, 0);
+      return advance({ ...arm, gripper: (0.0397 - 0.006) / 0.06 }).grasp!;
+    }
+    const soft = press('foam');
+    expect(soft.id).toBeUndefined();
+    expect(soft.forceN).toBeLessThan(soft.requiredN);
+    expect(press('plastic').id).toBe('load');
+  });
+  it.each(['gripper', 'suction'] as const)(
+    'settles under gravity through the compliant %s connection at both accuracies',
+    (tool) => {
+      function sag(material: 'foam' | 'aluminium', accuracy: 'balanced' | 'precise', mass = 0.04) {
+        const { advance, arm } = scene(tool, 0, 0, mass, { material, accuracy, sealed: true });
+        const start = getManipulatorPose({ manipulator: arm }).tcp.y;
+        if (tool === 'gripper') advance({ ...arm, gripper: 1 }, 0);
+        expect(advance(arm).grasp?.id).toBe('load');
+        const pose = (i: number) => ({ ...arm, angles: [0, arm.angles[1]! - 0.05 * i, 0, 0] });
+        for (let i = 1; i <= 120; i++) expect(advance(pose(i)).grasp?.id).toBe('load');
+        const last = pose(120);
+        for (let i = 0; i < 80; i++) advance(last);
+        const state = advance(last);
+        expect(state.grasp?.id).toBe('load');
+        const load = state.bodies![0]!;
+        expect(Math.abs(load.spatial!.velocityZMetersPerSecond)).toBeLessThan(0.0001);
+        const travel = getManipulatorPose({ manipulator: last }).tcp.y - start;
+        // Use the centre of mass. A small pitch changes the lowest corner
+        // independently of the extension in the elastic connection.
+        const settled = travel - (load.spatial!.centerZMeters - 0.02);
+        const peak = load.elevationMeters!;
+        const open = { ...last, gripper: 1, toolActive: false };
+        expect(advance(open).grasp?.id).toBeUndefined();
+        for (let i = 0; i < 30; i++) advance(open);
+        expect(advance(open).bodies![0]!.elevationMeters ?? 0).toBeLessThan(peak - 0.005);
+        return settled;
+      }
+      const soft = sag('foam', 'balanced'),
+        hard = sag('aluminium', 'balanced');
+      // Static load on springs in series: x = mg (1/k_tool + 1/k_surface).
+      const compliance = 1 / (tool === 'suction' ? 1500 : 2400);
+      expect(hard).toBeCloseTo(0.04 * 9.81 * (compliance + 1 / 180000), 5);
+      expect(soft).toBeCloseTo(0.04 * 9.81 * (compliance + 1 / 1500), 5);
+      expect(sag('foam', 'precise')).toBeCloseTo(soft, 5);
+      expect(sag('foam', 'balanced', 0.08)).toBeCloseTo(soft * 2, 5);
+    },
+  );
   it('only clamps the part of a rotated bar inside both finger pads', () => {
     const { advance, arm, box } = scene('gripper', 0, 0, 0.04, { rotated: true });
     // Sample the unloaded opening without settling the bar before the
@@ -108,7 +247,10 @@ describe('Contact at the tool surfaces', () => {
     const held = step(0.045);
     const grip = held.grasp!;
     expect(grip.id).toBe('load');
-    expect(0.006 + grip.opening! * 0.06).toBeCloseTo(0.018 + 0.02 * Math.SQRT2, 8);
+    expect(0.006 + grip.opening! * 0.06 + grip.compressionMeters!).toBeCloseTo(
+      0.018 + 0.02 * Math.SQRT2,
+      8,
+    );
     expect(grip.requiredN).toBeCloseTo(box.massKg * 9.81, 5);
     expect(held.bodies![0]!.xMeters).toBeCloseTo(box.xMeters, 5);
     expect(held.bodies![0]!.yMeters).toBeCloseTo(box.yMeters, 5);
@@ -127,7 +269,10 @@ describe('Contact at the tool surfaces', () => {
     expect(grip.overload).toBe(true);
     expect(grip.id).toBeUndefined();
     expect(grip.requiredN).toBeCloseTo(0.21 * 9.81);
-    expect(0.006 + grip.opening! * 0.06).toBeCloseTo(0.018 + 0.02 * Math.SQRT2, 7);
+    expect(0.006 + grip.opening! * 0.06 + grip.compressionMeters!).toBeCloseTo(
+      0.018 + 0.02 * Math.SQRT2,
+      7,
+    );
   });
   it('does not simulate a closing stroke when the hand starts closed', () => {
     const { advance, arm } = scene('gripper', 0);
@@ -162,7 +307,7 @@ describe('Contact at the tool surfaces', () => {
     advance({ ...arm, gripper: 1 }, 0);
     const grip = advance(arm).grasp!;
     expect(grip.id).toBe('load');
-    expect(0.006 + grip.opening! * 0.06).toBeCloseTo(0.04, 8);
+    expect(0.006 + grip.opening! * 0.06 + grip.compressionMeters!).toBeCloseTo(0.04, 8);
   });
   it.each([-0.028, 0.028])('does not clamp a can by an edge chord at %s m', (canOffset) => {
     const { advance, arm } = scene('gripper', 0, 0, 0.04, { canOffset });
@@ -180,7 +325,7 @@ describe('Contact at the tool surfaces', () => {
     const held = advance(arm);
     expect(held.grasp?.id).toBe('load');
     expect(held.grasp?.requiredN).toBeCloseTo(box.massKg * 9.81);
-    expect(held.grasp?.opening).toBeCloseTo((0.04 - 0.006) / 0.06);
+    expect(held.grasp!.opening).toBeCloseTo((0.04 - 0.006 - held.grasp!.compressionMeters!) / 0.06);
     expect(held.bodies).toHaveLength(0);
     expect(held.balls).toHaveLength(1);
     expect(held.balls[0]!.xMeters).toBeCloseTo(box.xMeters, 5);
