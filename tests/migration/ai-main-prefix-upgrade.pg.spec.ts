@@ -1273,7 +1273,15 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
       try {
         await reader.query('BEGIN READ ONLY');
         await reader.query('SET LOCAL jit = on');
-        expect(await readPortal(reader)).toEqual(portalBefore);
+        // 0394 adds a login timestamp. This issued seat has never signed in.
+        // Every pre-existing roster and profile field must remain identical.
+        expect(await readPortal(reader)).toEqual({
+          ...portalBefore,
+          profile: {
+            ...portalBefore.profile,
+            student: { ...portalBefore.profile.student, lastLoginAt: null },
+          },
+        });
         expect((await reader.query('SHOW jit')).rows).toEqual([{ jit: 'on' }]);
       } finally {
         try {

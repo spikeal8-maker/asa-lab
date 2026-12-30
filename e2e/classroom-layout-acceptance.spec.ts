@@ -690,7 +690,15 @@ for (const width of [320, 390, 1440]) {
     await expect(tile.getByText('Открытий —')).toBeVisible();
     await expect(tile.getByText('Время —')).toBeVisible();
     await expect(tile.locator('.classroom-work-card-details > span')).toHaveCount(4);
-    await expect(openEditor).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(openEditor).toHaveCSS('color', 'rgb(0, 90, 161)');
+    await expect(openEditor).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const editorLabel = openEditor.locator('.classroom-work-card-edit-label');
+    await expect(editorLabel).toHaveText('В редактор');
+    await expect(editorLabel).toHaveCSS('height', '16px');
+    await expect(tile.locator('.classroom-work-card-meta > span').first()).toHaveCSS(
+      'background-color',
+      'rgba(0, 0, 0, 0)',
+    );
     mkdirSync(out, { recursive: true });
     await tile.screenshot({ path: `${out}/${width}-teacher-work-card.png` });
     const dialog = page.getByRole('dialog', { name: 'Работа: ' + title });

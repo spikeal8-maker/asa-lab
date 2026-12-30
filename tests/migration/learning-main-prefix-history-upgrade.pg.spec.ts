@@ -1668,9 +1668,21 @@ describe('joint AI, Courses, Portal and Projects supported-prefix upgrade', () =
            'learning_canonical_evidence_for_teacher_account(uuid)'::regprocedure) ORDER BY oid::regprocedure::text`,
         )
       ).rows;
+      // Only the profile body changes in pinned migration 0394. Compare the exact
+      // source as installed, retaining the old ACL, owner and security checks.
+      const profileBody = plan
+        .find((item) => item.version === '0394')!
+        .sql.match(
+          /FUNCTION public\.classroom_participant_profile\([^$]+AS \$\$([\s\S]*?)\$\$;/,
+        )?.[1];
+      expect(profileBody).toContain('{student,lastLoginAt}');
       expect(afterFunctions).toEqual(
         participantFunctions.map((row) => ({
           ...row,
+          prosrc:
+            row.signature === 'classroom_participant_profile(uuid,uuid,uuid)'
+              ? profileBody
+              : row.prosrc,
           proconfig: [
             ...(row.proconfig ?? []).filter((setting: string) => !setting.startsWith('jit=')),
             'jit=off',

@@ -1272,6 +1272,7 @@
 .classroom-student-section-select {
   display: block;
   min-width: 0;
+  margin: 0;
 }
 .classroom-student .classroom-student-section-select select {
   display: block;
