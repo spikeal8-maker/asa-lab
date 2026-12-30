@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { createInitialRoboticsProject } from '@asa-lab/robotics/document';
-import { armTable } from '../studio-arm-contact';
+import {
+  createInitialRoboticsProject,
+  type StudioGripCalibration,
+} from '@asa-lab/robotics/document';
+import { armTable, defaultGrip } from '../studio-arm-contact';
 import { createManipulatorConfig, getManipulatorPose } from '../studio-arm-model.js';
 import { toRoboticsWebProject } from '../robotics-project';
 import { createRoboticsWorldState, createStudioEmptyField, setRoboticsPhysicsMode } from '../world';
+
+// On the parallel arm the cup lip is 85 + 135 cos(J2) - 24 - 66 mm above the table.
+const cupTouch = (Math.acos(45 / 135) * 180) / Math.PI;
 
 function scene(
   tool: 'gripper' | 'suction',
@@ -18,6 +24,7 @@ function scene(
     accuracy?: 'balanced' | 'precise';
     sealed?: boolean;
     tiltXRadians?: number;
+    calibration?: StudioGripCalibration;
   } = {},
 ) {
   const arm = {
@@ -25,7 +32,7 @@ function scene(
     tool,
     gripper: 0.1,
     toolActive: true,
-    angles: [0, tool === 'gripper' ? (options.ball ? 73 : 60) : 70, 0, 0],
+    angles: [0, tool === 'gripper' ? (options.ball ? 73 : 60) : cupTouch, 0, 0],
   };
   const { tcp } = getManipulatorPose({ manipulator: arm });
   const base = setRoboticsPhysicsMode(createStudioEmptyField(), 'spatial');
@@ -86,7 +93,20 @@ function scene(
         : [],
     },
   };
-  const session = armTable({ ...toRoboticsWebProject(createInitialRoboticsProject()), world });
+  const session = armTable({
+    ...toRoboticsWebProject(createInitialRoboticsProject()),
+    world,
+    ...(options.calibration
+      ? {
+          studioAssembly: {
+            version: 1,
+            selected: 'arm-parallel',
+            arms: {},
+            gripCalibration: options.calibration,
+          },
+        }
+      : {}),
+  });
   let state = createRoboticsWorldState(world);
   const advance = (pose: typeof arm, dt = 5000) =>
     (state = session(state, pose, state.atMicroseconds + dt));
@@ -281,6 +301,8 @@ describe('Contact at the tool surfaces', () => {
   it('can establish vacuum on approach with the pump already running', () => {
     const { advance, arm } = scene('suction', 0);
     expect(advance({ ...arm, angles: [0, 65, 0, 0] }).grasp?.id).toBeUndefined();
+    // At 70° the old fixture left 1.173 mm of air under the cup.
+    expect(advance({ ...arm, angles: [0, 70, 0, 0] }).grasp?.id).toBeUndefined();
     expect(advance(arm).grasp?.id).toBe('load');
     expect(advance({ ...arm, toolActive: false }).grasp?.id).toBeUndefined();
   });
@@ -301,6 +323,25 @@ describe('Contact at the tool surfaces', () => {
     expect(seal(0.011, 0)).toBeUndefined();
     expect(seal(0, Math.PI / 2)).toBeUndefined();
     expect(seal(0, Math.PI)).toBeUndefined();
+  });
+  it('releases an eccentric load when the second finger loses contact', () => {
+    const { advance, arm } = scene('gripper', 0.00015);
+    const at = (gap: number) => advance({ ...arm, gripper: (gap - 0.006) / 0.06 }, 0).grasp!;
+    at(0.066);
+    expect(at(0.0395).id).toBe('load');
+    expect(at(0.0398).id).toBeUndefined();
+  });
+  it('accounts for the clipped cylinder chord and the circular footprint on a ball', () => {
+    const calibration = { ...defaultGrip, lining: 'poron240', jawForceN: 5 } as const;
+    const press = (shape: { ball: true } | { canOffset: number }) => {
+      const { advance, arm } = scene('gripper', 0, 0, 0.04, { ...shape, calibration });
+      advance({ ...arm, gripper: 1 }, 0);
+      return advance(arm).grasp!.clampN;
+    };
+    const radius = Math.sqrt(0.000795 * (0.04 - 0.000795));
+    expect(press({ canOffset: 0 })).toBeCloseTo(41000 * 2 * radius * 0.0075, 8);
+    expect(press({ canOffset: 0.008 })).toBeCloseTo(41000 * (radius + 0.001) * 0.0075, 8);
+    expect(press({ ball: true })).toBeCloseTo(41000 * Math.PI * radius ** 2, 1);
   });
   it('clamps a can across its diameter while its axis is on the pads', () => {
     const { advance, arm } = scene('gripper', 0, 0, 0.04, { canOffset: 0.008 });

@@ -1,5 +1,7 @@
+import type { CalibratedMotor } from '@asa-lab/robotics/world-document';
 import {
   parseStudioAssembly,
+  type StudioDriveCalibration,
   type StudioAssemblyDocument as Assembly,
 } from '@asa-lab/robotics/document';
 import { roverInspector, type StudioRoverPreset, type StudioRoverSettings } from './studio-rover';
@@ -15,7 +17,7 @@ export function bareChassis(model: StudioRoverPreset): StudioRoverSettings {
   for (const slot of roverInspector(model).slots) {
     parts[slot.id] = slot.id === 'chassis' ? slot.installed : null;
   }
-  return { parts };
+  return { parts, calibration: { motor: 'kit' } };
 }
 
 export function customName(value: Assembly) {
@@ -105,7 +107,7 @@ export function updateRover(
           garage: {
             ...garage,
             entries: garage.entries.map((entry) =>
-              entry.id === garage.active ? { ...entry, settings } : entry,
+              entry.id === garage.active && entry.model === model ? { ...entry, settings } : entry,
             ),
           },
         }
@@ -133,4 +135,13 @@ export function readRoverFile(text: string) {
 }
 export function roverFile(model: StudioRoverPreset, settings: StudioRoverSettings = {}) {
   return JSON.stringify({ format: 'asa-lab-rover-v1', model, settings }, null, 2);
+}
+
+export function tuneAssembly(
+  assembly: Assembly,
+  model: CalibratedMotor,
+  calibration: StudioDriveCalibration,
+) {
+  if (model === 'ev3') return { ...assembly, ev3Calibration: calibration };
+  return updateRover(assembly, model, { ...assembly.rovers?.[model], calibration });
 }

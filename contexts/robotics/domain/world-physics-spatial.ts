@@ -1,3 +1,4 @@
+import type { DrivePoint } from './studio-calibration.js';
 import { addRoundBorder, isRoundTable } from './field-perimeter.js';
 import { graspSurface, bodyRotation, bodyExtents } from './world-tilt.js';
 import { forkPatches } from './studio-fork.js';
@@ -99,6 +100,7 @@ export function createSpatialPhysics(
   model?: StudioChassis,
   arm = false,
   assembly?: import('./studio-dynamics.js').DriveAssembly,
+  point?: DrivePoint,
 ) {
   let contactAudio: RoboticsWorldState['contactAudio'];
   let impactJ = 0,
@@ -123,7 +125,7 @@ export function createSpatialPhysics(
       if (driveModel.treads.size)
         for (const c of world.contacts)
           if (driveModel.treads.has(c.si) || driveModel.treads.has(c.sj))
-            c.setSpookParams(18000, 3, dt);
+            c.setSpookParams((point?.radialNPerMm ?? 18) * 1000, 3, dt);
       // Measure approach before the solver removes the normal velocity.
       // Resting weight and sustained pressure at a stop are not impacts.
       for (let i = 0; i < world.contacts.length; i++) {
@@ -273,7 +275,7 @@ export function createSpatialPhysics(
   const bodies = [...field.bodies].sort(byId),
     balls = [...field.balls].sort(byId);
   for (const item of [...bodies, ...balls].sort(byId)) add(item);
-  const driveModel = buildDrive(source, model, engine, material(0.35, 0, 0), assembly);
+  const driveModel = buildDrive(source, model, engine, material(0.35, 0, 0), assembly, point);
   const { chassis, halfZ, axle, actuate, observe, updateFork } = driveModel;
   if (arm) engine.removeBody(chassis);
   function supportNormal(body: Body) {

@@ -43,15 +43,16 @@ export function studioPowerForSpeed(
   ideal: boolean,
   resistance: number,
   profile?: MotorCalibration,
+  atOperatingVoltage = false,
 ) {
-  const voltageRatio = motorVoltage(supply);
+  const voltageRatio = atOperatingVoltage ? 1 : motorVoltage(supply);
   // Commands are encoded in nominal RPM even on a custom gearbox. Physical
   // speed feedback and the torque curve use the measured shaft instead.
   const rpm = STUDIO_MOTION_RPM[model];
   const motor = !ideal && profile ? profile : nominalMotor(model);
   const stall = motor.stallMilliNm / 1000;
   return (speed: number, limit: number, loadNm = 0) => {
-    if (!speed) return 0;
+    if (!speed || !stall || !motor.freeRpm) return 0;
     const ratio = Math.abs(speed) / motor.freeRpm;
     const rollingLoad =
       rollingTorque(
@@ -86,8 +87,11 @@ export function studioMotorResponse(
   radius: number,
   stallNm: number,
   ideal: boolean,
+  atOperatingVoltage = false,
 ) {
-  const voltageRatio = motorVoltage(supply);
+  // The calibrated point already contains the full-duty voltage drop.
+  const voltageRatio = atOperatingVoltage ? 1 : motorVoltage(supply);
+  if (!stallNm) return () => 0;
   const inertiaRatio = (massPerMotor * 9.81 * 0.025 * radius) / stallNm;
   let speed = 0;
   return (command: number, seconds: number) => {

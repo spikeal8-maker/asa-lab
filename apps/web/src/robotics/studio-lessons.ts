@@ -1,3 +1,5 @@
+import { standardAssembly } from './studio-garage';
+import { assemblyCalibration } from '@asa-lab/robotics/document';
 import {
   parseStudioBlockWorkspace,
   studioExampleWorkspace,
@@ -20,13 +22,32 @@ export const studioTasks = library.tasks;
 export type StudioExample = (typeof studioExamples)[number];
 type Model = StudioAssemblyDocument['selected'];
 
-export function exampleWorkspace(example: StudioExample, model: Model) {
+export function exampleWorkspace(
+  example: StudioExample,
+  model: Model,
+  assembly?: StudioAssemblyDocument,
+) {
   const legacy = STUDIO_DRIVE_EXAMPLES.find((e) => e.id === example.id);
-  if (legacy && model === 'user') return studioExampleWorkspace(legacy);
   const different = model === 'arm-parallel' || model === 'round';
-  const workspace = parseStudioBlockWorkspace(
-    JSON.parse(different && example.alternative ? example.alternative : example.program),
-  );
+  const workspace =
+    legacy && model === 'user'
+      ? studioExampleWorkspace(legacy)
+      : parseStudioBlockWorkspace(
+          JSON.parse(different && example.alternative ? example.alternative : example.program),
+        );
+  // Editable waits for stock 7.4 V kits on wood (35% TT, 65% N20).
+  // Do not compensate changes in payload, power supply or road surface.
+  if (
+    (model === 'round' || model === 'user') &&
+    assembly &&
+    assemblyCalibration(assembly, model)?.motor === 'kit' &&
+    (example.id === 'v24-forward-time' || example.id === 'v24-reverse-time')
+  ) {
+    const forward = example.id === 'v24-forward-time';
+    const wait = workspace.blocks.blocks.find((b) => b.type === 'robot_start')?.inputs?.DO?.block
+      ?.next?.block?.next?.block?.inputs?.TIME?.shadow?.fields;
+    if (wait) wait.VALUE = model === 'user' ? (forward ? 2.33 : 1.88) : forward ? 2.81 : 2.255;
+  }
   // Studio ships timing for TT and N20 only. For the ASA EV3 preset,
   // derive the wait in the editable example from its own wheel and motor.
   // Never retime an existing program or correct its final position.
@@ -53,11 +74,15 @@ export function openStudioTask(project: RoboticsProject, id: string, scene: Fiel
   const task = studioTasks.find((t) => t.id === id);
   if (!task) throw Error('Это поле не содержит задания.');
   const selected = task.model as Model;
-  const current = project.studioAssembly ?? {
-    version: 1 as const,
-    selected: 'user' as const,
-    arms: {},
-  };
+  // Assignments configure the standard robot. Never replace a garage entry
+  // with the lesson's selection of chassis, sensors and tool.
+  const current = project.studioAssembly
+    ? standardAssembly(project.studioAssembly)
+    : {
+        version: 1 as const,
+        selected: 'user' as const,
+        arms: {},
+      };
   const drive: StudioDriveProgram = project.studioDrive ?? {
     active: true,
     source: '',
@@ -65,7 +90,7 @@ export function openStudioTask(project: RoboticsProject, id: string, scene: Fiel
   };
   const example = studioExamples.find((e) => e.id === task.example);
   const ws = example
-    ? exampleWorkspace(example, selected)
+    ? exampleWorkspace(example, selected, current)
     : parseStudioBlockWorkspace(JSON.parse(task.program!));
   let studioAssembly: StudioAssemblyDocument = { ...current, selected };
   let studioDrive: StudioDriveProgram = { ...drive, active: true };
@@ -76,6 +101,9 @@ export function openStudioTask(project: RoboticsProject, id: string, scene: Fiel
         ...current.rovers,
         user: {
           lineSensorCount: 2,
+          ...(current.rovers?.user?.calibration && {
+            calibration: current.rovers.user.calibration,
+          }),
           ...(id === 'pusher' && { servoLevel: 'upper', servoAngle: 0 }),
         },
       },

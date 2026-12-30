@@ -20,6 +20,7 @@ import {
 } from '@asa-lab/robotics/document';
 import type { RoboticsWorldState } from './world';
 import { RoboticsNumberField } from './RoboticsNumberField';
+import { StudioGripCalibration } from './StudioGripCalibration';
 import {
   isRoboticsWorldV3,
   setRoboticsPhysicsMode,
@@ -494,7 +495,10 @@ export function StudioAssemblyInspector({
         // baked from the constructor rather than the preset GLB.
         const overrides =
           preset === 'user' || preset === 'round' ? standardRovers?.[preset] : undefined;
-        if (!overrides || !Object.keys(overrides).some((key) => key !== 'explode')) {
+        if (
+          !overrides ||
+          !Object.keys(overrides).some((key) => key !== 'explode' && key !== 'calibration')
+        ) {
           if (card.dataset.modified) {
             delete card.dataset.frame;
             delete card.dataset.angle;
@@ -1619,6 +1623,14 @@ export function StudioAssemblyInspector({
                 >
                   {arm.tool === 'suction' ? 'Вакуум' : 'Пишущий инструмент'}
                 </button>
+              )}
+              {arm.tool !== 'pen' && (
+                <StudioGripCalibration
+                  assembly={value}
+                  tool={arm.tool}
+                  disabled={running}
+                  onCommit={onCommit}
+                />
               )}
               <fieldset className="studio-arm-sensors">
                 <legend>Датчики на модели</legend>

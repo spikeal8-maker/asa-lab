@@ -4974,6 +4974,8 @@ export function RobotFieldEditor({
                 <summary>Настройки поля</summary>
                 {studioMode && (
                   <StudioFieldOptions
+                    assembly={studioAssembly}
+                    onAssembly={onStudioAssemblyChange}
                     guides={guides}
                     onGuides={setGuides}
                     distance={

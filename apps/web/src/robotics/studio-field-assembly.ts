@@ -37,6 +37,7 @@ export function studioFieldKey(assembly: StudioAssemblyDocument): string {
     // Exploding the inspector never changes the assembled field model.
     const options = { ...assembly.rovers?.[selected] };
     delete options.explode;
+    delete options.calibration;
     // Once the articulated SG90 is mounted, its angle is a pose, not a new mesh.
     if (selected === 'user' && options.servoAngle !== undefined) options.servoAngle = 0;
     return selected + (assembly.garage?.active ?? '') + JSON.stringify(options);
@@ -51,7 +52,9 @@ export function usesPresetCad(assembly: StudioAssemblyDocument): boolean {
   const { selected } = assembly;
   return (
     (selected === 'user' || selected === 'round') &&
-    !Object.keys(assembly.rovers?.[selected] ?? {}).some((key) => key !== 'explode')
+    !Object.keys(assembly.rovers?.[selected] ?? {}).some(
+      (key) => key !== 'explode' && key !== 'calibration',
+    )
   );
 }
 
