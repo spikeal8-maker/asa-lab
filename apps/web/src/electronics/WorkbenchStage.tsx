@@ -623,6 +623,45 @@ export function WorkbenchComponentBody({
   );
 }
 
+// A knob move changes a runtime component but not its alpha mask. Retain the
+// existing consumers, pending image loads and retries while the keys match.
+export function createStageHitMaskPlan() {
+  let last: ReturnType<typeof collect> | undefined;
+  function collect(components: readonly SchematicComponent[]) {
+    const entries = new Map<
+      string,
+      { entry: NonNullable<ReturnType<typeof catalogEntry>>; width: number; height: number }
+    >();
+    for (const component of components) {
+      if (component.kind === 'wire') continue;
+      const entry = catalogEntry(component);
+      if (!entry?.asset || entry.key === SPST_COMPONENT_TYPE) continue;
+      const size = renderedSize(entry, 0);
+      entries.set(
+        `${entry.key}|${entry.asset}|${entry.assetFit ?? 'meet'}|${size.width}|${size.height}`,
+        {
+          entry,
+          width: size.width,
+          height: size.height,
+        },
+      );
+    }
+    return entries;
+  }
+  return (components: readonly SchematicComponent[]) => {
+    const next = collect(components);
+    const previous = last;
+    if (
+      previous &&
+      previous.size === next.size &&
+      [...next.keys()].every((key) => previous.has(key))
+    )
+      return previous;
+    last = next;
+    return next;
+  };
+}
+
 export function WorkbenchStage({
   controller: c,
   showGrid,
@@ -831,6 +870,8 @@ export function WorkbenchStage({
   }
 
   const orderedComponents = breadboardsFirst(document.components);
+  const [maskPlan] = useState(createStageHitMaskPlan);
+  const entries = useMemo(() => maskPlan(document.components), [document.components, maskPlan]);
   useEffect(() => {
     let active = true;
     let refreshFrame: number | null = null;
@@ -841,24 +882,6 @@ export function WorkbenchStage({
         if (active) setHitMaskRevision((revision) => revision + 1);
       });
     };
-    const entries = new Map<
-      string,
-      { entry: NonNullable<ReturnType<typeof catalogEntry>>; width: number; height: number }
-    >();
-    for (const component of document.components) {
-      if (component.kind === 'wire') continue;
-      const entry = catalogEntry(component);
-      if (!entry?.asset || entry.key === SPST_COMPONENT_TYPE) continue;
-      const size = renderedSize(entry, 0);
-      entries.set(
-        `${entry.key}|${entry.asset}|${entry.assetFit ?? 'meet'}|${size.width}|${size.height}`,
-        {
-          entry,
-          width: size.width,
-          height: size.height,
-        },
-      );
-    }
     const consumers = [...entries.values()].map(({ entry, width, height }) => {
       const prepare = async (retryFailed = false): Promise<boolean> => {
         await preloadComponentHitMask(entry, width, height, retryFailed);
@@ -894,7 +917,7 @@ export function WorkbenchStage({
       window.removeEventListener('focus', retry);
       window.document.removeEventListener('visibilitychange', retryWhenVisible);
     };
-  }, [document.components]);
+  }, [entries]);
 
   function componentAtClientPoint(clientX: number, clientY: number) {
     const stage = c.stageRef.current;
