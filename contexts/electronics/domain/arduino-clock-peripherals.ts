@@ -2,6 +2,9 @@ import type { ElectronicsDocument, SchematicComponent } from './document.js';
 import { terminalKey } from './netlist.js';
 import type { SolveResult } from './solver.js';
 import {
+  advanceHcSr04Due,
+  hcSr04AcceptsTriggerFall,
+  hcSr04NextDueMicroseconds,
   hcSr04DistanceMeters,
   hcSr04EchoAvailable,
   hcSr04InputLevels,
@@ -10,6 +13,8 @@ import {
   type HcSr04RuntimeState,
 } from './models/hc-sr04-runtime.js';
 import {
+  advancePingUltrasonicDue,
+  pingNextDueMicroseconds,
   observePingUltrasonicSignal,
   pingUltrasonicDistanceMeters,
   pingUltrasonicInputLevels,
@@ -29,8 +34,19 @@ export function createClockSensorObserver(
   hcSr04States: Map<string, HcSr04RuntimeState>,
   pingUltrasonicStates: Map<string, PingUltrasonicRuntimeState>,
   servoStates: Map<string, ServoMotorRuntimeState>,
+  queryComponentId?: string,
 ) {
-  return (frame: SolveResult, time: number, environment?: HcSr04EnvironmentSample): boolean => {
+  const observeSensors = (
+    frame: {
+      readonly components: readonly Pick<
+        SolveResult['components'][number],
+        'componentId' | 'terminalVoltages'
+      >[];
+    },
+    time: number,
+    environment?: HcSr04EnvironmentSample,
+    onEchoChange?: () => void,
+  ): boolean => {
     const activeDocument = document();
     let echoChanged = false;
     for (const component of hcSr04Components) {
@@ -70,6 +86,7 @@ export function createClockSensorObserver(
       pingUltrasonicStates.set(component.id, step.state);
       echoChanged ||= step.echoChanged;
     }
+    if (echoChanged) onEchoChange?.();
     for (const component of servoComponents) {
       const terminalVoltages =
         frame.components.find((entry) => entry.componentId === component.id)?.terminalVoltages ??
@@ -88,6 +105,54 @@ export function createClockSensorObserver(
     }
     return echoChanged;
   };
+
+  const selectedTriggerFall = (
+    frame: Pick<SolveResult, 'components'>,
+    time: number,
+  ): number | undefined => {
+    const selected =
+      queryComponentId === undefined ? undefined : hcSr04States.get(queryComponentId);
+    if (!selected) return undefined;
+    const voltages =
+      frame.components.find((entry) => entry.componentId === queryComponentId)?.terminalVoltages ??
+      {};
+    const { powered, triggerHigh } = hcSr04InputLevels(voltages);
+    return hcSr04AcceptsTriggerFall(selected, time, powered, triggerHigh)
+      ? selected.triggerHighSinceMicroseconds
+      : undefined;
+  };
+
+  const nextSensorTime = (): number => {
+    let next = Number.POSITIVE_INFINITY;
+    for (const component of hcSr04Components) {
+      next = Math.min(next, hcSr04NextDueMicroseconds(hcSr04States.get(component.id)!));
+    }
+    for (const component of pingUltrasonicComponents) {
+      next = Math.min(next, pingNextDueMicroseconds(pingUltrasonicStates.get(component.id)!));
+    }
+    return next;
+  };
+
+  // Apply every edge at this timestamp before the scheduler samples the circuit.
+  const advanceDueSensors = (time: number): boolean => {
+    let sensorOutputChanged = false;
+    for (const component of hcSr04Components) {
+      const state = hcSr04States.get(component.id)!;
+      if (hcSr04NextDueMicroseconds(state) !== time) continue;
+      const step = advanceHcSr04Due(state, time);
+      hcSr04States.set(component.id, step.state);
+      sensorOutputChanged ||= step.echoChanged;
+    }
+    for (const component of pingUltrasonicComponents) {
+      const state = pingUltrasonicStates.get(component.id)!;
+      if (pingNextDueMicroseconds(state) !== time) continue;
+      const step = advancePingUltrasonicDue(state, time);
+      pingUltrasonicStates.set(component.id, step.state);
+      sensorOutputChanged ||= step.echoChanged;
+    }
+    return sensorOutputChanged;
+  };
+  return { observeSensors, selectedTriggerFall, nextSensorTime, advanceDueSensors };
 }
 
 // The DC endpoint is suitable for the *digital sensor inputs* only. The

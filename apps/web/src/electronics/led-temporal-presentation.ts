@@ -3,9 +3,11 @@ import {
   FAST_PHASE_MICROSECONDS,
   confirmPulse,
   earliestHeldChange,
+  fastCycleBrightness,
   filledOpticalPhase,
   heldValue,
   holdsVisibleValue,
+  needsExposureSlot,
   sampleShortPulse,
   type HeldHistory,
   type HeldPresentationSample,
@@ -219,33 +221,6 @@ function retainHistory<T extends HeldPresentationSample>(
   };
 }
 
-function fastCycleBrightness(samples: readonly ElectronicsLedTemporalSample[], to: number) {
-  const edges: number[] = [];
-  for (let index = 1; index < samples.length; index++) {
-    if (samples[index - 1]!.brightness > 0 !== samples[index]!.brightness > 0)
-      edges.push(samples[index]!.atMicroseconds);
-  }
-  // Five alternating edges delimit two fully observed optical cycles. Nothing
-  // about the programme, GPIO level or host timer supplies a missing edge.
-  if (edges.length < 5) return undefined;
-  const recent = edges.slice(-5);
-  if (to - recent[4]! >= FAST_PHASE_MICROSECONDS) return undefined;
-  for (let index = 1; index < recent.length; index++) {
-    const phase = recent[index]! - recent[index - 1]!;
-    if (phase <= 0 || phase >= FAST_PHASE_MICROSECONDS) return undefined;
-  }
-  const start = recent[0]!;
-  const end = recent[4]!;
-  let integral = 0;
-  for (let index = 1; index < samples.length; index++) {
-    const previous = samples[index - 1]!;
-    const duration =
-      Math.min(end, samples[index]!.atMicroseconds) - Math.max(start, previous.atMicroseconds);
-    if (duration > 0) integral += previous.brightness * duration;
-  }
-  return integral / (end - start);
-}
-
 /** Only accepted optical observations are retained; electrical results stay untouched. */
 export class LedTemporalPresentation {
   private a: number | null = null;
@@ -270,12 +245,16 @@ export class LedTemporalPresentation {
     null;
   private elapsedAckSlot = -1;
   private rafStarted: number | null = null;
+  private heldSlot = -1;
+  private heldHorizon = 0;
+  private heldUntil = 0;
   private layout = new PulseLayout();
   private measuringLayout = false;
   private distinctCommitWallMicroseconds: number | null = null;
   private firstRafAfterCommit: number | null = null;
   private paintDeferred = false;
   private opticalTransitions: 0 | 1 | 2 = 0;
+  private firstPulse: OpticalPulse | null = null;
   private pulse: OpticalPulse | null = null;
 
   /** Reanchor only this host adapter; pending frames retain their original ACK. */
@@ -378,6 +357,8 @@ export class LedTemporalPresentation {
     this.elapsedFrame = null;
     this.elapsedAckSlot = -1;
     this.rafStarted = null;
+    this.heldSlot = -1;
+    this.heldHorizon = 0;
     this.layout = new PulseLayout();
     this.measuringLayout = false;
     this.k = null;
@@ -389,6 +370,7 @@ export class LedTemporalPresentation {
     this.firstRafAfterCommit = null;
     this.paintDeferred = false;
     this.opticalTransitions = 0;
+    this.firstPulse = null;
     this.pulse = null;
     this.g++;
   }
@@ -750,7 +732,12 @@ export class LedTemporalPresentation {
             confirmedIdleUntil > due + FAST_PHASE_MICROSECONDS)) &&
         this.c.size === 1 &&
         frame.atMicroseconds === target &&
-        this.waitForPaint(target, wallMicroseconds, 'raf')
+        this.waitForPaint(
+          target,
+          wallMicroseconds,
+          'raf',
+          confirmedIdleUntil !== undefined && confirmedIdleUntil > due + FAST_PHASE_MICROSECONDS,
+        )
       ) {
         this.paintDeferred = true;
         return null;
@@ -831,7 +818,7 @@ export class LedTemporalPresentation {
     if (this.c.size !== 1 || !this.b.size || this.displays.size || this.pacingChanged || this.l)
       return null;
     const indicator = this.c.values().next().value!;
-    return sampleShortPulse(
+    const pulse = sampleShortPulse(
       indicator,
       this.b.values(),
       this.pulse,
@@ -839,10 +826,27 @@ export class LedTemporalPresentation {
       wall,
       LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS,
     );
+    // Only the immediately preceding completed refresh can prove that
+    // this edge was already due while the old level was still mounted.
+    if (
+      pulse?.duration &&
+      this.e &&
+      this.rafStarted !== null &&
+      this.h === this.i &&
+      this.heldSlot === this.h - 1 &&
+      this.heldUntil >= this.e.w - this.e.m + pulse.edge
+    ) {
+      pulse.missedRefreshGap = this.rafStarted - this.heldUntil;
+      pulse.coveredAtRefresh = this.heldHorizon >= pulse.edge;
+    }
+    return pulse;
   }
 
   confirmVisiblePulse(frame: LedPresentationFrame, wall: number): void {
-    if (this.pulse && frame === this.j && this.h === this.i) confirmPulse(this.pulse, wall);
+    if (this.pulse && frame === this.j && this.h === this.i) {
+      confirmPulse(this.pulse, wall);
+      if (this.opticalTransitions === 1) this.firstPulse = this.pulse;
+    }
   }
 
   private balanceShortPulse(target: number, wall: number, betweenFrames: boolean): boolean {
@@ -879,7 +883,12 @@ export class LedTemporalPresentation {
   }
 
   /** A held phase must be confirmed by every LED and the onboard indicator. */
-  private waitForPaint(target: number, wall: number, path: 'offer' | 'raf'): boolean {
+  private waitForPaint(
+    target: number,
+    wall: number,
+    path: 'offer' | 'raf',
+    idleNextFrame = false,
+  ): boolean {
     const shown = this.j;
     if (
       !shown ||
@@ -956,6 +965,43 @@ export class LedTemporalPresentation {
       this.i !== this.elapsedAckSlot &&
       this.pulse?.paintTail !== undefined;
     const lateBy = wall - transitionWall;
+    // When the first visible edge missed a refresh, recovering the entire
+    // delay at once can clip both the next phase and its period. Spend at
+    // most one slot and only when the successor is known to outlast it.
+    if (
+      idleNextFrame &&
+      this.h > this.i + 2 &&
+      to - from >= 3 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
+      this.pulse?.edge === from &&
+      this.pulse.paintTail !== undefined &&
+      lateBy >= 0 &&
+      lateBy + slotCost < FAST_PHASE_MICROSECONDS &&
+      needsExposureSlot(
+        this.firstPulse,
+        this.pulse,
+        this.c.values().next().value!,
+        to,
+        wall + slotCost,
+      )
+    )
+      return true;
+    // A between-frame commit can wait almost a frame for its first paint.
+    // In a repeating blink this can systematically clip one level. Round
+    // to the closer visible refresh only with confirmed coverage of the
+    // successor. Unknown or brief successors still use their first slot.
+    if (
+      idleNextFrame &&
+      !first &&
+      this.i === this.elapsedAckSlot &&
+      this.firstRafAfterCommit !== null &&
+      this.pulse?.paintTail !== undefined &&
+      to - from >= 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
+      to - from <= HISTORY_MICROSECONDS &&
+      elapsed + FAST_PHASE_MICROSECONDS / 2 < to - from &&
+      elapsed + 2 * FAST_PHASE_MICROSECONDS >= to - from &&
+      lateBy + slotCost < FAST_PHASE_MICROSECONDS / 2
+    )
+      return true;
     if (
       path === 'raf' &&
       established &&
@@ -981,6 +1027,20 @@ export class LedTemporalPresentation {
       return false;
     const withinOneRefresh = elapsed + FAST_PHASE_MICROSECONDS >= to - from;
     if (path === 'offer' && established) {
+      // The old level occupied every expected refresh, including the one
+      // after this edge was due. Mount the confirmed successor between frames
+      // only if the measured work fits. Its ACK still reserves the next RAF.
+      if (
+        !first &&
+        measuredSteadySlot &&
+        this.rafStarted !== null &&
+        this.rafStarted >= transitionWall &&
+        wall >= this.rafStarted &&
+        (this.h - this.i + 1) * FAST_PHASE_MICROSECONDS >= to - from &&
+        sinceCommit + 2 * FAST_PHASE_MICROSECONDS >= to - from &&
+        wall - this.rafStarted + slotCost < FAST_PHASE_MICROSECONDS
+      )
+        return false;
       const filled =
         this.i === this.elapsedAckSlot &&
         filledOpticalPhase({
@@ -1067,6 +1127,7 @@ export class LedTemporalPresentation {
   ): boolean {
     if (this.k !== frame) return false;
     const changed = distinctOpticalCommit || this.j === null || !sameOpticalFrame(this.j, frame);
+    if (changed && this.opticalTransitions === 2) this.firstPulse = null;
     if (
       this.j &&
       this.opticalTransitions < 2 &&
@@ -1100,7 +1161,15 @@ export class LedTemporalPresentation {
   finishOpticalFrame(wall: number, afterLayout?: () => number): void {
     if (!this.measuringLayout) return;
     this.measuringLayout = false;
-    if (this.i !== this.h || this.i === this.elapsedAckSlot || !this.j) return;
+    if (this.i !== this.h) {
+      if (this.j && !this.k && this.rafStarted !== null && wall >= this.rafStarted) {
+        this.heldSlot = this.h;
+        this.heldHorizon = this.a ?? 0;
+        this.heldUntil = wall;
+      }
+      return;
+    }
+    if (this.i === this.elapsedAckSlot || !this.j) return;
     const ack = this.distinctCommitWallMicroseconds!;
     const frame = this.j;
     const slot = this.h;

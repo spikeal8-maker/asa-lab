@@ -3167,6 +3167,34 @@ describe('mounted workbench LED temporal display', () => {
     },
   );
 
+  it('mounts a resident first edge after a dark H0 without waiting for a delayed RAF', async () => {
+    await mount();
+    await loadMountedImages();
+    await act(async () => workbench.toggleSimulation());
+    const port = workbench.nativeOpticalPresentation;
+    const high = observed([
+      { atMicroseconds: 0, brightness: 0, current: 0 },
+      { atMicroseconds: 2, brightness: 80, current: 0.01 },
+      { atMicroseconds: 1_000, brightness: 80, current: 0.01 },
+    ]);
+    await act(async () => port.preparePreflightAssets(high.result, openedDocument!, () => 1));
+    await loadMountedImages();
+    await receive(observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]), true);
+    assertCommitted(0, 'off');
+    await requestedHorizon(1_000);
+    expect(port.hasRenderWitness()).toBe(false);
+    const before = frameSequence;
+    await receive(high);
+    expect(frameSequence).toBe(before);
+    assertCommitted(80, 'lit');
+    expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(true);
+    expect(port.hasRenderWitness()).toBe(false);
+    expect(workbench.simulationTimeMs).toBe(1);
+    await frame(21);
+    assertCommitted(80, 'lit');
+    expect(workbench.result).toBe(high.result);
+  });
+
   it('does not spend the first real 16ms RAF displaying an already resident OFF H0 and miss the first 20ms HIGH', async () => {
     await mount();
     await loadMountedImages();
