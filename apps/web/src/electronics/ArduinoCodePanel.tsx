@@ -1293,7 +1293,7 @@ export function ArduinoCodePanel({
         open={program.serialOpen}
         running={c.simulationRunning}
         boardId={selectedBoard.id}
-        serial={c.arduinoSerialByBoard[selectedBoard.id]}
+        store={c.serialStore}
         onOpenChange={setSerialOpen}
         onSend={c.sendArduinoSerialRx}
       />

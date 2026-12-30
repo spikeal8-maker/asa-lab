@@ -1,6 +1,8 @@
 import type { ElectronicsDocument, SchematicComponent, Terminal } from './document.js';
 import type { ComponentResult, SolveResult, prepareCircuitSolve } from './solver.js';
 import { isArduinoUno } from './arduino-model.js';
+import { arduinoServoWaveforms, type ArduinoServoRuntimeState } from './arduino-servo-runtime.js';
+import { arduinoWaveformLevel } from './arduino-waveform-runtime.js';
 import { dividerRatio } from './line-reflectance.js';
 import { nextThermalEntry } from './passive-scan.js';
 import { GMIN } from './numerical-shunt-power.js';
@@ -66,7 +68,7 @@ export function registerDriveSeed(
     physicalNodeIndex: (component: SchematicComponent, terminal: Terminal) => number;
     nodeIndex: (component: SchematicComponent, terminal: 'a' | 'b' | 'wiper') => number;
     ultrasonicBranches: readonly (Branch & { rail: Terminal })[];
-    arduinoBranches: readonly (Branch & { ground: Terminal; targetVoltage: number })[];
+    arduinoBranches: readonly (Branch & { id: string; ground: Terminal; targetVoltage: number })[];
   },
 ) {
   const { source, device, variable: nodeVariables } = point;
@@ -124,7 +126,11 @@ export function registerDriveSeed(
       pairs,
       pins: driverPins,
       resistors,
+      servoSignals: new Set(
+        document.components.filter(isServoMotor).map((c) => physicalNodeIndex(c, 'signal')),
+      ),
       outputs: arduinoBranches.map((branch) => ({
+        pin: branch.id === 'servo-' + branch.terminal ? branch.terminal : undefined,
         a: physicalNodeIndex(branch.component, branch.terminal),
         b: physicalNodeIndex(branch.component, branch.ground),
         resistance: branch.resistanceOhm,
@@ -137,15 +143,18 @@ export function registerDriveSeed(
 }
 
 /** A private continuation from a verified DC point. Never a public observation. */
-type DriveAdvance = (
-  prior: CapacitorTransientState,
-  targetMs: number,
-) =>
-  | {
-      state: CapacitorTransientState;
-      components: Pick<ComponentResult, 'componentId' | 'terminalVoltages'>[];
-    }
-  | undefined;
+type Projection = Pick<ComponentResult, 'componentId' | 'terminalVoltages'>[];
+interface DriveAdvance {
+  advance(
+    prior: CapacitorTransientState,
+    targetMs: number,
+  ): { state: CapacitorTransientState; components: Projection } | undefined;
+  hold(state: CapacitorTransientState): Projection | undefined;
+  servoEdge(
+    state: CapacitorTransientState,
+    servo: ArduinoServoRuntimeState,
+  ): Projection | undefined;
+}
 
 // Bound the lifetime to the scheduler's private preparation. Retaining a
 // public frame must not keep the matrix or its solver closures alive.
@@ -186,12 +195,20 @@ function prepareDriveAdvance(
     pins,
     resistors,
     outputs,
+    servoSignals,
     nodesByPart,
   }: {
     pairs: MotorCheckpointPair[];
     pins: ReadonlyMap<Terminal, number>;
     resistors: { a: number; b: number; g: number }[];
-    outputs: { a: number; b: number; resistance: number; target: number }[];
+    servoSignals: Set<number>;
+    outputs: {
+      pin: Terminal | undefined;
+      a: number;
+      b: number;
+      resistance: number;
+      target: number;
+    }[];
     nodesByPart: { componentId: string; terminals: [Terminal, number][] }[];
   },
 ): DriveAdvance | undefined {
@@ -216,10 +233,39 @@ function prepareDriveAdvance(
   const rowForVariable: number[] = [];
   for (const [node, index] of variable) rowForVariable[index] = node;
   const windingNodes = pairs.map(({ a, b }) => [rowForVariable[a]!, rowForVariable[b]!] as const);
+  // createSleepingDriveProbe already proved direct two-terminal sensor wires.
+  // Independently require a scalar MNA block in BOTH directions, referenced
+  // to the actual ground. Never treat a bidirectional PING line as a servo.
+  const signals = outputs.filter((o) => o.pin !== undefined);
+  const isolated =
+    signals.length > 0 &&
+    signals.every((o) => {
+      const i = variable.get(o.a);
+      const g = 1 / o.resistance;
+      return (
+        servoSignals.has(o.a) &&
+        o.b === ground &&
+        !variable.has(ground) &&
+        i !== undefined &&
+        matrix[i]![i] === GMIN + g &&
+        rhs[i] === g * o.target &&
+        matrix[i]!.every((value, j) => i === j || (value === 0 && matrix[j]![i] === 0))
+      );
+    });
+  let servoUpdated = false;
   // Validate independent branch currents, including the actual ground, on every candidate.
   // An unchanged control word alone cannot certify the bridge during braking or dropout.
   function checked(frame: MotorCheckpointFrame) {
     const values = frame.solution;
+    // step() returns private copies from the original point on every call.
+    // Re-stamp the new RHS even on later ticks, including both integration
+    // and the zero-time observation. Keep GMIN and the normal quality checks.
+    if (servoUpdated)
+      for (const o of signals) {
+        const i = variable.get(o.a)!;
+        frame.rhs[i] = (1 / o.resistance) * o.target;
+        values[i] = frame.rhs[i]! / frame.matrix[i]![i]!;
+      }
     const q = electricalNumericalQuality(values, frame.matrix, frame.rhs);
     if (!(q.numericalResidual <= q.numericalTolerance)) return;
     const point = operatingPoint(values);
@@ -267,7 +313,34 @@ function prepareDriveAdvance(
     if (!(Math.abs(power) <= Math.max(1e-9, Math.abs(current * drop) * 1e-6))) return;
     return supply;
   }
-  return (prior, targetMs) => {
+  function project(held: MotorCheckpointFrame) {
+    // Only the controller and peripherals consume this private sample. The public
+    // endpoint always emits the original full solution, diagnostics and quality.
+    return nodesByPart.map(({ componentId, terminals }) => {
+      const terminalVoltages: Partial<Record<Terminal, number>> = {};
+      for (const [terminal, node] of terminals)
+        terminalVoltages[terminal] = round(voltage(held.solution, node));
+      return { componentId, terminalVoltages };
+    });
+  }
+  const hold: DriveAdvance['hold'] = (state) => {
+    const held = state.motors && step(state.motors, 0);
+    return held && checked(held) ? project(held) : undefined;
+  };
+  const servoEdge: DriveAdvance['servoEdge'] = (state, servo) => {
+    if (!isolated) return;
+    const waves = arduinoServoWaveforms(servo);
+    if (signals.length !== waves.length || new Set(waves.map((w) => w.pin)).size !== waves.length)
+      return;
+    for (const output of signals) {
+      const wave = waves.find((w) => w.pin === output.pin);
+      if (!wave) return;
+      output.target = arduinoWaveformLevel(wave.waveform) * 5;
+    }
+    servoUpdated = true;
+    return hold(state);
+  };
+  const advance: DriveAdvance['advance'] = (prior, targetMs) => {
     const milliseconds = targetMs - prior.simulationTimeMs;
     const thermal = prior.thermal[0];
     if (
@@ -309,14 +382,7 @@ function prepareDriveAdvance(
       seconds,
     );
     if (heat.failed || !Number.isFinite(heat.temperatureCelsius)) return;
-    // Only the controller and peripherals consume this private sample. The public
-    // endpoint always emits the original full solution, diagnostics and quality.
-    const components = nodesByPart.map(({ componentId, terminals }) => {
-      const terminalVoltages: Partial<Record<Terminal, number>> = {};
-      for (const [terminal, node] of terminals)
-        terminalVoltages[terminal] = round(voltage(held.solution, node));
-      return { componentId, terminalVoltages };
-    });
+    const components = project(held);
     return {
       state: {
         ...prior,
@@ -327,4 +393,5 @@ function prepareDriveAdvance(
       components,
     };
   };
+  return { advance, hold, servoEdge };
 }

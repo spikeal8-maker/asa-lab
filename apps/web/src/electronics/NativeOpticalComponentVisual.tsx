@@ -54,15 +54,17 @@ export function ProductionComponentVisual(props: ComponentProps<typeof OwnerVisu
   ].indexOf(props.entry.key);
   const committedOnly = nativeKind >= 4 || nativeKind === 2;
   const opticalPort = props.simulationRunning && nativeKind >= 0 ? port : null;
+  const participant = committedOnly ? null : opticalPort;
+  const confirmed = useCommittedObservation(committedOnly ? opticalPort : null);
   const snapshot = useSyncExternalStore(
-    opticalPort?.subscribe ?? idleSubscribe,
-    opticalPort?.getSnapshot ?? idleSnapshot,
+    participant?.subscribe ?? idleSubscribe,
+    participant?.getSnapshot ?? idleSnapshot,
     idleSnapshot,
   );
   useLayoutEffect(() => {
-    if (opticalPort) return opticalPort.rendered(componentId, snapshot);
+    if (participant) return participant.rendered(componentId, snapshot);
     return undefined;
-  }, [opticalPort, componentId, snapshot]);
+  }, [participant, componentId, snapshot]);
   const asset = snapshot.preparation?.assets.get(componentId);
   const token = snapshot.preparation?.token;
   const committed = snapshot.observation?.ledAssets.get(componentId);
@@ -87,9 +89,9 @@ export function ProductionComponentVisual(props: ComponentProps<typeof OwnerVisu
   }
   // Servo and raw display follow committed physics without waiting for an editor render.
   // Proposed optical frames still belong to the LED/native-asset commit barrier.
-  const observation =
-    committedOnly ||
-    (nativeKind === 3 && !snapshot.observation?.frame.sevenSegmentBrightness?.has(componentId))
+  const observation = committedOnly
+    ? confirmed
+    : nativeKind === 3 && !snapshot.observation?.frame.sevenSegmentBrightness?.has(componentId)
       ? snapshot.committed
       : snapshot.observation;
   const result = opticalPort.resultMap(observation).get(componentId);

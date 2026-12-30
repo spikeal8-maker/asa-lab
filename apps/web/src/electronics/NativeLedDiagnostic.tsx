@@ -36,7 +36,17 @@ export function NativeLedDiagnostic({
   const port = entryKey === 'led-5mm' && c.simulationRunning ? c.nativeOpticalPresentation : null;
   const observation = useSyncExternalStore(
     port?.subscribe ?? idleSubscribe,
-    port?.getObservationSnapshot ?? idleSnapshot,
+    port
+      ? () => {
+          const current = port.getObservationSnapshot();
+          return current &&
+            committedResultProjection(current.result)
+              .diagnosticsByComponent.get(component.id)
+              ?.some((d) => d.severity !== 'info')
+            ? current
+            : null;
+        }
+      : idleSnapshot,
     idleSnapshot,
   );
   if (entryKey === 'led-5mm' && c.simulationRunning && !observation) return null;

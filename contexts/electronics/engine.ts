@@ -445,6 +445,10 @@ function openElectronicsAdvanceSession(
     prefix,
     scanOwner ?? options.electricalTemplateOwner ?? document,
   );
+  const eligible = () =>
+    ownedRequest.state?.continuation?.clockProfileId === 'electrothermal-v1'
+      ? ownership.canImport()
+      : ownership.check();
   const iterator = advanceElectronicsRequest(
     ownedDocument,
     ownedRequest,
@@ -472,12 +476,12 @@ function openElectronicsAdvanceSession(
         ),
       };
     },
-    canPrepare: () => !disposed && ownership.check(),
+    canPrepare: () => !disposed && eligible(),
     setPrefixHorizon: (actual: number) => {
       if (
         !prefix ||
         disposed ||
-        !ownership.check() ||
+        !eligible() ||
         !Number.isSafeInteger(actual) ||
         actual < ownedRequest.requestedHorizonMicroseconds ||
         actual - (ownedRequest.state?.continuation?.committedHorizonMicroseconds ?? 0) > 25_000 ||
@@ -589,7 +593,8 @@ function dedicatedSession(
 }
 
 /** Advance only ordinary fixed thermal ticks before an acknowledged Arduino wake. The exact
- * public horizon is supplied later, before any MCU instruction or endpoint observation. */
+ * public horizon is supplied later, before any MCU instruction or endpoint observation.
+ * For a mixed drive or a scanned display, only import the previous state. No tick is safe. */
 export function prepareDedicatedElectronicsSleepingWake(
   document: ElectronicsEngineDocument,
   request: ElectronicsTimedAdvanceRequest,
@@ -601,7 +606,8 @@ export function prepareDedicatedElectronicsSleepingWake(
   if (
     !clock?.isCurrent() ||
     !continuation ||
-    continuation.clockProfileId !== 'electrothermal-events-v2' ||
+    (continuation.clockProfileId !== 'electrothermal-events-v2' &&
+      continuation.clockProfileId !== 'electrothermal-v1') ||
     request.state?.lifecycle !== 'running' ||
     request.inputEvents?.length ||
     !Number.isSafeInteger(lower) ||
@@ -610,7 +616,13 @@ export function prepareDedicatedElectronicsSleepingWake(
   )
     return null;
   const prefix = createArduinoSleepingPhysicsPrefix();
-  const session = openElectronicsAdvanceSession(document, request, options, prefix);
+  const session = openElectronicsAdvanceSession(
+    document,
+    request,
+    options,
+    prefix,
+    continuation.clockProfileId === 'electrothermal-v1' ? clock : undefined,
+  );
   try {
     if (session.canPrepare() && session.step() === null && prefix.waiting()) {
       return {
