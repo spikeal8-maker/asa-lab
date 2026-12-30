@@ -8,15 +8,13 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type MouseEvent,
   type PointerEvent,
   type WheelEvent,
 } from 'react';
 import { flushSync } from 'react-dom';
-import type {
-  ElectronicsArduinoSerialProjection,
-  ElectronicsHcSr04EnvironmentSample,
-} from '@asa-lab/electronics/engine';
+import type { ElectronicsHcSr04EnvironmentSample } from '@asa-lab/electronics/engine';
 import { reportClientDiagnostic } from '../client-diagnostics';
 import { useCanvasAnnotations } from './use-canvas-annotations';
 import { ArduinoHostWake, SimulationPacing } from './simulation-pacing';
@@ -163,10 +161,6 @@ function isArduinoUno(component: SchematicComponent): boolean {
 
 type LiveOpticalObservation = NativeOpticalObservation;
 
-type WorkbenchSerialProjection = ElectronicsArduinoSerialProjection & {
-  readonly streamGeneration?: string;
-};
-
 export function readLocalElectronicsViewport(projectId: string): Viewport | null {
   try {
     const raw = window.localStorage.getItem(`${ELECTRONICS_VIEWPORT_PREFIX}${projectId}`);
@@ -248,7 +242,7 @@ export interface ElectronicsWorkbenchHostOptions {
 
 export function useElectronicsWorkbench(projectId: string, userId: string, seatLearner = false) {
   const state = useWorkbenchProjectState(projectId, userId, seatLearner);
-  return Object.assign(useElectronicsWorkbenchHost(projectId, state, { allowAssemblies: true }), {
+  return Object.assign(useWorkbenchCore(projectId, state, { allowAssemblies: true }), {
     departure: state.departure,
   });
 }
@@ -258,6 +252,19 @@ export function useElectronicsWorkbenchHost(
   projectId: string,
   projectState: ElectronicsWorkbenchProjectHost,
   options: ElectronicsWorkbenchHostOptions = {},
+) {
+  // Embedded hosts render the Serial stream themselves, even on a yielded
+  // advance with no frame. The project editor subscribes in its monitor only.
+  const controller = useWorkbenchCore(projectId, projectState, options);
+  const { subscribe, revision } = controller.serialStore;
+  useSyncExternalStore(subscribe, revision, revision);
+  return controller;
+}
+
+function useWorkbenchCore(
+  projectId: string,
+  projectState: ElectronicsWorkbenchProjectHost,
+  options: ElectronicsWorkbenchHostOptions,
 ) {
   const runtimeInputEventLimit = options.runtimeInputEventLimit;
   const reportSimulationDiagnostics = options.reportSimulationDiagnostics !== false;
@@ -723,7 +730,6 @@ export function useElectronicsWorkbenchHost(
     let latestResultDocument: SchematicDocument | null = null;
     let latestCommittedHorizon = 0;
     let opticsIdle = false;
-    let previousSerial: readonly WorkbenchSerialProjection[] = [];
     let lastCircuitMessage: SimulationStatusMessage | null = null;
     let pending: PendingOpticalObservation | null = null;
     let displayed: LiveOpticalObservation | null = null;
@@ -1296,29 +1302,8 @@ export function useElectronicsWorkbenchHost(
             simulationPacing.reanchor(horizon, Math.round(window.performance.now() * 1000));
           }
         },
-        onSerialProjection: (serial: readonly WorkbenchSerialProjection[]) => {
-          if (!currentSession() || (serial.length === 0 && previousSerial.length === 0)) return;
-          const [entry] = serial;
-          const [previous] = previousSerial;
-          if (
-            serial.length === 1 &&
-            previousSerial.length === 1 &&
-            entry &&
-            previous &&
-            entry.tx.length === 0 &&
-            previous.tx.length === 0 &&
-            entry.componentId === previous.componentId &&
-            entry.streamGeneration === previous.streamGeneration &&
-            entry.begun === previous.begun &&
-            entry.baudRate === previous.baudRate &&
-            entry.rxPendingBytes === previous.rxPendingBytes
-          )
-            return;
-
-          previousSerial = serial;
-          setArduinoSerialByBoard(
-            Object.fromEntries(serial.map((entry) => [entry.componentId, entry])),
-          );
+        onSerialProjection: (serial) => {
+          if (currentSession()) serialStore.accept(serial);
         },
         onFailure: fail,
       });
