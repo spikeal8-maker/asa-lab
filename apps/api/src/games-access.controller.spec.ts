@@ -90,6 +90,37 @@ function inject(
   });
 }
 describe('games controller in isolated HTTP module', () => {
+  it('evaluates the four catalogue entries from one snapshot without leaking the score', async () => {
+    query.mockResolvedValueOnce({
+      rows: [
+        {
+          data: {
+            eligible: true,
+            state: 'active',
+            mode: 'allow',
+            threshold: null,
+            override: 'inherit',
+            rating: 59,
+            gameRules: {
+              checkers: { mode: 'deny', threshold: null },
+              memory: { mode: 'rating_threshold', threshold: 60 },
+            },
+          },
+        },
+      ],
+    });
+    const response = await inject('/api/games/access?game=all');
+    expect(response.statusCode).toBe(200);
+    const granted = { granted: true, reason: 'allowed', threshold: null };
+    expect(response.json()).toEqual({
+      chess: granted,
+      checkers: { granted: false, reason: 'class_disabled', threshold: null },
+      schulte: granted,
+      memory: { granted: false, reason: 'rating_below_threshold', threshold: 60 },
+    });
+    expect(query).toHaveBeenCalledOnce();
+    expect((await inject('/api/games/access?game=all&score=100')).statusCode).toBe(400);
+  });
   it('uses Seat with both cookies, hashes its session, minimizes output and disables caching', async () => {
     const response = await inject();
     expect(response.statusCode).toBe(200);
@@ -171,15 +202,16 @@ describe('games controller in isolated HTTP module', () => {
     expect(account.resolve).not.toHaveBeenCalled();
     expect(query).not.toHaveBeenCalled();
   });
-  it('passes only trusted teacher actor/tenant to DB and maps CAS conflict to 409', async () => {
+  it('derives the class tenant from membership and maps CAS conflict to 409', async () => {
     query.mockResolvedValue({ rows: [{ data: { error: 'version_conflict' } }] });
     const body = { mode: 'deny', threshold: null, expectedVersion: 4 };
     expect(
       (await inject(`/api/games/classrooms/${classId}/policy`, 'PUT', body, false)).statusCode,
     ).toBe(409);
+    expect(query.mock.calls[0]?.[0]).toContain('public.classroom_teacher_access($2,$3)');
     expect(query.mock.calls[0]?.[1]).toEqual([
       'account-principal',
-      tenantId,
+      'account',
       classId,
       null,
       'class',

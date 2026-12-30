@@ -17,6 +17,7 @@ export const LOG_SUBSYSTEMS = [
   'chess',
   'checkers',
   'three-d',
+  'cad',
   'audit',
   'updates',
   'backup',
@@ -30,6 +31,7 @@ export const LOG_EDITOR_MODULES = [
   'electronics',
   'robotics',
   'three-d',
+  'cad',
   'chess',
   'checkers',
 ] as const;
@@ -128,11 +130,7 @@ export function logSubsystem(
         'courses',
         'analytics',
         'diagnostics',
-        'electronics',
-        'robotics',
-        'chess',
-        'checkers',
-        'three-d',
+        ...LOG_EDITOR_MODULES,
       ].includes(route)
     )
       return route;

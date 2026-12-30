@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   journalApi,
-  journalRevisionLabel,
   journalPresets,
   journalMonthRange,
   type JournalResultsPage,
   type JournalScope,
 } from '../classroom-journal-api';
+import { GradeMark } from './JournalGrade';
 import { onSessionLoggedOut } from '../session-fetch';
 import { useJournalDestination } from '../learning/journal-destination';
 import { JournalMonthNavigation } from './JournalMonthNavigation';
@@ -131,7 +131,9 @@ function Results({ scope }: { scope: JournalScope }) {
                 {r.date.split('-').reverse().join('.')} · {r.classroomTitle}
               </span>
             </div>
-            <b>{journalRevisionLabel(r.preset, r.value)}</b>
+            <b>
+              <GradeMark preset={r.preset} value={r.value} />
+            </b>
             <small>
               {journalPresets[r.preset]} · {r.authorName} ·{' '}
               {schoolTimeFormats(r.timeZone).dateTime(r.publishedAt)} · {r.timeZone}

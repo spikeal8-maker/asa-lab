@@ -8,6 +8,7 @@ export const TELEMETRY_MODULES = [
   'checkers',
   'blocks',
   'robotics',
+  'cad',
 ] as const;
 export type TelemetryModule = (typeof TELEMETRY_MODULES)[number];
 export const isTelemetryModule = (value: unknown): value is TelemetryModule =>
@@ -40,6 +41,7 @@ export const ROUTES = [
   'editor.checkers',
   'editor.blocks',
   'editor.robotics',
+  'editor.cad',
   'games',
   'classes',
   'learning',

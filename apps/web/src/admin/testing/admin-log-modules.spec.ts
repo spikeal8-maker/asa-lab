@@ -7,7 +7,7 @@ import { AdminLogsPage } from '../AdminLogsPage';
 vi.mock('../admin-api', () => ({ call: vi.fn() }));
 
 describe('administrative log editor filter', () => {
-  it('renders selectable values and labels for all six editors in both actual page filters', () => {
+  it('renders selectable values and labels for all editors in both actual page filters', () => {
     const html = renderToStaticMarkup(createElement(AdminLogsPage, { onAccessDenied: vi.fn() }));
     const moduleSelect = /Модуль<select[^>]*>(.*?)<\/select>/s.exec(html)?.[1];
     const subsystemSelect = /Подсистема<select[^>]*>(.*?)<\/select>/s.exec(html)?.[1];
@@ -18,6 +18,7 @@ describe('administrative log editor filter', () => {
       ['electronics', 'Электроника'],
       ['robotics', 'Робототехника'],
       ['three-d', '3D'],
+      ['cad', 'CAD'],
       ['chess', 'Шахматы'],
       ['checkers', 'Шашки'],
     ]) {

@@ -110,7 +110,20 @@ export class ChessNetworkService {
   private consumeRead(actor: string) {
     this.readBudget.consume(actor, this.now());
   }
-  async access(source: ChessNetworkSource, owner?: string): Promise<ChessNetworkAccess> {
+  async trainingAccess(source: ChessNetworkSource, game: 'schulte' | 'memory') {
+    return this.repository.perform(source, 'access', async (tx) => {
+      this.consumeRead(tx.actorId);
+      return tx.query<{ allowed: boolean; scopes: ChessNetworkScope[] }>(
+        'SELECT games.training_access($1) data',
+        [game],
+      );
+    });
+  }
+  async access(
+    source: ChessNetworkSource,
+    owner?: string,
+    game: 'chess' | 'checkers' = 'chess',
+  ): Promise<ChessNetworkAccess> {
     return this.repository.perform(source, 'access', async (tx) => {
       this.consumeRead(tx.actorId);
       if (owner !== undefined && tx.owner !== owner)
@@ -120,7 +133,9 @@ export class ChessNetworkService {
         editable: boolean;
         access: PrivateAccess;
       }>(
-        "SELECT games.chess_read('access') || jsonb_build_object('editable',games.may_edit_nick()) data",
+        game === 'checkers'
+          ? "SELECT games.checkers_read('access') || jsonb_build_object('editable',games.may_edit_nick()) data"
+          : "SELECT games.chess_read('access') || jsonb_build_object('editable',games.may_edit_nick()) data",
       );
       const scopes: ChessNetworkScope[] = ['classroom', 'school', 'platform'];
       return {
@@ -144,7 +159,7 @@ export class ChessNetworkService {
     });
   }
   async botWin(source: ChessNetworkSource, replay: BotReplay, owner?: string) {
-    const player = await this.access(source, owner);
+    const player = await this.access(source, owner, replay.game);
     if (!player.allowed)
       throw new ChessNetworkError('POLICY_DENIED', 'Сетевые игры недоступны.', 403);
     const points = await verifyBot(replay);

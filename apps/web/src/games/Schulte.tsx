@@ -79,7 +79,7 @@ const Cell = memo(function Cell({
 });
 
 export default function Schulte({ back }: { back: () => void }) {
-  const { scope, picker, ready, reconnect } = useCircles();
+  const { scope, picker, ready, reconnect } = useCircles('schulte');
   const [size, setSize] = useState(5);
   const [round, setRound] = useState<Round>(() => ({ board: shuffle(5) }));
 

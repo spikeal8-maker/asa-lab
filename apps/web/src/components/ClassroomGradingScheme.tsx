@@ -5,21 +5,36 @@ import { JournalScaleSettings } from './JournalScaleSettings';
 export function ClassroomGradingScheme({
   classroomId,
   section = 'all',
+  readOnly = false,
 }: {
+  readOnly?: boolean;
   classroomId: string;
   section?: 'all' | 'manual' | 'assignments';
 }) {
   return (
     <>
-      {section !== 'assignments' ? <JournalScaleSettings classroomId={classroomId} /> : null}
+      {section !== 'assignments' ? (
+        <JournalScaleSettings classroomId={classroomId} readOnly={readOnly} />
+      ) : null}
       {section !== 'manual' ? (
-        <ClassroomGradingSchemeForClass key={classroomId} classroomId={classroomId} />
+        <ClassroomGradingSchemeForClass
+          key={classroomId}
+          classroomId={classroomId}
+          readOnly={readOnly}
+        />
       ) : null}
     </>
   );
 }
 
-function ClassroomGradingSchemeForClass({ classroomId }: { classroomId: string }) {
+function ClassroomGradingSchemeForClass({
+  classroomId,
+  readOnly,
+}: {
+  classroomId: string;
+  readOnly: boolean;
+}) {
+  const [publishedTitle, setPublishedTitle] = useState('');
   const [title, setTitle] = useState(''),
     [bands, setBands] = useState([
       { min: '0', label: '' },
@@ -45,6 +60,7 @@ function ClassroomGradingSchemeForClass({ classroomId }: { classroomId: string }
       return;
     if (r.ok) {
       setTitle(r.data.title ?? '');
+      setPublishedTitle(r.data.title ?? '');
       setVersion(r.data.version);
       setBands(
         r.data.bands.length
@@ -77,14 +93,14 @@ function ClassroomGradingSchemeForClass({ classroomId }: { classroomId: string }
       (b) =>
         b.label.trim() &&
         b.min !== '' &&
-        Number.isInteger(Number(b.min) * 100) &&
+        /^\d+(?:\.\d{1,2})?$/.test(b.min) &&
         Number(b.min) >= 0 &&
         Number(b.min) <= 100,
     ) &&
     bands.some((b) => Number(b.min) === 0) &&
     new Set(bands.map((b) => Number(b.min))).size === bands.length;
   async function publish() {
-    if (!valid || busy) return;
+    if (!valid || busy || readOnly) return;
     latestLoad.current += 1;
     const values = bands.map((b) => ({
       minBasisPoints: Math.round(Number(b.min) * 100),
@@ -102,7 +118,10 @@ function ClassroomGradingSchemeForClass({ classroomId }: { classroomId: string }
     else setError(result.error.message);
   }
   return (
-    <fieldset className="learning-notification-settings classroom-assignment-scale">
+    <fieldset
+      className="learning-notification-settings classroom-assignment-scale"
+      disabled={readOnly}
+    >
       <legend>Шкала новых оцениваемых заданий</legend>
       <p>
         Шкала закрепляется при назначении. Новая версия не меняет прежние задания и результаты. Без
@@ -110,7 +129,7 @@ function ClassroomGradingSchemeForClass({ classroomId }: { classroomId: string }
       </p>
       {version ? (
         <p role="status">
-          Выбрана шкала «{title}», версия {version}.
+          Выбрана шкала «{publishedTitle}», версия {version}.
         </p>
       ) : null}
       {error ? (
@@ -133,61 +152,60 @@ function ClassroomGradingSchemeForClass({ classroomId }: { classroomId: string }
               }}
             />
           </label>
-          {bands.map((band, index) => (
-            <div className="learning-notification-actions classroom-scale-band" key={index}>
-              <label>
-                От, %
-                <input
-                  aria-label={`Порог ${index + 1}, %`}
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.01"
-                  value={band.min}
-                  disabled={busy}
-                  onChange={(e) => {
-                    editDraft();
-                    setBands(
-                      bands.map((b, i) => (i === index ? { ...b, min: e.target.value } : b)),
-                    );
-                  }}
-                />
-              </label>
-              <label>
-                Оценка
-                <input
-                  aria-label={`Обозначение оценки ${index + 1}`}
-                  maxLength={24}
-                  value={band.label}
-                  disabled={busy}
-                  onChange={(e) => {
-                    editDraft();
-                    setBands(
-                      bands.map((b, i) => (i === index ? { ...b, label: e.target.value } : b)),
-                    );
-                  }}
-                />
-              </label>
-              {bands.length > 2 ? (
-                <button
-                  disabled={busy}
-                  className="classroom-scale-remove"
-                  aria-label={`Удалить диапазон ${index + 1}`}
-                  title={`Удалить диапазон ${index + 1}`}
-                  onClick={() => {
-                    editDraft();
-                    setBands(bands.filter((_, i) => i !== index));
-                  }}
-                >
-                  ×
-                </button>
-              ) : null}
-            </div>
-          ))}
-          <p>
-            Каждый порог включён; следующий порог начинает следующий диапазон. Нижний диапазон
-            начинается с 0%.
-          </p>
+          <div className="class-scale-bands">
+            {bands.map((band, index) => (
+              <div className="learning-notification-actions classroom-scale-band" key={index}>
+                <label>
+                  От, %
+                  <input
+                    aria-label={`Порог ${index + 1}, %`}
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.01"
+                    value={band.min}
+                    disabled={busy}
+                    onChange={(e) => {
+                      editDraft();
+                      setBands(
+                        bands.map((b, i) => (i === index ? { ...b, min: e.target.value } : b)),
+                      );
+                    }}
+                  />
+                </label>
+                <label>
+                  Оценка
+                  <input
+                    aria-label={`Обозначение оценки ${index + 1}`}
+                    maxLength={24}
+                    value={band.label}
+                    disabled={busy}
+                    onChange={(e) => {
+                      editDraft();
+                      setBands(
+                        bands.map((b, i) => (i === index ? { ...b, label: e.target.value } : b)),
+                      );
+                    }}
+                  />
+                </label>
+                {bands.length > 2 ? (
+                  <button
+                    disabled={busy}
+                    className="classroom-scale-remove"
+                    aria-label={`Удалить диапазон ${index + 1}`}
+                    title={`Удалить диапазон ${index + 1}`}
+                    onClick={() => {
+                      editDraft();
+                      setBands(bands.filter((_, i) => i !== index));
+                    }}
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+          <p>Пороги должны различаться и начинаться с 0%. Укажите до двух знаков после запятой.</p>
           <div className="learning-notification-actions">
             <button
               disabled={busy || bands.length >= 10}

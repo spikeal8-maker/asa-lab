@@ -5,7 +5,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { TOKENS } from './tokens.js';
 import { SeatContextUseCase, STUDENT_SESSION_COOKIE } from './seat-context.js';
-import { currentSeatGamesAccess, isOfflineGame } from './games-access.js';
+import { currentSeatGamesSnapshot, evaluateGamesAccess, isOfflineGame } from './games-access.js';
 
 @Controller('api/modules')
 export class ModulesController {
@@ -31,16 +31,14 @@ export class ModulesController {
         { error: { code: 'unauthorized', message: 'no active student session' } },
         401,
       );
-    const admission = await currentSeatGamesAccess(
-      this.pool,
-      seat,
-      hashSessionToken(token),
-      'chess',
-    );
+    const policy = await currentSeatGamesSnapshot(this.pool, seat, hashSessionToken(token));
     return {
       items: items.map((module) => {
         return isOfflineGame(module.moduleKey)
-          ? { ...module, creatable: module.creatable && admission.granted }
+          ? {
+              ...module,
+              creatable: module.creatable && evaluateGamesAccess(module.moduleKey, policy).granted,
+            }
           : module;
       }),
     };

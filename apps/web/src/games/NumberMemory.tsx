@@ -376,7 +376,7 @@ function Arena({
 }
 
 export default function NumberMemory({ back }: { back: () => void }) {
-  const { scope, picker, ready, reconnect } = useCircles();
+  const { scope, picker, ready, reconnect } = useCircles('memory');
   const [active, setActive] = useState(false);
   const scores = useScores('memory', scope);
   return (

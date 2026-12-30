@@ -843,6 +843,10 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
     expect(await preferences(learner)).toEqual(learnerPrefsBeforeReminderPolicy);
     expect(await preferences(teacherPrincipal)).toEqual(teacherPrefsBeforeReminderPolicy);
     // This suppressed deadline episode is not replayed. An actual changed deadline is a new episode.
+    await app.query('SELECT learning_notification_sweep()');
+    expect(
+      (await inbox(learner)).filter((n) => n.kind === 'NF13' && n.assignmentId === assignment),
+    ).toHaveLength(0);
     await setDue(new Date(Date.now() + 7200000).toISOString());
     await Promise.all([
       app.query('SELECT learning_notification_sweep()'),

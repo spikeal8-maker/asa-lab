@@ -25,7 +25,7 @@ export type AnalyticsEventType =
 export type AnalyticsOutcome = 'succeeded' | 'failed' | 'blocked';
 export type AnalyticsAuthMethod = 'password' | 'organization' | 'max' | 'telegram' | 'class_code';
 export type AnalyticsModuleKey =
-  'electronics' | 'three-d' | 'chess' | 'checkers' | 'blocks' | 'robotics';
+  'electronics' | 'three-d' | 'chess' | 'checkers' | 'blocks' | 'robotics' | 'cad';
 export type AnalyticsActor =
   | { readonly kind: 'anonymous' }
   | { readonly kind: 'account'; readonly context: ActiveContext }

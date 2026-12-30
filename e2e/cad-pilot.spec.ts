@@ -86,6 +86,25 @@ test('personal 3D projects use one ASA Lab draft across editors, sessions and fo
   );
   await newAccount(page);
   let creates = 0;
+  const opened: string[] = [];
+  const active: string[] = [];
+  page.on('response', (r) => {
+    const path = new URL(r.url()).pathname;
+    if (r.status() !== 202 || r.request().method() !== 'POST') return;
+    if (path.endsWith('/editor-opened')) opened.push(path);
+    if (path === '/api/analytics/v1/module-session/start') {
+      const session = r.request().postDataJSON();
+      if (session.moduleKey === 'cad') {
+        void r
+          .json()
+          .then((receipt) => {
+            if (receipt.accepted === true && receipt.sessionId === session.sessionId)
+              active.push(session.projectId);
+          })
+          .catch(() => undefined);
+      }
+    }
+  });
   page.on('request', (r) => {
     if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/projects') creates++;
   });
@@ -114,6 +133,7 @@ test('personal 3D projects use one ASA Lab draft across editors, sessions and fo
   const { project, draft: original } = await (await page.request.get(api)).json();
   expect(project.moduleKey).toBe('cad');
   expect(path).toBe('/cad/projects/' + project.id);
+  await expect.poll(() => opened).toEqual([api + '/editor-opened']);
   await page.clock.pauseAt(Date.now());
   const writes: string[] = [];
   page.on('request', (r) => {
@@ -150,6 +170,8 @@ test('personal 3D projects use one ASA Lab draft across editors, sessions and fo
     await page.locator('.part-editor-select').selectOption(editor);
     await ready(page, editor, 1);
   }
+  expect(opened).toEqual([api + '/editor-opened']);
+  await expect.poll(() => active).toContain(project.id);
   const stale = await page.request.put(api + '/draft', {
     headers: { Origin: baseURL! },
     data: {

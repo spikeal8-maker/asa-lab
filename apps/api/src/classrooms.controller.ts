@@ -75,6 +75,7 @@ interface ClassroomSummaryRow {
   age_band: Classroom['ageBand'];
   topic_keys: string[];
   safe_mode_default: boolean;
+  legacy_protection?: boolean;
   created_at: Date | string;
   join_code_version: number | string | null;
   join_code_status: 'active' | 'revoked' | null;
@@ -749,13 +750,14 @@ export class ClassroomsController {
     const result = await this.requirePool().query(
       `SELECT id, title, status, age_band, topic_keys, safe_mode_default,
               created_at, archived_at, join_code_version, join_code_status, student_count,
-              teacher_role, workspace_kind, workspace_title
+              teacher_role, workspace_kind, workspace_title,
+              CASE WHEN NOT safe_mode_default THEN public.classroom_legacy_protection($1,$2) ELSE false END AS legacy_protection
          FROM classroom_management_summary($1, $2)`,
       [context.accountId, classroomId],
     );
     const row = result.rows[0] as ClassroomSummaryRow | undefined;
     if (!row) throw new HttpException(error('classroom_not_found', 'Класс не найден.'), 404);
-    return summaryView(row);
+    return { ...summaryView(row), ...(row.legacy_protection ? { legacyProtection: true } : {}) };
   }
 
   @Get()
@@ -1955,16 +1957,24 @@ export class ClassroomsController {
   ) {
     const context = await this.requireEducator(request);
     this.requireUuid(classroomId, 'classroom');
-    const shape = checkBodyShape(rawBody, ['safeModeDefault']);
+    const shape = checkBodyShape(rawBody, ['safeModeDefault', 'resetStudentProtection']);
     const safeModeDefault = shape.ok ? shape.body['safeModeDefault'] : null;
-    if (!shape.ok || typeof safeModeDefault !== 'boolean') {
-      throw new HttpException(error('validation_error', 'Safe Mode must be boolean.'), 400);
+    const reset = shape.ok ? shape.body['resetStudentProtection'] : undefined;
+    if (
+      !shape.ok ||
+      typeof safeModeDefault !== 'boolean' ||
+      (reset !== undefined && typeof reset !== 'boolean') ||
+      (reset && safeModeDefault)
+    ) {
+      throw new HttpException(error('validation_error', 'Проверьте параметры защиты класса.'), 400);
     }
-    await this.requirePool().query(`SELECT classroom_management_update_policy($1, $2, $3)`, [
-      context.accountId,
-      classroomId,
-      safeModeDefault,
-    ]);
+    const result = await this.requirePool().query<{ saved: boolean }>(
+      'SELECT public.classroom_manage_protection($1,$2,$3,$4) AS saved',
+      [context.accountId, classroomId, safeModeDefault, reset === true],
+    );
+    if (result.rows[0]?.saved !== true) {
+      throw new HttpException(error('classroom_not_found', 'Класс недоступен для изменения.'), 404);
+    }
     return { classroom: await this.summary(context, classroomId) };
   }
 

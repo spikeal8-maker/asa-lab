@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type MutableRefObject } from 'react';
 import type { SettingsDraft } from './settings-navigation';
 import { InfoHint } from './InfoHint';
+import { useClassroomActionFeedback } from './ClassroomActionFeedback';
 import {
   api,
   type LearningNotificationPreferences as Preferences,
@@ -129,7 +130,7 @@ export function LearningNotificationPreferences({
       aria-label="Учебные оповещения — только для меня"
     >
       <div className="notification-setting-heading">
-        <h3>Доставка</h3>
+        <h3>{classroomId ? 'Мои оповещения' : 'Доставка'}</h3>
         <InfoHint label="О доставке оповещений">
           Эти настройки меняют только ваши учебные оповещения. Уведомления других участников, работы
           и журнал не изменятся. Обязательные сообщения безопасности здесь не отключаются. Изменения
@@ -159,7 +160,7 @@ export function LearningNotificationPreferences({
                   editDraft({ ...draft, masterEnabled: e.target.checked });
                 }}
               />
-              <span>Получать учебные оповещения</span>
+              <span>Получать учебные оповещения{classroomId ? ' по всем классам' : ''}</span>
             </label>
             <InfoHint label="О получении учебных оповещений">
               Общий выключатель останавливает доставку всех выбранных учебных категорий. Выбор
@@ -308,65 +309,106 @@ export function LearningNotificationPreferences({
   );
 }
 
-export function ClassroomLearningReminders({ classroomId }: { classroomId: string }) {
-  const [value, setValue] = useState<{ revision: number; due: boolean; overdue: boolean } | null>(
-      null,
-    ),
-    [error, setError] = useState<string | null>(null),
-    [busy, setBusy] = useState(false);
+interface ReminderProps {
+  classroomId: string;
+  readOnly?: boolean;
+}
+type ReminderRule = { revision: number; due: boolean; overdue: boolean };
+
+export function ClassroomLearningReminders(props: ReminderProps) {
+  return <ReminderSettings key={props.classroomId} {...props} />;
+}
+
+function ReminderSettings({ classroomId, readOnly = false }: ReminderProps) {
+  const [value, setValue] = useState<ReminderRule | null>(null);
+  const [saved, setSaved] = useState<ReminderRule | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const { notice, setNotice } = useClassroomActionFeedback(
+    JSON.stringify(['reminders', classroomId, readOnly]),
+  );
+  const generation = useRef(0);
   const load = useCallback(async () => {
-    const r = await api.classLearningReminders(classroomId);
-    if (r.ok) setValue(r.data);
-    else setError(r.error.message);
+    const token = ++generation.current;
+    setError('');
+    setValue(null);
+    const result = await api.classLearningReminders(classroomId);
+    if (token !== generation.current) return;
+    if (result.ok) {
+      setValue(result.data);
+      setSaved(result.data);
+    } else setError(result.error.message);
   }, [classroomId]);
   useEffect(() => {
     void load();
+    return () => {
+      generation.current++;
+    };
   }, [load]);
+  const dirty = !!value && (value.due !== saved?.due || value.overdue !== saved?.overdue);
+  async function save() {
+    if (!value || readOnly || busy || !dirty) return;
+    const token = ++generation.current;
+    setBusy(true);
+    setError('');
+    setNotice(null);
+    const result = await api.saveClassLearningReminders(classroomId, value);
+    if (token !== generation.current) return;
+    setBusy(false);
+    if (result.ok) {
+      setValue(result.data);
+      setSaved(result.data);
+      setNotice('Напоминания ученикам сохранены.');
+    } else setError(result.error.message);
+  }
   return (
-    <fieldset className="learning-notification-settings">
+    <fieldset
+      className="learning-notification-settings class-reminder-settings"
+      aria-busy={busy || (!value && !error)}
+    >
       <legend>Напоминания ученикам</legend>
       <p>
-        Для учащихся этого класса. Личные выключатели учеников сохраняют приоритет. Сроки и оценки
-        не меняются.
+        Напоминания появятся на сайте у тех, кто включил «Скоро срок» или «Просроченные задания» в
+        разделе «Уведомления» своего профиля. По умолчанию обе категории выключены.
       </p>
       {error ? (
         <p role="alert">
-          {error}
-          <button onClick={() => void load()}>Обновить</button>
+          {error}{' '}
+          <button type="button" disabled={busy} onClick={() => void load()}>
+            Обновить напоминания
+          </button>
         </p>
       ) : null}
+      {!value && !error ? <p role="status">Загружаем напоминания…</p> : null}
       {value ? (
         <>
-          <label className="notification-setting-label">
-            <input
-              type="checkbox"
-              checked={value.due}
-              onChange={(e) => setValue({ ...value, due: e.target.checked })}
-            />
-            <span>Напоминать о приближении срока</span>
-          </label>
-          <label className="notification-setting-label">
-            <input
-              type="checkbox"
-              checked={value.overdue}
-              onChange={(e) => setValue({ ...value, overdue: e.target.checked })}
-            />
-            <span>Напоминать о просроченных действиях</span>
-          </label>
+          {(['due', 'overdue'] as const).map((field) => (
+            <label key={field} className="notification-setting-label">
+              <input
+                type="checkbox"
+                disabled={readOnly || busy}
+                checked={value[field]}
+                onChange={(e) => {
+                  setNotice(null);
+                  setValue({ ...value, [field]: e.target.checked });
+                }}
+              />
+              <span>
+                {field === 'due'
+                  ? 'Напоминать о приближении срока'
+                  : 'Напоминать о просроченных действиях'}
+              </span>
+            </label>
+          ))}
           <button
+            type="button"
             className="btn-secondary"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              setError(null);
-              const r = await api.saveClassLearningReminders(classroomId, value);
-              setBusy(false);
-              if (r.ok) setValue(r.data);
-              else setError(r.error.message);
-            }}
+            disabled={readOnly || busy || !dirty}
+            onClick={() => void save()}
           >
-            Применить для учащихся класса
+            {busy ? 'Сохраняем…' : 'Применить для учащихся класса'}
           </button>
+          {notice ? <p role="status">{notice}</p> : null}
         </>
       ) : null}
     </fieldset>

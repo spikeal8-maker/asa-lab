@@ -78,6 +78,33 @@ describe('Classroom project permissions', () => {
     );
     expect(host.querySelectorAll('input')[1]!.checked).toBe(true);
   });
+  it.each([0, 2])(
+    'refreshes only an implicit publication default on mode change, preserving local work (version %i)',
+    async (version) => {
+      vi.mocked(call).mockResolvedValueOnce({
+        ...defaults,
+        data: { ...defaults.data, comments: false, version },
+      });
+      const show = (standardAccess: boolean) =>
+        act(async () =>
+          root.render(
+            createElement(ClassroomProjectSettings, { classroomId: 'class-a', standardAccess }),
+          ),
+        );
+      await show(false);
+      const [publish, download] = host.querySelectorAll('input');
+      await click(download!);
+      expect(publish!.checked).toBe(false);
+      await show(true);
+      expect(host.textContent).toContain('только для учеников с личной защитой');
+      expect(publish!.checked).toBe(version === 0);
+      expect(download!.checked).toBe(true);
+      await show(false);
+      expect(host.textContent).not.toContain('только для учеников с личной защитой');
+      expect(publish!.checked).toBe(false);
+      expect(download!.checked).toBe(true);
+    },
+  );
   it('does not adopt an old class response after switching context', async () => {
     let resolve!: (value: unknown) => void;
     vi.mocked(call).mockImplementationOnce(
@@ -189,5 +216,63 @@ describe('Classroom project permissions', () => {
       commentsOverride: 'allow',
       expectedVersion: 0,
     });
+  });
+
+  it('sets limits from a class without thresholds, blocks invalid thresholds, and explicitly removes only one', async () => {
+    const initial = { publish: false, comments: true, download: true, version: 3 };
+    vi.mocked(call).mockResolvedValueOnce({ ...defaults, data: initial });
+    await render();
+    const [download, comments] = host.querySelectorAll('select');
+    const change = async (element: HTMLInputElement | HTMLSelectElement, value: string) => {
+      await act(async () => {
+        const prototype =
+          element instanceof HTMLInputElement
+            ? HTMLInputElement.prototype
+            : HTMLSelectElement.prototype;
+        Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(element, value);
+        element.dispatchEvent(
+          new Event(element instanceof HTMLInputElement ? 'input' : 'change', { bubbles: true }),
+        );
+      });
+    };
+    await change(download!, 'rating');
+    await change(comments!, 'rating');
+    const inputs = host.querySelectorAll<HTMLInputElement>('input[type=number]');
+    const submit = host.querySelector<HTMLButtonElement>('button')!;
+    for (const invalid of ['', '-1', '1.5', '101']) {
+      await change(inputs[0]!, invalid);
+      expect(submit.disabled).toBe(true);
+      expect(host.querySelector('[role=alert]')?.textContent).toContain('от 0 до 100');
+    }
+    await change(inputs[0]!, '70');
+    await change(inputs[1]!, '0');
+    const updated = { ...initial, downloadMinRating: 70, commentsMinRating: 0, version: 4 };
+    vi.mocked(call).mockResolvedValueOnce({ ...defaults, data: updated });
+    await click(submit);
+    expect(JSON.parse(vi.mocked(call).mock.calls.at(-1)![1]!.body as string)).toEqual({
+      publish: false,
+      download: true,
+      comments: true,
+      downloadMinRating: 70,
+      commentsMinRating: 0,
+      expectedVersion: 3,
+    });
+    expect(submit.disabled).toBe(true);
+    await change(comments!, 'always');
+    expect(host.querySelectorAll('input[type=number]')).toHaveLength(1);
+    vi.mocked(call).mockResolvedValueOnce({
+      ...defaults,
+      data: { ...initial, downloadMinRating: 70, version: 5 },
+    });
+    await click(submit);
+    expect(JSON.parse(vi.mocked(call).mock.calls.at(-1)![1]!.body as string)).toEqual({
+      publish: false,
+      download: true,
+      comments: true,
+      downloadMinRating: 70,
+      commentsMinRating: null,
+      expectedVersion: 4,
+    });
+    expect(submit.disabled).toBe(true);
   });
 });

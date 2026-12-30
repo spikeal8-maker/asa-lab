@@ -11,6 +11,13 @@ export const GAMES = [
   },
 ] as const;
 
+export const SOLO_GAMES = [
+  { key: 'schulte', title: 'Таблица Шульте', description: 'Найдите все числа по порядку.' },
+  { key: 'memory', title: 'Запомни число', description: 'Запомните и введите число.' },
+] as const;
+export const CLASSROOM_GAMES = [...GAMES, ...SOLO_GAMES] as const;
+export type ClassroomGameKey = (typeof CLASSROOM_GAMES)[number]['key'];
+
 export type GameKey = (typeof GAMES)[number]['key'];
 
 export function isGameModule(key: string | undefined): key is GameKey {

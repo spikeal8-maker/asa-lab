@@ -3,15 +3,12 @@ import { useGameInvitations } from '../games/game-notifications';
 import { GameInvitationBadge } from '../games/GameInvitationBadge';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { api, type ModuleSummary } from '../api';
-import { GAMES, type GameKey } from '../games/game-catalog';
+import { GAMES, SOLO_GAMES, type GameKey, type ClassroomGameKey } from '../games/game-catalog';
 import { openGame } from '../games/open-game';
 import { gameAccessApi, gameAccessMessage, type GameAdmission } from '../games/game-access-api';
 import './games.css';
 
-const soloGames = [
-  { key: 'schulte', title: 'Таблица Шульте', description: 'Найдите все числа по порядку.' },
-  { key: 'memory', title: 'Запомни число', description: 'Запомните и введите число.' },
-] as const;
+type TrainingKey = (typeof SOLO_GAMES)[number]['key'];
 const NumberMemory = lazy(() => import('../games/NumberMemory'));
 const Schulte = lazy(() => import('../games/Schulte'));
 
@@ -20,14 +17,16 @@ export function GamesPage({
 }: {
   onOpenGame: (id: string, game: GameKey) => void;
 }): JSX.Element {
-  const [training, setTraining] = useState<(typeof soloGames)[number]['key']>();
+  const [training, setTraining] = useState<TrainingKey>();
   const invitations = useGameInvitations();
   const invitesFor = (game: GameKey) =>
     invitations.incoming.filter((item) => (item.game ?? 'chess') === game).length;
   const [modules, setModules] = useState<ModuleSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [admissions, setAdmissions] = useState<Partial<Record<GameKey, GameAdmission>>>({});
-  const [opening, setOpening] = useState<GameKey | null>(null);
+  const [admissions, setAdmissions] = useState<Partial<Record<ClassroomGameKey, GameAdmission>>>(
+    {},
+  );
+  const [opening, setOpening] = useState<ClassroomGameKey | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const busy = useRef(false);
   const mounted = useRef(false);
@@ -53,21 +52,18 @@ export function GamesPage({
         fail();
       }
     }, fail);
-    for (const { key } of GAMES) {
-      void gameAccessApi.read(key).then((result) => {
-        if (!active) return;
-        if (result.ok) {
-          if (!result.data.granted) setTraining(undefined);
-          setAdmissions((previous) => ({ ...previous, [key]: result.data }));
-        } else {
-          if (result.status === 401 || result.status === 403) {
-            setTraining(undefined);
-            setAdmissions((previous) => ({ ...previous, [key]: undefined }));
-          }
-          fail();
-        }
-      }, fail);
-    }
+    const unavailable = () => {
+      if (!active) return;
+      setTraining(undefined);
+      setAdmissions({});
+      fail();
+    };
+    void gameAccessApi.readCatalog().then((result) => {
+      if (!active) return;
+      if (!result.ok) return unavailable();
+      setTraining((current) => (current && result.data[current].granted ? current : undefined));
+      setAdmissions(result.data);
+    }, unavailable);
     return () => {
       active = false;
     };
@@ -79,18 +75,30 @@ export function GamesPage({
     };
     window.addEventListener('online', refresh);
     window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    const interval = training ? window.setInterval(refresh, 30_000) : undefined;
 
     return () => {
       window.removeEventListener('online', refresh);
       window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      window.clearInterval(interval);
     };
-  }, []);
-  async function play(game: GameKey): Promise<void> {
+  }, [training]);
+  async function play(game: ClassroomGameKey): Promise<void> {
     if (busy.current) return;
     busy.current = true;
     setOpening(game);
     setError(null);
     try {
+      if (game === 'memory' || game === 'schulte') {
+        const receipt = await gameAccessApi.read(game);
+        if (!mounted.current) return;
+        if (!receipt.ok) throw new Error('Не удалось проверить доступ к игре. Повторите попытку.');
+        setAdmissions((previous) => ({ ...previous, [game]: receipt.data }));
+        if (receipt.data.granted) setTraining(game);
+        return;
+      }
       const save = await openGame(game);
       if (mounted.current) {
         if (invitesFor(game) > 0)
@@ -108,14 +116,8 @@ export function GamesPage({
     }
   }
 
-  const soloEnabled = admissions.chess?.granted && admissions.checkers?.granted;
-  const soloLabel = soloEnabled
-    ? 'Играть'
-    : (!admissions.chess || !admissions.checkers) && !error
-      ? 'Загрузка…'
-      : 'Сейчас недоступно';
   const Solo = training === 'memory' ? NumberMemory : Schulte;
-  if (training && soloEnabled)
+  if (training && admissions[training]?.granted)
     return (
       <Suspense fallback={<p>Загружаем поле…</p>}>
         <Solo key={training} back={() => setTraining(undefined)} />
@@ -205,26 +207,47 @@ export function GamesPage({
             </button>
           );
         })}
-        {soloGames.map((game) => (
-          <button
-            key={game.key}
-            type="button"
-            disabled={opening !== null || !soloEnabled}
-            className={'game-card game-card--' + game.key}
-            aria-label={soloLabel + ': ' + game.title}
-            onClick={() => setTraining(game.key)}
-          >
-            <span className="game-card-art" aria-hidden="true" />
-            <span className="game-card-body">
-              <span className="game-card-title">{game.title}</span>
-              <span className="game-card-description">{game.description}</span>
-              <span className="game-card-action">
-                {soloLabel}
-                <span aria-hidden="true">→</span>
+        {SOLO_GAMES.map((game) => {
+          const admission = admissions[game.key];
+          const soloLabel =
+            opening === game.key
+              ? 'Открываем…'
+              : admission?.granted
+                ? 'Играть'
+                : !admission && !error
+                  ? 'Загрузка…'
+                  : 'Сейчас недоступно';
+          return (
+            <button
+              key={game.key}
+              type="button"
+              disabled={opening !== null || !admission?.granted}
+              className={'game-card game-card--' + game.key}
+              aria-label={soloLabel + ': ' + game.title}
+              aria-busy={opening === game.key}
+              aria-describedby={
+                admission && !admission.granted ? `game-${game.key}-admission-reason` : undefined
+              }
+              onClick={() => void play(game.key)}
+            >
+              <span className="game-card-art" aria-hidden="true" />
+              <span className="game-card-body">
+                <span className="game-card-title">{game.title}</span>
+                {admission && !admission.granted ? (
+                  <span className="game-card-reason" id={`game-${game.key}-admission-reason`}>
+                    {gameAccessMessage(admission)}
+                  </span>
+                ) : (
+                  <span className="game-card-description">{game.description}</span>
+                )}
+                <span className="game-card-action">
+                  {soloLabel}
+                  <span aria-hidden="true">→</span>
+                </span>
               </span>
-            </span>
-          </button>
-        ))}
+            </button>
+          );
+        })}
       </div>
     </main>
   );
