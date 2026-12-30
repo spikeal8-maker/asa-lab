@@ -7,13 +7,14 @@ import { SimulationWorkerError, type SimulationWorkerErrorCode } from './simulat
 import {
   ELECTRONICS_SIMULATION_ENGINE_REVISION,
   ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
+  completeClockObservation,
   type ElectronicsSimulationWorkerRequest,
   type SimulationPrepareRequest,
   type SimulationDiscardPreparation,
   type ElectronicsSimulationWorkerResponse,
   type SimulationAdvanceRequest,
   type SimulationPreflightRequest,
-  type SimulationTimedAdvancePayload,
+  type SimulationClockDelivery,
   type SimulationWorkerSuccessResponse,
 } from './simulation-worker-protocol';
 
@@ -168,13 +169,15 @@ export class ElectronicsSimulationWorkerClient {
     inputEvents: readonly ElectronicsTimedInputEvent[] = [],
     preparedRequestId?: string,
     prepareThroughMicroseconds?: number,
-  ): Promise<SimulationTimedAdvancePayload> {
+    clockThroughMicroseconds?: number,
+  ): Promise<SimulationClockDelivery> {
     try {
       return this.send({
         ...this.requestBase(generationId),
         kind: 'advance',
         ...(preparedRequestId === undefined ? {} : { preparedRequestId }),
         ...(prepareThroughMicroseconds === undefined ? {} : { prepareThroughMicroseconds }),
+        ...(clockThroughMicroseconds === undefined ? {} : { clockThroughMicroseconds }),
         document,
         state,
         requestedHorizonMicroseconds,
@@ -185,6 +188,32 @@ export class ElectronicsSimulationWorkerClient {
             'invalid-response',
             'Electronics Worker returned the wrong response kind.',
           );
+        }
+        if (response.advance.following !== undefined) {
+          const { following, ...first } = response.advance;
+          const scan = !!first.ledTemporal?.sevenSegments?.length;
+          if (
+            clockThroughMicroseconds === undefined ||
+            !Number.isSafeInteger(clockThroughMicroseconds) ||
+            clockThroughMicroseconds <= requestedHorizonMicroseconds ||
+            clockThroughMicroseconds - requestedHorizonMicroseconds > 25_000 ||
+            !completeClockObservation(
+              first,
+              state.continuation?.committedHorizonMicroseconds,
+              requestedHorizonMicroseconds,
+              scan,
+            ) ||
+            !completeClockObservation(
+              following,
+              requestedHorizonMicroseconds,
+              clockThroughMicroseconds,
+              scan,
+            )
+          )
+            throw new SimulationWorkerError(
+              'invalid-response',
+              'Unexpected simulation clock interval.',
+            );
         }
         return response.advance;
       });

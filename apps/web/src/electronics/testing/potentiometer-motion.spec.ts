@@ -42,6 +42,31 @@ function setup() {
 }
 
 describe('physical potentiometer stops', () => {
+  it('carries the original timestamps through a coalesced reversal and deferred release', () => {
+    const { tick } = setup();
+    const seen: number[][] = [];
+    const motion = new PotentiometerMotion(
+      (value, at) => seen.push([value, at]),
+      () => 75000,
+    );
+    tick(100);
+    motion.sample(
+      0.35,
+      [
+        { position: 1, at: 42 },
+        { position: 0, at: 66 },
+      ],
+      81,
+    );
+    motion.finish(0.4, 95);
+    tick(101);
+    tick(101);
+    expect(seen).toEqual([
+      [1, 42],
+      [0, 66],
+      [0.4, 95],
+    ]);
+  });
   it.each([0, 1])('keeps the %i stop when the browser coalesces the return', (stop) => {
     const { seen, motion, tick, callbacks } = setup();
     motion.sample(0.5);

@@ -84,6 +84,21 @@ it('joins one elapsed rover interval only after an exact grant, without publishi
     const ordinary = await step(first);
     const next = { ...start, state: ordinary.advance.state, requestedHorizonMicroseconds: 75000 };
     const direct = await step(next);
+    // One authoritative clock grant produces both ordinary checkpoints.
+    const combined = await step({ ...first, clockThroughMicroseconds: 75000 });
+    const { following, ...previous } = combined.advance;
+    expect(previous).toEqual(ordinary.advance);
+    expect(following).toEqual(direct.advance);
+    expect(posted).toHaveLength(0);
+    const partial = await step({ ...first, clockThroughMicroseconds: 62500 });
+    expect(partial.advance.following).toEqual(
+      (await step({ ...next, requestedHorizonMicroseconds: 62500 })).advance,
+    );
+    for (const clockThroughMicroseconds of [50000, 75001, Number.NaN, 57000.1]) {
+      expect((await step({ ...first, clockThroughMicroseconds })).advance).toEqual(
+        ordinary.advance,
+      );
+    }
     const issue = async (h = 75000) => {
       const head = await step({ ...first, prepareThroughMicroseconds: h });
       expect(head.advance).toEqual(ordinary.advance);
@@ -123,6 +138,22 @@ it('joins one elapsed rover interval only after an exact grant, without publishi
       ],
     });
     expect(altered.advance.state).not.toEqual(ordinary.advance.state);
+    expect(
+      (
+        await step({
+          ...first,
+          clockThroughMicroseconds: 75000,
+          inputEvents: [
+            {
+              atMicroseconds: 30000,
+              targetId: 'front',
+              operation: 'distanceMeters',
+              payload: 0.14,
+            },
+          ],
+        })
+      ).advance,
+    ).toEqual(altered.advance);
     const alias = await issue();
     Object.assign(alias, altered.advance.state);
     const changed = await step({ ...next, state: alias });

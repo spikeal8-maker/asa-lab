@@ -15,6 +15,7 @@ import { acknowledgedArduinoWake, type ArduinoWakeSnapshot } from './live-simula
 import {
   ELECTRONICS_SIMULATION_ENGINE_REVISION,
   ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
+  completeClockObservation,
   type ElectronicsSimulationWorkerResponse,
   type SimulationAdvanceRequest,
   type SimulationPreflightRequest,
@@ -554,6 +555,77 @@ function takeElapsedObservation(
   });
 }
 
+// The Worker owns a bounded run of the session clock. The host grants elapsed
+// time once. The second observation starts at the exact checkpoint produced
+// by the first, without a second trip through the main thread.
+async function runClockWindow(
+  request: SimulationAdvanceRequest,
+  first: Promise<ElectronicsSimulationWorkerResponse | null>,
+  isCurrent: () => boolean,
+  owner?: ElectricalTemplateOwner,
+): Promise<ElectronicsSimulationWorkerResponse | null> {
+  const response = await first;
+  if (!isCurrent()) return null;
+  if (!response?.ok || response.kind !== 'advance') return response;
+  const from = request.state.continuation?.committedHorizonMicroseconds;
+  const mid = request.requestedHorizonMicroseconds;
+  const end = request.clockThroughMicroseconds;
+  const scan = !!response.advance.ledTemporal?.sevenSegments?.length;
+
+  if (
+    from === undefined ||
+    from <= 0 ||
+    !Number.isSafeInteger(from) ||
+    request.state.continuation?.clockProfileId !== 'electrothermal-v1' ||
+    end === undefined ||
+    !Number.isSafeInteger(end) ||
+    mid - from !== 25_000 ||
+    end <= mid ||
+    end - mid > 25_000 ||
+    request.preparedRequestId !== undefined ||
+    request.prepareThroughMicroseconds !== undefined ||
+    (!scan &&
+      !request.document.components.some((c) => c.componentTypeId === 'l298n-motor-driver')) ||
+    request.inputEvents?.some((event) => event.operation !== 'wiperPosition') ||
+    !completeClockObservation(response.advance, from, mid, scan)
+  )
+    return response;
+  const following = await evaluateBatches(
+    {
+      kind: 'advance',
+      protocolVersion: request.protocolVersion,
+      engineRevision: request.engineRevision,
+      requestId: request.requestId,
+      projectSessionId: request.projectSessionId,
+      generationId: request.generationId,
+      document: request.document,
+      state: response.advance.state,
+      requestedHorizonMicroseconds: end,
+    },
+    isCurrent,
+    yieldWorkerTask,
+    owner,
+    openDedicatedElectronicsAdvanceSession,
+  );
+  if (!isCurrent()) return null;
+  // A partial second observation has no authority. The ordinary path will
+  // resume at mid, including its normal fault/yield and cancellation handling.
+  if (
+    !following?.ok ||
+    following.kind !== 'advance' ||
+    !completeClockObservation(following.advance, mid, end, scan)
+  )
+    return response;
+  return {
+    ...response,
+    advance: { ...response.advance, following: following.advance },
+    metrics: {
+      ...response.metrics,
+      computeMs: response.metrics.computeMs + following.metrics.computeMs,
+    },
+  };
+}
+
 function continueWorker(
   request: EvaluationRequest,
   isCurrent: () => boolean,
@@ -570,6 +642,8 @@ function continueWorker(
       openDedicatedElectronicsAdvanceSession,
       prepared,
     );
+  if (request.kind === 'advance' && request.clockThroughMicroseconds !== undefined)
+    return runClockWindow(request, reply, isCurrent, owner);
   if (owner && request.kind === 'advance' && !request.inputEvents?.length) {
     // Reply delivery and the next import are independent of React/RAF.
     // The usual import stops before any instruction. A second elapsed

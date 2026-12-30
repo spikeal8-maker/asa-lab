@@ -27,6 +27,8 @@ export interface SimulationAdvanceRequest extends SimulationWorkerRequestBase {
   readonly preparedRequestId?: string;
   /** A bounded second interval already covered by this host poll. Never a publication grant. */
   readonly prepareThroughMicroseconds?: number;
+  /** A second elapsed observation granted by the live host, in this same delivery. */
+  readonly clockThroughMicroseconds?: number;
   readonly kind: 'advance';
   readonly document: SchematicDocument;
   readonly state: ElectronicsTimedState;
@@ -36,7 +38,11 @@ export interface SimulationAdvanceRequest extends SimulationWorkerRequestBase {
 
 export interface SimulationPrepareRequest extends Omit<
   SimulationAdvanceRequest,
-  'kind' | 'preparedRequestId' | 'inputEvents' | 'prepareThroughMicroseconds'
+  | 'kind'
+  | 'preparedRequestId'
+  | 'inputEvents'
+  | 'prepareThroughMicroseconds'
+  | 'clockThroughMicroseconds'
 > {
   readonly kind: 'prepare-advance';
 }
@@ -66,6 +72,34 @@ export interface SimulationTimedAdvancePayload {
   readonly ledTemporal?: ElectronicsLedTemporalObservation;
   readonly serial: readonly ElectronicsArduinoSerialProjection[];
   readonly diagnostics: readonly ElectronicsTimedDiagnostic[];
+}
+
+/** Reject gaps, partial checkpoints and nested runs on either side of the Worker boundary. */
+export function completeClockObservation(
+  step: SimulationTimedAdvancePayload,
+  start: number | undefined,
+  stop: number,
+  scan: boolean,
+): boolean {
+  return (
+    start !== undefined &&
+    !('following' in step) &&
+    step.executionStatus === 'ready' &&
+    step.requestedHorizonMicroseconds === stop &&
+    step.committedHorizonMicroseconds === stop &&
+    step.result?.solved === true &&
+    step.result.quality?.passed === true &&
+    step.state.continuation?.clockProfileId === 'electrothermal-v1' &&
+    step.state.continuation.committedHorizonMicroseconds === stop &&
+    (!scan || !!step.ledTemporal?.sevenSegments?.length) &&
+    (!step.ledTemporal ||
+      (step.ledTemporal.fromMicroseconds === start && step.ledTemporal.toMicroseconds === stop))
+  );
+}
+
+/** The two observations remain separate. No input event or Serial byte is replayed. */
+export interface SimulationClockDelivery extends SimulationTimedAdvancePayload {
+  readonly following?: SimulationTimedAdvancePayload;
 }
 
 export interface SimulationWorkerMetrics {
@@ -99,7 +133,7 @@ export type SimulationWorkerSuccessResponse =
   | (SimulationWorkerResponseBase & {
       readonly ok: true;
       readonly kind: 'advance';
-      readonly advance: SimulationTimedAdvancePayload;
+      readonly advance: SimulationClockDelivery;
       readonly metrics: SimulationWorkerMetrics;
     });
 
