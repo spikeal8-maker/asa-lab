@@ -155,6 +155,82 @@ describe('mounted-owner native optical projection port', () => {
   });
 });
 
+describe('speculative LED warmup', () => {
+  function fixture() {
+    const port = new NativeOpticalPresentation();
+    const current = vi.fn(() => true);
+    const resident = vi.fn((asset: string) => asset === 'red-lit');
+    const lease = (componentId: string) => ({
+      token: 'dark',
+      componentId,
+      asset: 'off',
+      href: 'off',
+      status: 'ready' as const,
+      element: document.createElementNS('http://www.w3.org/2000/svg', 'image'),
+      bindingRevision: 1,
+      isCurrent: current,
+      isActive: () => true,
+      isResident: componentId === 'red' ? resident : () => false,
+    });
+    const ledAssets = new Map([
+      ['red', lease('red')],
+      ['green', lease('green')],
+    ]);
+    const dark = { ...observation('dark'), ledAssets };
+    port.setObservation(dark, true);
+    port.commit(dark);
+    const assets = new Map([
+      ['red', 'red-lit'],
+      ['green', 'off'],
+    ]);
+    return { port, current, resident, assets, dark };
+  }
+
+  it('skips an entirely resident warmup without notifying layout or reusing its display lease', () => {
+    const { port, assets, dark, resident } = fixture();
+    const notify = vi.fn();
+    port.subscribe(notify);
+    const before = port.getSnapshot();
+    port.setPreparation({ token: 'native:1:1', assets });
+    expect(port.getSnapshot()).toBe(before);
+    expect(resident).toHaveBeenCalledExactlyOnceWith('red-lit');
+    expect(notify).not.toHaveBeenCalled();
+    for (const token of ['preflight:1', 'display:1']) {
+      const request = { token, assets };
+      port.setPreparation(request);
+      expect(port.getSnapshot().preparation).toBe(request);
+      expect(port.getSnapshot().committed).toBe(dark);
+    }
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(resident).toHaveBeenCalledTimes(1);
+  });
+
+  it('retires a pending warmup even when its replacement is already loaded', () => {
+    const { port, assets } = fixture();
+    const previous = { token: 'native:1:1', assets: new Map(assets).set('green', 'green-lit') };
+    port.setPreparation(previous);
+    expect(port.getSnapshot().preparation).toBe(previous);
+    const next = { token: 'native:1:2', assets };
+    port.setPreparation(next);
+    expect(port.getSnapshot().preparation).toBe(next);
+  });
+
+  it.each(['cold sibling', 'expired', 'reset', 'proposal', 'rollback'] as const)(
+    'keeps the complete warmup request for %s',
+    (condition) => {
+      const { port, current, assets, dark } = fixture();
+      if (condition === 'cold sibling') assets.set('green', 'red-lit');
+      if (condition === 'expired') current.mockReturnValue(false);
+      if (condition === 'reset') port.setObservation(null);
+      if (condition === 'proposal') port.setObservation(observation('next'), true);
+      if (condition === 'rollback') port.setRollback(dark.ledAssets);
+      const request = { token: 'native:1:2', assets };
+      port.setPreparation(request);
+      expect(port.getSnapshot().preparation).toBe(request);
+    },
+  );
+});
+
 describe('mounted vector render witness', () => {
   function mounted(token = 'one') {
     const previous = observation(token);
@@ -166,6 +242,41 @@ describe('mounted vector render witness', () => {
     ]) as unknown as NativeOpticalObservation['ledAssets'];
     return { value: { ...previous, ledAssets }, active };
   }
+
+  it('only yields a fully mounted dark origin before a render opportunity', () => {
+    const port = new NativeOpticalPresentation();
+    const { value, active } = mounted();
+    const frame = {
+      ...value.frame,
+      atMicroseconds: 0,
+      brightness: new Map([
+        ['red', 0],
+        ['green', 0],
+      ]),
+      arduinoLStates: new Map([['uno', false]]),
+    };
+    const origin = { ...value, frame };
+    port.setObservation(origin, true);
+    expect(port.hasMountedDarkOrigin()).toBe(false);
+    port.commit(origin);
+    expect(port.hasMountedDarkOrigin()).toBe(true);
+    expect(port.hasRenderWitness()).toBe(false);
+    active.mockReturnValue(false);
+    expect(port.hasMountedDarkOrigin()).toBe(false);
+    active.mockReturnValue(true);
+    for (const change of [
+      { atMicroseconds: 1 },
+      { brightness: value.frame.brightness },
+      { arduinoLStates: value.frame.arduinoLStates },
+      { arduinoLStates: new Map<string, boolean>() },
+      { brightness: new Map([['green', 0]]) },
+    ]) {
+      port.setObservation({ ...origin, frame: { ...frame, ...change } });
+      expect(port.hasMountedDarkOrigin()).toBe(false);
+    }
+    port.setObservation(null);
+    expect(port.hasMountedDarkOrigin()).toBe(false);
+  });
 
   it('requires a post-RAF task and the same active mounted vector', () => {
     vi.useFakeTimers();

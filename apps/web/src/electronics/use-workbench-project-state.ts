@@ -1,6 +1,7 @@
 import { switchSelectedTerminal } from '@asa-lab/electronics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { newClientId } from '../client-id';
+import { createSimulationReadiness } from './simulation-startup-budget';
 import { useReportProjectSaveEvidence } from '../modules/project-save-evidence';
 import {
   api,
@@ -218,9 +219,8 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [notice, setNotice] = useState<string | null>(null);
   const [simulationRunning, setSimulationRunning] = useState(false);
-  const [simulationStatus, setSimulationStatus] = useState<SimulationRuntimeStatus>('stopped');
-  const simulationStatusRef = useRef<SimulationRuntimeStatus>('stopped');
-  simulationStatusRef.current = simulationStatus;
+  const [simulationStatusRef] = useState(createSimulationReadiness);
+  const setSimulationStatus = simulationStatusRef.set;
   const [busy, setBusy] = useState(false);
   const [projectTitle, setProjectTitle] = useState('');
   const [historyTick, setHistoryTick] = useState(0);
@@ -966,7 +966,7 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
 
   useEffect(() => {
     autosaveSchedulerRef.current?.update();
-  }, [document, savedDocument, savingDocument, saveFailed, simulationStatus]);
+  }, [document, savedDocument, savingDocument, saveFailed, simulationRunning]);
 
   useEffect(() => {
     const flush = (detached = false): void => {
@@ -1005,8 +1005,10 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
   }, [persist, inScope, scope]);
 
   const confirmSimulationStarted = useCallback((): void => {
+    if (simulationStatusRef.current !== 'starting') return;
     setSimulationStatus((current) => (current === 'starting' ? 'running' : current));
-  }, []);
+    autosaveSchedulerRef.current?.update();
+  }, [setSimulationStatus, simulationStatusRef]);
 
   async function saveNow(): Promise<void> {
     const current = documentRef.current;
@@ -1138,7 +1140,6 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
       setNotice(null);
       return;
     }
-    simulationStatusRef.current = 'starting';
     setSimulationStatus('starting');
     setResult(null);
     setSimulationRunning(true);
@@ -1225,7 +1226,10 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
     notice,
     setNotice,
     simulationRunning,
-    simulationStatus,
+    simulationReadiness: simulationStatusRef,
+    get simulationStatus() {
+      return simulationStatusRef.read();
+    },
     confirmSimulationStarted,
     busy,
     projectTitle,

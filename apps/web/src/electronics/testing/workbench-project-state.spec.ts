@@ -2212,6 +2212,26 @@ describe('Electronics project autosave in the mounted editor hook', () => {
     expect(save).toHaveBeenCalledTimes(2);
   });
 
+  it('confirms readiness without invalidating the project and ignores late confirmations after Stop', async () => {
+    await mountProject();
+    await act(async () => state().toggleSimulation());
+    const starting = state();
+    expect(starting.simulationStatus).toBe('starting');
+    const observed: string[] = [];
+    const dispose = starting.simulationReadiness.subscribe(() =>
+      observed.push(starting.simulationStatus),
+    );
+    act(() => starting.confirmSimulationStarted());
+    expect(state()).toBe(starting);
+    expect(starting.simulationStatus).toBe('running');
+    expect(observed).toEqual(['running']);
+    dispose();
+    await act(async () => state().toggleSimulation());
+    act(() => starting.confirmSimulationStarted());
+    expect(state().simulationStatus).toBe('stopped');
+    expect(observed).toEqual(['running']);
+  });
+
   it('keeps a due save behind simulation startup until the local Worker confirms', async () => {
     const save = await mountProject();
     edit(2);

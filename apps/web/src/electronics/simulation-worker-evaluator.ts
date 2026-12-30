@@ -267,8 +267,7 @@ function sameMessageData(left: unknown, right: unknown): boolean {
   return true;
 }
 
-/** A one-use prepared session can only evaluate its matching ordinary transport request. */
-export function prepareDedicatedSimulationWorkerWake(
+function prepareWake(
   original: SimulationPrepareRequest,
   electricalTemplateOwner: ElectricalTemplateOwner,
 ) {
@@ -283,19 +282,60 @@ export function prepareDedicatedSimulationWorkerWake(
     { observeLedTemporal: true, observeSevenSegmentTemporal: true, electricalTemplateOwner },
   );
   if (!prefix) return null;
-  const computeMs = performance.now() - started;
+  return { expected, prefix, computeMs: performance.now() - started };
+}
+
+// Each generation owns its own electrical cache. Keep at most one unclaimed
+// import with it and never publish an instruction on this speculative path.
+const initialWake = new WeakMap<
+  ElectricalTemplateOwner,
+  NonNullable<ReturnType<typeof prepareWake>> & { readonly current: () => boolean }
+>();
+
+function takeWake(original: SimulationPrepareRequest, owner: ElectricalTemplateOwner) {
+  const warm = initialWake.get(owner);
+  if (warm) {
+    initialWake.delete(owner);
+    const started = performance.now();
+    const { expected, prefix } = warm;
+    if (
+      warm.current() &&
+      original.requestedHorizonMicroseconds === expected.requestedHorizonMicroseconds &&
+      original.generationId === expected.generationId &&
+      original.projectSessionId === expected.projectSessionId &&
+      original.protocolVersion === expected.protocolVersion &&
+      original.engineRevision === expected.engineRevision &&
+      sameMessageData(original.document, expected.document) &&
+      sameMessageData(original.state, expected.state)
+    )
+      return { expected, prefix, computeMs: warm.computeMs + (performance.now() - started) };
+    prefix.dispose();
+  }
+  return prepareWake(original, owner);
+}
+
+/** A one-use prepared session can only evaluate its matching ordinary transport request. */
+export function prepareDedicatedSimulationWorkerWake(
+  original: SimulationPrepareRequest,
+  electricalTemplateOwner: ElectricalTemplateOwner,
+) {
+  const warm = takeWake(original, electricalTemplateOwner);
+  if (!warm) return null;
+  const { expected, prefix, computeMs } = warm;
+  // Only the controller's actual preparation message can issue this grant.
+  const requestId = original.requestId;
   return {
     dispose: prefix.dispose,
     matchesDiscard: (message: SimulationDiscardPreparation) =>
       message.generationId === expected.generationId &&
       message.projectSessionId === expected.projectSessionId &&
-      message.preparedRequestId === expected.requestId,
+      message.preparedRequestId === requestId,
     evaluate(request: SimulationAdvanceRequest, isCurrent: () => boolean) {
       if (!(
         request.kind === 'advance' &&
         request.protocolVersion === ELECTRONICS_SIMULATION_WORKER_PROTOCOL &&
         request.engineRevision === ELECTRONICS_SIMULATION_ENGINE_REVISION &&
-        request.preparedRequestId === expected.requestId &&
+        request.preparedRequestId === requestId &&
         request.generationId === expected.generationId &&
         request.projectSessionId === expected.projectSessionId &&
         (request.inputEvents === undefined ||
@@ -325,13 +365,60 @@ export function evaluateDedicatedSimulationWorkerRequest(
   isCurrent: () => boolean,
   electricalTemplateOwner?: ElectricalTemplateOwner,
 ): Promise<ElectronicsSimulationWorkerResponse | null> {
-  return evaluateBatches(
+  if (electricalTemplateOwner) {
+    initialWake.get(electricalTemplateOwner)?.prefix.dispose();
+    initialWake.delete(electricalTemplateOwner);
+  }
+  const reply = evaluateBatches(
     request,
     isCurrent,
     yieldWorkerTask,
     electricalTemplateOwner,
     openDedicatedElectronicsAdvanceSession,
   );
+  if (
+    electricalTemplateOwner &&
+    request.kind === 'advance' &&
+    request.requestedHorizonMicroseconds === 0 &&
+    !request.state?.continuation &&
+    !request.inputEvents?.length
+  ) {
+    // Let the transport's then(postMessage) deliver H0 first. While the
+    // editor mounts that observation the Worker can import its checkpoint.
+    // The 1 µs prefix stops before the first instruction. A real request
+    // must still supply the elapsed horizon, matching state and grant.
+    void reply.then((response) => {
+      if (!response?.ok || response.kind !== 'advance') return;
+      const { advance } = response;
+      if (
+        advance.executionStatus !== 'ready' ||
+        advance.committedHorizonMicroseconds !== 0 ||
+        !advance.result?.solved ||
+        !advance.result.quality?.passed ||
+        advance.state.continuation?.clockProfileId !== 'electrothermal-events-v2' ||
+        !advance.ledTemporal?.components.length
+      )
+        return;
+      queueMicrotask(() => {
+        try {
+          if (!isCurrent()) return;
+          const warm = prepareWake(
+            {
+              ...request,
+              kind: 'prepare-advance',
+              state: advance.state,
+              requestedHorizonMicroseconds: 1,
+            },
+            electricalTemplateOwner,
+          );
+          if (warm) initialWake.set(electricalTemplateOwner, { ...warm, current: isCurrent });
+        } catch {
+          // A failed hint leaves the normal prepare and advance paths intact.
+        }
+      });
+    });
+  }
+  return reply;
 }
 
 async function evaluateBatches(

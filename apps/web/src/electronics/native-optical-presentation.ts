@@ -113,6 +113,21 @@ export function matchingOpticalValues(
   );
 }
 
+export function needsNativePreparation(
+  displayed: NativeOpticalObservation | null,
+  prepared: { generation: number; assets: ReadonlyMap<string, string> } | null,
+  generation: number,
+  assets: ReadonlyMap<string, string>,
+): boolean {
+  if (!assets.size || (displayed && matchingNativeAssets(displayed.ledAssets, assets)))
+    return false;
+  return (
+    prepared?.generation !== generation ||
+    assets.size !== prepared.assets.size ||
+    [...assets].some(([id, asset]) => prepared.assets.get(id) !== asset)
+  );
+}
+
 export function matchingNativeAssets(
   leases: ReadonlyMap<string, LedAssetReadiness>,
   assets: ReadonlyMap<string, string>,
@@ -175,6 +190,32 @@ export class NativeOpticalPresentation {
         ([id, lease]) =>
           committed.ledAssets.get(id) === lease && lease.isCurrent() && lease.isActive(),
       )
+    );
+  }
+
+  // An all-dark time-zero baseline has no elapsed phase to preserve. Only
+  // a committed, still active vector may yield its slot to the first edge.
+  // This eligibility does not count as a paint or acknowledge the new frame.
+  hasMountedDarkOrigin(): boolean {
+    const { committed } = this.snapshot;
+    if (!committed || window.document.visibilityState !== 'visible') return false;
+    const { frame, ledAssets } = committed;
+    return (
+      frame.atMicroseconds === 0 &&
+      ledAssets.size > 0 &&
+      ledAssets.size === frame.brightness.size &&
+      !frame.sevenSegmentBrightness?.size &&
+      frame.arduinoLStates.size === 1 &&
+      [...frame.arduinoLStates.values()].every((active) => !active) &&
+      [...ledAssets.keys()].every((id) => frame.brightness.get(id) === 0) &&
+      this.mountedVector(committed)
+    );
+  }
+
+  canReplaceMountedFrame(displayed: NativeOpticalObservation | null): boolean {
+    return (
+      this.hasRenderWitness() ||
+      (displayed?.frame.atMicroseconds === 0 && this.hasMountedDarkOrigin())
     );
   }
 
@@ -301,7 +342,30 @@ export class NativeOpticalPresentation {
     if (assets.size) this.setPreparation({ token: `preflight:${nextSequence()}`, assets });
   }
 
+  private assetsAlreadyMounted(assets: ReadonlyMap<string, string>): boolean {
+    const { committed, observation, rollback } = this.snapshot;
+    if (!committed || committed !== observation || rollback || !assets.size) return false;
+    for (const [id, asset] of assets) {
+      const lease = committed.ledAssets.get(id);
+      if (
+        lease?.status !== 'ready' ||
+        lease.componentId !== id ||
+        !lease.isCurrent() ||
+        (lease.asset !== asset && !lease.isResident?.(asset))
+      )
+        return false;
+    }
+    return true;
+  }
   setPreparation(preparation: NativeOpticalSnapshot['preparation']) {
+    // Only speculative requests can reuse hidden images. Every display token
+    // still goes through native readiness, joint layout and acknowledgement.
+    if (
+      preparation?.token.startsWith('native:') &&
+      !this.snapshot.preparation?.token.startsWith('native:') &&
+      this.assetsAlreadyMounted(preparation.assets)
+    )
+      return;
     this.update({ preparation });
   }
   setRollback(rollback: NativeOpticalSnapshot['rollback']) {

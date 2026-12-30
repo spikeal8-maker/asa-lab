@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
+import { useSimulationReadiness } from './simulation-startup-budget';
 import { SimulationSpeedControl } from './SimulationSpeedControl';
 import type { PublicUser } from '../api';
 import { EditorAvatar, useEditorAvatar } from '../components/editor-chrome/EditorAvatar';
@@ -115,6 +116,7 @@ export function WorkbenchHeader({
   onExportView: (view: Exclude<WorkbenchView, 'breadboard'>) => void;
   allowDistribution?: boolean;
 }): JSX.Element {
+  const simulationStatus = useSimulationReadiness(c);
   const hasComponentSelection = c.selection?.kind === 'component';
   const toolbarRef = useRef<HTMLDivElement>(null);
   const avatar = useEditorAvatar(user);
@@ -355,10 +357,10 @@ export function WorkbenchHeader({
           </button>
           <button
             type="button"
-            className={`workbench-pill simulate${c.simulationStatus === 'running' ? ' running' : ''}`}
+            className={`workbench-pill simulate${simulationStatus === 'running' ? ' running' : ''}`}
             onClick={() => void c.toggleSimulation()}
             disabled={c.busy}
-            data-simulation-status={c.simulationStatus}
+            data-simulation-status={simulationStatus}
             aria-pressed={c.simulationRunning}
             aria-label={c.simulationRunning ? 'Остановить моделирование' : 'Начать моделирование'}
             data-workbench-tooltip={`${

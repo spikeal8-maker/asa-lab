@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { registerEditorLeaveGuard } from '../creator-portal/portal-navigation-guard';
 import type { useElectronicsWorkbench } from './use-electronics-workbench';
+import { useSimulationReadiness } from './simulation-startup-budget';
 import './electronics-departure.css';
 
 type Controller = ReturnType<typeof useElectronicsWorkbench>;
 type Step = 'saving' | 'review' | 'copying' | 'copy-error';
 
-function explanation(c: Controller): string {
+function explanation(c: Controller, starting: boolean): string {
   if (c.saveStatus === 'saved')
     return 'Сервер подтвердил сохранение. Теперь проект доступен на другом компьютере.';
   if (c.saveIssue === 'conflict')
@@ -16,7 +17,7 @@ function explanation(c: Controller): string {
   if (c.departure.rejection === 413) return 'Размер проекта превышает допустимый размер запроса.';
   if (c.departure.rejection === 400)
     return 'Сервер отклонил данные схемы. Сохраните доступную копию перед выходом.';
-  if (c.simulationStatus === 'starting') return 'Дождитесь запуска модели и повторите сохранение.';
+  if (starting) return 'Дождитесь запуска модели и повторите сохранение.';
   if (c.saveIssue === 'offline')
     return 'Не удалось получить подтверждение. Проверьте подключение к сети.';
   return 'Сервер ещё не подтвердил последнюю правку.';
@@ -24,6 +25,7 @@ function explanation(c: Controller): string {
 
 /** Keep the actual editor mounted until its latest document is safe or the user explicitly leaves. */
 export function ElectronicsDeparture({ controller: c }: { controller: Controller }) {
+  const simulationStatus = useSimulationReadiness(c);
   const dialog = useRef<HTMLDialogElement>(null);
   const target = useRef<(() => void) | null>(null);
   const [step, setStep] = useState<Step>('review');
@@ -107,7 +109,7 @@ export function ElectronicsDeparture({ controller: c }: { controller: Controller
         <p>
           {working
             ? 'Дождитесь подтверждения перед переходом на другой компьютер.'
-            : explanation(c)}
+            : explanation(c, simulationStatus === 'starting')}
         </p>
         {!working && !saved && (
           <p>
