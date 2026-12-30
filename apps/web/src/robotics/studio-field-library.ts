@@ -23,6 +23,46 @@ const point = (p: number[]): RoboticsPoint => ({ xMeters: p[0]!, yMeters: p[1]! 
 const bounded = (value: number, limit: number) => Math.min(limit, Math.max(0, value));
 const items = new Map(FIELD_CATALOG.map((item) => [item.id, item]));
 
+// Older Studio imports predate suctionSurface. Never infer a sealed face
+// from a material, variant or field name alone.
+export function legacySealedTop(field: RoboticsWorldDocument['field'], body: RoboticsBody) {
+  const finish = body.appearance;
+  if (
+    body.kind !== 'box' ||
+    finish?.material !== 'foam' ||
+    finish.suctionSurface !== undefined ||
+    body.fixed ||
+    body.tiltXRadians ||
+    body.tiltYRadians ||
+    body.baseHeightMeters
+  )
+    return false;
+  const template = studioFields.find(
+    (t) =>
+      t.id.includes('arm-') &&
+      t.label === field.templateLabel &&
+      t.width === field.widthMeters &&
+      t.depth === field.heightMeters,
+  );
+  return (
+    template?.objects.some(
+      (spec, i) =>
+        body.id === 'object-' + (i + 1) &&
+        spec.variant.startsWith('foam-') &&
+        spec.variant === finish.variantId &&
+        spec.color === finish.color &&
+        spec.label === body.label &&
+        spec.position[0] === body.xMeters &&
+        spec.position[1] === body.yMeters &&
+        spec.angle === body.headingRadians &&
+        spec.mass === body.massKg &&
+        spec.w === body.widthMeters &&
+        spec.d === body.depthMeters &&
+        spec.h === body.heightMeters,
+    ) ?? false
+  );
+}
+
 // The old export simplified the B1 and H1 approaches. Recreate the Studio sample
 // intervals in field coordinates (H1 also exists as a cropped training course).
 function campusPath(points: RoboticsPoint[]) {
@@ -115,7 +155,13 @@ export function studioScene(
     }
     const item = items.get(variant);
     if (!item?.studio) throw new Error('В каталоге отсутствует ' + variant);
-    const appearance = { ...item.studio.appearance, color: spec.color };
+    const appearance = {
+      ...item.studio.appearance,
+      color: spec.color,
+      ...(template.id.includes('arm-') && variant.startsWith('foam-')
+        ? { suctionSurface: 'sealed-top' as const }
+        : {}),
+    };
     const lower = { xMeters: center.xMeters - w / 2, yMeters: center.yMeters - d / 2 };
     const common = { id, label, appearance, massKg };
     if (item.kind === 'wall') {

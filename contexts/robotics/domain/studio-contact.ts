@@ -20,7 +20,15 @@ export interface ArmTarget {
   z: number;
   angle: number;
   force: number;
-  contact: { x: number; y: number; z: number; axis: number; span: number; cup: boolean };
+  contact: {
+    x: number;
+    y: number;
+    z: number;
+    axis: number;
+    span: number;
+    cup: boolean;
+    points?: readonly (readonly [number, number, number])[];
+  };
 }
 export interface ArmPart {
   id: string;
@@ -105,22 +113,14 @@ export function forkGrip(
   engine: World,
   parent: Body,
   body: Body,
-  dx: number,
-  dy: number,
-  height: number,
+  patches: readonly import('./studio-fork.js').ForkPatch[],
+  axle: Vec3,
+  halfZ: number,
 ) {
-  const point = parent.pointToLocalFrame(body.position);
-  // Two lips meet the near face. The contact patch is limited by the
-  // height and width of the face, even with a wide fork.
   const points = [];
-  const spread = Math.min(0.019, dy * 0.94);
-  for (const side of [-1, 1])
-    for (const pad of [-1, 1]) {
-      const p = new Vec3(
-        point.x - dx,
-        point.y + side * spread,
-        point.z + Math.min(0.02, height / 2) - height / 2 + pad * Math.min(0.004, height / 3),
-      );
+  for (const patch of patches)
+    for (const z of [patch.low, patch.high]) {
+      const p = new Vec3(axle.x + patch.x, axle.y + patch.y, axle.z + z - halfZ);
       points.push(parent.pointToWorldFrame(p));
     }
   return grip(engine, parent, body, points, FORK_GROUP);
@@ -193,13 +193,15 @@ export function armMechanism(engine: World, objects: Map<string, Body>) {
         tool.quaternion.copy(body.quaternion);
         const c = hand.contact;
         const center = new Vec3(c.x, c.y, c.z);
-        const points = c.cup
-          ? [0, 1, 2].map((i) => center.vadd(yaw((i * 2 * Math.PI) / 3).vmult(new Vec3(0.006))))
-          : [-1, 1].flatMap((side) =>
-              [-1, 1].map((edge) =>
-                center.vadd(yaw(c.axis).vmult(new Vec3((side * c.span) / 2, edge * 0.006))),
-              ),
-            );
+        const points = c.points?.length
+          ? c.points.map((point) => new Vec3(...point))
+          : c.cup
+            ? [0, 1, 2].map((i) => center.vadd(yaw((i * 2 * Math.PI) / 3).vmult(new Vec3(0.006))))
+            : [-1, 1].flatMap((side) =>
+                [-1, 1].map((edge) =>
+                  center.vadd(yaw(c.axis).vmult(new Vec3((side * c.span) / 2, edge * 0.006))),
+                ),
+              );
         // Preserve the orientation at pickup when the horizontal wrist rotates.
         const relative = yaw(-hand.angle).mult(body.quaternion);
         held = { body, patch: grip(engine, tool, body, points, PAD_GROUP), relative };

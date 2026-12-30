@@ -96,6 +96,24 @@ export async function checkDriveParity(page) {
       assert(Math.hypot(100 * (end.x - before.x), cm - 50) <= 2, detail);
       assert(Math.abs(end.left) < 0.25 && Math.abs(end.right) < 0.25, detail);
       distances.push(cm);
+      if (mode === 'blocks') {
+        const views = button('Показать или скрыть связанные виды');
+        if (phone) await press(views);
+        await press(button('Все показания датчиков').first());
+        const panel = page.getByRole('dialog', { name: 'Датчики и приводы' });
+        await panel.waitFor();
+        const losses = await panel
+          .locator('p')
+          .filter({ hasText: 'Потери при качении' })
+          .locator('b')
+          .allTextContents();
+        assert.equal(losses.length, 2, detail);
+        for (const value of losses) {
+          assert(Number(value.replace(' Дж', '').replace(',', '.')) > 0, label + ' ' + value);
+        }
+        await press(button('Закрыть показания'));
+        if (phone) await press(views);
+      }
       await press(button('Сбросить'));
       await page.waitForFunction(
         (selector) => Number(document.querySelector(selector)?.dataset.microseconds) === 0,

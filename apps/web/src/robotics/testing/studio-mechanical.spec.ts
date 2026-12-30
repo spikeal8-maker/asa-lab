@@ -234,7 +234,14 @@ describe('Dynamic EV3 chassis and geared fork', () => {
       studioDrive: { active: true, mode: 'python', source },
     });
   }
-  const cycle = 'motors.lift(0)\nwait(0.5)\nmotors.lift(70)\nwait(1)\nmotors.lift(0)\nwait(0.5)';
+  // At spawn there are 9.28 mm between the 112 mm pad front and the cube.
+  // Lower first, then roll up to it instead of grabbing through the gap.
+  const approach = 'motors.lift(0)\nwait(0.3)\nmotors.wheels(12, 12)\nwait(0.2)\nmotors.stop()\n';
+  const cycle = approach + 'motors.lift(70)\nwait(1)\nmotors.lift(0)\nwait(0.5)';
+  it('does not lift a cube across the starting gap', () => {
+    const run = trial('motors.lift(0)\nwait(0.5)\nmotors.lift(70)\nwait(1)', 0.04);
+    expect(run(1000000).state.drive?.lift?.carried).toBeUndefined();
+  });
   it('runs the same direct C++ and Python lift commands through both parsers', () => {
     const world = {
       ...blank,
@@ -259,7 +266,8 @@ describe('Dynamic EV3 chassis and geared fork', () => {
   });
   it('transports a load through acceleration and releases it on the new spot', () => {
     const carrying =
-      'motors.lift(0)\nwait(0.5)\nmotors.lift(70)\nwait(0.4)\nmotors.wheels(45, 45)\nwait(0.7)\nmotors.stop()\nwait(0.4)\nmotors.lift(0)\nwait(0.5)';
+      approach +
+      'motors.lift(70)\nwait(0.4)\nmotors.wheels(45, 45)\nwait(0.7)\nmotors.stop()\nwait(0.4)\nmotors.lift(0)\nwait(0.5)';
     const run = trial(carrying, 0.06);
     const start = run(0).state.bodies![0]!.xMeters;
     const moving = run(1400000).state;
@@ -300,10 +308,7 @@ describe('Dynamic EV3 chassis and geared fork', () => {
     expect(() => trial('motors.lift(106)')).toThrow(/105/);
   });
   it('detects an equilibrium below target and recovers when the lift reverses', () => {
-    const run = trial(
-      'motors.lift(0)\nwait(0.5)\nmotors.lift(70)\nwait(2.5)\nmotors.lift(0)\nwait(0.5)',
-      0.15,
-    );
+    const run = trial(approach + 'motors.lift(70)\nwait(2.5)\nmotors.lift(0)\nwait(0.5)', 0.15);
     const rising = run(600000).state.drive!.lift!;
     expect(rising.degrees).toBeGreaterThan(0);
     expect(rising.blocked).toBe(false);
@@ -314,7 +319,7 @@ describe('Dynamic EV3 chassis and geared fork', () => {
     expect(stalled.blocked).toBe(true);
     expect(run(3050000).state.drive!.lift!.blocked).toBe(false);
     expect(run(3600000).state.drive!.lift).toMatchObject({ degrees: 0, loadKg: 0, blocked: false });
-    const stopped = trial('motors.lift(0)\nwait(0.5)\nmotors.lift(70)', 0.15)(4000000);
+    const stopped = trial(approach + 'motors.lift(70)', 0.15)(4000000);
     expect(stopped.finished).toBe(true);
     expect(stopped.state.haltReason).toBeNull();
   });
@@ -342,7 +347,7 @@ describe('Load at the moving tool centre', () => {
   function pick(tool: 'gripper' | 'suction', massKg: number) {
     const base = project({ version: 1, selected: 'arm-parallel', arms: {} });
     const blank = createStudioEmptyField();
-    const shoulder = tool === 'suction' ? 70 : 56;
+    const shoulder = tool === 'suction' ? 70 : 60;
     const pose = (delta: number) => ({
       ...createManipulatorConfig('arm-parallel'),
       tool,
@@ -376,6 +381,7 @@ describe('Load at the moving tool centre', () => {
     };
     const update = armTable({ ...base, world });
     let state = createRoboticsWorldState(world);
+    if (tool === 'gripper') state = update(state, { ...pose(0), gripper: 1 }, 0);
     return (delta: number) => (state = update(state, pose(delta), state.atMicroseconds + 5000));
   }
   it.each([

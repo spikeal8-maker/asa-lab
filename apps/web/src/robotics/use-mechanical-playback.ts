@@ -22,7 +22,7 @@ import {
   usesStudioPing,
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
-import { usesAssemblyMass } from '@asa-lab/robotics/world-document';
+import { ROBOTICS_FIELD_SURFACES, usesAssemblyMass } from '@asa-lab/robotics/world-document';
 import { createJointDrive, createRoboticsRuntime } from '@asa-lab/robotics/runtime';
 import { studioLineProbe } from './studio-line-probe';
 import { sampleEv3Floor } from './studio-ev3-preview';
@@ -302,19 +302,24 @@ export function createMechanicalSession(
     const servoEnabled = hasStudioPusher(project) && !!runtime.sweepUpperServo;
     const ping = usesStudioPing(project);
     const interlock = ping && drivesWheels(ws);
+    const motorPhysics =
+      world.physicsProfile === 'rigid-body-3d-v1' || world.physicsProfile === 'rigid-body-2d-v1';
     const powerForSpeed =
-      dynamics?.motorSupplyVolt !== undefined &&
-      (model === 'user' || model === 'round') &&
+      motorPhysics &&
+      (model === 'ev3' ||
+        (dynamics?.motorSupplyVolt !== undefined && (model === 'user' || model === 'round'))) &&
       world.physics
         ? studioPowerForSpeed(
             model,
-            dynamics.motorSupplyVolt,
-            world.physicsProfile === 'rigid-body-3d-v1'
+            dynamics?.motorSupplyVolt ?? 0,
+            dynamics
               ? (usesAssemblyMass(world.physics) ? dynamics.mass : world.physics.robotMassKg) /
                   (2 * (dynamics.axleOffsets?.length ?? 1))
               : world.physics.robotMassKg / 2,
             world.robot.wheelRadiusMeters,
             world.physics.driveMode === 'ideal',
+            ROBOTICS_FIELD_SURFACES.find((s) => s.id === world.field.surface)
+              ?.resistanceMultiplier ?? 1,
           )
         : undefined;
     const sampleField = () =>

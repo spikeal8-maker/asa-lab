@@ -14,7 +14,7 @@ import {
   parseRoboticsWorldDocument,
   type RoboticsWorldState,
 } from '../world';
-import { driveAssembly, projectDrive } from '../studio-dynamics';
+import { driveAssembly, fittedDrive, projectDrive, rangeMount } from '../studio-dynamics';
 
 import { createMechanicalSession, studioLineReading } from '../use-mechanical-playback';
 import { parseRoboticsProject, toRoboticsWebProject } from '../robotics-project';
@@ -267,12 +267,43 @@ describe('Constructor physics', () => {
     expect(other.elements.find((p) => p.slot === 'sensor')!.x).toBeCloseTo(0.0975, 6);
     expect(other.elements.find((p) => p.slot === 'wheelLeft')!.y).toBeCloseTo(0.08);
     expect(other.rangeHeight).toBeCloseTo(
-      (drive.rangeHeight! * 0.04) / world.robot.wheelRadiusMeters,
+      ((drive.rangeHeight! - 0.017) * 0.04) / world.robot.wheelRadiusMeters + 0.017,
       6,
     );
     expect(other.wheelInertia[0]).toBeGreaterThan(drive.wheelInertia[0]);
     expect(projectDrive({ studioAssembly: assembly, world })).toBe(drive);
     expect(projectDrive({ world })).toBeUndefined();
+  });
+  it.each([
+    ['user', 'sensor-hcsr04', 0.017],
+    ['user', 'sensor-ping3', 0.0176],
+    ['round', 'sensor-hcsr04', -0.017],
+    ['round', 'sensor-ping3', -0.0176],
+  ] as const)('aligns the calibrated %s beam with the %s barrels', (selected, sensor, offset) => {
+    const assembly: StudioAssemblyDocument = {
+      version: 1,
+      selected,
+      arms: {},
+      rovers: { [selected]: { parts: { sensor } } },
+    };
+    const nominal = studioRobotGeometry(assembly);
+    const robot = { ...nominal, wheelRadiusMeters: nominal.wheelRadiusMeters * 1.2 };
+    const fitted = fittedDrive(assembly, robot)!;
+    const mount = driveAssembly(assembly)!.rangeHeight! - offset;
+    const barrels = fitted.elements
+      .find((e) => e.slot === 'sensor')!
+      .contacts!.filter((c) => c.surface === 'barrel');
+    const world = { ...setRoboticsPhysicsMode(createStudioEmptyField(), 'spatial'), robot };
+    const beam = measureRoboticsDistance(
+      world,
+      world.initialPose,
+      undefined,
+      undefined,
+      rangeMount(assembly, fitted),
+    );
+    expect(beam.origin?.zMeters).toBeCloseTo(mount * 1.2 + offset, 8);
+    expect(barrels).toHaveLength(2);
+    for (const barrel of barrels) expect(beam.origin?.zMeters).toBeCloseTo(barrel.z, 8);
   });
   it('tips toward the unsupported tyre when the deck ends', () => {
     const { world, drive } = scene('user');
