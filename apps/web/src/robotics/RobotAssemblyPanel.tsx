@@ -481,6 +481,11 @@ export function StudioInstruments({
                               Торможение<b>{motorValue(m.brakingJ, 3)} Дж</b>
                             </p>
                           )}
+                          {m.rollingLossJ !== undefined && (
+                            <p title="Энергия, затраченная на качение по покрытию поля">
+                              Потери при качении<b>{motorValue(m.rollingLossJ, 3)} Дж</b>
+                            </p>
+                          )}
                           {m.slipLossJ !== undefined && (
                             <p>
                               Потери при скольжении<b>{motorValue(m.slipLossJ, 3)} Дж</b>

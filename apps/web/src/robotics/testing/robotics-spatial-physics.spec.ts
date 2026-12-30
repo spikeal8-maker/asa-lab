@@ -179,7 +179,10 @@ describe('Studio spatial contact and storage', () => {
       );
       r.setLift!(0);
       r.advance(frame(500));
+      r.advance(frame(505, 6));
+      r.advance(frame(1050, 6));
       r.setLift!(70);
+      r.advance(frame(1055));
       const state = r.advance(frame(1500));
       expect(state.haltReason).toBeNull();
       return state;

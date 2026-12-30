@@ -1,5 +1,10 @@
-import { STUDIO_MOTION_RPM, studioMotorResponse, stallTorque } from './studio-motor.js';
-import type { RoboticsWorldV3Document } from './world-document.js';
+import {
+  STUDIO_MOTION_RPM,
+  studioMotorResponse,
+  stallTorque,
+  rollingTorque,
+} from './studio-motor.js';
+import { ROBOTICS_FIELD_SURFACES, type RoboticsWorldV3Document } from './world-document.js';
 
 export type StudioChassis = 'user' | 'round' | 'ev3';
 export interface WheelSample {
@@ -11,6 +16,7 @@ export interface WheelSample {
   workJ: number;
   brakingJ?: number;
   slipLossJ?: number;
+  rollingLossJ?: number;
   heatRatio?: number;
   utilization: number;
   derated: boolean;
@@ -40,7 +46,7 @@ export interface DriveSample {
 // TT and N20 torque limits are estimates for the teaching builds. The project
 // can restrict force further. No electrical current is inferred from torque.
 const profiles = {
-  ev3: { rpm: 160, stallNm: 0.4 },
+  ev3: { rpm: STUDIO_MOTION_RPM.ev3, stallNm: stallTorque('ev3') },
   round: { rpm: 140, stallNm: 0.065 },
   user: { rpm: 170, stallNm: 0.09 },
 };
@@ -58,6 +64,13 @@ export function createStudioAxle(
   const stallNm = powered ? stallTorque(model) : profiles[model].stallNm;
   const radius = world.robot.wheelRadiusMeters;
   const ideal = world.physics.driveMode === 'ideal';
+  // The measured-RPM Arduino path already receives the electrical model's
+  // loaded shaft speed. Apply the Studio tyre model only to power commands.
+  const resistance =
+    !ideal && (powered || model === 'ev3')
+      ? ROBOTICS_FIELD_SURFACES.find((road) => road.id === world.field.surface)!
+          .resistanceMultiplier
+      : 0;
   const response = powered
     ? studioMotorResponse(supply, massPerMotor, radius, stallNm, ideal)
     : undefined;
@@ -77,6 +90,8 @@ export function createStudioAxle(
     previousOmega = 0,
     brakingJ = 0,
     slipLossJ = 0,
+    rollingLossJ = 0,
+    rolling = 0,
     transmittedN = 0,
     startSpeed = 0,
     heat = 0,
@@ -88,7 +103,13 @@ export function createStudioAxle(
   const cooling = model === 'ev3' ? 40 : model === 'round' ? 18 : 26;
   const continuous = 0.32;
   return {
-    force(target: number, contactSpeed: number, traction: number, seconds: number) {
+    force(
+      target: number,
+      contactSpeed: number,
+      traction: number,
+      seconds: number,
+      supportedN = massPerMotor * 9.81,
+    ) {
       // DC motor, speed-proportional back EMF and saturating torque. Solve
       // the wheel/contact impulse implicitly to keep light wheels stable.
       // Fold back the torque limit on sustained overload. Accumulate heat
@@ -102,7 +123,7 @@ export function createStudioAxle(
       // An ideal velocity source has no rotor lag, droop or thermal foldback.
       // Grounded contact and finite friction still constrain the chassis.
       if (ideal) {
-        const effective = world.physics.robotMassKg / 2;
+        const effective = massPerMotor;
         const requested = ((desired * radius - contactSpeed) * effective) / Math.max(0.02, seconds);
         const transmitted = clamp(requested, traction);
         slipping = Math.abs(requested) > traction + 1e-8;
@@ -113,7 +134,11 @@ export function createStudioAxle(
       }
       const hub = contactSpeed / radius;
       const available = clamp(slope * (desired - hub), maxTorque);
-      const force = (available + (inertia * (omega - hub)) / seconds) / radius;
+      // Oppose rolling at the contact patch. A static wheel and a free
+      // rotor off the ground have no rolling loss.
+      rolling = rollingTorque(supportedN, radius, resistance, contactSpeed);
+      const applied = available + (inertia * (omega - hub)) / seconds;
+      const force = (applied - rolling) / radius;
       const transmitted = clamp(force, traction);
       slipping = Math.abs(force) > traction + 1e-8;
       transmittedN = transmitted;
@@ -121,8 +146,20 @@ export function createStudioAxle(
         // Integrate I*w' = clamp(k*(target-w)) - load. On reversal,
         // current limiting gives constant acceleration before the motor
         // returns to the linear part of its torque/speed characteristic.
-        const load = transmitted * radius;
         const initial = slope * (desired - omega);
+        const loadAtHub = transmitted * radius;
+        // Count only the part that rolls. Spinning in place, sliding with
+        // locked wheels and reversing against the ground are pure slip.
+        const rimSpeed = omega * radius;
+        const rollSpeed =
+          rimSpeed * contactSpeed > 0
+            ? Math.sign(rimSpeed) * Math.min(Math.abs(contactSpeed), Math.abs(rimSpeed))
+            : 0;
+        rolling = clamp(
+          rollingTorque(supportedN, radius, resistance, rollSpeed),
+          traction * radius,
+        );
+        const load = loadAtHub + rolling;
         let time = seconds;
         if (Math.abs(initial) > maxTorque) {
           const limited = clamp(initial, maxTorque);
@@ -158,6 +195,7 @@ export function createStudioAxle(
       const angle = (previousOmega + omega) * 0.5 * seconds;
       const work = torque * angle;
       workJ += work;
+      rollingLossJ += Math.max(0, rolling * angle);
       brakingJ += Math.max(0, -work);
       if (slipping)
         slipLossJ += Math.max(
@@ -173,6 +211,7 @@ export function createStudioAxle(
         workJ,
         brakingJ,
         slipLossJ,
+        ...(resistance ? { rollingLossJ } : {}),
         heatRatio: heat,
         utilization: Math.abs(torque) / stallNm,
         derated: maxTorque < coldLimit,

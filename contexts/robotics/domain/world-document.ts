@@ -26,6 +26,8 @@ export type RoboticsObjectMaterial = (typeof ROBOTICS_OBJECT_MATERIALS)[number];
 export interface RoboticsObjectAppearance {
   readonly variantId: string;
   readonly material: RoboticsObjectMaterial;
+  /** Absent in older documents. Only the local top face can be prepared. */
+  readonly suctionSurface?: 'sealed-top' | 'porous';
   readonly massMode?: 'manual' | 'auto';
   readonly infillPercent?: number;
   readonly shellMm?: number;
@@ -777,6 +779,13 @@ function appearance(value: unknown): { appearance?: RoboticsObjectAppearance } {
   const item = record(value, 'оформление предмета');
   const material = ROBOTICS_OBJECT_MATERIALS.find((name) => name === item.material);
   if (!material) throw new Error('Неизвестный материал предмета.');
+  const suctionSurface = item.suctionSurface;
+  if (
+    suctionSurface !== undefined &&
+    suctionSurface !== 'sealed-top' &&
+    suctionSurface !== 'porous'
+  )
+    throw Error('Неизвестный тип поверхности для присоски.');
   const massMode = item.massMode;
   if (massMode !== undefined && massMode !== 'auto' && massMode !== 'manual')
     throw Error('Неизвестный способ расчёта массы.');
@@ -786,6 +795,7 @@ function appearance(value: unknown): { appearance?: RoboticsObjectAppearance } {
       material,
       color: colorValue(item.color),
       ...(massMode === undefined ? {} : { massMode }),
+      ...(suctionSurface === undefined ? {} : { suctionSurface }),
       ...(item.infillPercent === undefined
         ? {}
         : { infillPercent: bounded(item.infillPercent, 'заполнение', 0, 100) }),

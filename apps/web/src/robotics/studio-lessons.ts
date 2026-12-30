@@ -2,12 +2,15 @@ import {
   parseStudioBlockWorkspace,
   studioExampleWorkspace,
   STUDIO_DRIVE_EXAMPLES,
-  STUDIO_MOTION_RPM,
+  ev3LoadedRpm,
   studioRobotGeometry,
   type StudioAssemblyDocument,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
-import type { RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
+import {
+  createStudioEmptyField,
+  type RoboticsWorldDocument,
+} from '@asa-lab/robotics/world-document';
 import { parseRoboticsProject, type RoboticsProject } from './robotics-project';
 import { worldForSavedField } from './world';
 import library from './assets/studio-lessons.json';
@@ -34,10 +37,14 @@ export function exampleWorkspace(example: StudioExample, model: Model) {
       ?.next?.block;
     const speed = Number(drive?.inputs?.SPEED?.shadow?.fields?.VALUE);
     const wait = drive?.next?.block?.inputs?.TIME?.shadow?.fields;
-    if (wait && speed > 0)
-      wait.VALUE =
-        (distance * 60) /
-        ((2 * Math.PI * robot.wheelRadiusMeters * STUDIO_MOTION_RPM.ev3 * speed) / 100);
+    if (wait && speed > 0) {
+      const loaded = ev3LoadedRpm(
+        speed,
+        robot.wheelRadiusMeters,
+        createStudioEmptyField().physics.robotMassKg,
+      );
+      wait.VALUE = (distance * 60) / (2 * Math.PI * robot.wheelRadiusMeters * loaded);
+    }
   }
   return workspace;
 }
