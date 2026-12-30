@@ -6,14 +6,19 @@ export interface LocalPoint {
   y: number;
   z: number;
 }
-export interface MassElement extends LocalPoint {
-  slot: string;
-  mass: number;
+interface ContactVolume extends LocalPoint {
   length: number;
   width: number;
   height: number;
   yaw: number;
-  surface?: 'box' | 'disc';
+  surface?: 'box' | 'disc' | 'barrel';
+}
+export interface MassElement extends ContactVolume {
+  slot: string;
+  mass: number;
+  // Optional compound geometry in the same axle frame. Mass and inertia
+  // are always computed once from the catalogue element, never its shapes.
+  contacts?: readonly ContactVolume[];
 }
 export interface DriveAssembly {
   /** Only simple Studio commands are normalized motor power. Arduino supplies measured RPM. */

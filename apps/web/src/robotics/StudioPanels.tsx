@@ -1,4 +1,5 @@
 import { editableDimensions, finishes, fieldMaterialMass } from './studio-field-handles';
+import { legacySealedTop } from './studio-field-library';
 import { StudioChoice } from './StudioObservation';
 import type { FieldGuides } from './field-spatial-scene';
 import type { RoboticsDistanceMeasurement } from './world';
@@ -1469,7 +1470,11 @@ export function StudioObjectCard({
             (selected.verticalHeightMeters ?? 0.1) * 100,
           ];
   const name = selected?.label ?? item.label;
-  const finish = selected?.appearance ?? spec.appearance;
+  const source = selected?.appearance ?? spec.appearance;
+  const finish =
+    selected && 'kind' in selected && selected.kind === 'box' && legacySealedTop(field, selected)
+      ? { ...source, suctionSurface: 'sealed-top' as const }
+      : source;
   const mass = selected?.massKg ?? spec.massKg;
   const editable = editableDimensions(item.id);
   const slope = slopeDegrees(item.id, size[1], size[2]);
@@ -1505,7 +1510,7 @@ export function StudioObjectCard({
     override?: number,
   ) => {
     const [w, d, h] = dimensions;
-    const appearance: RoboticsObjectAppearance = {
+    const appearance = {
       ...finish,
       material,
       ...(material === finish.material
@@ -1516,6 +1521,12 @@ export function StudioObjectCard({
           }),
       ...settings,
     };
+    if (material !== finish.material) {
+      // Mark replacement foam explicitly so a return to the template's
+      // dimensions and colour cannot restore its original top coating.
+      if (material === 'foam') appearance.suctionSurface = 'porous';
+      else delete appearance.suctionSurface;
+    }
     const fallback = override ?? mass;
     const updated =
       appearance.massMode === 'manual'
@@ -1631,6 +1642,12 @@ export function StudioObjectCard({
               {materialLabel[finish.material]} · {displayNumber.format(mass * 1000)} г
             </p>
             <p>{fieldMassNote(item.id, finish, editable)}</p>
+            {finish.suctionSurface === 'sealed-top' && (
+              <p>
+                Присоска держит предмет за герметичную накладку на верхней грани. При смене
+                материала накладка снимается.
+              </p>
+            )}
             {item.kind === 'ball' && (
               <p>
                 За один оборот без проскальзывания мяч пройдёт{' '}

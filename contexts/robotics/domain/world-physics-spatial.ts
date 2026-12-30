@@ -1,5 +1,6 @@
 import { addRoundBorder, isRoundTable } from './field-perimeter.js';
 import { graspSurface, bodyRotation, bodyExtents } from './world-tilt.js';
+import { forkPatches } from './studio-fork.js';
 import {
   Body,
   Box,
@@ -27,12 +28,7 @@ import {
   type RoboticsWorldV3Document,
   type RoboticsBody,
 } from './world-document.js';
-import {
-  spatialBottom,
-  robotRectangle,
-  ROBOTICS_PHYSICS_LIMITS,
-  type SpatialTransform,
-} from './world-physics.js';
+import { spatialBottom, ROBOTICS_PHYSICS_LIMITS, type SpatialTransform } from './world-physics.js';
 import { armMechanism, forkGrip, type ArmTarget, type ArmPart } from './studio-contact.js';
 import { buildDrive } from './studio-chassis.js';
 import { spatialObstacles } from './world-terrain.js';
@@ -44,6 +40,10 @@ import type { RoboticsMechanicalSnapshot } from './world-physics-planck.js';
 // Require a quiet period in metres at the centre AND at the outer edge.
 class StudioBody extends Body {
   private quietSince: number | undefined;
+  drivenContact() {
+    this.quietSince = undefined;
+    if (this.sleepState === Body.SLEEPING) this.wakeUp();
+  }
   override sleepTick(time: number) {
     if (
       !this.allowSleep ||
@@ -136,7 +136,6 @@ export function createSpatialPhysics(
   const surface = ROBOTICS_FIELD_SURFACES.find((s) => s.id === source.field.surface)!;
   const { field, robot, initialPose: p } = source;
   const { widthMeters: w, heightMeters: h } = field;
-  const length = robotRectangle(source, p);
   const deck = new Set([floor]);
   const walls = new Material();
   function fixed(
@@ -281,19 +280,17 @@ export function createSpatialPhysics(
         // Check footprint and clearance in the moving chassis frame, including roll.
         const relative = chassis.quaternion.conjugate().mult(body.quaternion);
         const q = [relative.x, relative.y, relative.z, relative.w] as const;
-        const { x: dx, y: dy, z: dz } = bodyExtents(spec, q);
-        const gap = local.x - axle.x - dx - length.halfX;
-        if (
-          gap < -0.002 ||
-          gap > 0.006 ||
-          Math.abs(local.y) + dy > 0.028 ||
-          Math.abs(local.z + halfZ - dz) > 0.004 ||
-          !graspSurface(spec, q).flat
-        )
-          continue;
+        const patches = forkPatches(
+          spec.kind,
+          local.x - axle.x,
+          local.y - axle.y,
+          local.z - axle.z + halfZ - bodyExtents(spec, q).z,
+          graspSurface(spec, q),
+        );
+        if (!patches) continue;
         const initial = stepFork(0, target, body.mass, dt);
         if (initial.blocked) return { ...initial, target, loadKg: body.mass };
-        const joint = forkGrip(engine, chassis, body, dx, dy, 2 * dz);
+        const joint = forkGrip(engine, chassis, body, patches, axle, halfZ);
         held = { id: spec.id, body, joint };
         break;
       }
@@ -472,6 +469,15 @@ export function createSpatialPhysics(
         if (!arm) actuate(left, right, dt);
         held?.joint.limit(4, dt);
         manipulator?.limit(hand?.force ?? 0, dt);
+        // A slow encoder approach is often below Cannon's wake speed.
+        // Keep only cargo touching a driven chassis awake. Otherwise it
+        // becomes an immovable obstacle in the last millimetres of a push.
+        if (!arm && (left || right))
+          for (const c of engine.contacts) {
+            if (!c.enabled) continue;
+            const load = c.bi === chassis ? c.bj : c.bj === chassis ? c.bi : undefined;
+            if (load instanceof StudioBody && load.mass > 0) load.drivenContact();
+          }
         engine.step(dt);
         manipulator?.sample(1 / n);
         if (model)

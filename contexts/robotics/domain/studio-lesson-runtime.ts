@@ -616,7 +616,7 @@ interface Observations {
   mark: () => boolean;
   input: LessonInput;
   rpm: number;
-  powerForSpeed?: ((rpm: number, limit: number) => number) | undefined;
+  powerForSpeed?: ((rpm: number, limit: number, loadNm: number) => number) | undefined;
   drive?: () => import('./studio-actuators.js').DriveSample | undefined;
   servo?: (degrees: number) => void;
   servoRead?: () => number;
@@ -717,6 +717,23 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
       left: { turns: leftTurns, rpm: left },
       right: { turns: rightTurns, rpm: right },
     };
+  // One estimate per wheel bank and per encoder move. Filter transients
+  // from impact and startup, and reset at stop so a later move never
+  // inherits an earlier payload. Timed instructions still set duty directly.
+  function speedController(side: 'left' | 'right') {
+    let load = 0,
+      last = now;
+    return (speed: number) => {
+      if (!speed || !obs.powerForSpeed) return speed;
+      const reading = obs.drive?.();
+      const wheel = reading?.[side];
+      const dt = now - last;
+      last = now;
+      const torque = wheel && !wheel.slipping ? wheel.torqueNm / (reading?.axles?.length ?? 1) : 0;
+      load += (torque - load) * -Math.expm1(-dt / 0.1);
+      return obs.powerForSpeed(speed, rpm(power), load);
+    };
+  }
   let plan:
     { from: readonly number[]; goal: number[]; elapsed: number; duration: number } | undefined;
   function finite(n: number) {
@@ -920,10 +937,12 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
             if (amount < 1 || amount > 100) throw Error('Задайте мощность от 1 до 100 %.');
             power = amount;
           } else {
+            const leftMotor = speedController('left'),
+              rightMotor = speedController('right');
             for (const pair of travel(type, amount, rpm(power), obs.chassis, feedback, () => now)) {
               if (obs.powerForSpeed && !type.endsWith('_s')) {
-                left = obs.powerForSpeed(pair[0], rpm(power));
-                right = obs.powerForSpeed(pair[1], rpm(power));
+                left = leftMotor(pair[0]);
+                right = rightMotor(pair[1]);
               } else [left, right] = pair;
               yield* nextSample();
             }
@@ -1112,13 +1131,14 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
         case 'lesson_wheel': {
           if (arm) throw Error('Для этой команды нужен колёсный робот.');
           const side = field(b, 'MOTOR') === 'LEFT' ? 'left' : 'right';
+          const motor = speedController(side);
           for (const speed of rotateWheel(
             v('ANGLE'),
             rpm(power),
             () => feedback()[side],
             () => now,
           )) {
-            const command = obs.powerForSpeed?.(speed, rpm(power)) ?? speed;
+            const command = motor(speed);
             if (side === 'left') left = command;
             else right = command;
             yield* nextSample();

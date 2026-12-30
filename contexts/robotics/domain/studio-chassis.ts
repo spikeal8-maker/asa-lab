@@ -3,6 +3,7 @@ import { createStudioAxle, type StudioChassis, type WheelSample } from './studio
 import { assemblyInertia, chassisFrameHeight, type DriveAssembly } from './studio-dynamics.js';
 import { usesAssemblyMass } from './world-document.js';
 import { roadFrame } from './world-terrain.js';
+import { forkPad, forkPivot } from './studio-fork.js';
 import { ROBOTICS_FIELD_SURFACES, type RoboticsWorldV3Document } from './world-document.js';
 
 export const FORK_GROUP = 2;
@@ -60,11 +61,21 @@ export function buildDrive(
     add(new Box(v(l / 2, w / 2, h / 2)), x, y, z);
   const capAxis = new Quaternion().setFromAxisAngle(v(1), Math.PI / 2);
   if (assembly) {
-    for (const part of assembly.elements) {
+    for (const part of assembly.elements.flatMap((e) => e.contacts ?? [e])) {
       if (!part.surface) continue;
       if (part.surface === 'disc') {
         const r = Math.min(part.length, part.width) / 2;
         add(new Cylinder(r, r, part.height, 32), part.x, part.y, part.z, capAxis);
+      } else if (part.surface === 'barrel') {
+        // Cannon cylinders point along Y. Sonar transducers face local X.
+        const r = part.width / 2;
+        add(
+          new Cylinder(r, r, part.length, 20),
+          part.x,
+          part.y,
+          part.z,
+          new Quaternion().setFromAxisAngle(Z, part.yaw - Math.PI / 2),
+        );
       } else {
         add(
           new Box(v(part.length / 2, part.width / 2, part.height / 2)),
@@ -138,14 +149,15 @@ export function buildDrive(
       slip: 0,
     })),
   );
+  let caster: Shape | undefined;
   if (assembly?.caster) {
     const c = assembly.caster;
-    add(new Sphere(c.radius), c.x, c.y, c.z + c.radius);
+    caster = add(new Sphere(c.radius), c.x, c.y, c.z + c.radius);
     const top = assembly.elements.find((p) => p.surface)?.z ?? halfZ;
     if (top > c.z + c.radius)
       box(c.x, c.y, (top + c.z + c.radius) / 2, 0.014, 0.014, top - c.z - c.radius);
   } else if (!assembly) {
-    add(new Sphere(casterRadius), -casterX, 0, casterRadius);
+    caster = add(new Sphere(casterRadius), -casterX, 0, casterRadius);
     box(-casterX, 0, (casterRadius + halfZ) / 2, 0.014, 0.014, halfZ - casterRadius);
   }
   const fork: { index: number; x: number; y: number; z: number }[] = [];
@@ -154,7 +166,7 @@ export function buildDrive(
       for (const [x, y, z, l, w, h] of [
         [0.008, 0.032, -0.016, 0.016, 0.008, 0.036],
         [0.038, 0.032, -0.032, 0.047, 0.008, 0.007],
-        [0.061, 0.026, -0.032, 0.006, 0.02, 0.008],
+        [forkPad.x, forkPad.y, forkPad.z, forkPad.length, forkPad.width, forkPad.height],
       ] as const) {
         fork.push({ index: chassis.shapes.length, x, y: y * side, z });
         box(0, 0, 0.05, l, w, h).collisionFilterGroup = FORK_GROUP;
@@ -165,7 +177,7 @@ export function buildDrive(
     const q = pitch((-degrees * Math.PI) / 180);
     for (const part of fork) {
       chassis.shapeOffsets[part.index]!.copy(
-        local(0.048, 0, 0.052).vadd(q.vmult(v(part.x, part.y, part.z))),
+        local(forkPivot.x, 0, forkPivot.z).vadd(q.vmult(v(part.x, part.y, part.z))),
       );
       chassis.shapeOrientations[part.index]!.copy(q);
     }
@@ -190,9 +202,21 @@ export function buildDrive(
   const speed = (wheel: (typeof wheels)[number]) =>
     velocity(chassis, chassis.pointToWorldFrame(wheel.hub)).dot(chassis.vectorToWorldFrame(v(1))) -
     wheel.surfaceSpeed;
+  let casterLoad = 0;
   function actuate(left: number, right: number, dt: number) {
     const up = chassis.vectorToWorldFrame(Z);
     const axleAxis = chassis.vectorToWorldFrame(v(0, 1));
+    // An unpowered caster also rolls. Its drag is shared by the motors,
+    // separately from the driven normal loads that determine tyre grip.
+    if (caster) {
+      let support = 0;
+      for (const c of engine.contacts) {
+        if (!c.enabled || c.multiplier <= 0 || (c.si !== caster && c.sj !== caster)) continue;
+        const n = c.bi === chassis ? c.ni.negate() : c.ni;
+        if (n.dot(up) >= 0.45 && n.z >= 0.3) support += c.multiplier;
+      }
+      casterLoad = support > 0 ? casterLoad + (support - casterLoad) * -Math.expm1(-dt / 0.009) : 0;
+    }
     for (const wheel of wheels) {
       const supports: { body: Body; offset: Vec3; force: number }[] = [];
       const normal = v(),
@@ -254,7 +278,13 @@ export function buildDrive(
       const grip = wheel.load * physics.tireFrictionCoefficient * road.gripMultiplier;
       const command = wheel.side > 0 ? left : right;
       const fx = wheel.motor
-        ? wheel.motor.force(command, hub, grip, dt)
+        ? wheel.motor.force(
+            command,
+            hub,
+            grip,
+            dt,
+            contact ? wheel.load + casterLoad / wheels.length : 0,
+          )
         : clamp(
             ((command - hub) * chassis.mass) / 0.24,
             Math.min(grip, physics.maxWheelForceNewton),
@@ -310,6 +340,7 @@ export function buildDrive(
         workJ: sum((w) => w.workJ),
         brakingJ: sum((w) => w.brakingJ ?? 0),
         slipLossJ: sum((w) => w.slipLossJ ?? 0),
+        rollingLossJ: sum((w) => w.rollingLossJ ?? 0),
         heatRatio: Math.max(...samples.map((w) => w.heatRatio ?? 0)),
         loadN: sum((w) => w.loadN ?? 0),
         tractionN: sum((w) => w.tractionN ?? 0),

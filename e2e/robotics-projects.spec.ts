@@ -869,12 +869,12 @@ test('Studio custom assembly keeps its field model, fittings and program across 
     .poll(async () => (await displacement()).forward, { timeout: 15000 })
     .toBeGreaterThan(0.01);
   await expect(button('Запустить')).toBeEnabled({ timeout: 10000 });
-  // Here 40% drives the battery-powered N20 through its acceleration and braking
-  // curve. The mirrored and centred controls in studio-dynamics.spec.ts use
-  // fixed RPM to isolate the 0.305 mm mass offset. Preserve the signed 5 µm tolerance.
+  // 40% on wood, including tyre losses from the separate normal forces.
+  // The left/right difference follows the signed 0.305 mm mass offset.
+  // Keep the 5 µm lateral tolerance and the unloaded fixed-RPM tests.
   const stopped = await displacement();
-  expect(stopped.forward).toBeCloseTo(0.06185, 4);
-  expect(stopped.sideways).toBeCloseTo(0.000022, 5);
+  expect(stopped.forward).toBeCloseTo(0.062297, 4);
+  expect(stopped.sideways).toBeCloseTo(0.000038, 5);
   await button('Сбросить').click();
   await expect.poll(displacement).toEqual({ forward: 0, sideways: 0 });
   await fieldPrimaryButton(page, 'Сверху').click();
