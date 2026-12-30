@@ -35,6 +35,7 @@
     "contexts/electronics/domain/electrical-solution-quality.ts",
     "contexts/electronics/domain/led-model.ts",
     "contexts/electronics/domain/led-temporal-observation.ts",
+    "contexts/electronics/domain/line-reflectance.ts",
     "contexts/electronics/domain/linear-system.ts",
     "contexts/electronics/domain/model-identity.ts",
     "contexts/electronics/domain/model-registry.ts",

@@ -2,7 +2,7 @@ import { moduleDrawing, branches, CircuitSymbol, symbolOf } from './circuit-symb
 import { useMemo } from 'react';
 import type { SchematicDocument } from '../api';
 import { catalogEntry } from './component-catalog';
-import { isLineSensor, LINE_SENSOR } from './line-sensor';
+import { isLineSensor, lineSensorType } from './line-sensor';
 import type { ElectronicsWorkbenchController } from './use-electronics-workbench';
 import { schematicLayout } from './schematic-layout';
 
@@ -246,7 +246,8 @@ export function BomView({ document }: { document: SchematicDocument }): JSX.Elem
     const grouped = new Map<string, { names: string[]; component: string; count: number }>();
     for (const component of document.components.filter((item) => item.kind !== 'wire')) {
       const entry = catalogEntry(component);
-      const model = isLineSensor(component) ? LINE_SENSOR : (entry?.key ?? component.kind);
+      const probe = lineSensorType(component);
+      const model = probe ?? entry?.key ?? component.kind;
       const key = `${model}:${component.variantId ?? ''}:${component.value}`;
       const row = grouped.get(key);
       const name = component.name ?? entry?.label ?? component.kind;
@@ -260,7 +261,9 @@ export function BomView({ document }: { document: SchematicDocument }): JSX.Elem
             : '';
         grouped.set(key, {
           names: [name],
-          component: [value, entry?.label ?? component.kind].filter(Boolean).join(' '),
+          component: [value, (probe ? entry?.familyLabel : entry?.label) ?? component.kind]
+            .filter(Boolean)
+            .join(' '),
           count: 1,
         });
       }

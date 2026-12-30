@@ -802,7 +802,7 @@ export function WorkbenchInspector({
   useEffect(() => {
     if (!helpOpen || !c.selectedComponent || !c.selectedEntry) return;
     if (isLineSensor(c.selectedComponent)) {
-      setHelpSections(lineSensorHelp);
+      setHelpSections(lineSensorHelp(c.selectedEntry.familyId));
       return;
     }
     let active = true;
@@ -993,10 +993,13 @@ export function WorkbenchInspector({
             >
               {selectedIsLine ? (
                 <LineSensorControls
+                  key={c.selectedComponent.id}
                   running={c.simulationRunning}
-                  position={c.selectedComponent.wiperPosition}
+                  component={c.selectedComponent}
+                  onProperties={c.setSelectedProperties}
                   onPosition={c.setSelectedWiper}
-                  voltages={stateOpen ? measurement?.terminalVoltages : undefined}
+                  expanded={stateOpen}
+                  voltages={measurement?.terminalVoltages}
                 />
               ) : null}
               {c.selectedComponent.componentTypeId === 'pir-sensor' ? (

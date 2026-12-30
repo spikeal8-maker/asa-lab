@@ -2,6 +2,31 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 
+async function reopen(page, id) {
+  await page.evaluate((id) => {
+    window.previous = window.wb;
+    window.openCase(id);
+  }, id);
+  await page.waitForFunction(() => window.wb !== window.previous && window.wb?.status === 'ready');
+  await page.evaluate(() => {
+    delete window.previous;
+  });
+}
+
+async function closeLibrary(page) {
+  if (await page.evaluate(() => window.wb.libraryOpen))
+    await page.getByRole('button', { name: 'Свернуть библиотеку' }).click();
+  await page.waitForFunction(() => !window.wb.libraryOpen);
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .querySelector('.workbench-stage')
+        .getAnimations()
+        .map((a) => a.finished),
+    ),
+  );
+}
+
 async function buildFromMenu({ open, out }, width, height, id) {
   const page = await open(width, height);
   page.setDefaultTimeout(30000);
@@ -66,15 +91,8 @@ async function buildFromMenu({ open, out }, width, height, id) {
     });
   const snapshot = await content();
   // A fresh editor must load the document passed through saveDraft.
-  await page.evaluate((id) => {
-    window.previous = window.wb;
-    window.openCase(id);
-  }, id);
-  await page.waitForFunction(() => window.wb !== window.previous && window.wb?.status === 'ready');
+  await reopen(page, id);
   assert.deepEqual(await content(), snapshot);
-  await page.evaluate(() => {
-    delete window.previous;
-  });
   const second = await choose();
   assert.ok(await second.isEnabled());
   const viewport = await page.evaluate(() => window.wb.viewport);
@@ -131,16 +149,7 @@ async function buildFromMenu({ open, out }, width, height, id) {
   };
   await advance(140);
   assert.ok(await (await choose()).isDisabled());
-  await page.getByRole('button', { name: 'Свернуть библиотеку' }).click();
-  await page.waitForFunction(() => !window.wb.libraryOpen);
-  await page.evaluate(() =>
-    Promise.allSettled(
-      document
-        .querySelector('.workbench-stage')
-        .getAnimations()
-        .map((a) => a.finished),
-    ),
-  );
+  await closeLibrary(page);
   const point = async (part, x = 0.5, y = 0.5) => {
     const b = await page
       .locator(
@@ -291,6 +300,100 @@ async function drive(host, w, h) {
     await page.close();
   }
 }
+async function digitalLinePair({ page, press, select, closePanel, speeds, surface, shot }) {
+  const control = (name) => page.getByLabel(name, { exact: true });
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await press(button('Закрыть редактор кода'));
+  await press(button('Остановить моделирование'));
+  await page.waitForFunction(() => window.wb.simulationStatus === 'stopped');
+  const wiring = () => page.evaluate(() => window.wb.document.connections);
+  const original = await wiring();
+  const output = control('Выход датчика линии');
+  const threshold = control('Порог отражения');
+  // Distinct thresholds prove that each sensor owns its setting across saves.
+  for (const [id, value] of [
+    ['lineL', '63'],
+    ['lineR', '37'],
+  ]) {
+    await select(id);
+    assert.equal(await output.inputValue(), 'reflectance-v1');
+    const probe = page
+      .locator('[data-component-id="' + id + '"]')
+      .getByTestId('line-sensor-surface');
+    assert.equal(await probe.getAttribute('data-output'), 'AO');
+    await output.selectOption('digital-v1');
+    assert.equal(await threshold.inputValue(), '50');
+    assert.equal(await probe.getAttribute('data-output'), 'DO');
+    await threshold.fill(value);
+    assert.equal(await threshold.inputValue(), value);
+  }
+  await shot('digital-settings');
+  await closePanel();
+  await press(button('Сохранить проект'));
+  await page.waitForFunction(() => window.wb.saveStatus === 'saved');
+  await reopen(page, 'rover');
+  assert.deepEqual(await wiring(), original);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      ['lineL', 'lineR'].map((id) => {
+        const state = window.wb.document.components.find((c) => c.id === id).stateProperties;
+        return [state.lineSensor, state.lineThresholdPercent];
+      }),
+    ),
+    [
+      ['digital-v1', 63],
+      ['digital-v1', 37],
+    ],
+  );
+  await closeLibrary(page);
+  await press(button('Начать моделирование'));
+  // Read the same sketch's actual ADC samples, so a plain analogue sensor
+  // passing the sketch's >512 test cannot masquerade as a digital output.
+  const expectDrive = async (leftHigh, rightHigh, left, right) => {
+    await speeds(left, right);
+    await page.waitForFunction(
+      ([a, b, l, r]) => {
+        const log = window.wb.arduinoSerialByBoard.uno?.tx.map((e) => e.text).join('');
+        const match = /A0\/A1 (\d+)\/(\d+)\s+L\/R (-?\d+)\/(-?\d+)\s*$/.exec(log);
+        if (!match) return false;
+        const matches = (high, sample) => (high ? sample > 1010 : sample < 10);
+        return (
+          matches(a, Number(match[1])) &&
+          matches(b, Number(match[2])) &&
+          Number(match[3]) === l &&
+          Number(match[4]) === r
+        );
+      },
+      [leftHigh, rightHigh, left, right],
+    );
+  };
+  await expectDrive(false, false, 1, 1);
+  await select('lineL');
+  const reflectance = control('Отражение поверхности');
+  const reading = page.getByTestId('line-sensor-digital-reading');
+  await reflectance.fill('62');
+  await expectDrive(true, false, -1, 1);
+  assert.match(await reading.textContent(), /HIGH/);
+  await shot('digital-turn');
+  await reflectance.fill('63');
+  await expectDrive(false, false, 1, 1);
+  assert.match(await reading.textContent(), /LOW/);
+  await shot('digital-threshold');
+  await select('lineR');
+  await reflectance.fill('36');
+  await expectDrive(false, true, 1, -1);
+  await shot('digital-right');
+  await select('lineL');
+  await surface('Линия');
+  await expectDrive(true, true, 0, 0);
+  await shot('digital-stop');
+  await surface('Фон');
+  await expectDrive(false, true, 1, -1);
+  await select('lineR');
+  await reflectance.fill('37');
+  await expectDrive(false, false, 1, 1);
+}
+
 async function rover(host, w, h) {
   const { page, point, shot } = await buildFromMenu(host, w, h, 'rover');
   const mobile = w <= 980;
@@ -437,6 +540,10 @@ async function rover(host, w, h) {
     assert.ok(fits, 'Serial input placeholder clipped at ' + w);
     await shot('serial');
     console.log('Rover', w, 'line L/R, front, rear, Serial, lift, claw');
+    if (w === 390 || w === 1440) {
+      await digitalLinePair({ page, press, select, closePanel, speeds, surface, shot });
+      console.log('Rover', w, 'AO → DO, save and reopen, left, right, stop, threshold');
+    }
   } finally {
     await page.close();
   }

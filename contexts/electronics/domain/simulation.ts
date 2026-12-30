@@ -1,3 +1,4 @@
+import { dividerRatio } from './line-reflectance.js';
 import {
   finishElectricalQuality,
   kclTolerance,
@@ -586,7 +587,7 @@ function checkBalance(
       const a = logicalTerminal(component, 'a');
       const b = logicalTerminal(component, 'b');
       const wiper = logicalTerminal(component, 'wiper');
-      const position = component.wiperPosition ?? 0.5;
+      const position = dividerRatio(component);
       const voltageA = resultForComponent.terminalVoltages[a] ?? 0;
       const voltageB = resultForComponent.terminalVoltages[b] ?? 0;
       const voltageWiper = resultForComponent.terminalVoltages[wiper] ?? 0;
@@ -897,7 +898,7 @@ export function createArduinoQualityTraversal(
           const a = logicalTerminal(component, 'a');
           const b = logicalTerminal(component, 'b');
           const wiper = logicalTerminal(component, 'wiper');
-          const position = component.wiperPosition ?? 0.5;
+          const position = dividerRatio(component);
           const voltageA = resultForComponent.terminalVoltages[a] ?? 0;
           const voltageB = resultForComponent.terminalVoltages[b] ?? 0;
           const voltageWiper = resultForComponent.terminalVoltages[wiper] ?? 0;

@@ -1,3 +1,4 @@
+import { dividerError, dividerRatio } from './line-reflectance.js';
 import { applyThermalObservations } from './models/thermal-observation.js';
 import {
   createPassiveScanReader as passiveReader,
@@ -1828,10 +1829,7 @@ function propertyError(component: SchematicComponent): string | null {
       return null;
     }
   }
-  if (component.kind === 'potentiometer' && (component.wiperPosition ?? 0.5) < 0)
-    return 'Положение движка должно быть от 0 до 1.';
-  if (component.kind === 'potentiometer' && (component.wiperPosition ?? 0.5) > 1)
-    return 'Положение движка должно быть от 0 до 1.';
+  if (component.kind === 'potentiometer') return dividerError(component);
   return null;
 }
 
@@ -4020,7 +4018,7 @@ function solveElectricalStep(
         if (component.state === true) stampConductance(a, b, 1 / CLOSED_RESISTANCE);
       } else if (component.kind === 'potentiometer') {
         const wiper = nodeIndex(component, 'wiper');
-        const position = component.wiperPosition ?? 0.5;
+        const position = dividerRatio(component);
         stampConductance(a, wiper, 1 / Math.max(CLOSED_RESISTANCE, component.value * position));
         stampConductance(
           wiper,
@@ -4870,7 +4868,7 @@ function solveElectricalStep(
       else if (component.kind === 'button')
         current = component.state === true ? voltageDrop / CLOSED_RESISTANCE : 0;
       else if (component.kind === 'potentiometer') {
-        const position = component.wiperPosition ?? 0.5;
+        const position = dividerRatio(component);
         current =
           (voltageAt(component, 'a') - voltageAt(component, 'wiper')) /
           Math.max(CLOSED_RESISTANCE, component.value * position);
