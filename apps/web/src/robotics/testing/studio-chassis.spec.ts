@@ -108,15 +108,71 @@ describe('Chassis contact reactions', () => {
     run.setLift!(0);
     const start = run.advance(frame(500));
     expect(start.bodies![0]!.xMeters).toBeCloseTo(load.xMeters, 4);
+    // Actual lowered pad front = 48 mm pivot + 61 mm offset + 3 mm half length.
+    const gap = (s: typeof start) =>
+      s.bodies![0]!.xMeters - load.widthMeters / 2 - s.pose.xMeters - 0.112;
+    expect(gap(start)).toBeCloseTo(0.00928, 4);
+    run.advance(frame(505, 6));
+    const atFork = run.advance(frame(1050, 6));
+    expect(Math.abs(gap(atFork))).toBeLessThan(0.0005);
     run.setLift!(70);
-    const up = run.advance(frame(1500));
+    run.advance(frame(1055));
+    // Keep a full second of lift and settling after making contact.
+    const up = run.advance(frame(2050));
+    expect(up.bodies![0]!.elevationMeters).toBeGreaterThan(0.07);
     expect(up.drive?.lift?.carried).toBe('load');
     expect(up.drive!.left.loadN!).toBeGreaterThan(start.drive!.left.loadN! + 0.25);
     expect(up.bodies![0]!.xMeters).toBeLessThan(load.xMeters - 0.007);
     run.setLift!(0);
-    const end = run.advance(frame(2600));
+    const end = run.advance(frame(3150));
     expect(end.drive?.lift?.carried).toBeUndefined();
     expect(end.bodies![0]!.spatial!.centerZMeters).toBeCloseTo(0.02, 3);
     expect(end.drive?.left.loadN).toBeCloseTo(start.drive!.left.loadN!, 2);
+  });
+  it.each(['dynamic', 'spatial'] as const)('checks both EV3 lips on a %s approach', (mode) => {
+    const base = setRoboticsPhysicsMode(scene('ev3'), mode);
+    function pickup(width: number, height: number, offset = 0, can = false) {
+      const load = {
+        id: 'load',
+        ...(can
+          ? { kind: 'can' as const, radiusMeters: 0.02 }
+          : { kind: 'box' as const, widthMeters: 0.04, depthMeters: width }),
+        xMeters: 0.2 + base.robot.bodyLengthMeters / 2 + 0.023,
+        yMeters: 0.5 + offset,
+        heightMeters: height,
+        massKg: 0.04,
+        headingRadians: 0,
+        contactFrictionCoefficient: 0.5,
+        slidingFrictionCoefficient: 0.3,
+        restitution: 0,
+      };
+      const run = createRoboticsRuntime(
+        { ...base, field: { ...base.field, bodies: [load] } },
+        'ev3',
+      );
+      run.setLift!(0);
+      run.advance(frame(500));
+      run.advance(frame(505, 6));
+      // At the inner edge (16 mm), a 20 mm radius can has 12 mm of reach,
+      // so it needs another 8 mm of approach compared with the cube.
+      const ms = can ? 1510 : 1050;
+      const atFork = run.advance(frame(ms, 6));
+      expect(atFork.pose.xMeters).toBeGreaterThan(0.209);
+      run.setLift!(70);
+      const first = run.advance(frame(ms + 5));
+      const end = run.advance(frame(ms + 1000));
+      expect(end.haltReason).toBeNull();
+      expect(first.bodies![0]!.elevationMeters ?? 0).toBeLessThan(0.01);
+      expect(first.drive!.lift!.carried).toBe(end.drive!.lift!.carried);
+      if (end.drive!.lift!.carried) expect(end.bodies![0]!.elevationMeters).toBeGreaterThan(0.07);
+      else expect(end.bodies![0]!.elevationMeters ?? 0).toBeLessThan(0.001);
+      return end.drive!.lift!.carried;
+    }
+    expect(pickup(0.02, 0.04)).toBeUndefined();
+    expect(pickup(0.04, 0.01)).toBeUndefined();
+    expect(pickup(0.04, 0.04, 0.006)).toBeUndefined();
+    expect(pickup(0.06, 0.04)).toBeUndefined();
+    expect(pickup(0.05, 0.03)).toBe('load');
+    expect(pickup(0.04, 0.04, 0, true)).toBe('load');
   });
 });

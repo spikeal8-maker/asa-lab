@@ -14,7 +14,12 @@ import {
   markObstacles,
   worldForSavedField,
 } from '../world';
-import { studioFields, studioScene, trainingCourses } from '../studio-field-library';
+import {
+  studioFields,
+  studioScene,
+  trainingCourses,
+  legacySealedTop,
+} from '../studio-field-library';
 import {
   createRoboticsTileStamp,
   followSurfaceMarks,
@@ -29,6 +34,39 @@ import { exportRoboticsField } from '../field-files';
 import atlas from '../assets/studio-field-catalog.json';
 
 describe('Studio v29 fields in the Lab document', () => {
+  it('keeps sealed top coatings only for the original arm exercise foam cubes', () => {
+    let prepared = 0;
+    for (const template of studioFields.filter((t) => t.id.includes('arm-'))) {
+      const doc = { ...createStudioEmptyField(), ...studioScene(template) };
+      const parsed = parseRoboticsWorldDocument(JSON.parse(JSON.stringify(doc)));
+      if (!parsed.ok) throw new Error(parsed.message);
+      const field = parsed.world.field;
+      for (const body of field.bodies ?? []) {
+        const finish = body.appearance!;
+        if (finish.material !== 'foam') continue;
+        expect(finish.suctionSurface).toBe('sealed-top');
+        prepared++;
+        const legacy = {
+          ...body,
+          appearance: {
+            variantId: finish.variantId,
+            color: finish.color,
+            material: finish.material,
+          },
+        };
+        expect(legacySealedTop(field, legacy)).toBe(true);
+        expect(legacySealedTop(field, { ...legacy, xMeters: legacy.xMeters + 0.001 })).toBe(false);
+        expect(legacySealedTop(field, { ...legacy, id: 'other' })).toBe(false);
+        expect(
+          legacySealedTop(field, {
+            ...legacy,
+            appearance: { ...finish, suctionSurface: 'porous' },
+          }),
+        ).toBe(false);
+      }
+    }
+    expect(prepared).toBe(17);
+  });
   it('retains the full field library and course palette', () => {
     expect(new Set(studioFields.map((field) => field.id)).size).toBe(37);
     expect(atlas.ids.filter((id) => id.startsWith('stamp-'))).toHaveLength(15);

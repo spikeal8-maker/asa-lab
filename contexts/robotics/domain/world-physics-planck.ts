@@ -1,4 +1,5 @@
 import { addRoundBorder, isRoundTable } from './field-perimeter.js';
+import { forkFront, forkPad, forkPatches, forkPivot } from './studio-fork.js';
 import {
   createStudioAxle,
   EV3_PARK,
@@ -14,6 +15,7 @@ import { World, Vec2, Box, Circle, MotorJoint, type Body } from 'planck';
 import {
   ROBOTICS_ACCURACY_PRESETS,
   ROBOTICS_FIELD_SURFACES,
+  usesAssemblyMass,
   type RoboticsWorldV3Document,
 } from './world-document.js';
 import {
@@ -46,7 +48,7 @@ export interface RoboticsMechanicalSnapshot {
 export function createPlanckRoboticsPhysics(
   source: RoboticsWorldV3Document,
   model?: StudioChassis,
-  motorSupplyVolt?: number,
+  assembly?: import('./studio-dynamics.js').DriveAssembly,
 ): {
   setLift: (degrees: number) => void;
   read(): RoboticsMechanicalSnapshot;
@@ -60,6 +62,7 @@ export function createPlanckRoboticsPhysics(
   const brakes = new Map<Body, { joint: MotorJoint; force: number; torque: number }>();
   const surface = ROBOTICS_FIELD_SURFACES.find((item) => item.id === source.field.surface)!;
   const accuracy = ROBOTICS_ACCURACY_PRESETS.find((item) => item.id === source.physics.accuracy)!;
+  let parkedEnvelope: import('planck').Fixture | undefined;
   const balls = new Map<string, Body>();
   const bodies = new Map<string, Body>();
   const createBody = (
@@ -73,6 +76,7 @@ export function createPlanckRoboticsPhysics(
     resistance: number,
     spherical = false,
     fixed = false,
+    fork = false,
   ): Body => {
     const body = engine.createBody({
       type: fixed ? 'static' : 'dynamic',
@@ -81,6 +85,47 @@ export function createPlanckRoboticsPhysics(
       bullet: true,
       allowSleep: false,
     });
+    if (fork) {
+      // Preserve the rear edge, axle, mass and inertia. Leave the space
+      // between the two lips clear so a cylinder can reach both inner edges.
+      const rear = -width / 2;
+      const front = forkPivot.x + 0.016;
+      const hull = new Box(
+        ((front - rear) * SCALE) / 2,
+        (depth * SCALE) / 2,
+        Vec2(((front + rear) * SCALE) / 2, 0),
+      );
+      const material = { friction: contactFriction, restitution };
+      body.createFixture(hull, material);
+      // Retain the full planar collision envelope while the fork is parked.
+      parkedEnvelope = body.createFixture(
+        new Box(
+          ((width / 2 - front) * SCALE) / 2,
+          (depth * SCALE) / 2,
+          Vec2(((width / 2 + front) * SCALE) / 2, 0),
+        ),
+        material,
+      );
+      // Each contacting polygon has a collision skin. Inset the end pads
+      // by the two skins, keeping the shared contact plane at forkFront.
+      const reach = forkFront * SCALE - 2 * hull.getRadius();
+      for (const sign of [-1, 1]) {
+        body.createFixture(
+          new Box(
+            (reach - front * SCALE) / 2,
+            (forkPad.width * SCALE) / 2,
+            Vec2((reach + front * SCALE) / 2, sign * forkPad.y * SCALE),
+          ),
+          material,
+        );
+      }
+      body.setMassData({
+        mass,
+        center: Vec2(0, 0),
+        I: (mass * (width ** 2 + depth ** 2) * SCALE ** 2) / 12,
+      });
+      return body;
+    }
     const area = radius === null ? width * depth : Math.PI * radius * radius;
     body.createFixture(
       radius === null
@@ -159,16 +204,23 @@ export function createPlanckRoboticsPhysics(
       );
     }
   }
+  const measured =
+    assembly && usesAssemblyMass(source.physics) && source.physicsProfile === 'rigid-body-2d-v1'
+      ? assembly.mass
+      : source.physics.robotMassKg;
   const envelope = robotRectangle(source, source.initialPose);
   const chassis = createBody(
     source.initialPose,
-    source.physics.robotMassKg,
+    measured,
     null,
     envelope.halfX * 2,
     envelope.halfY * 2,
     0.35,
     0,
     0,
+    false,
+    false,
+    model === 'ev3' && source.physicsProfile === 'rigid-body-2d-v1',
   );
   const wall = (x: number, y: number, width: number, depth: number, heading = 0): void => {
     const body = engine.createBody({ position: Vec2(x * SCALE, y * SCALE), angle: heading });
@@ -200,8 +252,22 @@ export function createPlanckRoboticsPhysics(
   const axles =
     model && source.physicsProfile === 'rigid-body-2d-v1'
       ? ([
-          createStudioAxle(model, source, undefined, 1, motorSupplyVolt),
-          createStudioAxle(model, source, undefined, -1, motorSupplyVolt),
+          createStudioAxle(
+            model,
+            source,
+            assembly?.wheelInertia[0],
+            1,
+            assembly?.motorSupplyVolt,
+            measured / 2,
+          ),
+          createStudioAxle(
+            model,
+            source,
+            assembly?.wheelInertia[1],
+            -1,
+            assembly?.motorSupplyVolt,
+            measured / 2,
+          ),
         ] as const)
       : undefined;
   let sample: DriveSample | undefined;
@@ -218,18 +284,14 @@ export function createPlanckRoboticsPhysics(
         const b = bodies.get(spec.id)!;
         const local = chassis.getLocalPoint(b.getPosition());
         const a = b.getAngle() - chassis.getAngle();
-        const c = Math.abs(Math.cos(a)),
-          s = Math.abs(Math.sin(a));
-        const half =
-          spec.kind === 'box'
-            ? (spec.widthMeters * c + spec.depthMeters * s) / 2
-            : spec.radiusMeters;
-        const lateral =
-          spec.kind === 'box'
-            ? (spec.depthMeters * c + spec.widthMeters * s) / 2
-            : spec.radiusMeters;
-        const gap = local.x / SCALE - half - envelope.halfX;
-        if (gap < -0.002 || gap > 0.006 || Math.abs(local.y / SCALE) + lateral > 0.028) continue;
+        const patches = forkPatches(spec.kind, local.x / SCALE, local.y / SCALE, 0, {
+          flat: true,
+          heading: a,
+          width: spec.kind === 'box' ? spec.widthMeters : spec.radiusMeters * 2,
+          depth: spec.kind === 'box' ? spec.depthMeters : spec.radiusMeters * 2,
+          height: spec.heightMeters,
+        });
+        if (!patches) continue;
         const lift = stepFork(0, target, spec.massKg, seconds);
         if (lift.blocked) {
           return { degrees, target, loadKg: spec.massKg, torqueNm: lift.torqueNm, blocked: true };
@@ -257,6 +319,7 @@ export function createPlanckRoboticsPhysics(
     }
     const lift = stepFork(degrees, target, carried?.mass ?? 0, seconds);
     degrees = lift.degrees;
+    parkedEnvelope?.setSensor(degrees !== EV3_PARK || !!carried);
     if (carried) {
       const load = bodies.get(carried.id)!;
       const offset = chassis.getLocalPoint(load.getPosition());
@@ -278,15 +341,25 @@ export function createPlanckRoboticsPhysics(
       ...(carried ? { carried: carried.id } : {}),
     };
   };
+  const loads = [0, 0];
+  const forces = [0, 0];
   const measure = (side: number, seconds: number) => {
     const point = chassis.getWorldPoint(
       Vec2(0, (side * source.robot.wheelTrackMeters * SCALE) / 2),
     );
     const velocity = chassis.getLinearVelocityFromWorldPoint(point);
-    return axles![side === 1 ? 0 : 1].observe(
-      Vec2.dot(velocity, chassis.getWorldVector(Vec2(1, 0))) / SCALE,
-      seconds,
-    );
+    const index = side === 1 ? 0 : 1;
+    const speed = Vec2.dot(velocity, chassis.getWorldVector(Vec2(1, 0))) / SCALE;
+    const sample = axles![index].observe(speed, seconds);
+    const loadN = loads[index]!;
+    return {
+      ...sample,
+      contact: true,
+      loadN,
+      forceN: forces[index]!,
+      tractionN: loadN * source.physics.tireFrictionCoefficient * surface.gripMultiplier,
+      slipMetersPerSecond: ((sample.rpm * Math.PI) / 30) * source.robot.wheelRadiusMeters - speed,
+    };
   };
   const readBody = (id: string, body: Body): RoboticsRigidBodyState => {
     const position = body.getPosition(),
@@ -371,7 +444,7 @@ export function createPlanckRoboticsPhysics(
       chassis.setAngularVelocity((right - left) / source.robot.wheelTrackMeters);
       return;
     }
-    const mass = chassis.getMass();
+    const mass = chassis.getMass() + (carried?.mass ?? 0);
     const grip =
       (source.physics.tireFrictionCoefficient * surface.gripMultiplier * mass * GRAVITY) / 2;
     for (const [side, target] of [
@@ -387,7 +460,7 @@ export function createPlanckRoboticsPhysics(
       const maximum = source.physics.maxWheelForceNewton;
       const axle = axles?.[side === 1 ? 0 : 1];
       const fx = axle
-        ? axle.force(target, longitudinal, grip, seconds)
+        ? axle.force(target, longitudinal, grip, seconds, (mass * GRAVITY) / 2)
         : Math.max(-maximum, Math.min(maximum, ((target - longitudinal) * mass) / (2 * 0.12)));
       const lateralForce = (-transverse * mass) / (2 * Math.max(seconds, 0.025));
       const fy = axle
@@ -396,6 +469,9 @@ export function createPlanckRoboticsPhysics(
         : lateralForce;
       const magnitude = Math.hypot(fx, fy);
       const traction = magnitude === 0 ? 1 : Math.min(1, grip / magnitude);
+      const index = side === 1 ? 0 : 1;
+      loads[index] = (mass * GRAVITY) / 2;
+      forces[index] = fx * traction;
       chassis.applyForce(
         Vec2(
           (forward.x * fx + lateral.x * fy) * traction * SCALE,

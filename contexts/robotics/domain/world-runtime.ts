@@ -45,7 +45,7 @@ export function createRoboticsRuntime(
   const physics =
     world.physicsProfile === 'rigid-body-3d-v1'
       ? createSpatialPhysics(world, model, false, assembly)
-      : createPlanckRoboticsPhysics(world, model, assembly?.motorSupplyVolt);
+      : createPlanckRoboticsPhysics(world, model, assembly);
   if (world.physicsProfile === 'rigid-body-3d-v1') state = { ...state, ...physics.read() };
   const complete = 'Завершены 40 секунд модельного времени. Для нового опыта нажмите «Сбросить».';
   const fail = (message: string): RoboticsWorldState => {

@@ -281,7 +281,7 @@ describe.each(['user', 'round', 'ev3'] as const)('Studio chassis · %s', (model)
 
 it('keeps an EV3 payload on the floor when its centre misses the fork', () => {
   const base = scene('ev3');
-  function raise(offset: number) {
+  function raise(offset: number, approach = true) {
     const load = {
       ...createRoboticsBody('box', 'load', {
         xMeters: 0.6 + offset,
@@ -296,10 +296,14 @@ it('keeps an EV3 payload on the floor when its centre misses the fork', () => {
     const sim = createSpatialPhysics({ ...base, field: { ...base.field, bodies: [load] } }, 'ev3');
     sim.setLift(0);
     for (let i = 0; i < 100; i++) sim.step(0, 0);
+    if (approach) for (let i = 0; i < 110; i++) sim.step(0.0176, 0.0176);
     sim.setLift(70);
     for (let i = 0; i < 200; i++) sim.step(0, 0);
     return sim.read();
   }
+  const gap = raise(0, false);
+  expect(gap.drive?.lift?.carried).toBeUndefined();
+  expect(gap.bodies[0]!.elevationMeters).toBeLessThan(0.001);
   const aligned = raise(0),
     off = raise(0.1);
   expect(aligned.drive?.lift?.carried).toBe('load');
