@@ -49,7 +49,7 @@ import {
   isArduinoTimedWaveformState,
 } from './arduino-waveform-runtime.js';
 import { arduinoSnapshotFromState, arduinoSourceFor, isArduinoUno } from './arduino-model.js';
-import type { ElectronicsDocument, SchematicComponent, Terminal } from './document.js';
+import type { ElectronicsDocument, Terminal } from './document.js';
 import { simulationInputDigest } from './simulation-input-digest.js';
 import { createArduinoWaveformSchedule } from './models/l298n-pwm-model.js';
 import { advanceThermalState, thermalProfileFor } from './models/thermal-transient-model.js';
