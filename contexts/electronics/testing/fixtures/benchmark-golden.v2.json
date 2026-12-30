@@ -76,11 +76,11 @@
     },
     "dc-potentiometer-25": {
       "status": "solved",
-      "fingerprint": "dfa80efe0766a4126b3f4ada9499bff02a0bf395bab5361e7b34563ba39164ea"
+      "fingerprint": "7204187cfd1d60f225c5a39a2e88e7775f586ad803987ca10c4668c0c60a3c20"
     },
     "dc-potentiometer-75": {
       "status": "solved",
-      "fingerprint": "e22ad2d23cbda23afa4b9ad38240164d5fdc11c572c3de3baa198e670d3ccf05"
+      "fingerprint": "c3e98f3a25095d866e2e420bc70f5154f475c31ad31b353a50460eb9a8e8e4a2"
     },
     "dc-photoresistor-dark": {
       "status": "solved",

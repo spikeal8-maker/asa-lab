@@ -12,6 +12,23 @@ export function dividerRatio(component: SchematicComponent): number {
   return position > (900 - Number(threshold) * 8) / 1000 ? 0.995 : 0.005;
 }
 
+// Terminal A current alone does not determine dissipation when a load
+// draws (or supplies) current at the midpoint. Exclude that external load.
+export function dividerPower(
+  component: SchematicComponent,
+  voltageAt: (part: SchematicComponent, pin: 'a' | 'b' | 'wiper') => number,
+  closedResistance: number,
+): number {
+  const ratio = dividerRatio(component);
+  const mid = voltageAt(component, 'wiper');
+  const low = voltageAt(component, 'a') - mid;
+  const high = mid - voltageAt(component, 'b');
+  return (
+    (low * low) / Math.max(closedResistance, component.value * ratio) +
+    (high * high) / Math.max(closedResistance, component.value * (1 - ratio))
+  );
+}
+
 export function dividerError(component: SchematicComponent): string | null {
   const position = component.wiperPosition ?? 0.5;
   if (position < 0 || position > 1) return 'Положение движка должно быть от 0 до 1.';

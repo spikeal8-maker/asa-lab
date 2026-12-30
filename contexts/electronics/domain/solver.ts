@@ -1,4 +1,4 @@
-import { dividerError, dividerRatio } from './line-reflectance.js';
+import { dividerError, dividerPower, dividerRatio } from './line-reflectance.js';
 import { applyThermalObservations } from './models/thermal-observation.js';
 import {
   createPassiveScanReader as passiveReader,
@@ -4880,6 +4880,9 @@ function solveElectricalStep(
         l298n?.powerWatt ??
         linearDcObservation?.power ??
         transistorResult?.power ??
+        (component.kind === 'potentiometer'
+          ? dividerPower(component, voltageAt, CLOSED_RESISTANCE)
+          : undefined) ??
         Math.abs(
           isArduinoUno(component)
             ? arduinoBranchResults.reduce(
