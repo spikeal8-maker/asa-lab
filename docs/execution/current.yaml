@@ -28028,6 +28028,17 @@ parallel_lanes:
       selected_step: SP-06
       profile_scope: SP-07 private display of earned points only
       previous_step: SP-05
+      normative_refs:
+      - document: STUDENT-PROGRESS-MASTER-V1
+        revision: '1.0'
+      - document: STUDENT-PROGRESS-DATA-V1
+        revision: '1.0'
+      - document: STUDENT-PROGRESS-PLAN-V1
+        revision: '1.0'
+      - document: STUDENT-PROGRESS-ACCEPTANCE-V1
+        revision: '1.0'
+      context_hints:
+      - docs/product/student-progress/UI_CONTRACT.md
       branch: main
       base_branch: main
       pr: null
