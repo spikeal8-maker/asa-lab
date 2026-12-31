@@ -448,11 +448,16 @@ export const ROBOTICS_ACCURACY_PRESETS = [
 export const ROBOTICS_SCENE_LIMITS = {
   walls: 80,
   balls: 12,
-  bodies: 20,
-  dynamicBodies: 24,
+  bodies: 40,
+  dynamicBodies: 36,
   floorMarks: 640,
   visuals: 48,
 } as const;
+
+// Anchored platforms take up a shape slot but have no dynamic degrees of freedom.
+export function movableCount(balls: readonly RoboticsBall[], bodies: readonly RoboticsBody[] = []) {
+  return bodies.reduce((count, b) => count + (b.kind === 'box' && b.fixed ? 0 : 1), balls.length);
+}
 
 export const ROBOTICS_FIELD_PRESETS = [
   { id: 'arena', label: 'Основное поле · 5 × 5 м', widthMeters: 5, heightMeters: 5 },
@@ -1428,7 +1433,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
         throw new Error('Неизвестный тип предмета.');
       })
     : [];
-  if (extended && balls.length + bodies.length > ROBOTICS_SCENE_LIMITS.dynamicBodies)
+  if (extended && movableCount(balls, bodies) > ROBOTICS_SCENE_LIMITS.dynamicBodies)
     throw new Error(
       `На поле допускается не более ${ROBOTICS_SCENE_LIMITS.dynamicBodies} подвижных предметов.`,
     );

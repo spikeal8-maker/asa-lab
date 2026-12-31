@@ -887,7 +887,23 @@ export class StudioAssemblyViewport {
         this.sensors = devices;
         this.scene.add(devices);
       }
-      this.nativeRover?.updateFittings(fittings);
+      const changed = this.nativeRover?.updateFittings(fittings);
+      if (changed && this.kitSupport) {
+        const balance = kitBalance(id, roverSettings);
+        if (balance) {
+          const { x, y, z } = balance.center;
+          for (const child of this.kitSupport.children) {
+            if (child instanceof THREE.LineLoop) continue;
+            if (child instanceof THREE.Points || child instanceof THREE.Line) {
+              const attr = child.geometry.getAttribute('position');
+              attr.setXYZ(attr.count - 1, x, y, z);
+              if (attr.count > 1) attr.setXYZ(0, x, 0.0025, z);
+              attr.needsUpdate = true;
+              child.geometry.computeBoundingSphere();
+            }
+          }
+        }
+      }
       this.nativeRover?.update(
         explode,
         selectedSlot,

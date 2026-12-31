@@ -9,7 +9,11 @@ import {
   studioRobotGeometry,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
-import { toRoboticsWebProject, type RoboticsProject } from '../robotics-project';
+import {
+  parseRoboticsProject,
+  toRoboticsWebProject,
+  type RoboticsProject,
+} from '../robotics-project';
 import { createStudioEmptyField, setRoboticsPhysicsMode } from '../world';
 import { studioMotorSupply } from '../studio-dynamics';
 import { exampleWorkspace, studioExamples } from '../studio-lessons';
@@ -285,4 +289,98 @@ describe('One program clock and motor model per Studio run', () => {
         }
       }
   });
+});
+
+describe('One EV3 transfer with feedback from the physical fork', () => {
+  // A small isolated stand with the same clearances as the loading bay.
+  // The program has to bridge the initial gap before raising the load.
+  const source =
+    'lift(0)\nwait(0.3)\ndrive(12)\nwait(0.2)\nstop()\nlift(70)\nwait(0.4)\n' +
+    'if 0 < load() < 100 and not stuck() and height() >= 60:\n' +
+    '    drive(45)\n    wait(0.7)\n    stop()\n    wait(0.4)\n    lift(0)\n    wait(0.5)';
+  const graph = parseStudioText(source, false);
+  const cppSource = generateStudioSimple(graph, true);
+  const workspace = parseStudioText(cppSource, true);
+  const assembly = { ...createStudioRoboticsProject().studioAssembly!, selected: 'ev3' as const };
+  const robot = studioRobotGeometry(assembly);
+  function transfer(massKg: number, program: StudioDriveProgram) {
+    const cube = {
+      id: 'cube',
+      kind: 'box' as const,
+      widthMeters: 0.04,
+      depthMeters: 0.04,
+      heightMeters: 0.04,
+      xMeters: 0.6 + robot.bodyLengthMeters / 2 + 0.023,
+      yMeters: 0.5,
+      headingRadians: 0,
+      contactFrictionCoefficient: 0.5,
+      slidingFrictionCoefficient: 0.3,
+      restitution: 0,
+      massKg,
+    };
+    const table = {
+      ...cube,
+      id: 'table',
+      xMeters: 0.965,
+      widthMeters: 0.2,
+      depthMeters: 0.2,
+      fixed: true,
+      massKg: 3,
+    };
+    const base = toRoboticsWebProject(
+      createStudioRoboticsProject(setRoboticsPhysicsMode(field, 'spatial')),
+    );
+    const restored = parseRoboticsProject(
+      JSON.parse(
+        JSON.stringify({
+          ...base,
+          studioAssembly: assembly,
+          studioDrive: program,
+          world: {
+            ...base.world,
+            robot,
+            initialPose: { xMeters: 0.6, yMeters: 0.5, headingRadians: 0 },
+            field: { ...base.world.field, balls: [], bodies: [cube, table] },
+          },
+        }),
+      ),
+    );
+    if (!restored.ok) throw Error(restored.message);
+    const step = createMechanicalSession(restored.project);
+    return [0, 950_000, 1_400_000, 2_100_000, 3_000_000].map((t) => step(t));
+  }
+  it.each([0.06, 0.4])(
+    'transfers %s kg only when lifted, in all editors after reopening',
+    (massKg) => {
+      expect(cppSource).toContain('0 < load() && load() < 100');
+      // Keep text sessions independent of any previous block graph.
+      const blocks = transfer(massKg, { active: true, mode: 'blocks', source: '', workspace });
+      for (const other of [
+        transfer(massKg, { active: true, mode: 'cpp', source: '', cppSource }),
+        transfer(massKg, { active: true, mode: 'python', source }),
+        transfer(massKg, {
+          active: true,
+          mode: 'python',
+          source: generateStudioSimple(workspace, false),
+        }),
+      ])
+        expect(other).toEqual(blocks);
+      const raised = blocks[1]!.state;
+      const final = blocks.at(-1)!;
+      expect(final.finished).toBe(true);
+      expect(final.state.haltReason).toBeNull();
+      const cargo = final.state.bodies!.find((b) => b.id === 'cube')!;
+      if (massKg === 0.06) {
+        expect(raised.drive!.lift).toMatchObject({ carried: 'cube', degrees: 70, loadKg: massKg });
+        expect(blocks[2]!.state.drive!.lift!.carried).toBe('cube');
+        expect(final.state.drive!.lift).toMatchObject({ degrees: 0, loadKg: 0 });
+        expect(Math.abs(cargo.xMeters - 0.965)).toBeLessThan(0.08);
+        expect(cargo.spatial!.centerZMeters).toBeCloseTo(0.06, 4);
+      } else {
+        expect(raised.drive!.lift).toMatchObject({ blocked: true, degrees: 0, loadKg: massKg });
+        expect(final.state.pose.xMeters).toBeLessThan(0.62);
+        expect(cargo.spatial!.centerZMeters).toBeCloseTo(0.02, 4);
+      }
+    },
+  );
 });

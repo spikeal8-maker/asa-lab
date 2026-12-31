@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { createLessonMachine } from '@asa-lab/robotics/document';
+import {
+  createLessonMachine,
+  editedStudioLesson,
+  generateStudioSimple,
+  generateStudioBlockCpp,
+  generateStudioBlockPython,
+} from '@asa-lab/robotics/document';
 import { studioCompletions, studioTemplates, insertStudioCommand } from '../studio-command-library';
 import { parseStudioText, extendedStudioText } from '../studio-text';
 import { parseArmText } from '../studio-arm-text';
@@ -209,6 +215,129 @@ whole = 9
 whole //= 2
 print(whole)`).output,
     ).toEqual(['-4', '1', '-1', '45', '8', '42', 'abc//xyz', '4']);
+  });
+  it('preserves only the exact old Python export of a saved operator graph', () => {
+    const graph = parseStudioText('show(-9 % 5); show(8 || 9); show(7 && 9); show(!0);', true);
+    const old =
+      'def setup():\n    print((-9 % 5))\n    print((8 or 9))\n    print((7 and 9))\n    print(not (0))\n\ndef loop():\n    pass\n\n';
+    const saved = editedStudioLesson(graph, old, false);
+    expect(saved).toEqual(graph);
+    expect(run(generateStudioBlockPython(saved!)).output).toEqual(['-4', '1', '1', '1']);
+    expect(run(old).output).toEqual(['1', '8', '9', '1']);
+    const changed = old.replace('-9', '-8');
+    expect(editedStudioLesson(graph, changed, false)).toBeUndefined();
+    expect(run(changed).output).toEqual(['2', '8', '9', '1']);
+    expect(editedStudioLesson(graph, old + '# edited', false)).toBeUndefined();
+    expect(
+      editedStudioLesson(graph, old.replace('print((7 and 9))', 'pass'), false),
+    ).toBeUndefined();
+  });
+  it('uses C++ boolean results and unary precedence for and, or and not', () => {
+    const expressions = [
+      '8 or 9',
+      '7 and 9',
+      'not 2 < 0',
+      'not 0 + 1',
+      '0 and 1 / 0',
+      '3 or 1 / 0',
+      '0 or 2 and 3',
+      'not (2 < 0)',
+    ];
+    const words = expressions.map((expr) => 'show(' + expr + ');').join('\n');
+    const symbols = words
+      .replace(/\band\b/g, '&&')
+      .replace(/\bor\b/g, '||')
+      .replace(/\bnot\b/g, '!');
+    const expected = ['1', '1', '0', '2', '0', '1', '1', '1'];
+    expect(run(words, true).output).toEqual(expected);
+    expect(run(symbols, true).output).toEqual(expected);
+    const graph = parseStudioText(words, true);
+    expect(run(generateStudioBlockPython(graph)).output).toEqual(expected);
+    expect(run(generateStudioBlockCpp(graph), true).output).toEqual(expected);
+    expect(run(words.replaceAll(';', '')).output).toEqual(['8', '9', '1', '0', '0', '3', '3', '1']);
+  });
+  it('distinguishes Python comparison chains from grouped and left-associated comparisons', () => {
+    const source = [
+      'show(0 < 400 < 100)',
+      'show((0 < 400) < 100)',
+      'show(3 > 2 >= 2 != 1 == 1)',
+      'show(0 <= 0 < 1 and not 3 < 2 < 5)',
+      'show(3 >= 5 > 1 / 0)',
+      'show(0 < (4 < 3) < 1)',
+    ].join('\n');
+    const ws = parseStudioText(source, false);
+    for (const cpp of [false, true]) {
+      const expected = ['0', '1', '1', '1', '0', '0'];
+      expect(run(generateStudioSimple(ws, cpp), cpp).output).toEqual(expected);
+      expect(
+        run((cpp ? generateStudioBlockCpp : generateStudioBlockPython)(ws), cpp).output,
+      ).toEqual(expected);
+    }
+    expect(
+      run('show(0 < 400 < 100); show(0 == 1 < 2); show(1 < 2 == 2 > 1);', true).output,
+    ).toEqual(['1', '0', '1']);
+    expect(() => parseStudioText('show(chain(1, "+", 2, "<", 3));', true)).toThrow();
+    expect(() => parseStudioText('show(chain(1, "<", 2));', true)).toThrow();
+  });
+  it('keeps independently edited C++ comparisons separate from their original Python graph', () => {
+    const ws = parseStudioText('show(0 < 5 < 10)', false);
+    const cpp = generateStudioBlockCpp(ws);
+    expect(cpp).toContain('0 < 5 && 5 < 10');
+    const changed = cpp.replace('0 < 5', '0 < -2');
+    expect(editedStudioLesson(ws, changed, true)).toBeUndefined();
+    expect(run(changed, true).output).toEqual(['0']);
+    expect(editedStudioLesson(ws, cpp.replace('5 && 5', '4 && 4'), true)).toBeDefined();
+    expect(generateStudioBlockCpp(ws)).toBe(cpp);
+  });
+  it('reads each middle operand only once, preserves values and skips unneeded reads', () => {
+    const source = [
+      'show(0 < read() <= 10 < read())',
+      'show(5 < read() < read())',
+      'show(0 and read())',
+      'show(8 or read())',
+      'show(read() or read())',
+      'show(7 and read())',
+      'show(ready())',
+      'show(1 or 1 / 0)',
+      'show(0 and 1 / 0)',
+    ].join('\n');
+    const ws = parseStudioText(source, false);
+    for (const cpp of [false, true]) {
+      const simple = generateStudioSimple(ws, cpp);
+      const full = (cpp ? generateStudioBlockCpp : generateStudioBlockPython)(ws);
+      for (const code of [simple, full]) {
+        const serial = [9, 20, 3, 0, 45, 65, 41];
+        expect(run(code, cpp, { input: { keys: new Set<string>(), serial } }).output).toEqual([
+          '1',
+          '0',
+          '0',
+          '8',
+          '45',
+          '65',
+          '1',
+          '1',
+          '0',
+        ]);
+        expect(serial).toEqual([41]);
+      }
+    }
+  });
+  it('retains the Python divisor sign and C++ dividend sign through both source exports', () => {
+    for (const cpp of [false, true]) {
+      const exprs = ['-7 % 2', '7 % -2', '-7 % -2', '-7.5 % 2', '7.5 % -2'];
+      const ws = parseStudioText(
+        exprs.map((expr) => 'show(' + expr + ')' + (cpp ? ';' : '')).join('\n'),
+        cpp,
+      );
+      for (const outputCpp of [false, true]) {
+        const expected = cpp ? ['-1', '1', '-1', '-1.5', '1.5'] : ['1', '-1', '-1', '0.5', '-0.5'];
+        expect(run(generateStudioSimple(ws, outputCpp), outputCpp).output).toEqual(expected);
+        expect(
+          run((outputCpp ? generateStudioBlockCpp : generateStudioBlockPython)(ws), outputCpp)
+            .output,
+        ).toEqual(expected);
+      }
+    }
   });
   it('counts down to inclusive bounds, handles C++ casts and respects comments', () => {
     expect(

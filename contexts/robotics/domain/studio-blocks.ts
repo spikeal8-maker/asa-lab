@@ -21,6 +21,7 @@ const slots: Record<string, readonly string[]> = {
   lesson_increment: [],
   lesson_servo_read: [],
   lesson_floor_div: ['A', 'B'],
+  lesson_compare_chain: ['A', 'B'],
   lesson_py_mod: ['A', 'B'],
   lesson_py_or: ['A', 'B'],
   lesson_py_and: ['A', 'B'],
@@ -194,6 +195,7 @@ export const lessonVariables = [
 ];
 const comparisons = { LT: '<', LE: '<=', GT: '>', GE: '>=', EQ: '==' };
 const choices: Record<string, Record<string, readonly string[]>> = {
+  lesson_compare_chain: { OP: ['<', '<=', '>', '>=', '==', '!='] },
   lesson_increment: { NAME: lessonVariables, MODE: ['PRE_INC', 'POST_INC', 'PRE_DEC', 'POST_DEC'] },
   lesson_call: { NAME: lessonVariables },
   lesson_stride: { NAME: lessonVariables, DIRECTION: ['RANGE', 'UP', 'DOWN'] },
@@ -725,7 +727,7 @@ export function generateStudioSimple(workspace: StudioBlockWorkspace, cpp: boole
   const checked = parseStudioBlockWorkspace(workspace);
   // Keep the original bounds checks for basic motor programs.
   if (!hasLessonBlocks(checked)) generateText(checked, cpp ? 'cpp' : 'python');
-  return lessonSource(checked, cpp, undefined, true);
+  return lessonSource(checked, cpp, undefined, 'short');
 }
 export function generateStudioBlockPython(workspace: StudioBlockWorkspace): string {
   return hasLessonBlocks(workspace)
@@ -788,6 +790,14 @@ export function editedStudioLesson(
   cpp: boolean,
 ): StudioBlockWorkspace | undefined {
   const ws = parseStudioBlockWorkspace(original);
+  // A project may contain an old Python preview and its saved block graph.
+  // Never apply historical block semantics to a hand-edited Python expression.
+  if (
+    !cpp &&
+    /%|\b(?:and|or|not)\b/.test(source) &&
+    source === lessonSource(ws, false, undefined, 'legacy-python')
+  )
+    return ws;
   const fields = new Map<string, { block: StudioBlock; key: string; quoted: boolean }>();
   const pattern = lessonSource(ws, cpp, (block, key, formatted) => {
     const name = '__studio_argument_' + fields.size;
@@ -795,6 +805,9 @@ export function editedStudioLesson(
     return name;
   });
   const input = lessonTokens(source, cpp);
+  // A scalar in the middle of a Python comparison chain appears twice in C++.
+  // If the user changes only one copy, reparse the now distinct comparisons.
+  const numbers = new Map<string, number>();
   let at = 0;
   for (const token of lessonTokens(pattern, cpp)) {
     const slot = fields.get(token);
@@ -819,7 +832,10 @@ export function editedStudioLesson(
     } else if (block.type === 'asa_number') {
       const signed = raw === '-' || raw === '+';
       if (signed && input[at] === undefined) return;
-      block.fields[key] = numeric(signed ? raw + input[at++] : raw);
+      const value = numeric(signed ? raw + input[at++] : raw);
+      if (numbers.has(token) && numbers.get(token) !== value) return;
+      numbers.set(token, value);
+      block.fields[key] = value;
     } else {
       block.fields[key] = raw;
     }

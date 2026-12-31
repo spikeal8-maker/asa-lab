@@ -47,6 +47,18 @@ import type { RoboticsMechanicalSnapshot } from './world-physics-planck.js';
 class StudioBody extends Body {
   round?: { radius: number; can: boolean; rolling: number; spin: number };
   private quietSince: number | undefined;
+  private restingCap?: Vec3;
+  private quietLimit() {
+    // An upright can touches a plane along the rim. Different rim vertices
+    // enter the contact manifold and can briefly exceed 1 mm/s even at rest.
+    // Qualify those pulses by actual travel over the whole quiet interval.
+    // A can rolling on its side retains the same threshold as a ball.
+    if (!this.round) return 0.012;
+    if (!this.round.can || Math.abs(this.vectorToWorldFrame(Z).z) < 0.9999) return 0.001;
+    if (this.quietSince === undefined) (this.restingCap ??= new Vec3()).copy(this.position);
+    if (this.restingCap && this.restingCap.distanceSquared(this.position) > 0.00002 ** 2) return 0;
+    return 0.003;
+  }
   drivenContact() {
     this.quietSince = undefined;
     if (this.sleepState === Body.SLEEPING) this.wakeUp();
@@ -55,7 +67,7 @@ class StudioBody extends Body {
     if (
       !this.allowSleep ||
       this.sleepState === Body.SLEEPING ||
-      this.velocity.length() > (this.round ? 0.001 : 0.012) ||
+      this.velocity.length() > this.quietLimit() ||
       this.angularVelocity.length() * this.boundingRadius > 0.035
     ) {
       this.quietSince = undefined;
@@ -384,8 +396,15 @@ export function createSpatialPhysics(
   const materials: { mat: Material; mu: number; bounce: number }[] = [
     { mat: walls, mu: 0.45, bounce: 0.2 },
   ];
+  // Match all three coefficients: two objects can differ in their friction
+  // on the road even when they have identical object-to-object contacts.
+  const surfaces = new Map<string, Material>();
   function material(mu: number, bounce: number, resistance: number) {
+    const key = [mu, bounce, resistance].join('/');
+    const existing = surfaces.get(key);
+    if (existing) return existing;
     const mat = new Material();
+    surfaces.set(key, mat);
     const pair = (other: Material, friction: number, restitution: number) => {
       engine.addContactMaterial(
         new ContactMaterial(mat, other, {
@@ -399,6 +418,7 @@ export function createSpatialPhysics(
       );
     };
     pair(ground, resistance, bounce);
+    pair(mat, Math.sqrt(mu * mu), bounce);
     for (const other of materials)
       pair(other.mat, Math.sqrt(mu * other.mu), Math.max(bounce, other.bounce));
     materials.push({ mat, mu, bounce });

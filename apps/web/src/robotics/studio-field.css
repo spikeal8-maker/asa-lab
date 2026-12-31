@@ -1824,6 +1824,13 @@
 .studio-field-grips[data-dragging] button:not([data-active]) {
   opacity: 0.36;
 }
+.studio-v29 .studio-drag-level {
+  top: 8px;
+  left: 50%;
+  z-index: 14;
+  pointer-events: none;
+}
+.studio-v29 .studio-drag-level,
 .studio-v29 .studio-field-grips output {
   position: absolute;
   white-space: nowrap;

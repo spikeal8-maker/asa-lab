@@ -48,7 +48,16 @@ export function buildDrive(
   const axle = v(-center.x, -center.y, halfZ - center.z);
   const initial = roadFrame(field.obstacles, p, halfZ);
   const heading = new Quaternion(...initial.rotation);
-  const position = v(p.xMeters, p.yMeters, initial.centerZMeters).vsub(heading.vmult(axle));
+  // A quaternion rotation can put an exactly tangent roller one ulp above
+  // the plane. Start contacts consistently across headings and load offsets.
+  // Fittings shift the centre of mass even on pre-calibration builds.
+  // Leave the original legacy chassis without custom hardware unchanged.
+  const touch =
+    assembly &&
+    ((point && !point.legacy) || assembly.elements.some((item) => item.slot.startsWith('m3-')))
+      ? 1e-12
+      : 0;
+  const position = v(p.xMeters, p.yMeters, initial.centerZMeters - touch).vsub(heading.vmult(axle));
   const chassis = new Body({
     mass: assembly && usesAssemblyMass(physics) ? assembly.mass : physics.robotMassKg,
     position,
@@ -67,9 +76,27 @@ export function buildDrive(
     add(new Box(v(l / 2, w / 2, h / 2)), x, y, z);
   const capAxis = new Quaternion().setFromAxisAngle(v(1), Math.PI / 2);
   if (assembly) {
+    // An edited M3 can project through the wheel plane. Do not start a
+    // deeply penetrating body and turn the constraint impulse into a launch.
+    for (const item of assembly.elements) {
+      if (
+        item.slot.startsWith('m3-') &&
+        item.contacts?.some((part) => part.z - part.height / 2 < -1e-8)
+      )
+        throw Error(
+          'Крепёж ' +
+            item.slot +
+            ' выступает ниже колёс. Поднимите его или выберите более короткую деталь.',
+        );
+    }
     for (const part of assembly.elements.flatMap((e) => e.contacts ?? [e])) {
       if (!part.surface) continue;
-      if (part.surface === 'disc') {
+      if (part.surface === 'hex') {
+        // With the cylinder axis turned upright the first corner lies on
+        // the lateral axis, like the constructor's M3 spacers and nuts.
+        const r = part.width / 2;
+        add(new Cylinder(r, r, part.height, 6), part.x, part.y, part.z, capAxis);
+      } else if (part.surface === 'disc') {
         const r = Math.min(part.length, part.width) / 2;
         add(new Cylinder(r, r, part.height, 32), part.x, part.y, part.z, capAxis);
       } else if (part.surface === 'barrel') {

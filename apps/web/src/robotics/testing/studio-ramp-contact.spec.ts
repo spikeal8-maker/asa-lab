@@ -247,32 +247,42 @@ it('drives off a ramp onto a fixed box without a second sliding brake at the whe
   expect(end.drive!.left.slipping).toBe(false);
 });
 
-it('keeps the signed drift of the saved N20 kit with an M3 screw at all four headings', () => {
-  const base = toRoboticsWebProject(createStudioRoboticsProject());
-  const copy = createCopy({ ...base.studioAssembly!, selected: 'round' }, 'N20', 'round', false);
-  const studioAssembly = updateRover(copy, 'round', {
-    ...copy.rovers!.round,
-    fittings: [{ id: 'm3-1', type: 'screw8', x: 18.5, y: 0, z: -49 }],
-  });
-  const robot = studioRobotGeometry(studioAssembly);
-  const source = 'motors.wheels(40,40)\nwait(0.7)\nmotors.stop()';
-  for (const headingRadians of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
-    const initialPose = { ...base.world.initialPose, headingRadians };
-    const run = createMechanicalSession({
-      ...base,
-      world: { ...base.world, robot, initialPose },
-      studioAssembly,
-      studioDrive: { active: true, mode: 'python', source },
+it.each([
+  { motor: 'kit', forward: 0.06643904, lateral: 0.00001145 },
+  { motor: 'studio', forward: 0.0622513, lateral: 0.00003538 },
+  { motor: undefined, forward: 0.0622513, lateral: 0.00003538 },
+] as const)(
+  'keeps the signed drift of the saved N20 ($motor) with an M3 screw at all four headings',
+  ({ motor, forward, lateral }) => {
+    const base = toRoboticsWebProject(createStudioRoboticsProject());
+    const copy = createCopy({ ...base.studioAssembly!, selected: 'round' }, 'N20', 'round', false);
+    const settings = { ...copy.rovers!.round };
+    if (motor) settings.calibration = { motor };
+    else delete settings.calibration;
+    const studioAssembly = updateRover(copy, 'round', {
+      ...settings,
+      fittings: [{ id: 'm3-1', type: 'screw8', x: 18.5, y: 0, z: -49 }],
     });
-    run(0);
-    const { state, finished } = run(1800000);
-    expect(finished).toBe(true);
-    expect(state.haltReason).toBeNull();
-    const x = state.pose.xMeters - initialPose.xMeters;
-    const y = state.pose.yMeters - initialPose.yMeters;
-    const c = Math.cos(headingRadians),
-      s = Math.sin(headingRadians);
-    expect(x * c + y * s).toBeCloseTo(0.06640626, 7);
-    expect(y * c - x * s).toBeCloseTo(0.00001265, 7);
-  }
-});
+    const robot = studioRobotGeometry(studioAssembly);
+    const source = 'motors.wheels(40,40)\nwait(0.7)\nmotors.stop()';
+    for (const headingRadians of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      const initialPose = { ...base.world.initialPose, headingRadians };
+      const run = createMechanicalSession({
+        ...base,
+        world: { ...base.world, robot, initialPose },
+        studioAssembly,
+        studioDrive: { active: true, mode: 'python', source },
+      });
+      run(0);
+      const { state, finished } = run(1800000);
+      expect(finished).toBe(true);
+      expect(state.haltReason).toBeNull();
+      const x = state.pose.xMeters - initialPose.xMeters;
+      const y = state.pose.yMeters - initialPose.yMeters;
+      const c = Math.cos(headingRadians),
+        s = Math.sin(headingRadians);
+      expect(x * c + y * s).toBeCloseTo(forward, 7);
+      expect(y * c - x * s).toBeCloseTo(lateral, 7);
+    }
+  },
+);
