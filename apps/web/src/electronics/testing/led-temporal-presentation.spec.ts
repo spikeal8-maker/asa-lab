@@ -426,6 +426,62 @@ describe('one early elapsed optical phase', () => {
     },
   );
 
+  it.each([
+    { idleUntil: 150044, hold: true },
+    { idleUntil: 120000, hold: false },
+    { idleUntil: undefined, hold: false },
+  ])(
+    'protects a late three-LED phase only with known spare time ($idleUntil)',
+    ({ idleUntil, hold }) => {
+      // Measured times from the 50 ms blink, relative to 300 ms. The output
+      // writes to D13, D12 and D11 are separate instructions, one us apart.
+      const presenter = new LedTemporalPresentation();
+      const push = (from: number, to: number, wall: number, edge?: number, level = 0) => {
+        const signals = [0, 1, 2].map((index) => {
+          const samples = [point(from, edge === undefined ? level : 70 - level)];
+          if (edge !== undefined) samples.push(point(edge + index, level));
+          if (to > from) samples.push(point(to, level));
+          return channel('led' + index, samples);
+        });
+        const observation = {
+          ...accepted(from, to, [...signals[0]!.samples]),
+          components: signals,
+        };
+        presenter.accept(solved(observation), observation, wall);
+      };
+      const refresh = (at: number, committed = at, idleUntil?: number) => {
+        const frame = presenter.prepareFrame(at, idleUntil);
+        if (frame) expect(presenter.acknowledgeFrame(frame, committed)).toBe(true);
+        return frame;
+      };
+      push(0, 0, 0);
+      refresh(0);
+      push(0, 300, 9600, 30, 70);
+      expect(refresh(20700, 21900)?.brightness.get('led0')).toBe(70);
+      push(300, 25300, 33500, undefined, 70);
+      refresh(46000);
+      push(25300, 50300, 52700, 50035);
+      push(50300, 75300, 78500);
+      expect(refresh(84400, 85400)?.brightness.get('led0')).toBe(0);
+      refresh(100100);
+      push(75300, 100300, 105400, 100040, 70);
+      // DARK was mounted at 85.4 ms but only observed at 100.1 ms. Changing
+      // it at 112.8 ms would expose it for 24.3 ms at the next observation.
+      expect(presenter.prepareElapsedFrame(105400)).toBeNull();
+      const next = refresh(112800, 114200, idleUntil);
+      if (!hold) {
+        expect(next?.brightness.get('led0')).toBe(70);
+        return;
+      }
+      expect(next).toBeNull();
+      expect(presenter.arduinoLStates().get('uno')).toBe(false);
+      const lit = refresh(124400, 125400, 150044);
+      expect([...lit!.brightness.values()]).toEqual([70, 70, 70]);
+      expect(presenter.arduinoLStates().get('uno')).toBe(true);
+      expect(presenter.reanchorCount).toBe(0);
+    },
+  );
+
   it('protects a late first paint when two quick refreshes follow a missed Blockly frame', () => {
     const presenter = withDarkFrame();
     const push = (samples: ElectronicsLedTemporalSample[], wall: number) => {

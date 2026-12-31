@@ -957,6 +957,22 @@ export class LedTemporalPresentation {
       this.i !== this.elapsedAckSlot &&
       this.pulse?.paintTail !== undefined;
     const lateBy = wall - transitionWall;
+    // Two closely spaced refreshes can follow a late mount. Counting the
+    // unobserved part of that mount as visible clips a full held phase. Allow
+    // just one more refresh, only with a known idle successor and spare time.
+    if (
+      idleNextFrame &&
+      this.h === this.i + 2 &&
+      this.firstRafAfterCommit !== null &&
+      wall - this.firstRafAfterCommit < FAST_PHASE_MICROSECONDS &&
+      to - from >= 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
+      sinceCommit < 2 * FAST_PHASE_MICROSECONDS &&
+      this.distinctCommitWallMicroseconds - (this.e.w + from - this.e.m) >
+        2 * FAST_PHASE_MICROSECONDS &&
+      lateBy >= 0 &&
+      lateBy + slotCost < FAST_PHASE_MICROSECONDS
+    )
+      return true;
     // When the first visible edge missed a refresh, recovering the entire
     // delay at once can clip both the next phase and its period. Spend at
     // most one slot and only when the successor is known to outlast it.
