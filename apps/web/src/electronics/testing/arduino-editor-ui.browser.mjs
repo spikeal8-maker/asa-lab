@@ -443,10 +443,12 @@ try {
       [320, 700, 'blocks'],
       [390, 844, 'blocks'],
       [844, 390, 'blocks-text'],
+      [1024, 900, 'blocks'],
+      [1440, 900, 'blocks'],
     ]) {
       const view = await browser.newPage({
         viewport: { width, height },
-        isMobile: true,
+        isMobile: width < 980,
         hasTouch: true,
       });
       activePage = view;
@@ -517,6 +519,18 @@ try {
         JSON.stringify(closed),
       );
       assert.match(closed.code, /map\(analogRead\(A0\), 0, 1023, 0, 1024\)/);
+      const background = view.locator('.arduino-block-editor .blocklyMainBackground');
+      const box = await background.boundingBox();
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await background.click({
+          button: 'right',
+          position: { x: box.width - 25, y: 35 },
+          timeout: 3500,
+        });
+        await view.locator('.blocklyContextMenu').waitFor({ state: 'visible', timeout: 3500 });
+        await view.keyboard.press('Escape');
+        await view.locator('.blocklyContextMenu').waitFor({ state: 'hidden', timeout: 3500 });
+      }
       const toggle = view.locator('.arduino-palette-toggle');
       await toggle.tap();
       const opened = await geometry();
@@ -543,9 +557,7 @@ try {
       assert.equal(overview.code, closed.code);
       await view.close();
     }
-    console.log(
-      'PASS four digits: readable at 320/390/844, controls reachable, no palette over program on close',
-    );
+    console.log('PASS four digits: inline map, zoom and workspace menu at 320/390/844/1024/1440');
   }
   if (process.argv.includes('--commands-before')) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

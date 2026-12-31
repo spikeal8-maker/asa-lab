@@ -267,7 +267,7 @@
   }
 }
 .arduino-block-editor .blocklySvg g:has(> .blocklyZoomReset) {
-  transform: translate(calc(100% - 132px), 6px);
+  transform: translate(calc(100% - 152px), 6px);
 }
 .arduino-block-editor .blocklySvg .blocklyZoom {
   translate: none;
@@ -285,9 +285,9 @@
 .arduino-block-editor {
   container: arduino-blocks / inline-size;
 }
-@container arduino-blocks (max-width: 430px) {
+@container arduino-blocks (max-width: 450px) {
   .arduino-block-editor[data-palette='open'] .blocklySvg g:has(> .blocklyZoomReset) {
-    transform: translate(calc(100% - 56px), 6px);
+    transform: translate(calc(100% - 64px), 6px);
   }
   .arduino-block-editor[data-palette='open'] .blocklySvg .blocklyZoomReset {
     transform: translateY(40px);
