@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { type RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
 
+import { cargoTerminal } from './studio-cargo-field';
 import { studioFields, studioScene, trainingCourses } from './studio-field-library';
 import { StudioFieldThumbnail } from './StudioFieldThumbnail';
 import { FieldPanelIcon } from './FieldPanelIcon';
@@ -35,8 +36,9 @@ export default function StudioFieldLibrary({
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState<string>();
   const fields = useMemo(
-    () =>
-      [
+    () => [
+      cargoTerminal(),
+      ...[
         ...trainingCourses,
         ...studioFields.filter(
           (item) =>
@@ -45,6 +47,7 @@ export default function StudioFieldLibrary({
             !item.id.startsWith('arm-articulated-long'),
         ),
       ].map((t) => ({ ...t, scene: studioScene(t) })),
+    ],
     [],
   );
   useEffect(() => {
@@ -284,21 +287,22 @@ export default function StudioFieldLibrary({
                     {expanded === item.id ? 'Свернуть' : 'Подробнее'}
                   </button>
                 )}
-                {item.id !== 'empty' && !item.id.startsWith('asa-') && (
-                  <div className="fm-entry-tools fm-lesson-tools">
-                    <button
-                      type="button"
-                      className="button"
-                      data-fm-lesson={item.id}
-                      aria-label={'Загрузить задание целиком: ' + item.label}
-                      onClick={() => open(item.scene, item.id)}
-                    >
-                      <FieldPanelIcon name="perspective" />
-                      <span>Загрузить задание целиком</span>
-                    </button>
-                    <small>Поле, сборка и программа</small>
-                  </div>
-                )}
+                {item.id !== 'empty' &&
+                  (!item.id.startsWith('asa-') || item.id === 'asa-cargo') && (
+                    <div className="fm-entry-tools fm-lesson-tools">
+                      <button
+                        type="button"
+                        className="button"
+                        data-fm-lesson={item.id}
+                        aria-label={'Загрузить задание целиком: ' + item.label}
+                        onClick={() => open(item.scene, item.id)}
+                      >
+                        <FieldPanelIcon name="perspective" />
+                        <span>Загрузить задание целиком</span>
+                      </button>
+                      <small>Поле, сборка и программа</small>
+                    </div>
+                  )}
               </article>
             ))}
           </div>

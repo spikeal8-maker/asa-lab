@@ -2,10 +2,11 @@ import type { StudioAssemblyDocument } from './studio-assembly.js';
 import type {
   CalibratedMotor,
   MotorCalibration,
+  SurfaceTuning,
   RoboticsFieldSurface,
   RoboticsPhysicsParameters,
 } from './world-document.js';
-import { ROBOTICS_FIELD_SURFACES } from './world-document.js';
+import { fieldSurface } from './world-document.js';
 import { nominalMotor } from './studio-motor.js';
 
 // A calibration travels with its own chassis, including in an exported rover.
@@ -69,13 +70,14 @@ export function tyrePoint(
   surface: RoboticsFieldSurface,
   physics: RoboticsPhysicsParameters,
   profile?: StudioDriveCalibration,
+  tuning?: SurfaceTuning,
 ) {
-  const road = ROBOTICS_FIELD_SURFACES.find((r) => r.id === surface)!;
+  const road = fieldSurface(surface, tuning);
   // Hurbain, 56 x 28 ZR Street: drawbar pull / weight during wheelspin.
   // This is a one-coefficient Coulomb approximation, not measured breakaway.
   const measured = profile?.motor === 'kit' && model === 'ev3';
   const fallback = measured
-    ? { wood: 0.84, smooth: 0.72, carpet: 0.94 }[surface]
+    ? { wood: 0.84, smooth: 0.72, carpet: 0.94 }[surface] * road.gripRatio
     : physics.tireFrictionCoefficient * road.gripMultiplier;
   // A stiffness measurement alone must not freeze the other estimates.
   const saved = profile?.surfaces?.[surface];
@@ -92,6 +94,7 @@ export function drivePoint(
   physics: RoboticsPhysicsParameters,
   surface: RoboticsFieldSurface,
   supply: number,
+  tuning?: SurfaceTuning,
 ): DrivePoint | undefined {
   if (
     !profile ||
@@ -117,7 +120,7 @@ export function drivePoint(
     legacy: profile.motor === 'studio',
     freeRpm: spec.freeRpm * scale,
     stallMilliNm: spec.stallMilliNm * scale,
-    ...tyrePoint(model, surface, physics, profile),
+    ...tyrePoint(model, surface, physics, profile, tuning),
     ...(profile.forceLimitN !== undefined
       ? { forceLimitN: profile.forceLimitN }
       : profile.motor === 'studio'

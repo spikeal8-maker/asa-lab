@@ -1,3 +1,4 @@
+import { parseStudioText } from './studio-text';
 import { standardAssembly } from './studio-garage';
 import { assemblyCalibration } from '@asa-lab/robotics/document';
 import {
@@ -72,8 +73,7 @@ export function exampleWorkspace(
 export type FieldSnapshot = Pick<RoboticsWorldDocument, 'initialPose' | 'field'>;
 export function openStudioTask(project: RoboticsProject, id: string, scene: FieldSnapshot) {
   const task = studioTasks.find((t) => t.id === id);
-  if (!task) throw Error('Это поле не содержит задания.');
-  const selected = task.model as Model;
+  const freight = id === 'asa-cargo';
   // Assignments configure the standard robot. Never replace a garage entry
   // with the lesson's selection of chassis, sensors and tool.
   const current = project.studioAssembly
@@ -88,6 +88,49 @@ export function openStudioTask(project: RoboticsProject, id: string, scene: Fiel
     source: '',
     pythonEdited: false,
   };
+  if (freight) {
+    // All three editors use the same editable graph. The lift and the load
+    // are observed from the active session, never scripted field motion.
+    const workspace = parseStudioText(
+      `lift(0);
+wait(0.3);
+drive(12);
+while (angle(1) < 20 && millis() < 1300) {
+  wait(0.01);
+}
+stop();
+lift(70);
+wait(0.4);
+if (load() > 0 && !stuck() && height() >= 60) {
+  drive(45);
+  while (angle(1) < 310 && millis() < 4000) {
+    wait(0.01);
+  }
+  stop();
+  wait(0.4);
+  lift(0);
+  wait(0.5);
+}`,
+      true,
+    );
+    const studioAssembly: StudioAssemblyDocument = {
+      ...current,
+      selected: 'ev3',
+      ev3Calibration: project.studioAssembly?.ev3Calibration ?? { motor: 'kit' },
+    };
+    return parseRoboticsProject({
+      ...project,
+      studioAssembly,
+      studioDrive: { ...drive, active: true, mode: 'blocks', workspace },
+      world: {
+        ...worldForSavedField(project.world, scene.field),
+        ...scene,
+        robot: studioRobotGeometry(studioAssembly, project.world.robot),
+      },
+    });
+  }
+  if (!task) throw Error('Это поле не содержит задания.');
+  const selected = task.model as Model;
   const example = studioExamples.find((e) => e.id === task.example);
   const ws = example
     ? exampleWorkspace(example, selected, current)

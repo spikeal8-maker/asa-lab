@@ -1,7 +1,15 @@
-// EV3 45544. The two end pads are 6 × 20 × 8 mm. Coordinates are
-// measured from the drive axle, with z = 0 on the wheel support plane.
-export const forkPivot = { x: 0.048, z: 0.052 };
-export const forkPad = { x: 0.061, y: 0.026, z: -0.032, length: 0.006, width: 0.02, height: 0.008 };
+// EV3 45544 in the wheel support frame. The GLB pitches the chassis by
+// atan(3/104) about the axle, raising the pivot to 53.37 mm and the lowered
+// lips to 19.3–26.8 mm. Retain the shared 112 mm pickup plane of both solvers.
+export const forkPivot = { x: 0.048, z: 0.0534 };
+export const forkPad = {
+  x: 0.061,
+  y: 0.026,
+  z: -0.0304,
+  length: 0.006,
+  width: 0.02,
+  height: 0.008,
+};
 export const forkFront = forkPivot.x + forkPad.x + forkPad.length / 2;
 const inner = forkPad.y - forkPad.width / 2;
 const padZ = forkPivot.z + forkPad.z;

@@ -4,6 +4,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Box3,
+  type BufferAttribute,
   Mesh,
   MeshStandardMaterial,
   LineSegments,
@@ -23,6 +24,8 @@ import {
   createRoboticsFloorMark,
   createRoboticsWall,
   createRoboticsWorldV3Document,
+  createStudioEmptyField,
+  setRoboticsPhysicsMode,
 } from '@asa-lab/robotics/world-document';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { moveFieldObject } from '../RobotFieldEditor';
@@ -386,6 +389,94 @@ it.each([0.44, 1, 1.78])(
         }
   },
 );
+
+it('records each support height at the axle and draws the same trail on the ramp and upper deck', () => {
+  const base = setRoboticsPhysicsMode(createStudioEmptyField(), 'spatial');
+  const ramp = {
+    id: 'incline',
+    xMeters: 0.1,
+    yMeters: 0.4,
+    widthMeters: 1,
+    heightMeters: 0.4,
+    verticalHeightMeters: 0.04,
+    appearance: { variantId: 'ramp-30', material: 'wood' as const, color: '#223344' },
+  };
+  const deck = {
+    ...ramp,
+    id: 'upper',
+    yMeters: 0.8,
+    heightMeters: 1,
+    appearance: { ...ramp.appearance, variantId: 'platform-30' },
+  };
+  const world = {
+    ...base,
+    initialPose: { ...base.initialPose, yMeters: 0.24 },
+    field: { ...base.field, obstacles: [ramp, deck] },
+  };
+  const runtime = createRoboticsRuntime(world);
+  const drive = (atMicroseconds: number) =>
+    runtime.advance({ atMicroseconds, leftRpm: 110, rightRpm: 110 });
+  drive(0);
+  const state = drive(2_500_000);
+  expect(state.haltReason).toBeNull();
+  const points = state.trail;
+  expect(points[0]!.surfaceZMeters).toBe(0);
+  expect(points.at(-1)!.yMeters).toBeGreaterThan(0.82);
+  expect(points.at(-1)!.surfaceZMeters).toBeCloseTo(0.04, 7);
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const view = createFieldSpatialScene(world, () => {});
+  try {
+    const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 10);
+    camera.position.set(0.6, 0.8, 3);
+    view.applySnapshot(state, undefined, false, null);
+    view.prepareTrail(camera, 360, 360);
+    const trace = view.scene.getObjectByName('robot-motion-trace') as Mesh;
+    const pos = trace.geometry.getAttribute('position');
+    expect(trace.geometry.drawRange.count).toBe((points.length - 1) * 6);
+    for (const [i, p] of points.entries()) {
+      const z = Math.max(0, Math.min(0.04, 0.1 * (p.yMeters - 0.4)));
+      expect(p.surfaceZMeters).toBeCloseTo(z, 7);
+      expect(pos.getZ(i * 2)).toBeCloseTo(z + 0.004, 6);
+    }
+    const version = (pos as BufferAttribute).version;
+    view.applySnapshot(runtime.stopDrive(), undefined, false, null);
+    view.prepareTrail(camera, 360, 360);
+    expect((pos as BufferAttribute).version).toBe(version);
+    const width = Math.abs(pos.getX(0) - pos.getX(1));
+    expect(width * 180).toBeCloseTo(1.8, 3);
+    camera.zoom = 2;
+    camera.updateProjectionMatrix();
+    view.prepareTrail(camera, 360, 360);
+    expect(Math.abs(pos.getX(0) - pos.getX(1)) * 360).toBeCloseTo(1.8, 3);
+    const fresh = createRoboticsRuntime(world).read();
+    view.applySnapshot(fresh, undefined, false, null);
+    expect(trace.geometry.drawRange.count).toBe(0);
+  } finally {
+    context.mockRestore();
+    view.dispose();
+  }
+});
+
+it('does not project a drive under a bridge onto its roof', () => {
+  const base = setRoboticsPhysicsMode(createStudioEmptyField(), 'spatial');
+  const bridge = {
+    id: 'bridge',
+    xMeters: 0.1,
+    yMeters: 0.4,
+    widthMeters: 1,
+    heightMeters: 1,
+    verticalHeightMeters: 0.02,
+    baseHeightMeters: 0.2,
+    appearance: { variantId: 'platform-30', material: 'wood' as const, color: '#223344' },
+  };
+  const world = { ...base, field: { ...base.field, obstacles: [bridge] } };
+  const runtime = createRoboticsRuntime(world);
+  runtime.advance({ atMicroseconds: 0, leftRpm: 110, rightRpm: 110 });
+  const state = runtime.advance({ atMicroseconds: 1_300_000, leftRpm: 110, rightRpm: 110 });
+  expect(state.haltReason).toBeNull();
+  expect(state.pose.yMeters).toBeGreaterThan(0.5);
+  expect(state.trail.every((p) => p.surfaceZMeters === 0)).toBe(true);
+});
 
 it('keeps Studio range rays opt-in even when selecting, driving and resetting', () => {
   const world = createRoboticsWorldV3Document('practice');

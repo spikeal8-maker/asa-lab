@@ -1,6 +1,7 @@
 import {
   basis,
   bodyExtents,
+  fieldSurface,
   bodyRotation,
   graspSurface,
   type RoboticsBody,
@@ -9,7 +10,7 @@ import {
 } from '@asa-lab/robotics/world-document';
 import { createSpatialPhysics } from '@asa-lab/robotics/runtime';
 import { legacySealedTop } from './studio-field-library';
-import { isRoboticsWorldV3 } from './world';
+import { drawingSurface, isRoboticsWorldV3 } from './world';
 import { STUDIO_ARM_TOOLS, type StudioGripCalibration } from '@asa-lab/robotics/document';
 import type { RoboticsWorldState } from './world';
 import type { RoboticsProject } from './robotics-project';
@@ -243,6 +244,10 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
   const depth = profile.lining === 'studio' ? 0 : (linings[profile.lining].mm * 0.25) / 1000;
   const cup = cups[profile.cup];
   const vacuumForce = profile.vacuumKPa * 1000 * cup.area;
+  const floorGrip = fieldSurface(
+    world.field.surface ?? 'wood',
+    world.field.surfaceTuning,
+  ).gripMultiplier;
   const spatial =
     isRoboticsWorldV3(world) && world.physicsProfile === 'rigid-body-3d-v1'
       ? createSpatialPhysics(world, undefined, true)
@@ -514,7 +519,10 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
         speed = speed < -0.1 ? -speed * shape.restitution : 0;
         const slip = Math.hypot(vx, vy);
         if (slip) {
-          const factor = Math.max(0, 1 - (shape.slidingFrictionCoefficient * gravity * dt) / slip);
+          const factor = Math.max(
+            0,
+            1 - (floorGrip * shape.slidingFrictionCoefficient * gravity * dt) / slip,
+          );
           vx *= factor;
           vy *= factor;
         }
@@ -544,7 +552,13 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
     });
     if (!grasp.overload) missed = undefined;
     let trail = state.trail;
-    if (arm.tool === 'pen' && arm.toolActive && tcp.y <= 0.003 && tcp.y >= -0.006) {
+    const writing = arm.tool === 'pen' && arm.toolActive;
+    // Cast from just above the compliant tip. This keeps the lower sheet
+    // accessible under a bridge and never paints through a solid incline.
+    const tip = tcp.y + 0.0061;
+    const paper = writing && spatial && tip > 0 ? drawingSurface(world, px, py, tip) : 0;
+    const gapToSurface = tcp.y - paper;
+    if (writing && gapToSurface <= 0.003 && gapToSurface >= -0.006) {
       const last = trail.at(-1);
       if (!onPaper || !last || Math.hypot(last.xMeters - px, last.yMeters - py) > 0.0005)
         trail = [
@@ -553,6 +567,7 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
             xMeters: px,
             yMeters: py,
             headingRadians: 0,
+            surfaceZMeters: paper,
             ...(!onPaper ? { penStart: true as const } : {}),
           },
         ];

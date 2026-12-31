@@ -1,7 +1,7 @@
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { attachFittings, type Fitting } from './studio-fittings';
+import { attachFittings, roverBalance, type Fitting } from './studio-fittings';
 import { disposeStudioModel } from './studio-model-resources';
 import * as studio from './assets/studio-constructor/native.js';
 import geometryUrl from './assets/studio-constructor/geometry.bin.gz?url';
@@ -22,8 +22,8 @@ function configuration(id: StudioRoverPreset, settings?: StudioRoverSettings) {
   });
 }
 export function roverInspector(id: StudioRoverPreset, settings?: StudioRoverSettings) {
-  const config = configuration(id, settings),
-    stability = studio.getRobotStability(config);
+  const config = configuration(id, settings);
+  const { stability } = roverBalance(config, settings?.fittings);
   const slots = Object.entries(studio.SLOT_LABELS).map(([id, label]) => ({
     id,
     label,
@@ -247,7 +247,7 @@ export async function createStudioRover(
   // own materials and may share geometry within a single set, never with the chassis.
   function updateFittings(items: readonly Fitting[]) {
     const key = JSON.stringify(items);
-    if (previousFittings === key) return;
+    if (previousFittings === key) return false;
     const retired = new THREE.Group();
     for (const [slot, part] of model.parts) {
       if (!isFastener(slot)) continue;
@@ -260,6 +260,9 @@ export async function createStudioRover(
     attachFittings(model.group, model.parts, items);
     outlineFittings();
     previousFittings = key;
+    center = roverBalance(config, items).stability.center;
+    updateGravity();
+    return true;
   }
   const total = pending.length;
   // Keep the first geometry interactive while expensive silhouette topology is built.
@@ -272,7 +275,16 @@ export async function createStudioRover(
     return { done: total - pending.length, total };
   }
   if (!progressive) addContours(Infinity);
-  const stability = studio.getRobotStability(config);
+  const { stability } = roverBalance(config, settings?.fittings);
+  let center = stability.center;
+  const marker = model.group.getObjectByName('estimated-centre-of-mass');
+  const projection = model.group.children.find(
+    (part) =>
+      part instanceof THREE.Mesh &&
+      part.geometry instanceof THREE.RingGeometry &&
+      part.renderOrder === 50,
+  );
+  let updateGravity = () => {};
   const contacts = stability.contacts.map(({ x, z }) => new THREE.Vector3(x, 0.0025, z));
   const balance = new THREE.Group();
   balance.name = 'studio-support-triangle';
@@ -300,12 +312,8 @@ export async function createStudioRover(
     );
     contactMarkers.renderOrder = 50;
     balance.add(triangle, contactMarkers);
-    const { x, y, z } = stability.center;
     const gravity = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(x, 0.0025, z),
-        new THREE.Vector3(x, y, z),
-      ]),
+      new THREE.BufferGeometry(),
       new THREE.LineDashedMaterial({
         color: '#ed9b3c',
         dashSize: 0.003,
@@ -313,7 +321,13 @@ export async function createStudioRover(
         depthTest: false,
       }),
     );
-    gravity.computeLineDistances();
+    updateGravity = () => {
+      const { x, y, z } = center;
+      gravity.geometry.setFromPoints([new THREE.Vector3(x, 0.0025, z), new THREE.Vector3(x, y, z)]);
+      gravity.geometry.computeBoundingSphere();
+      gravity.computeLineDistances();
+    };
+    updateGravity();
     gravity.renderOrder = 49;
     balance.add(gravity);
   }
@@ -339,6 +353,10 @@ export async function createStudioRover(
         },
         true,
       );
+      if (centerMass) {
+        marker?.position.set(center.x, center.y, center.z);
+        projection?.position.set(center.x, 0.002, center.z);
+      }
     },
     spinWheels(left: number, right: number) {
       const leftWheel = model.parts.get('wheelLeft')?.getObjectByName('spin');

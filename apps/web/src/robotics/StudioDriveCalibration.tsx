@@ -13,6 +13,7 @@ import {
   type MotorCalibration,
   type RoboticsPhysicsParameters,
   type RoboticsFieldSurface,
+  type SurfaceTuning,
   type CalibratedMotor,
 } from '@asa-lab/robotics/world-document';
 import { RoboticsNumberField } from './RoboticsNumberField';
@@ -29,6 +30,7 @@ export function MotorSettings({
   drive,
   onDrive,
   surface,
+  tuning,
 }: {
   assembly: StudioAssemblyDocument;
   onAssembly: (value: StudioAssemblyDocument) => boolean;
@@ -36,6 +38,7 @@ export function MotorSettings({
   onDrive: (value: RoboticsPhysicsParameters) => boolean;
   model: CalibratedMotor;
   surface: RoboticsFieldSurface;
+  tuning?: SurfaceTuning | undefined;
 }) {
   const profile: StudioDriveCalibration = assemblyCalibration(assembly, model) ?? {
     motor: 'studio',
@@ -47,8 +50,8 @@ export function MotorSettings({
     : source === 'kit'
       ? kitMotor(model)
       : (drive.motors?.[model] ?? nominalMotor(model));
-  const point = assemblyPoint(assembly, drive, surface);
-  const contact = tyrePoint(model, surface, drive, profile);
+  const point = assemblyPoint(assembly, drive, surface, tuning);
+  const contact = tyrePoint(model, surface, drive, profile, tuning);
   const road = ROBOTICS_FIELD_SURFACES.find((s) => s.id === surface)!;
   const save = (value: StudioDriveCalibration) => onAssembly(tuneAssembly(assembly, model, value));
   const change = (patch: Partial<MotorCalibration>) =>
@@ -94,6 +97,17 @@ export function MotorSettings({
           : 'Моторы тормозят. На крутом или скользком склоне робот может съехать.'}
       </small>
 
+      {source === 'studio' && (
+        <>
+          <small>
+            Профиль Studio ограничивает тягу до {format(forceLimitN ?? drive.maxWheelForceNewton)} Н
+            на колесо.
+          </small>
+          <button type="button" onClick={() => save({ ...tyres, motor: 'kit' })}>
+            Применить параметры {kitName[model]}
+          </button>
+        </>
+      )}
       <details className="studio-calibration">
         <summary>
           Калибровка ·{' '}
@@ -138,12 +152,6 @@ export function MotorSettings({
             При {format(point.voltage)} В расчётные пределы — {format(point.freeRpm)} об/мин без
             нагрузки и {format(point.stallMilliNm)} мН·м при остановке.
           </output>
-        )}
-        {source === 'studio' && (
-          <small>
-            В профиле Studio общий предел тяги составляет {format(drive.maxWheelForceNewton)} Н на
-            колесо.
-          </small>
         )}
         <label className="studio-limit">
           <input

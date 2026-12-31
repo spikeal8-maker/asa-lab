@@ -1,3 +1,5 @@
+import { studioAxis, studioCourse, labHeading } from './studio-field-frame';
+import { resizeStudioField } from './studio-field-resize';
 import {
   positionStamp,
   simplifyFieldStroke,
@@ -78,6 +80,7 @@ import {
   isRoboticsWorldV3,
   nextRoboticsObjectId,
   ROBOTICS_SCENE_LIMITS,
+  movableCount,
   type RoboticsObjectKey,
   type RoboticsPoint,
   type RoboticsFieldDecoration,
@@ -86,6 +89,8 @@ import {
 } from '@asa-lab/robotics/world-document';
 import {
   canonicalRoboticsObjectKey,
+  landOnField,
+  topFieldProp,
   createRoboticsTileStamp,
   duplicateRoboticsObject,
   isRoboticsObjectLocked as positionLocked,
@@ -290,6 +295,7 @@ function sceneAt(
   turns: number,
   variant?: FieldCatalogItem,
   draftMarks?: readonly RoboticsFloorMark[],
+  direct = false,
 ): { key: RoboticsObjectKey; world: RoboticsWorldDocument } {
   if (tool === 'rectangle' || tool === 'circle' || tool === 'text') {
     const id = nextRoboticsObjectId(world, 'visual');
@@ -379,20 +385,25 @@ function sceneAt(
     const ball = buildCatalogBall(id, position, variant);
     return {
       key: `ball:${id}`,
-      world: { ...world, field: { ...field, balls: [...field.balls, ball] } },
+      world: {
+        ...world,
+        field: { ...field, balls: [...field.balls, direct ? landOnField(world, ball) : ball] },
+      },
     };
   }
-  if (tool === 'can' || tool === 'box')
+  if (tool === 'can' || tool === 'box') {
+    const body = buildCatalogBody(tool, id, position, variant);
     return {
       key: `body:${id}`,
       world: {
         ...world,
         field: {
           ...field,
-          bodies: [...(field.bodies ?? []), buildCatalogBody(tool, id, position, variant)],
+          bodies: [...(field.bodies ?? []), direct ? landOnField(world, body) : body],
         },
       },
     };
+  }
   return {
     key: `mark:${id}`,
     world: {
@@ -656,7 +667,8 @@ function pushPreview(
   base: RoboticsWorldDocument,
   next: RoboticsWorldDocument,
 ) {
-  return key === 'robot' && next.field !== base.field ? { pushed: next.field } : {};
+  const movable = key === 'robot' || key.startsWith('body:') || key.startsWith('ball:');
+  return movable && next.field !== base.field ? { pushed: next.field } : {};
 }
 
 export function moveFieldObject(
@@ -735,7 +747,7 @@ export function moveFieldObject(
     };
   }
   return {
-    world: translateRoboticsObject(current.world, current.key, dxMeters, dyMeters),
+    world: translateRoboticsObject(current.world, current.key, dxMeters, dyMeters, true),
     dxMeters,
     dyMeters,
   };
@@ -762,6 +774,7 @@ export function RobotFieldEditor({
   running,
   playing = false,
   showGrid,
+  display,
   onShowGridChange,
   onCommit,
   sourceSchemaVersion,
@@ -808,6 +821,7 @@ export function RobotFieldEditor({
   running: boolean;
   playing?: boolean;
   showGrid: boolean;
+  display?: { guides: FieldGuides; setGuides: (guides: FieldGuides) => void };
   onShowGridChange: (show: boolean) => void;
   savedWorld?: RoboticsWorldDocument;
   onCommit: (world: RoboticsWorldDocument, change?: FieldChange) => boolean;
@@ -844,7 +858,9 @@ export function RobotFieldEditor({
   const [turns, setTurns] = useState(0);
   const [selection, setSelection] = useState<RoboticsObjectKey | null>(null);
   const [objectEditorOpen, setObjectEditorOpen] = useState(false);
-  const [guides, setGuides] = useState<FieldGuides>(defaultFieldGuides);
+  const [ownGuides, setOwnGuides] = useState<FieldGuides>(defaultFieldGuides);
+  const guides = display?.guides ?? ownGuides;
+  const setGuides = display?.setGuides ?? setOwnGuides;
   const [dockTab, setDockTab] = useState<'objects' | 'tracks' | 'properties' | 'field'>('objects');
   const [spinning, setSpinning] = useState<string>();
   function stopSpin() {
@@ -1002,6 +1018,13 @@ export function RobotFieldEditor({
   } | null>(null);
   const [turnTool, setTurnTool] = useState(false);
   const [turnAngle, setTurnAngle] = useState<number>();
+  const [dragLevel, setDragLevel] = useState<number>();
+  function showDragLevel(document: RoboticsWorldDocument, key: RoboticsObjectKey) {
+    if (!studioMode || document.physicsProfile !== 'rigid-body-3d-v1') return;
+    const item = physicalItem(document, key);
+    if (item && ('kind' in item || 'radiusMeters' in item))
+      setDragLevel(item.baseHeightMeters ?? terrainBottom(document.field.obstacles, item));
+  }
   const [tracking, setTracking] = useState<RobotCamera>();
   const [pointAction, setPointAction] = useState<'start' | 'erase'>();
   const [clipboard, setClipboard] = useState<typeof pickedItem | FieldMarking>();
@@ -1017,6 +1040,7 @@ export function RobotFieldEditor({
     setFreehand(false);
     setTurnTool(false);
     setTurnAngle(undefined);
+    setDragLevel(undefined);
     setCloseView(false);
     if (observation) setPreviewTracking(undefined);
     else setTracking(undefined);
@@ -1027,6 +1051,7 @@ export function RobotFieldEditor({
       setPointAction(undefined);
       setTurnTool(false);
       setTurnAngle(undefined);
+      setDragLevel(undefined);
     }
     if (!studioMode) resetPointerMode();
   }, [active, observation, running, studioMode]);
@@ -1169,6 +1194,7 @@ export function RobotFieldEditor({
         if (target.hasPointerCapture?.(id)) target.releasePointerCapture(id);
     }
     setTurnAngle(undefined);
+    setDragLevel(undefined);
     const current = drag.current;
     const resizing = resizeDrag.current;
     drag.current = null;
@@ -1303,7 +1329,12 @@ export function RobotFieldEditor({
       next.field.obstacles !== world.field.obstacles
     )
       next = followSurfaceMarks(world, next);
-    const adjusted = studioMode ? refitMovedInk(world, next, selection) : next;
+    const resized =
+      world.field.widthMeters !== next.field.widthMeters ||
+      world.field.heightMeters !== next.field.heightMeters ||
+      world.field.table !== next.field.table;
+    const adjusted =
+      studioMode && !resized && change !== 'replace' ? refitMovedInk(world, next, selection) : next;
     if (!adjusted) {
       setError('Недостаточно места для всех участков линии.');
       return false;
@@ -1381,11 +1412,16 @@ export function RobotFieldEditor({
     setPan(false);
     setPlacement(null);
   }
-  const dynamicCount = world.field.balls.length + (world.field.bodies?.length ?? 0);
+  const dynamicCount = movableCount(world.field.balls, world.field.bodies);
   function isMaxed(kind: Tool, tile = stamp): boolean {
     if (kind === 'wall') return world.field.obstacles.length >= ROBOTICS_SCENE_LIMITS.walls;
-    if (kind === 'ball' || kind === 'can' || kind === 'box')
-      return dynamicCount >= ROBOTICS_SCENE_LIMITS.dynamicBodies;
+    if (kind === 'ball' || kind === 'can' || kind === 'box') {
+      const full =
+        kind === 'ball'
+          ? world.field.balls.length >= ROBOTICS_SCENE_LIMITS.balls
+          : (world.field.bodies?.length ?? 0) >= ROBOTICS_SCENE_LIMITS.bodies;
+      return full || dynamicCount >= ROBOTICS_SCENE_LIMITS.dynamicBodies;
+    }
     if (kind === 'select') return false;
     if (kind === 'rectangle' || kind === 'circle' || kind === 'text')
       return (world.field.visuals?.length ?? 0) >= ROBOTICS_SCENE_LIMITS.visuals;
@@ -1448,7 +1484,16 @@ export function RobotFieldEditor({
           setError('Перетащите предмет внутрь границ поля.');
           return;
         }
-        const next = sceneAt(world, placingTool, point, stamp, turns, catalogVariant, draftMarks);
+        const next = sceneAt(
+          world,
+          placingTool,
+          point,
+          stamp,
+          turns,
+          catalogVariant,
+          draftMarks,
+          true,
+        );
         if (commit(next.world)) selectAdded(next.key, next.world);
       } catch (error) {
         fail(error);
@@ -1823,6 +1868,7 @@ export function RobotFieldEditor({
   function spatialMove(
     point: RoboticsPoint,
     gesture: { dx: number; alt: boolean; shift: boolean },
+    final = false,
   ): SpatialObjectPreview | null {
     const current = spatialDrag.current;
     if (
@@ -1835,6 +1881,7 @@ export function RobotFieldEditor({
       point.xMeters > current.world.field.widthMeters ||
       point.yMeters > current.world.field.heightMeters
     ) {
+      setDragLevel(undefined);
       return null;
     }
     let next: ReturnType<typeof moveFieldObject>;
@@ -1846,13 +1893,18 @@ export function RobotFieldEditor({
         return result.preview;
       }
       next = moveFieldObject(current, point, gesture.alt ? false : snap);
-    } catch {
+    } catch (error) {
+      setDragLevel(undefined);
+      if (final && (current.key.startsWith('body:') || current.key.startsWith('ball:')))
+        fail(error);
       return null;
     }
     if (!parseRoboticsWorldDocument(next.world).ok) {
+      setDragLevel(undefined);
       return null;
     }
     current.next = next.world;
+    showDragLevel(current.next, current.key);
     return {
       key: current.key,
       dxMeters: next.dxMeters,
@@ -1955,7 +2007,10 @@ export function RobotFieldEditor({
       if (studioMode) presentSelection(null);
       return;
     }
-    const key = canonicalRoboticsObjectKey(world, inputKey);
+    const key = canonicalRoboticsObjectKey(
+      world,
+      studioMode ? topFieldProp(world, point, inputKey) : inputKey,
+    );
     event.preventDefault();
     setSelection(key);
     setError(null);
@@ -2052,6 +2107,7 @@ export function RobotFieldEditor({
       }
       const movedObject = moveFieldObject(current, point, event.altKey ? false : snap);
       current.next = movedObject.world;
+      showDragLevel(current.next, current.key);
       setTopMove({
         key: current.key,
         dxMeters: movedObject.dxMeters,
@@ -2061,7 +2117,8 @@ export function RobotFieldEditor({
       setDraft(current.next);
       setError(null);
     } catch (error) {
-      fail(error);
+      setDragLevel(undefined);
+      if (!current.key.startsWith('body:') && !current.key.startsWith('ball:')) fail(error);
     }
   }
   function pointerUp(event: PointerEvent<SVGSVGElement>) {
@@ -2279,7 +2336,11 @@ export function RobotFieldEditor({
             }
           : {}),
         ...(source.kind === 'can' && spec.kind === 'can' && newSample
-          ? { radiusMeters: spec.diameterMm / 2000, heightMeters: spec.heightMm / 1000 }
+          ? {
+              radiusMeters: spec.diameterMm / 2000,
+              heightMeters: spec.heightMm / 1000,
+              inertiaFactor: spec.appearance.variantId.endsWith('-empty') ? 0.85 : 0.5,
+            }
           : {}),
         ...(source.kind === 'box' && spec.kind === 'box'
           ? {
@@ -2311,6 +2372,8 @@ export function RobotFieldEditor({
         ...(changedFinish
           ? {
               ...(newSample ? { radiusMeters: spec.diameterMm / 2000 } : {}),
+              ...(newSample ? { inertiaFactor: 2 / 3 } : {}),
+              slidingFrictionCoefficient: preset.contactFrictionCoefficient,
               frictionCoefficient: preset.frictionCoefficient,
               rollingResistanceCoefficient: preset.rollingResistanceCoefficient,
               contactFrictionCoefficient: preset.contactFrictionCoefficient,
@@ -2604,7 +2667,7 @@ export function RobotFieldEditor({
       : placementPoint(world, placement.tool, placement.position, snap, variant);
     if (!point) return null;
     try {
-      const next = sceneAt(world, placement.tool, point, stamp, turns, variant, draftMarks);
+      const next = sceneAt(world, placement.tool, point, stamp, turns, variant, draftMarks, true);
       return {
         world: next.world,
         key: canonicalRoboticsObjectKey(next.world, next.key),
@@ -2816,6 +2879,7 @@ export function RobotFieldEditor({
           </button>
         </div>
         <RobotObjectInspector
+          studioMode={studioMode}
           world={world}
           selection={selection}
           running={running || positionLocked(world, selection)}
@@ -3621,7 +3685,12 @@ export function RobotFieldEditor({
                   return;
                 }
                 if (key) {
-                  const selectedKey = canonicalRoboticsObjectKey(world, key);
+                  const point =
+                    studioMode && topView ? pointAt(event.clientX, event.clientY) : null;
+                  const selectedKey = canonicalRoboticsObjectKey(
+                    world,
+                    point ? topFieldProp(world, point, key) : key,
+                  );
                   setSelection(selectedKey);
                   presentSelection(selectedKey);
                 }
@@ -3800,8 +3869,9 @@ export function RobotFieldEditor({
                             },
                             preview: spatialMove,
                             finish: (point, gesture) => {
-                              const result = spatialMove(point, gesture);
+                              const result = spatialMove(point, gesture, true);
                               setTurnAngle(undefined);
+                              setDragLevel(undefined);
                               const current = spatialDrag.current;
                               spatialDrag.current = null;
                               setDraft(null);
@@ -3830,6 +3900,7 @@ export function RobotFieldEditor({
                             },
                             cancel: () => {
                               setTurnAngle(undefined);
+                              setDragLevel(undefined);
                               spatialDrag.current = null;
                               setDraft(null);
                             },
@@ -3926,6 +3997,17 @@ export function RobotFieldEditor({
                 </span>
               </div>
             ) : null}
+            {active && studioMode && !running && !observation && dragLevel !== undefined && (
+              <output
+                className="studio-drag-level"
+                aria-label="Высота основания"
+                data-height-meters={dragLevel}
+              >
+                {dragLevel === 0
+                  ? 'На поле'
+                  : 'Высота · ' + fieldLengthFormat.format(dragLevel * 100) + ' см'}
+              </output>
+            )}
             {active && studioMode && !running && !observation && turnTool && (
               <div className="studio-finish-stroke studio-rotate-status" role="status">
                 <span>
@@ -4014,6 +4096,7 @@ export function RobotFieldEditor({
                 />
               ) : (
                 <StudioMarkCard
+                  field={world.field}
                   key={stamp}
                   marking={{ type: 'paint', marks: draftMarks }}
                   tileSize={world.field.tiles?.sizeMeters ?? 0.3}
@@ -4056,6 +4139,7 @@ export function RobotFieldEditor({
               marking &&
               objectEditorOpen && (
                 <StudioMarkCard
+                  field={world.field}
                   tileSize={world.field.tiles?.sizeMeters ?? 0.3}
                   key={selection}
                   marking={marking}
@@ -4225,18 +4309,17 @@ export function RobotFieldEditor({
                         key={axis}
                         label={axis === 'xMeters' ? 'X, см' : 'Y, см'}
                         disabled={robotLocked}
-                        value={world.initialPose[axis] * 100}
-                        min={0}
-                        max={
-                          (axis === 'xMeters'
-                            ? world.field.widthMeters
-                            : world.field.heightMeters) * 100
-                        }
+                        value={studioAxis(world.field, axis).read(world.initialPose[axis])}
+                        min={studioAxis(world.field, axis).min}
+                        max={studioAxis(world.field, axis).max}
                         step={0.5}
                         onCommit={(value) =>
                           commit({
                             ...world,
-                            initialPose: { ...world.initialPose, [axis]: value / 100 },
+                            initialPose: {
+                              ...world.initialPose,
+                              [axis]: studioAxis(world.field, axis).write(value),
+                            },
                           })
                         }
                       />
@@ -4245,14 +4328,7 @@ export function RobotFieldEditor({
                     <RoboticsNumberField
                       disabled={robotLocked}
                       label="Курс, °"
-                      value={
-                        (Math.atan2(
-                          Math.sin(world.initialPose.headingRadians),
-                          Math.cos(world.initialPose.headingRadians),
-                        ) *
-                          180) /
-                        Math.PI
-                      }
+                      value={studioCourse(world.initialPose.headingRadians)}
                       min={-180}
                       max={180}
                       step={1}
@@ -4261,7 +4337,7 @@ export function RobotFieldEditor({
                           ...world,
                           initialPose: {
                             ...world.initialPose,
-                            headingRadians: (value * Math.PI) / 180,
+                            headingRadians: labHeading(value),
                           },
                         })
                       }
@@ -4269,11 +4345,12 @@ export function RobotFieldEditor({
                   </div>
                   {robotHelp && (
                     <p>
-                      Потяните кнопку поворота по горизонтали для точного угла или нажмите её для
-                      поворота на 90°. Для обзора вращайте камеру правой кнопкой мыши, для переноса
-                      нажмите колесо. На телефоне двигайте робота одним пальцем, камеру двумя. Замок
-                      защищает старт от случайного сдвига. Во время опыта движением управляет
-                      программа.
+                      Начало координат в центре поля. X растёт вправо, Y вниз. Курс 0° направлен
+                      вверх. Потяните кнопку поворота по горизонтали для точного угла или нажмите её
+                      для поворота на 90°. Для обзора вращайте камеру правой кнопкой мыши, для
+                      переноса нажмите колесо. На телефоне двигайте робота одним пальцем, камеру
+                      двумя. Замок защищает старт от случайного сдвига. Во время опыта движением
+                      управляет программа.
                     </p>
                   )}
                   <div className="studio-object-turns">
@@ -4299,10 +4376,10 @@ export function RobotFieldEditor({
                             : 'Показать лучи датчиков'
                         }
                         onClick={() =>
-                          setGuides((current) => ({
-                            ...current,
-                            range: current.range === 'always' ? 'off' : 'always',
-                          }))
+                          setGuides({
+                            ...guides,
+                            range: guides.range === 'always' ? 'off' : 'always',
+                          })
                         }
                       >
                         <StudioIcon name="sensor" />
@@ -4400,7 +4477,11 @@ export function RobotFieldEditor({
                     setPan(false);
                     setTool('select');
                     setDockTab('objects');
-                    setFitTemplate(true);
+                    if (task === 'asa-cargo') {
+                      setFitTemplate(false);
+                      lookAtRobot();
+                      mobileDock?.setCollapsed(true);
+                    } else setFitTemplate(true);
                     return true;
                   }}
                 />
@@ -5006,13 +5087,11 @@ export function RobotFieldEditor({
                     field={world.field}
                     extended={extended}
                     start={world.initialPose}
-                    drive={
-                      studioAssembly &&
-                      ['user', 'round', 'ev3'].includes(studioAssembly.selected) &&
-                      world.physicsProfile.startsWith('rigid-body-')
-                        ? world.physics
-                        : undefined
-                    }
+                    drive={world.physics}
+                    spatial={world.physicsProfile === 'rigid-body-3d-v1'}
+                    measured={state}
+                    robotKg={robotKg}
+                    mobileDrive={world.physicsProfile.startsWith('rigid-body-')}
                     onDrive={(physics) => commit({ ...world, physics })}
                     motorModel={
                       studioAssembly &&
@@ -5031,31 +5110,19 @@ export function RobotFieldEditor({
                       if (mobileDock) mobileDock.setCollapsed(true);
                     }}
                     onSize={(widthMeters, heightMeters, circle) => {
-                      const { table, ...existing } = world.field;
-                      const field = {
-                        ...existing,
-                        widthMeters,
-                        heightMeters,
-                        ...(circle
-                          ? {
-                              table: 'circle' as const,
-                              ...(table !== 'circle' ? { border: false } : {}),
-                            }
-                          : {}),
-                      };
-                      return commit({
-                        ...world,
-                        field,
-                        initialPose:
-                          widthMeters === world.field.widthMeters &&
-                          heightMeters === world.field.heightMeters
-                            ? world.initialPose
-                            : {
-                                ...world.initialPose,
-                                xMeters: widthMeters / 2,
-                                yMeters: heightMeters / 2,
-                              },
-                      });
+                      try {
+                        const next = resizeStudioField(world, widthMeters, heightMeters, circle);
+                        if (!commit(next)) return false;
+                        setFitTemplate(true);
+                        return true;
+                      } catch (reason) {
+                        setError(
+                          reason instanceof Error
+                            ? reason.message
+                            : 'Не удалось изменить размер поля.',
+                        );
+                        return false;
+                      }
                     }}
                     running={running}
                     showGrid={showGrid}

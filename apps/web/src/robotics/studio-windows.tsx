@@ -28,7 +28,10 @@ export function windowBounds(box: Rect, width: number, height: number) {
     h = clamp(box.h, 146, Math.max(1, height - 12));
   return { w, h, x: clamp(box.x, 6, width - 6 - w), y: clamp(box.y, 6, height - h - 6) };
 }
-type Content = ComponentProps<typeof StudioInstruments>;
+type Content = ComponentProps<typeof StudioInstruments> & {
+  grid: boolean;
+  guides: import('./studio-field-display').FieldGuides;
+};
 function Pane({
   kind,
   raise,
@@ -136,7 +139,8 @@ function Pane({
               distance={distance}
               subject={kind}
               view="orbit"
-              showGrid={kind === 'field'}
+              showGrid={kind === 'field' && data.grid}
+              guides={data.guides}
               active
             />
           </Suspense>
