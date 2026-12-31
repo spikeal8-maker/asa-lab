@@ -10,9 +10,28 @@ export type SimulationPacePhase = 'running' | 'pausing' | 'paused';
 export class ArduinoHostWake {
   private pending: { deadline: number; fire: () => void } | null = null;
 
-  dispatchDue(): void {
+  dispatchDue(
+    clock?: {
+      readonly confirmedIdleUntilMicroseconds: number | undefined;
+      readonly committedHorizonMicroseconds: number;
+    } | null,
+  ): void {
     const wake = this.pending;
-    if (wake && window.performance.now() >= wake.deadline) wake.fire();
+    if (!wake) return;
+    const late = window.performance.now() - wake.deadline;
+    if (late < 0) return;
+    // Leave intermediate polls of a confirmed sleeping Uno on their own timer.
+    // Avoid cloning the circuit inside a paint. Always service the final two
+    // windows here, including when a stalled tab has exhausted the slack.
+    const idle = clock?.confirmedIdleUntilMicroseconds;
+    if (
+      clock &&
+      idle !== undefined &&
+      idle - clock.committedHorizonMicroseconds >
+        1.5 * ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS + late * 1000
+    )
+      return;
+    wake.fire();
   }
 
   arm(startedAt: number | null, due: number, presented: number, dispatch: () => void) {

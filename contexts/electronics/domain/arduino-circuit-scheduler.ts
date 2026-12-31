@@ -6,6 +6,7 @@ import { type ScanBank, sameScanDocument } from './passive-scan.js';
 import { validInputValue, applyInput, sameInput } from './arduino-live-input.js';
 import {
   admitClockRequest,
+  checkClockProgram,
   arduinoPhysicsProfiles,
   internalBreadboardSolve,
   usesPassiveScan,
@@ -25,7 +26,6 @@ import {
   advanceClockedArduinoRuntime,
   createScanInstructionStepper,
   arduinoLoopCode,
-  analyseArduinoProgramSyntax,
   arduinoRuntimeStateMatchesProgram,
   ownedArduinoRuntimeStateMatchesProgram,
   createOwnedClockedArduinoRuntime,
@@ -35,7 +35,7 @@ import {
   type ArduinoTerminalVoltages,
   type ArduinoPinMode,
 } from './arduino-program-runtime.js';
-import { analyseArduinoSourceSupport } from './arduino-capabilities.js';
+import type { analyseArduinoSourceSupport } from './arduino-capabilities.js';
 import { observeArduinoInputs } from './arduino-adc-observation.js';
 import { enqueueArduinoSerialRx } from './arduino-serial-runtime.js';
 import {
@@ -316,6 +316,7 @@ interface ClockPreparation {
   readonly standalone: boolean;
   readonly piezo: boolean;
   bank?: PrivateScanBank | undefined;
+  layout?: RetainedLayout | undefined;
   readonly sourceSupport: Map<string, ReturnType<typeof analyseArduinoSourceSupport>>;
   activeDocument?: ElectronicsDocument;
   appliedInputs?: number;
@@ -363,15 +364,14 @@ function matchesOwnedRuntime(
 }
 
 // One verified layout per live worker or in-process document. No global project cache.
-const scanLayouts = new WeakMap<
-  object,
-  {
-    document: ElectronicsDocument;
-    compiled: ReturnType<typeof compileCircuit>;
-    digest: string;
-    bank: PrivateScanBank;
-  }
->();
+type RetainedLayout = {
+  readonly document: ElectronicsDocument;
+  readonly digest: string;
+  readonly compiled: ReturnType<typeof compileCircuit>;
+  readonly bank?: PrivateScanBank;
+  supportedSource?: string;
+};
+const retainedLayouts = new WeakMap<object, RetainedLayout>();
 
 /** Package internal; constructed immediately after the engine's two original clones. */
 export function createOwnedArduinoCircuitClockRequest(
@@ -384,12 +384,16 @@ export function createOwnedArduinoCircuitClockRequest(
   sleepingPrefix?: ArduinoSleepingPhysicsPrefix,
   scanOwner?: object,
 ) {
-  const { check, privateLayout, canRetainScan } = admitClockRequest(document, request);
+  const { check, privateLayout, canRetainScan, takeCheckpoint } = admitClockRequest(
+    document,
+    request,
+  );
   let validatedDigest: string | undefined;
-  let scanLayout: ReturnType<typeof scanLayouts.get>;
+  let layout: RetainedLayout | undefined;
   let topologySignature: string | undefined;
   return {
     check,
+    takeCheckpoint,
     // Import a validated continuation without granting interpreter ownership.
     canImport: () => {
       check();
@@ -399,10 +403,11 @@ export function createOwnedArduinoCircuitClockRequest(
     topologySignature: () => topologySignature,
     validateDigest: () => {
       const owner = scanOwner ?? electricalTemplateOwner ?? document;
-      if (!canRetainScan() || !request.state?.continuation) scanLayouts.delete(owner);
-      const prior = scanLayouts.get(owner);
-      if (prior && sameScanDocument(document, prior.document)) {
-        scanLayout = prior;
+      const reusable = canRetainScan() || privateLayout() === 'mixed';
+      if (!reusable || !request.state?.continuation) retainedLayouts.delete(owner);
+      const prior = retainedLayouts.get(owner);
+      if (prior && !!prior.bank === canRetainScan() && sameScanDocument(document, prior.document)) {
+        layout = prior;
         topologySignature = prior.compiled.topologySignature;
         validatedDigest = prior.digest;
         return prior.digest;
@@ -412,13 +417,19 @@ export function createOwnedArduinoCircuitClockRequest(
       const digest = simulationInputDigest(document, 0);
       validatedDigest =
         check() || canRetainScan() || privateLayout() === 'mixed' ? digest : undefined;
-      if (canRetainScan()) {
-        const bank: PrivateScanBank = {
-          points: new Map(),
-          verifyCurrents: createPrivatePassiveScanVerifier(),
+      if (canRetainScan() || privateLayout() === 'mixed') {
+        // A mixed circuit can retain its wiring, never a GPIO solution,
+        // a quality verdict, an interpreter or peripheral state.
+        const bank = canRetainScan()
+          ? { points: new Map(), verifyCurrents: createPrivatePassiveScanVerifier() }
+          : undefined;
+        layout = {
+          document: structuredClone(document),
+          compiled,
+          digest,
+          ...(bank ? { bank } : {}),
         };
-        scanLayout = { document: structuredClone(document), compiled, digest, bank };
-        scanLayouts.set(owner, scanLayout);
+        retainedLayouts.set(owner, layout);
       }
       return digest;
     },
@@ -444,8 +455,7 @@ export function createOwnedArduinoCircuitClockRequest(
         observeSevenSegmentTemporal,
         electricalTemplateOwner,
         sleepingPrefix,
-        canRetainScan() ? scanLayout?.bank : undefined,
-        canRetainScan() ? scanLayout?.compiled : undefined,
+        canRetainScan() || privateLayout() === 'mixed' ? layout : undefined,
       ),
   };
 }
@@ -465,8 +475,7 @@ function createArduinoCircuitClockRequest(
   observeSevenSegmentTemporal = false,
   electricalTemplateOwner?: ArduinoElectricalTemplateOwner,
   sleepingPrefix?: ArduinoSleepingPhysicsPrefix,
-  bank?: PrivateScanBank,
-  scanCircuit?: ReturnType<typeof compileCircuit>,
+  layout?: RetainedLayout,
 ) {
   let collector =
     observeLedTemporal || observeSevenSegmentTemporal
@@ -510,11 +519,10 @@ function createArduinoCircuitClockRequest(
       standalone: privateLayout() === 'breadboard',
       piezo: privateLayout() === 'piezo',
       sourceSupport: new Map(),
-      bank,
-      ...(scanCircuit ? { qualityCircuit: scanCircuit, qualityDocument: document } : {}),
-      ...(validatedDigest !== undefined && (scanCircuit || privateLayout() === 'mixed')
-        ? { digest: validatedDigest }
-        : {}),
+      bank: layout?.bank,
+      layout,
+      ...(layout ? { qualityCircuit: layout.compiled, qualityDocument: document } : {}),
+      ...(validatedDigest !== undefined && layout ? { digest: validatedDigest } : {}),
       operatingPoint: createArduinoOperatingPointReuse(electricalTemplateOwner),
     };
     ownedClockRequests.set(observers, ownership);
@@ -850,43 +858,15 @@ function* iterateArduinoCircuitClock(
       'Проверьте порядок и значения входных событий. В очереди может быть не более 1024 необработанных событий.',
     );
   const compileDiagnostics = new Map<string, ArduinoCircuitClockDiagnostic>();
-  const localUnsupportedCodes = new Set([
-    'member-call',
-    'unsupported-call',
-    'unsupported-syntax',
-    'preprocessor',
-  ]);
   for (const board of boards) {
-    const source = arduinoSourceFor(board);
-    let support = ownedPreparation?.sourceSupport.get(source);
-    if (!support) {
-      support = analyseArduinoSourceSupport(source);
-      if (ownedPreparation && ownedPreparation.sourceSupport.size < MAX_BOARDS)
-        ownedPreparation.sourceSupport.set(source, support);
-    }
-    const supportDiagnostics = support.filter((entry) => entry.status === 'unsupported');
-    const globalUnsupported = supportDiagnostics.find(
-      (entry) => entry.code !== 'syntax-error' && !localUnsupportedCodes.has(entry.code),
+    const diagnostic = checkClockProgram(
+      arduinoSourceFor(board),
+      MAX_BOARDS,
+      ownedPreparation?.sourceSupport,
+      ownedPreparation?.layout,
     );
-    if (globalUnsupported)
-      return fault(globalUnsupported.code, `${board.id}: ${globalUnsupported.message}`);
-
-    const localUnsupported = supportDiagnostics.find((entry) =>
-      localUnsupportedCodes.has(entry.code),
-    );
-    if (localUnsupported) {
-      compileDiagnostics.set(board.id, {
-        code: localUnsupported.code,
-        message: `${board.id}: ${localUnsupported.message}`,
-        componentId: board.id,
-      });
-      continue;
-    }
-
-    const diagnostic = analyseArduinoProgramSyntax(source)[0];
     if (!diagnostic) continue;
-    if (diagnostic.code !== 'compile_error')
-      return fault(diagnostic.code, `${board.id}: ${diagnostic.message}`);
+    if (!diagnostic.local) return fault(diagnostic.code, `${board.id}: ${diagnostic.message}`);
     compileDiagnostics.set(board.id, {
       code: diagnostic.code,
       message: `${board.id}: ${diagnostic.message}`,
@@ -1014,11 +994,18 @@ function* iterateArduinoCircuitClock(
       previous.boards.some((entry, index) => {
         const board = boards[index]!;
         const loadedSource = previousLoadedSources.get(board.id);
+        // The sole private board entered previousLoadedSources only after
+        // the original validator accepted this exact runtime and sketch.
+        const checkedHere =
+          ownedPreparation?.layout &&
+          boards.length === 1 &&
+          arduinoRuntimeStateMatchesProgram === originalRuntimeValidator;
         return (
           !entry ||
           entry.componentId !== board.id ||
           loadedSource === undefined ||
-          (!(ownership?.continued && ownership.runtime && ownership.source === loadedSource) &&
+          (!checkedHere &&
+            !(ownership?.continued && ownership.runtime && ownership.source === loadedSource) &&
             !arduinoRuntimeStateMatchesProgram(loadedSource ?? '', entry.runtime)) ||
           entry.runtime.clockProfile !== 'instruction-us-v1' ||
           entry.runtime.faults.length > 0 ||
@@ -1221,9 +1208,9 @@ function* iterateArduinoCircuitClock(
           qualityOptions,
         ),
       };
-    // Input-only edits of an admitted passive display cannot change the netlist.
+    // Inputs admitted for retained layouts cannot change the netlist.
     // The current frame is still verified against its own active component values.
-    if ((!ownedPreparation.bank && qualityDocument !== activeDocument) || !qualityCircuit) {
+    if ((!ownedPreparation.layout && qualityDocument !== activeDocument) || !qualityCircuit) {
       if (ownership) clearOwnedQuality(ownership);
       qualityCircuit = compileCircuit(activeDocument);
       qualityDocument = activeDocument;
@@ -1278,9 +1265,14 @@ function* iterateArduinoCircuitClock(
   const preparation = () => {
     if (!ownedPreparation) return undefined;
     if (solveDocument !== activeDocument || !solvePreparation) {
-      // Passive edits can move a wiper or close a button. Neither changes the netlist.
-      solvePreparation = ownedPreparation.bank
-        ? prepareCircuitSolve(activeDocument, true, ownedPreparation.bank, qualityCircuit?.netlist)
+      // Reuse only routing. Changed controls still rebuild the numerical stamps.
+      solvePreparation = ownedPreparation.layout
+        ? prepareCircuitSolve(
+            activeDocument,
+            !!ownedPreparation.bank,
+            ownedPreparation.bank,
+            qualityCircuit?.netlist,
+          )
         : prepareCircuitSolve(activeDocument, !standalone && usesPassiveScan(activeDocument));
       solveDocument = activeDocument;
       ownedPreparation.solveDocument = activeDocument;

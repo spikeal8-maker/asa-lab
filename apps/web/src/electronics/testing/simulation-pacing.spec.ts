@@ -1,5 +1,43 @@
-import { describe, expect, it } from 'vitest';
-import { SimulationPacing } from '../simulation-pacing';
+import { describe, expect, it, vi } from 'vitest';
+import { ArduinoHostWake, SimulationPacing } from '../simulation-pacing';
+
+describe('Arduino poll at a paint boundary', () => {
+  it('leaves a distant idle poll armed, but services the real deadline, input and late wake once', () => {
+    const dispatch = vi.fn();
+    const clock = {
+      confirmedIdleUntilMicroseconds: 10_000_004 as number | undefined,
+      committedHorizonMicroseconds: 1_000,
+    };
+    let now = 0;
+    vi.useFakeTimers();
+    vi.stubGlobal('window', { performance: { now: () => now }, setTimeout, clearTimeout });
+    try {
+      const wake = new ArduinoHostWake();
+      wake.arm(0, 26_000, 1_000, dispatch);
+      now = 28.6;
+      wake.dispatchDue(clock);
+      expect(dispatch).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(26);
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      for (const [idle, wall] of [
+        [51_000, 51],
+        [undefined, 52],
+        [10_000_004, 10_020],
+      ] as const) {
+        now = 30;
+        clock.confirmedIdleUntilMicroseconds = idle;
+        wake.arm(0, 51_000, 26_000, dispatch);
+        now = wall;
+        wake.dispatchDue(clock);
+        expect(vi.getTimerCount()).toBe(0);
+      }
+      expect(dispatch).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('session host pacing adapter', () => {
   it.each([0.1, 0.5, 1, 2, 10])(

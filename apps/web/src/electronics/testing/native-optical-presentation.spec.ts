@@ -1,9 +1,139 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { describe, it, expect, vi } from 'vitest';
+import type { SchematicComponent } from '../../api';
+import { catalogEntry } from '../component-catalog';
+import { fourDigitAssembly } from '../four-digit-assembly';
+import { DIGITAL_PROFILE, ANALOG_PROFILE } from '../line-sensor';
+import { NativeOpticalProvider, ProductionComponentVisual } from '../NativeOpticalComponentVisual';
+import { ProductionComponentVisual as Artwork } from '../ProductionComponentVisual';
+import { configureProductionLibrary } from '../production-manifest-adapter';
 import {
   NativeOpticalPresentation,
   type NativeOpticalObservation,
 } from '../native-optical-presentation';
+vi.mock('../../../../../contexts/electronics/module.js', () => ({ ELECTRONICS_MODULE: {} }));
+vi.mock('../ProductionComponentVisual', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../ProductionComponentVisual')>();
+  return { ...actual, ProductionComponentVisual: vi.fn(actual.ProductionComponentVisual) };
+});
+
+it('reuses unchanged four-digit artwork across knob sweeps, keeping controls and line probes live', async () => {
+  configureProductionLibrary(
+    JSON.parse(
+      readFileSync('apps/web/public/assets/electronics/component-database/catalog.json', 'utf8'),
+    ),
+  );
+  // Measure the owner SVG renders of the passive bodies. The Uno and digits
+  // follow the optical frame and must still repaint independently.
+  const parts: SchematicComponent[] = fourDigitAssembly()
+    .parts.filter(([, type]) => type !== 'arduino-uno' && type !== 'seven-segment-display')
+    .map(([id, componentTypeId, x, y, patch]) => ({
+      id,
+      kind: catalogEntry(componentTypeId)!.kind,
+      componentTypeId,
+      position: { x, y },
+      value: 0,
+      ...patch,
+    }));
+  parts.push({
+    id: 'board',
+    kind: 'breadboard',
+    componentTypeId: 'breadboard-large',
+    value: 0,
+    position: { x: 0, y: 0 },
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const port = new NativeOpticalPresentation();
+  const renders = vi.mocked(Artwork);
+  const draw = (tick: number, pressed = false, boardSelected = false) =>
+    act(() => {
+      root.render(
+        createElement(
+          NativeOpticalProvider,
+          { port },
+          parts.map((part) => {
+            const component = part.id === 'pot' ? { ...part, wiperPosition: tick % 2 } : part;
+            return createElement(ProductionComponentVisual, {
+              key: part.id,
+              component,
+              entry: catalogEntry(component)!,
+              width: 80,
+              height: 80,
+              visualState: pressed && part.id === 'key' ? 'pressed' : 'default',
+              selected: boardSelected && part.id === 'board',
+              simulationRunning: true,
+              simulationTimeMs: tick * 20,
+              onLedAssetReadiness: () => {},
+              result: {
+                componentId: part.id,
+                voltageDrop: tick / 10,
+                current: 0,
+                terminalVoltages: {},
+              },
+            });
+          }),
+        ),
+      );
+    });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  try {
+    await draw(0);
+    const bands = () => host.querySelector('[data-testid="resistor-colour-bands"]')!.innerHTML;
+    const before = bands();
+    renders.mockClear();
+    for (let tick = 1; tick <= 16; tick++) {
+      await act(() => port.setObservation(observation(String(tick))));
+      await draw(tick);
+    }
+    expect(renders).toHaveBeenCalledTimes(16);
+    expect(renders.mock.calls.map(([p]) => p.component.wiperPosition)).toEqual(
+      Array.from({ length: 16 }, (_, i) => (i + 1) % 2),
+    );
+    const pull = parts.findIndex((part) => part.id === 'pull');
+    parts[pull] = { ...parts[pull]!, value: 330 };
+    await draw(17, true, true);
+    expect(host.querySelector('#component-selection-board')).not.toBeNull();
+    expect(bands()).not.toBe(before);
+    const shadow = () => host.querySelector('.workbench-tinkercad-button circle[opacity]');
+    expect(shadow()).toBeNull();
+    await draw(18);
+    expect(host.querySelector('#component-selection-board')).toBeNull();
+    expect(shadow()).not.toBeNull();
+    for (const profile of [ANALOG_PROFILE, DIGITAL_PROFILE]) {
+      const pot = parts.findIndex((part) => part.id === 'pot');
+      parts[pot] = { ...parts[pot]!, stateProperties: { lineSensor: profile } };
+      await draw(19);
+      for (const wiper of [4, 0]) {
+        renders.mockClear();
+        const next = observation(profile + wiper);
+        const probe = {
+          componentId: 'pot',
+          current: 0,
+          voltageDrop: 5,
+          terminalVoltages: { 'terminal-1': 0, 'terminal-2': 5, wiper },
+        };
+        await act(() =>
+          port.setObservation({
+            ...next,
+            result: { ...next.result, components: [probe] },
+          }),
+        );
+        expect(renders.mock.calls.map(([p]) => p.result)).toEqual([probe]);
+        expect(host.querySelector('rect[fill="#abff51"]') !== null).toBe(
+          profile === DIGITAL_PROFILE && wiper === 4,
+        );
+      }
+    }
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 function observation(token = 'one'): NativeOpticalObservation {
   return {
     result: { components: [] } as unknown as NativeOpticalObservation['result'],

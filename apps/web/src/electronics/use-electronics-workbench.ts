@@ -708,6 +708,11 @@ function useWorkbenchCore(
     let displayed: LiveOpticalObservation | null = null;
     let publishing = false;
     let elapsedWaitingForWitness = false;
+    let elapsedRetry: number | null = null;
+    const cancelElapsedRetry = () => {
+      if (elapsedRetry !== null) window.clearTimeout(elapsedRetry);
+      elapsedRetry = null;
+    };
     let animationFrame: number | null = null;
     let recordedReanchors = ledPresentation.reanchorCount;
     let queuedNativePreparation: { document: SchematicDocument } | null = null;
@@ -725,6 +730,7 @@ function useWorkbenchCore(
     settleSimulationPauseRef.current = settlePause;
     const changePace = (rate: number) => {
       if (!currentSession()) return;
+      cancelElapsedRetry();
       const transition = ++paceTransition;
       const wall = Math.round(window.performance.now() * 1000);
       ledPresentation.setPlaybackRate(rate, wall);
@@ -753,6 +759,7 @@ function useWorkbenchCore(
     cancelNativePreparationRef.current = cancelNativePreparation;
     const cancelOpticalPublication = () => {
       nativeOpticalPresentation.clearRenderWitness();
+      cancelElapsedRetry();
       elapsedWaitingForWitness = false;
       pending = null;
       displayed = null;
@@ -932,7 +939,8 @@ function useWorkbenchCore(
       });
       publishReady(candidate, ownsFrame);
     };
-    const publishElapsedFrame = () => {
+    const publishElapsedFrame = (retry = true) => {
+      cancelElapsedRetry();
       elapsedWaitingForWitness = false;
       const result = latestResult;
       const canAcknowledge = () =>
@@ -953,6 +961,19 @@ function useWorkbenchCore(
       }
       const frame = ledPresentation.prepareElapsedFrame(
         Math.round(window.performance.now() * 1000),
+        retry
+          ? (delay) => {
+              const timer = window.setTimeout(
+                () => {
+                  if (elapsedRetry !== timer) return;
+                  elapsedRetry = null;
+                  if (canAcknowledge()) publishElapsedFrame(false);
+                },
+                Math.ceil(delay / 1000),
+              );
+              elapsedRetry = timer;
+            }
+          : undefined,
       );
       if (!frame) return;
       const assets = opticalFrameAssets(frame, result, runtimeDocumentRef.current);
@@ -989,7 +1010,8 @@ function useWorkbenchCore(
       animationFrame = window.requestAnimationFrame(presentLeds);
       if (!session?.active) return;
       try {
-        hostWake.dispatchDue();
+        cancelElapsedRetry();
+        hostWake.dispatchDue(controller);
         const wallMicroseconds = Math.round(window.performance.now() * 1000);
         const frame = ledPresentation.prepareFrame(
           wallMicroseconds,
@@ -1062,7 +1084,7 @@ function useWorkbenchCore(
         // Optical commit never flushes a queued whole-Workbench metric update.
         if (currentSession() && nativePreparationSource === nativePreparationSourceRef.current) {
           setCommittedHorizonMicroseconds(latestCommittedHorizon);
-          hostWake.dispatchDue();
+          hostWake.dispatchDue(controller);
           nativeOpticalPresentation.witnessAfterAnimationFrame(
             publishElapsedFrame,
             () => elapsedWaitingForWitness,
@@ -1212,6 +1234,7 @@ function useWorkbenchCore(
         },
         onResult: (nextResult, ledTemporal, clockProfileId, earlierScans) => {
           if (!currentSession()) return;
+          cancelElapsedRetry();
           latestResult = nextResult;
           latestResultDocument = runtimeDocumentRef.current;
           if (ledTemporal) {

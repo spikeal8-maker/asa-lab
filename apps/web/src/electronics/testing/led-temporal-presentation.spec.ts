@@ -1350,6 +1350,38 @@ describe('one early elapsed optical phase', () => {
     expect(presenter.arduinoLStates().get('uno')).toBe(false);
   });
 
+  it('can mount a solved long successor between refreshes after a late first paint', () => {
+    const presenter = withDarkFrame();
+    const edge = 40_000_007;
+    const change = (from: number, at: number, level: number) => {
+      const observation = accepted(from, at, [point(from, 80 - level), point(at, level)]);
+      presenter.accept(solved(observation), observation, at);
+    };
+    change(0, 2, 80);
+    for (const t of [6_000, 14_000, 33_000, 19_989_000]) drawFrame(presenter, t);
+    change(2, 20_000_004, 0);
+    const low = presenter.prepareElapsedFrame(20_004_000)!;
+    expect(presenter.acknowledgeFrame(low, 20_005_000)).toBe(true);
+    expect(presenter.prepareFrame(20_027_000)).toBeNull();
+    for (const t of [20_050_000, 30_000_000, 40_001_490]) drawFrame(presenter, t);
+    change(20_000_004, edge, 80);
+    const retries: number[] = [];
+    const arrived = 40_004_590;
+    expect(presenter.prepareElapsedFrame(arrived, (us) => retries.push(us))).toBeNull();
+    expect(retries).toHaveLength(1);
+    const due = arrived + retries[0]!;
+    expect(due).toBeGreaterThan(arrived);
+    expect(due).toBeLessThan(40_016_667);
+    expect(presenter.prepareElapsedFrame(due - 1)).toBeNull();
+    const high = presenter.prepareElapsedFrame(due)!;
+    expect(presenter.arduinoLStates().get('uno')).toBe(false);
+    expect(presenter.acknowledgeFrame(high, due)).toBe(true);
+    expect(presenter.arduinoLStates().get('uno')).toBe(true);
+    expect(presenter.prepareFrame(40_034_590)).toBeNull();
+    expect(presenter.presentedMicroseconds).toBe(edge);
+    expect(presenter.reanchorCount).toBe(0);
+  });
+
   it('keeps the usual early offer once steady cycling has begun', () => {
     const presenter = withDarkFrame();
     const observation = accepted(0, 310_000, [
@@ -3087,6 +3119,7 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       state.nativePreparationSourceRef = { current: source };
       state.controller = null;
       state.hostWake = new ArduinoHostWake();
+      state.cancelElapsedRetry = () => {};
       state.latestCommittedHorizon = 0;
       state.readLayoutClock = () => Math.round((state.window as Window).performance.now() * 1000);
       state.startup = { positiveRefresh: () => {} };
