@@ -1,6 +1,9 @@
 /* global document,console,process,HTMLCanvasElement,window */
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
+import { checkFieldSurface } from './studio-surface.browser.mjs';
+import { checkCargoField } from './studio-cargo-field.browser.mjs';
+import { checkStackDrag } from './studio-stack-drag.browser.mjs';
 import { checkTyreTest } from './studio-tyre-test.browser.mjs';
 import { checkContinuous } from './studio-continuous.browser.mjs';
 import { checkCalibration } from './studio-calibration.browser.mjs';
@@ -566,6 +569,9 @@ try {
       await checkCalibration(touchReset);
       await checkTyreTest(touchReset);
       await checkContinuous(touchReset);
+      await checkFieldSurface(touchReset);
+      await checkStackDrag(touchReset);
+      await checkCargoField(touchReset);
     } finally {
       await touchReset.close();
     }

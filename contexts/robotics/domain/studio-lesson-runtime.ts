@@ -50,6 +50,38 @@ const binary: Record<string, string> = {
 };
 const ops: Record<string, string> = { ADD: '+', SUB: '-', MUL: '*', DIV: '/' };
 const op = (b: Block) => (b.type === 'studio_math' ? ops[field(b, 'OP')] : binary[b.type]);
+function comparison(symbol: string, a: number, b: number) {
+  switch (symbol) {
+    case '<':
+      return a < b;
+    case '>':
+      return a > b;
+    case '<=':
+      return a <= b;
+    case '>=':
+      return a >= b;
+    case '==':
+      return a === b;
+    case '!=':
+      return a !== b;
+    default:
+      throw Error('Выберите знак сравнения.');
+  }
+}
+function chainParts(node: Block) {
+  const operands: Block[] = [];
+  const signs: string[] = [];
+  while (node.type === 'lesson_compare_chain') {
+    operands.push(requireInput(node, 'A'));
+    signs.push(field(node, 'OP'));
+    node = requireInput(node, 'B');
+  }
+  if (!node.type.startsWith('lesson_compare_') || !op(node))
+    throw Error('Завершите цепочку сравнений.');
+  operands.push(requireInput(node, 'A'), requireInput(node, 'B'));
+  signs.push(op(node)!);
+  return { operands, signs };
+}
 const unit = (b: Block) =>
   ({ SECONDS: 1, MILLISECONDS: 1000, MICROSECONDS: 1e6 })[field(b, 'UNIT')] ?? 1;
 function requireInput(b: Block, key: string) {
@@ -63,8 +95,10 @@ export function lessonSource(
   ws: StudioBlockWorkspace,
   cpp: boolean,
   literal?: (block: Block, key: string, formatted: string) => string,
-  short = false,
+  format: 'full' | 'short' | 'legacy-python' = 'full',
 ) {
+  const short = format === 'short';
+  const legacyPython = format === 'legacy-python';
   function parameter(b: Block, key: string, formatted: string) {
     return literal ? literal(b, key, formatted) : formatted;
   }
@@ -73,8 +107,69 @@ export function lessonSource(
   const once = short && !hat(ws, 'robot_forever') && !!hat(ws, 'robot_start');
   const negate = (s: string) => (s.startsWith('-') ? s.slice(1) : '-' + s);
   const quote = (s: string) => JSON.stringify(s);
-  function value(b: Block): string {
-    const v = (key: string): string => value(requireInput(b, key));
+  function value(b: Block, condition = false): string {
+    const v = (key: string, truth = false): string => value(requireInput(b, key), truth);
+    if (b.type === 'lesson_compare_chain') {
+      const { operands, signs } = chainParts(b);
+      const parts = operands.map((operand) => value(operand));
+      if (!cpp) {
+        return '(' + parts.map((text, i) => (i ? signs[i - 1] + ' ' + text : text)).join(' ') + ')';
+      }
+      // Keep direct C++ comparisons for stable samples. For expressions with
+      // side effects, the bounded Studio chain reads each middle operand once.
+      if (
+        operands
+          .slice(1, -1)
+          .every((operand) =>
+            [
+              'asa_number',
+              'lesson_var_get',
+              'lesson_lift_angle',
+              'lesson_lift_blocked',
+              'lesson_lift_load',
+            ].includes(operand.type),
+          )
+      ) {
+        return (
+          '(' +
+          signs.map((sign, i) => parts[i] + ' ' + sign + ' ' + parts[i + 1]).join(' && ') +
+          ')'
+        );
+      }
+      return (
+        'chain(' +
+        parts.map((text, i) => (i ? quote(signs[i - 1]!) + ', ' + text : text)).join(', ') +
+        ')'
+      );
+    }
+    if (b.type === 'lesson_py_mod') {
+      return cpp ? 'mod(' + v('A') + ', ' + v('B') + ')' : '(' + v('A') + ' % ' + v('B') + ')';
+    }
+    const symbol = op(b);
+    // Only the exact-source compatibility check uses these old spellings.
+    // In the saved graph, logical operators returned 0/1 and % used the
+    // dividend's sign even though the Python preview omitted the conversions.
+    if (legacyPython) {
+      if (b.type === 'lesson_logic_not') return 'not (' + v('VALUE') + ')';
+      if (symbol === '%' || symbol === '&&' || symbol === '||') {
+        const sign = symbol === '%' ? ' % ' : symbol === '&&' ? ' and ' : ' or ';
+        return '(' + v('A') + sign + v('B') + ')';
+      }
+    }
+    const pythonValue = b.type === 'lesson_py_and' || b.type === 'lesson_py_or';
+    if (pythonValue || symbol === '&&' || symbol === '||') {
+      const and = b.type === 'lesson_py_and' || symbol === '&&';
+      if (cpp && pythonValue && !condition)
+        return (and ? 'and_value(' : 'or_value(') + v('A') + ', ' + v('B') + ')';
+      const truth = condition || !pythonValue;
+      const sign = cpp ? (and ? ' && ' : ' || ') : and ? ' and ' : ' or ';
+      const expr = '(' + v('A', truth) + sign + v('B', truth) + ')';
+      return !cpp && !pythonValue && !condition ? 'bool' + expr : expr;
+    }
+    if (b.type === 'lesson_logic_not') return (cpp ? '!(' : '(not ') + v('VALUE', true) + ')';
+    if (b.type === 'lesson_bool') return 'bool(' + v('VALUE', true) + ')';
+    if (!cpp && symbol === '%')
+      return (short ? 'fmod(' : 'math.fmod(') + v('A') + ', ' + v('B') + ')';
     if (short) {
       switch (b.type) {
         case 'lesson_pin_read':
@@ -103,7 +198,9 @@ export function lessonSource(
         case 'lesson_distance':
           return 'dist()';
         case 'lesson_map':
-          return 'map(' + ['VALUE', 'MIN', 'MAX', 'LOW', 'HIGH'].map(v).join(', ') + ')';
+          return (
+            'map(' + ['VALUE', 'MIN', 'MAX', 'LOW', 'HIGH'].map((key) => v(key)).join(', ') + ')'
+          );
         case 'lesson_lift_load':
           return 'load()';
         case 'lesson_lift_blocked':
@@ -150,23 +247,7 @@ export function lessonSource(
           return 'limit(' + [v('VALUE'), v('MIN'), v('MAX')].join(', ') + ')';
       }
     }
-    const symbol = op(b);
-    if (short && !cpp) {
-      if (symbol === '%') return 'fmod(' + v('A') + ', ' + v('B') + ')';
-      if (symbol === '&&' || symbol === '||')
-        return 'bool(' + v('A') + (symbol === '&&' ? ' and ' : ' or ') + v('B') + ')';
-      if (b.type === 'lesson_logic_not') return '(not ' + v('VALUE') + ')';
-    }
-    if (symbol)
-      return (
-        '(' +
-        v('A') +
-        ' ' +
-        (cpp ? symbol : symbol === '&&' ? 'and' : symbol === '||' ? 'or' : symbol) +
-        ' ' +
-        v('B') +
-        ')'
-      );
+    if (symbol) return '(' + v('A') + ' ' + symbol + ' ' + v('B') + ')';
     switch (b.type) {
       case 'asa_number':
         return parameter(b, 'VALUE', String(Number(field(b, 'VALUE'))));
@@ -205,7 +286,6 @@ export function lessonSource(
       case 'lesson_mark':
         return 'sensors.on_mark()';
       case 'lesson_byte':
-      case 'lesson_bool':
       case 'lesson_int':
         return b.type.slice(7) + '(' + v('VALUE') + ')';
       case 'lesson_millis':
@@ -220,7 +300,11 @@ export function lessonSource(
       case 'lesson_distance':
         return 'sensors.distance()';
       case 'lesson_map':
-        return 'map_range(' + ['VALUE', 'MIN', 'MAX', 'LOW', 'HIGH'].map(v).join(', ') + ')';
+        return (
+          'map_range(' +
+          ['VALUE', 'MIN', 'MAX', 'LOW', 'HIGH'].map((key) => v(key)).join(', ') +
+          ')'
+        );
       case 'lesson_abs':
         return 'abs(' + v('VALUE') + ')';
       case 'lesson_lift_load':
@@ -249,8 +333,6 @@ export function lessonSource(
       case 'lesson_pointer_x':
       case 'lesson_pointer_y':
         return 'pointer.' + b.type.slice(15) + '()';
-      case 'lesson_logic_not':
-        return (cpp ? '!' : 'not ') + '(' + v('VALUE') + ')';
       case 'lesson_constrain':
         return 'constrain(' + [v('VALUE'), v('MIN'), v('MAX')].join(', ') + ')';
       default:
@@ -458,7 +540,7 @@ export function lessonSource(
                 v('CM')
               : kind === 'asa_repeat'
                 ? v('COUNT')
-                : v('CONDITION');
+                : value(requireInput(b, 'CONDITION'), true);
         const header =
           kind === 'asa_repeat'
             ? cpp
@@ -794,8 +876,20 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
     return n;
   }
   function read(b: Block, key: string): number {
-    const child = requireInput(b, key),
-      v = (k: string) => read(child, k),
+    return evaluate(requireInput(b, key));
+  }
+  function evaluate(child: Block): number {
+    if (child.type === 'lesson_compare_chain') {
+      const { operands, signs } = chainParts(child);
+      let left = evaluate(operands[0]!);
+      for (let i = 0; i < signs.length; i++) {
+        const right = evaluate(operands[i + 1]!);
+        if (!comparison(signs[i]!, left, right)) return 0;
+        left = right;
+      }
+      return 1;
+    }
+    const v = (k: string) => read(child, k),
       symbol = op(child);
     if (symbol) {
       const a = v('A');
@@ -804,7 +898,12 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
       const c = v('B');
       switch (symbol) {
         case '==':
-          return Number(a === c);
+        case '<=':
+        case '>=':
+        case '!=':
+        case '<':
+        case '>':
+          return Number(comparison(symbol, a, c));
         case '||':
           return Number(!!a || !!c);
         case '%':
@@ -817,16 +916,6 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           return finite(a * c);
         case '/':
           return finite(a / c);
-        case '<=':
-          return Number(a <= c);
-        case '>=':
-          return Number(a >= c);
-        case '!=':
-          return Number(a !== c);
-        case '<':
-          return Number(a < c);
-        case '>':
-          return Number(a > c);
         case '&&':
           return Number(!!a && !!c);
       }
@@ -852,7 +941,10 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
       case 'lesson_py_mod': {
         const a = v('A'),
           c = v('B');
-        return finite(a - Math.floor(a / c) * c);
+        // Python gives the result the divisor's sign. Avoid cancellation
+        // from subtracting a rounded quotient, especially for decimal steps.
+        const mod = finite(a % c);
+        return mod && mod < 0 !== c < 0 ? mod + c : mod;
       }
       case 'lesson_byte':
         return Math.trunc(v('VALUE')) & 255;

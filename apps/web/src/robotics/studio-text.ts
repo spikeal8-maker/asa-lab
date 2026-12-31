@@ -123,23 +123,25 @@ function block(
   if (fields) b.fields = fields;
   return b;
 }
+const comparisonRank = 4;
+const unaryRank = 7;
 const operators = new Map<string, [number, string]>([
   ['or', [1, 'py_or']],
   ['||', [1, 'logic_or']],
   ['and', [2, 'py_and']],
   ['&&', [2, 'logic_and']],
-  ['==', [3, 'compare_eq']],
-  ['!=', [3, 'compare_ne']],
-  ['<', [3, 'compare_lt']],
-  ['>', [3, 'compare_gt']],
-  ['<=', [3, 'compare_le']],
-  ['>=', [3, 'compare_ge']],
-  ['+', [4, 'math_add']],
-  ['-', [4, 'math_minus']],
-  ['*', [5, 'math_multiply']],
-  ['/', [5, 'math_divide']],
-  ['%', [5, 'math_mod']],
-  ['//', [5, 'floor_div']],
+  ['==', [comparisonRank, 'compare_eq']],
+  ['!=', [comparisonRank, 'compare_ne']],
+  ['<', [comparisonRank, 'compare_lt']],
+  ['>', [comparisonRank, 'compare_gt']],
+  ['<=', [comparisonRank, 'compare_le']],
+  ['>=', [comparisonRank, 'compare_ge']],
+  ['+', [5, 'math_add']],
+  ['-', [5, 'math_minus']],
+  ['*', [6, 'math_multiply']],
+  ['/', [6, 'math_divide']],
+  ['%', [6, 'math_mod']],
+  ['//', [6, 'floor_div']],
 ]);
 const id = /^[A-Za-z_]\w*$/;
 const quoted = /^(?:"(?:\\.|[^"\\\n])*"|'[^']*')$/;
@@ -170,6 +172,16 @@ export function studioKeyCode(label: string) {
 }
 const binary = (op: string, a: Block, b: Block) =>
   block('lesson_' + operators.get(op)![1], { A: a, B: b });
+
+// In a < b < c, B holds the next comparison, whose left input is b.
+// Keep each operand once: a serial read or random draw cannot be duplicated.
+function comparisons(items: Block[], signs: string[]) {
+  let i = signs.length - 1;
+  let result = binary(signs[i]!, items[i]!, items[i + 1]!);
+  while (i-- > 0)
+    result = block('lesson_compare_chain', { A: items[i], B: result }, { OP: signs[i]! });
+  return result;
+}
 
 const readings = new Map(
   Object.entries({
@@ -222,6 +234,10 @@ const quickCalls = new Set([
   'line',
   'pin',
   'bool',
+  'chain',
+  'and_value',
+  'or_value',
+  'mod',
   'byte',
   'light',
   'stop',
@@ -263,16 +279,18 @@ function expression(tokens: string[], line: number, cpp: boolean): Block {
     } else if (cpp && t === '(' && tokens[pos] === 'int' && tokens[pos + 1] === ')') {
       // The C++ export of a repeat count uses constrain((int)(n), 0, 1000).
       pos += 2;
-      left = block('lesson_int', { VALUE: inner(6) });
+      left = block('lesson_int', { VALUE: inner(unaryRank) });
     } else if (t === '(') {
       left = inner();
       requireToken(')');
     } else if (t === 'HIGH' || t === 'LOW' || /^A[0-5]$/.test(t)) {
       left = literal(t === 'HIGH' ? 1 : t === 'LOW' ? 0 : 14 + Number(t.slice(1)));
     } else if (t === '!' || t === 'not')
-      left = block('lesson_logic_not', { VALUE: inner(t === '!' ? 6 : 3) });
+      left = block('lesson_logic_not', {
+        VALUE: inner(cpp || t === '!' ? unaryRank : comparisonRank),
+      });
     else if (t === '-' || t === '+') {
-      left = inner(6);
+      left = inner(unaryRank);
       if (t === '-')
         left =
           left.type === 'asa_number'
@@ -331,6 +349,31 @@ function expression(tokens: string[], line: number, cpp: boolean): Block {
         case 'abs':
           left = block('lesson_' + t, t === 'abs' ? { VALUE: inner() } : {});
           break;
+        // Value-preserving equivalents for Python exports in Studio C++.
+        case 'and_value':
+        case 'or_value':
+        case 'mod':
+          if (!cpp) fail(line);
+          left = block(
+            t === 'mod' ? 'lesson_py_mod' : t === 'and_value' ? 'lesson_py_and' : 'lesson_py_or',
+            { A: inner(), B: next() },
+          );
+          break;
+        case 'chain': {
+          if (!cpp) fail(line);
+          const items = [inner()],
+            signs: string[] = [];
+          while (tokens[pos] === ',') {
+            pos++;
+            const symbol = field();
+            if (operators.get(symbol)?.[0] !== comparisonRank) fail(line);
+            signs.push(symbol);
+            items.push(next());
+          }
+          if (signs.length < 2) fail(line);
+          left = comparisons(items, signs);
+          break;
+        }
         case 'floor_div':
           left = block('lesson_floor_div', { A: inner(), B: next() });
           break;
@@ -505,22 +548,45 @@ function expression(tokens: string[], line: number, cpp: boolean): Block {
     } else if (id.test(t)) left = variable(t);
     else fail(line);
     while (pos < tokens.length) {
-      const sign = tokens[pos]!,
-        info = operators.get(sign);
-      if (!info || info[0] < min) break;
-      pos++;
-      const color = tokens[pos] ?? '';
-      if (
-        left.type === 'lesson_ev3_color' &&
-        (sign === '==' || sign === '!=') &&
-        quoted.test(color)
-      ) {
-        if (!/^#[0-9a-f]{6}$/i.test(color.slice(1, -1)))
-          fail(line, 'Задайте цвет в формате #RRGGBB.');
+      // C++ alternative tokens have the same boolean result as && and ||.
+      const raw = tokens[pos]!;
+      const sign = cpp && raw === 'and' ? '&&' : cpp && raw === 'or' ? '||' : raw;
+      const info = operators.get(sign);
+      if (!info) break;
+      // Relational comparisons bind tighter than equality in C++. Python
+      // evaluates all adjacent comparison operators as one chain instead.
+      const rank = cpp && (sign === '==' || sign === '!=') ? comparisonRank - 1 : info[0];
+      if (rank < min) break;
+      const rightOperand = (previous: Block, symbol: string) => {
         pos++;
-        left = binary(sign, left, literal(parseInt(color.slice(2, -1), 16)));
+        const color = tokens[pos] ?? '';
+        if (
+          previous.type === 'lesson_ev3_color' &&
+          (symbol === '==' || symbol === '!=') &&
+          quoted.test(color)
+        ) {
+          if (!/^#[0-9a-f]{6}$/i.test(color.slice(1, -1)))
+            fail(line, 'Задайте цвет в формате #RRGGBB.');
+          pos++;
+          return literal(parseInt(color.slice(2, -1), 16));
+        }
+        return inner(rank + 1);
+      };
+      const right = rightOperand(left, sign);
+      if (
+        !cpp &&
+        rank === comparisonRank &&
+        operators.get(tokens[pos] ?? '')?.[0] === comparisonRank
+      ) {
+        const items = [left, right],
+          signs = [sign];
+        while (operators.get(tokens[pos] ?? '')?.[0] === comparisonRank) {
+          const symbol = tokens[pos]!;
+          signs.push(symbol);
+          items.push(rightOperand(items.at(-1)!, symbol));
+        }
+        left = comparisons(items, signs);
       } else {
-        const right = inner(info[0] + 1);
         left =
           sign === '%' && !cpp
             ? block('lesson_py_mod', { A: left, B: right })

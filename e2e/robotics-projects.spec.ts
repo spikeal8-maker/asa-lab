@@ -870,12 +870,13 @@ test('Studio custom assembly keeps its field model, fittings and program across 
     .toBeGreaterThan(0.01);
   await expect(button('Запустить')).toBeEnabled({ timeout: 10000 });
   // 40% on wood, including tyre losses from the separate normal forces.
-  // The left/right difference follows the signed 0.305 mm mass offset.
-  // ROB-12125 at 5.8 V after the bridge. Simulated from the
-  // same saved assembly at headings 0 and π/2. Keep both tolerances intact.
+  // The left/right difference follows the signed 0.271 mm mass offset with the M3×8 screw.
+  // ROB-12125 at 5.8 V after the bridge. The four headings are checked
+  // independently in studio-ramp-contact.spec.ts with the same fastener,
+  // mass, contact geometry and kit profile.
   const stopped = await displacement();
-  expect(stopped.forward).toBeCloseTo(0.066406, 4);
-  expect(stopped.sideways).toBeCloseTo(0.00002, 5);
+  expect(stopped.forward).toBeCloseTo(0.066439, 4);
+  expect(stopped.sideways).toBeCloseTo(0.00001145, 5);
   await button('Сбросить').click();
   await expect.poll(displacement).toEqual({ forward: 0, sideways: 0 });
   await fieldPrimaryButton(page, 'Сверху').click();

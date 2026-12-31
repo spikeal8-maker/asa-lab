@@ -1,3 +1,4 @@
+import { studioAxis } from './studio-field-frame';
 import { useState, useRef, useEffect } from 'react';
 import type {
   RoboticsCourseMark,
@@ -346,20 +347,32 @@ export function ZoneCard({
               <RoboticsNumberField
                 disabled={mark.editLocked === true}
                 label="X, см"
-                value={x * 100}
-                min={0}
-                max={world.field.widthMeters * 100}
+                value={studioAxis(world.field, 'xMeters').read(x)}
+                min={studioAxis(world.field, 'xMeters').min}
+                max={studioAxis(world.field, 'xMeters').max}
                 step={1}
-                onCommit={(v) => change({}, { xMeters: v / 100 - mark.widthMeters / 2 })}
+                onCommit={(v) =>
+                  change(
+                    {},
+                    { xMeters: studioAxis(world.field, 'xMeters').write(v) - mark.widthMeters / 2 },
+                  )
+                }
               />
               <RoboticsNumberField
                 disabled={mark.editLocked === true}
                 label="Y, см"
-                value={y * 100}
-                min={0}
-                max={world.field.heightMeters * 100}
+                value={studioAxis(world.field, 'yMeters').read(y)}
+                min={studioAxis(world.field, 'yMeters').min}
+                max={studioAxis(world.field, 'yMeters').max}
                 step={1}
-                onCommit={(v) => change({}, { yMeters: v / 100 - mark.heightMeters / 2 })}
+                onCommit={(v) =>
+                  change(
+                    {},
+                    {
+                      yMeters: studioAxis(world.field, 'yMeters').write(v) - mark.heightMeters / 2,
+                    },
+                  )
+                }
               />
               <RoboticsNumberField
                 disabled={mark.editLocked === true}

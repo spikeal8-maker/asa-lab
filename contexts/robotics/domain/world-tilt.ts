@@ -173,20 +173,121 @@ export function intersectsBody(
       : Math.max(0, Math.hypot(u, v) - a.radiusMeters);
   return Math.hypot(radial, w) < b.radiusMeters - epsilon;
 }
-export function supportBottom(
+// Orthographic convex outline of the actual oriented solid on the field.
+// Use the same 24 rim samples as the collision solid for a cylinder.
+type XY = readonly [number, number];
+const side = (a: XY, b: XY, p: XY) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+
+function footprint(body: RoboticsBody): XY[] {
+  const [i, j, k] = basis(bodyRotation(body));
+  const points: XY[] = [];
+  for (const sign of [-1, 1]) {
+    const z = (sign * body.heightMeters) / 2;
+    const add = (u: number, v: number) =>
+      points.push([
+        body.xMeters + i[0] * u + j[0] * v + k[0] * z,
+        body.yMeters + i[1] * u + j[1] * v + k[1] * z,
+      ]);
+    if (body.kind === 'box') {
+      for (const x of [-1, 1])
+        for (const y of [-1, 1]) add((x * body.widthMeters) / 2, (y * body.depthMeters) / 2);
+    } else {
+      for (let n = 0; n < 24; n++)
+        add(
+          body.radiusMeters * Math.cos((n * Math.PI) / 12),
+          body.radiusMeters * Math.sin((n * Math.PI) / 12),
+        );
+    }
+  }
+  points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const chain = () => {
+    const line: XY[] = [];
+    for (const p of points) {
+      while (line.length >= 2 && side(line.at(-2)!, line.at(-1)!, p) <= 1e-14) line.pop();
+      line.push(p);
+    }
+    line.pop();
+    return line;
+  };
+  const lower = chain();
+  points.reverse();
+  return lower.concat(chain());
+}
+
+function area(p: XY[]) {
+  return p.slice(2).reduce((sum, c, index) => sum + side(p[0]!, p[index + 1]!, c), 0) / 2;
+}
+
+// v29 h80: ignore a glancing overlap. Clip actual footprints instead of
+// testing axis-aligned bounds, which include empty space around a tilted box.
+function catchesBox(lower: RoboticsBody, upper: RoboticsBody) {
+  const a = footprint(lower),
+    b = footprint(upper);
+  let region = b;
+  let u = a.at(-1)!;
+  for (const v of a) {
+    const clipped: XY[] = [];
+    let first = region.at(-1)!;
+    for (const last of region) {
+      const l = side(u, v, first),
+        r = side(u, v, last);
+      if (l < 0 !== r < 0) {
+        const f = l / (l - r);
+        clipped.push([first[0] + f * (last[0] - first[0]), first[1] + f * (last[1] - first[1])]);
+      }
+      if (r >= 0) clipped.push(last);
+      first = last;
+    }
+    if (clipped.length < 3) return false;
+    region = clipped;
+    u = v;
+  }
+  const span = (axis: 0 | 1) => {
+    const coords = region.map((p) => p[axis]);
+    return Math.max(...coords) - Math.min(...coords);
+  };
+  return (
+    area(region) + 1e-12 >= Math.max(1e-6, 0.2 * Math.min(area(a), area(b))) &&
+    Math.min(span(0), span(1)) >= 0.003 - 1e-10
+  );
+}
+
+// Rounded items require a surface under their centre (v29 tS). The centre
+// ray also supplies a known interior point for the sphere's vertical search.
+export function dropBottom(
   support: RoboticsBody,
   base: number,
   load: RoboticsBody | RoboticsBall,
+  centreSurface: number | null,
+) {
+  if ('kind' in load && load.kind === 'box') {
+    if (!catchesBox(support, load)) return;
+  } else if (centreSurface === null) return;
+  return atOffset(support, base, load, load, centreSurface ?? base);
+}
+
+function atOffset(
+  support: RoboticsBody,
+  base: number,
+  load: RoboticsBody | RoboticsBall,
+  centre: RoboticsPoint,
+  centreSurface: number,
 ) {
   const half = bodyExtents(support).z;
   if (!tilted(support) && (!('kind' in load) || !tilted(load))) return base + 2 * half;
   if ('kind' in load) {
-    const band = verticalBand(support, load, 0, 0);
-    return Math.max(0, base + half + (band?.high ?? half) - bodyExtents(load).z);
+    const band = verticalBand(
+      support,
+      load,
+      centre.xMeters - support.xMeters,
+      centre.yMeters - support.yMeters,
+    );
+    if (!band) return;
+    return Math.max(0, base + half + band.high - bodyExtents(load).z);
   }
   // A sphere can first touch an edge, not necessarily the highest corner.
-  const ball = { ...load, xMeters: support.xMeters, yMeters: support.yMeters };
-  let lo = base + half - load.radiusMeters,
+  const ball = { ...load, xMeters: centre.xMeters, yMeters: centre.yMeters };
+  let lo = centreSurface - load.radiusMeters,
     hi = base + 2 * half;
   for (let i = 0; i < 42; i++) {
     const middle = (hi + lo) / 2;
@@ -194,6 +295,15 @@ export function supportBottom(
     else hi = middle;
   }
   return Math.max(0, hi + epsilon);
+}
+
+export function supportBottom(
+  support: RoboticsBody,
+  base: number,
+  load: RoboticsBody | RoboticsBall,
+) {
+  const half = bodyExtents(support).z;
+  return atOffset(support, base, load, support, base + half) ?? base + 2 * half;
 }
 
 /** Resolve a resting part's upward face, including a box lying on either side. */

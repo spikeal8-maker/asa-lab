@@ -2,7 +2,7 @@ import { isRoundTable, roundRay } from './field-perimeter.js';
 import { initialCourse, crossCourse, type CourseProgress } from './world-course.js';
 import { tilted, bodyTransform, bodyExtents, rotationAngles } from './world-tilt.js';
 import { spatialBottom } from './world-physics.js';
-import { restartBottom } from './world-terrain.js';
+import { restartBottom, terrainHeight } from './world-terrain.js';
 import { obstacleFootprints, extendRoboticsWorld } from './world-document.js';
 /** Public robotics facade. Electrical motors, Arduino and committed time belong to Electronics. */
 import {
@@ -73,7 +73,12 @@ export interface RoboticsWorldState {
   readonly pendingRightMeters: number;
   readonly leftRpm: number;
   readonly rightRpm: number;
-  readonly trail: readonly (RoboticsPose & { readonly penStart?: true })[];
+  /** Each chassis sample remembers its own support, even when the route passes
+   * above and below the same bridge. Pen samples carry the height of the touched surface. */
+  readonly trail: readonly (RoboticsPose & {
+    readonly penStart?: true;
+    readonly surfaceZMeters?: number;
+  })[];
   /** Pen samples share trail coordinates, never the chassis odometry. */
   readonly penTrace?: boolean;
   readonly haltReason: string | null;
@@ -230,6 +235,20 @@ export function restartRoboticsCourse(world: RoboticsWorldDocument, state: Robot
   });
 }
 
+/** Highest drawable support below the axle or pen, including fixed building blocks. */
+export function drawingSurface(world: RoboticsWorldDocument, x: number, y: number, z: number) {
+  let drop = staticEcho({ x, y, z, dx: 0, dy: 0, dz: -1 }, world.field.obstacles, true);
+  if (isRoboticsWorldV3(world)) {
+    const origin = { xMeters: x, yMeters: y };
+    for (const body of world.field.bodies) {
+      if (body.kind !== 'box' || !body.fixed) continue;
+      const distance = spatialEcho(world, origin, 0, 0, z, body, body, undefined, -1);
+      if (distance !== null) drop = Math.min(drop, distance);
+    }
+  }
+  return Math.max(0, z - drop);
+}
+
 export function createRoboticsWorldState(world: RoboticsWorldDocument): RoboticsWorldState {
   const pose = { ...world.initialPose };
   return {
@@ -242,7 +261,14 @@ export function createRoboticsWorldState(world: RoboticsWorldDocument): Robotics
     pendingRightMeters: 0,
     leftRpm: 0,
     rightRpm: 0,
-    trail: [pose],
+    trail: [
+      world.physicsProfile === 'rigid-body-3d-v1'
+        ? {
+            ...pose,
+            surfaceZMeters: terrainHeight(world.field.obstacles, pose.xMeters, pose.yMeters),
+          }
+        : pose,
+    ],
     haltReason: null,
     ...(isRoboticsWorldV3(world)
       ? {

@@ -26,7 +26,8 @@ export async function checkTyreTest(page) {
     const expand = panel.getByRole('button', { name: 'Развернуть компоненты поля', exact: true });
     if (await expand.isVisible()) await expand.click();
     await panel.locator('[data-dock-tab=field]').click();
-    await open(surface, 'Двигатели');
+    await open(surface, 'Покрытие и трение');
+    await open(input('Модель привода'), 'Двигатели');
     await input('Модель привода').selectOption('realistic');
     const original = await surface.inputValue();
     await surface.selectOption('wood');

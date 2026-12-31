@@ -894,6 +894,7 @@ function createViewport(
           if (playback.pending()) invalidate();
         }
         const renderedCamera = frameCamera(displayed);
+        drawing.prepareTrail(renderedCamera, size.x, size.y);
         if (renderer instanceof StudioCpuRenderer) {
           drawing.scene.updateMatrixWorld();
           renderedCamera.updateMatrixWorld();
