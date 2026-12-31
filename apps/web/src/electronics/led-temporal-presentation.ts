@@ -5,7 +5,8 @@ import {
   earliestHeldChange,
   fastCycleBrightness,
   filledOpticalPhase,
-  heldValue,
+  sameHeldState,
+  sharedHeldInterval,
   holdsVisibleValue,
   needsExposureSlot,
   sampleShortPulse,
@@ -92,14 +93,6 @@ export function sameOpticalFrame(left: LedPresentationFrame, right: LedPresentat
     ) &&
     left.arduinoLStates.size === right.arduinoLStates.size &&
     [...left.arduinoLStates].every(([id, value]) => right.arduinoLStates.get(id) === value)
-  );
-}
-
-function sameState(left: HeldPresentationSample, right: HeldPresentationSample) {
-  return (
-    heldValue(left) === heldValue(right) &&
-    ('current' in left ? left.current : undefined) ===
-      ('current' in right ? right.current : undefined)
   );
 }
 
@@ -201,7 +194,7 @@ function retainHistory<T extends HeldPresentationSample>(
   const continuous =
     !component.truncated &&
     previousEnd?.atMicroseconds === first.atMicroseconds &&
-    sameState(previousEnd, first);
+    sameHeldState(previousEnd, first);
   const combined = continuous
     ? [...previous!.samples.slice(0, -1), ...component.samples]
     : [...component.samples];
@@ -209,7 +202,7 @@ function retainHistory<T extends HeldPresentationSample>(
   for (let index = 0; index < combined.length; index++) {
     const sample = combined[index]!;
     const last = samples.at(-1);
-    if (last && sameState(last, sample) && index !== combined.length - 1) continue;
+    if (last && sameHeldState(last, sample) && index !== combined.length - 1) continue;
     samples.push(sample);
   }
   const firstRecent = samples.findIndex(
@@ -920,29 +913,14 @@ export class LedTemporalPresentation {
         ? wall - this.firstRafAfterCommit
         : sinceCommit;
     const cursor = shown.atMicroseconds;
-    let from = 0;
-    let to = target;
-    // Intersect the actual held intervals for the complete LED and Uno vector.
-    // A truncated interval or rapid change cannot qualify a short pulse for a hold.
-    for (const history of [...this.b.values(), ...this.c.values()]) {
-      const { samples } = history;
-      let index = samples.length - 1;
-      while (index >= 0 && samples[index]!.atMicroseconds > cursor) index--;
-      if (index < 0) return false;
-      const held = samples[index]!;
-      let first = index;
-      while (first > 0 && sameState(samples[first - 1]!, held)) first--;
-      from = Math.max(from, history.completeSince, samples[first]!.atMicroseconds);
-      for (let next = index + 1; next < samples.length; next++) {
-        const sample = samples[next]!;
-        if (sample.atMicroseconds > target + FAST_PHASE_MICROSECONDS) break;
-        if (sameState(samples[next - 1]!, sample)) continue;
-        // The successor may end before the next paint. Offer it now if so.
-        if (sample.atMicroseconds > target) return false;
-        to = Math.min(to, sample.atMicroseconds);
-      }
-      if (to - from < 2 * FAST_PHASE_MICROSECONDS || elapsed >= to - from) return false;
-    }
+    const interval = sharedHeldInterval(
+      [...this.b.values(), ...this.c.values()],
+      cursor,
+      target,
+      elapsed,
+    );
+    if (!interval) return false;
+    const { from, to } = interval;
     // Keep the original wall epoch when protecting a late phase's exposure.
     const transitionWall = this.e.w + (to - this.e.m);
     // For the first phase count an inter-frame mount from its reserved refresh.
