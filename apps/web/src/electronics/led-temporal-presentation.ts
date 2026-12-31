@@ -677,6 +677,7 @@ export class LedTemporalPresentation {
     wallMicroseconds: number,
     confirmedIdleUntil?: number,
     measureLayout = false,
+    onShortHold?: () => void,
   ): LedPresentationFrame | null {
     this.measuringLayout = measureLayout;
     this.h++;
@@ -711,8 +712,12 @@ export class LedTemporalPresentation {
       if (
         frame.atMicroseconds === target &&
         this.balanceShortPulse(target, wallMicroseconds, false)
-      )
+      ) {
+        // Keep this refresh for duty balance. A single-refresh pulse can
+        // mount its confirmed successor after paint, before the next RAF.
+        if (this.pulse && this.pulse.duration < 1.5 * FAST_PHASE_MICROSECONDS) onShortHold?.();
         return null;
+      }
       // Do not queue stale frames or suppress a recovered intermediate phase.
       if (
         !this.paintDeferred &&
@@ -925,7 +930,14 @@ export class LedTemporalPresentation {
     const transitionWall = this.e.w + (to - this.e.m);
     // For the first phase count an inter-frame mount from its reserved refresh.
     const first = this.opticalTransitions === 1;
-    const mounted = first ? elapsed : sinceCommit;
+    // A long phase committed between refreshes may start much later on
+    // screen. Protect its actual exposure only for a known idle successor.
+    const reservedLate =
+      idleNextFrame &&
+      missedRefresh &&
+      this.i === this.elapsedAckSlot &&
+      to - from > HISTORY_MICROSECONDS;
+    const mounted = first || reservedLate ? elapsed : sinceCommit;
     // A reserved refresh incurs paint cost but no synchronous mount.
     const slotCost =
       (this.i === this.elapsedAckSlot ? 0 : this.layout.last) + (this.pulse?.paintTail ?? 0);
