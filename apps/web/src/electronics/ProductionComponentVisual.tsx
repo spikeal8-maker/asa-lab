@@ -862,19 +862,21 @@ function OwnerPreparedLedImage({
     return false;
   }, []);
   const requestIsCurrent = useCallback(
-    (request: LedAssetPreparation, owner: string) => {
+    (request: LedAssetPreparation, owner: string, binding: MountedLedAssetBinding) => {
       const live = current.current;
       return (
         live.running &&
         (live.prepared !== undefined || live.committed !== undefined) &&
         live.componentId === owner &&
-        offReady() &&
+        // The binding just checked its own live node, href, load and revision.
+        // Only a different slot needs a second read for the fallback image.
+        ((request.asset === offAsset && bindings.current.get(0) === binding) || offReady()) &&
         [live.prepared, live.committed, live.rollback].some(
           (candidate) => candidate?.token === request.token && candidate.asset === request.asset,
         )
       );
     },
-    [offReady],
+    [offAsset, offReady],
   );
   const currentLeaseSlot = (lease: LedAssetReadiness | undefined): number | undefined => {
     const issuedLease = lease ? issued.current.get(lease.token) : undefined;
@@ -888,13 +890,13 @@ function OwnerPreparedLedImage({
       issuedLease.bindingRevision !== lease.bindingRevision ||
       issuedLease.href !== lease.href ||
       !issuedLease.isCurrent() ||
-      !lease.isCurrent()
+      (issuedLease !== lease && !lease.isCurrent())
     )
       return undefined;
     return slots.find((slot) => {
+      if (slot.asset !== lease.asset) return false;
       const state = bindings.current.get(slot.id)?.state();
       return (
-        slot.asset === lease.asset &&
         state?.asset === lease.asset &&
         state.element === lease.element &&
         state.href === lease.href &&
@@ -944,6 +946,8 @@ function OwnerPreparedLedImage({
         for (const token of reportedErrors.current.keys())
           if (!relevant.some((request) => request.token === token))
             reportedErrors.current.delete(token);
+        let preparedReady = false;
+        let invalidated = false;
         for (const [token, previous] of issued.current) {
           if (
             !relevant.some(
@@ -952,20 +956,30 @@ function OwnerPreparedLedImage({
             !previous.isCurrent()
           ) {
             issued.current.delete(token);
+            invalidated = true;
             live.onReadiness({
               ...previous,
               status: 'invalidated',
               isCurrent: () => false,
               isActive: () => false,
             });
+          } else if (live.prepared?.token === token && live.prepared.asset === previous.asset) {
+            preparedReady = true;
           }
         }
-        if (!live.prepared || !live.running) return;
+        // Reuse only this synchronous check. An invalidation callback may have
+        // changed the DOM, so in that case go through the full lookup again.
+        if (!live.prepared || !live.running || (preparedReady && !invalidated)) return;
         const request = live.prepared;
-        const binding = [...bindings.current.values()].find(
-          (candidate) => candidate.state()?.asset === request.asset,
-        );
-        const state = binding?.state();
+        let binding: MountedLedAssetBinding | undefined;
+        let state: MountedLedBindingState | undefined;
+        for (const candidate of bindings.current.values()) {
+          const value = candidate.state();
+          if (value?.asset !== request.asset) continue;
+          binding = candidate;
+          state = value;
+          break;
+        }
         if (!binding || !state) return;
         if (state.failed) {
           const previous = reportedErrors.current.get(request.token);
@@ -995,11 +1009,13 @@ function OwnerPreparedLedImage({
           previous.isCurrent()
         )
           return;
-        const lease: LedAssetReadiness | null = binding.lease(
+        const ownerBinding = binding;
+        const lease: LedAssetReadiness | null = ownerBinding.lease(
           request,
           live.componentId,
           () =>
-            issued.current.get(request.token) === lease && requestIsCurrent(request, componentId),
+            issued.current.get(request.token) === lease &&
+            requestIsCurrent(request, componentId, ownerBinding),
           isResident,
         );
         if (!lease) return;
