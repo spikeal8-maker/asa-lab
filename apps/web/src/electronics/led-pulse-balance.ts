@@ -21,6 +21,46 @@ export function heldValue(sample: HeldPresentationSample): number {
   return 'voltage' in sample ? sample.voltage : sample.brightness;
 }
 
+export function sameHeldState(left: HeldPresentationSample, right: HeldPresentationSample) {
+  return (
+    heldValue(left) === heldValue(right) &&
+    ('current' in left ? left.current : undefined) ===
+      ('current' in right ? right.current : undefined)
+  );
+}
+
+// Intersect the actual held intervals for the complete LED and Uno vector.
+// A truncated interval or rapid change cannot qualify a short pulse for a hold.
+export function sharedHeldInterval(
+  histories: readonly HeldHistory<HeldPresentationSample>[],
+  cursor: number,
+  target: number,
+  elapsed: number,
+): { from: number; to: number } | null {
+  let from = 0;
+  let to = target;
+  for (const history of histories) {
+    const { samples } = history;
+    let index = samples.length - 1;
+    while (index >= 0 && samples[index]!.atMicroseconds > cursor) index--;
+    if (index < 0) return null;
+    const held = samples[index]!;
+    let first = index;
+    while (first > 0 && sameHeldState(samples[first - 1]!, held)) first--;
+    from = Math.max(from, history.completeSince, samples[first]!.atMicroseconds);
+    for (let next = index + 1; next < samples.length; next++) {
+      const sample = samples[next]!;
+      if (sample.atMicroseconds > target + FAST_PHASE_MICROSECONDS) break;
+      if (sameHeldState(samples[next - 1]!, sample)) continue;
+      // The successor may end before the next paint. Offer it now if so.
+      if (sample.atMicroseconds > target) return null;
+      to = Math.min(to, sample.atMicroseconds);
+    }
+    if (to - from < 2 * FAST_PHASE_MICROSECONDS || elapsed >= to - from) return null;
+  }
+  return { from, to };
+}
+
 function opticalLevel(sample: HeldPresentationSample): number {
   return 'voltage' in sample
     ? Number(sample.voltage >= ARDUINO_INDICATOR_ON_VOLTS)

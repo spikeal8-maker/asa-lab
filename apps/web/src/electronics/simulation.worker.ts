@@ -8,12 +8,13 @@ import {
 import {
   ELECTRONICS_SIMULATION_ENGINE_REVISION,
   ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
-  type ElectronicsSimulationWorkerMessage,
+  liveDocumentReceiver,
+  type DocumentMessage,
   type ElectronicsSimulationWorkerResponse,
 } from './simulation-worker-protocol';
 
 interface ElectronicsSimulationWorkerScope {
-  onmessage: ((event: MessageEvent<ElectronicsSimulationWorkerMessage>) => void) | null;
+  onmessage: ((event: MessageEvent<DocumentMessage>) => void) | null;
   postMessage(message: ElectronicsSimulationWorkerResponse): void;
 }
 
@@ -42,9 +43,10 @@ function releasePreparedWake() {
   preparedWake = undefined;
 }
 
+const receive = liveDocumentReceiver();
 scope.onmessage = (event): void => {
-  const request = event.data;
   try {
+    const request = receive(event.data);
     if (request.kind === 'discard-preparation') {
       if (
         templateOwner &&
@@ -140,6 +142,7 @@ scope.onmessage = (event): void => {
         scope.postMessage(response);
     });
   } catch (error) {
+    const request = event.data;
     releasePreparedWake();
     if (request.kind === 'prepare-advance' || request.kind === 'discard-preparation') return;
     disposeTemplateOwner();

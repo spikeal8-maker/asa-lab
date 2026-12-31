@@ -1005,6 +1005,13 @@ function useWorkbenchCore(
       }
     };
     const readLayoutClock = () => Math.round(window.performance.now() * 1000);
+    const requestAfterHeldRefresh = () => {
+      if (!currentSession() || simulationPacing.explicit || !opticsIdle || !displayed) return;
+      // A witness for the preceding refresh cannot prove this extra slot.
+      // Use the ordinary post-render retry, which rechecks the live vector.
+      nativeOpticalPresentation.clearRenderWitness();
+      elapsedWaitingForWitness = true;
+    };
     const presentLeds = () => {
       if (!currentSession()) return;
       animationFrame = window.requestAnimationFrame(presentLeds);
@@ -1017,6 +1024,7 @@ function useWorkbenchCore(
           wallMicroseconds,
           controller?.confirmedIdleUntilMicroseconds,
           true,
+          requestAfterHeldRefresh,
         );
         observeReanchor();
         if (!frame && ledPresentation.displayedFrame === null) {

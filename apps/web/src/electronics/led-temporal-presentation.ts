@@ -5,7 +5,8 @@ import {
   earliestHeldChange,
   fastCycleBrightness,
   filledOpticalPhase,
-  heldValue,
+  sameHeldState,
+  sharedHeldInterval,
   holdsVisibleValue,
   needsExposureSlot,
   sampleShortPulse,
@@ -92,14 +93,6 @@ export function sameOpticalFrame(left: LedPresentationFrame, right: LedPresentat
     ) &&
     left.arduinoLStates.size === right.arduinoLStates.size &&
     [...left.arduinoLStates].every(([id, value]) => right.arduinoLStates.get(id) === value)
-  );
-}
-
-function sameState(left: HeldPresentationSample, right: HeldPresentationSample) {
-  return (
-    heldValue(left) === heldValue(right) &&
-    ('current' in left ? left.current : undefined) ===
-      ('current' in right ? right.current : undefined)
   );
 }
 
@@ -201,7 +194,7 @@ function retainHistory<T extends HeldPresentationSample>(
   const continuous =
     !component.truncated &&
     previousEnd?.atMicroseconds === first.atMicroseconds &&
-    sameState(previousEnd, first);
+    sameHeldState(previousEnd, first);
   const combined = continuous
     ? [...previous!.samples.slice(0, -1), ...component.samples]
     : [...component.samples];
@@ -209,7 +202,7 @@ function retainHistory<T extends HeldPresentationSample>(
   for (let index = 0; index < combined.length; index++) {
     const sample = combined[index]!;
     const last = samples.at(-1);
-    if (last && sameState(last, sample) && index !== combined.length - 1) continue;
+    if (last && sameHeldState(last, sample) && index !== combined.length - 1) continue;
     samples.push(sample);
   }
   const firstRecent = samples.findIndex(
@@ -684,6 +677,7 @@ export class LedTemporalPresentation {
     wallMicroseconds: number,
     confirmedIdleUntil?: number,
     measureLayout = false,
+    onShortHold?: () => void,
   ): LedPresentationFrame | null {
     this.measuringLayout = measureLayout;
     this.h++;
@@ -718,8 +712,12 @@ export class LedTemporalPresentation {
       if (
         frame.atMicroseconds === target &&
         this.balanceShortPulse(target, wallMicroseconds, false)
-      )
+      ) {
+        // Keep this refresh for duty balance. A single-refresh pulse can
+        // mount its confirmed successor after paint, before the next RAF.
+        if (this.pulse && this.pulse.duration < 1.5 * FAST_PHASE_MICROSECONDS) onShortHold?.();
         return null;
+      }
       // Do not queue stale frames or suppress a recovered intermediate phase.
       if (
         !this.paintDeferred &&
@@ -920,34 +918,26 @@ export class LedTemporalPresentation {
         ? wall - this.firstRafAfterCommit
         : sinceCommit;
     const cursor = shown.atMicroseconds;
-    let from = 0;
-    let to = target;
-    // Intersect the actual held intervals for the complete LED and Uno vector.
-    // A truncated interval or rapid change cannot qualify a short pulse for a hold.
-    for (const history of [...this.b.values(), ...this.c.values()]) {
-      const { samples } = history;
-      let index = samples.length - 1;
-      while (index >= 0 && samples[index]!.atMicroseconds > cursor) index--;
-      if (index < 0) return false;
-      const held = samples[index]!;
-      let first = index;
-      while (first > 0 && sameState(samples[first - 1]!, held)) first--;
-      from = Math.max(from, history.completeSince, samples[first]!.atMicroseconds);
-      for (let next = index + 1; next < samples.length; next++) {
-        const sample = samples[next]!;
-        if (sample.atMicroseconds > target + FAST_PHASE_MICROSECONDS) break;
-        if (sameState(samples[next - 1]!, sample)) continue;
-        // The successor may end before the next paint. Offer it now if so.
-        if (sample.atMicroseconds > target) return false;
-        to = Math.min(to, sample.atMicroseconds);
-      }
-      if (to - from < 2 * FAST_PHASE_MICROSECONDS || elapsed >= to - from) return false;
-    }
+    const interval = sharedHeldInterval(
+      [...this.b.values(), ...this.c.values()],
+      cursor,
+      target,
+      elapsed,
+    );
+    if (!interval) return false;
+    const { from, to } = interval;
     // Keep the original wall epoch when protecting a late phase's exposure.
     const transitionWall = this.e.w + (to - this.e.m);
     // For the first phase count an inter-frame mount from its reserved refresh.
     const first = this.opticalTransitions === 1;
-    const mounted = first ? elapsed : sinceCommit;
+    // A long phase committed between refreshes may start much later on
+    // screen. Protect its actual exposure only for a known idle successor.
+    const reservedLate =
+      idleNextFrame &&
+      missedRefresh &&
+      this.i === this.elapsedAckSlot &&
+      to - from > HISTORY_MICROSECONDS;
+    const mounted = first || reservedLate ? elapsed : sinceCommit;
     // A reserved refresh incurs paint cost but no synchronous mount.
     const slotCost =
       (this.i === this.elapsedAckSlot ? 0 : this.layout.last) + (this.pulse?.paintTail ?? 0);
@@ -957,6 +947,22 @@ export class LedTemporalPresentation {
       this.i !== this.elapsedAckSlot &&
       this.pulse?.paintTail !== undefined;
     const lateBy = wall - transitionWall;
+    // Two closely spaced refreshes can follow a late mount. Counting the
+    // unobserved part of that mount as visible clips a full held phase. Allow
+    // just one more refresh, only with a known idle successor and spare time.
+    if (
+      idleNextFrame &&
+      this.h === this.i + 2 &&
+      this.firstRafAfterCommit !== null &&
+      wall - this.firstRafAfterCommit < FAST_PHASE_MICROSECONDS &&
+      to - from >= 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
+      sinceCommit < 2 * FAST_PHASE_MICROSECONDS &&
+      this.distinctCommitWallMicroseconds - (this.e.w + from - this.e.m) >
+        2 * FAST_PHASE_MICROSECONDS &&
+      lateBy >= 0 &&
+      lateBy + slotCost < FAST_PHASE_MICROSECONDS
+    )
+      return true;
     // When the first visible edge missed a refresh, recovering the entire
     // delay at once can clip both the next phase and its period. Spend at
     // most one slot and only when the successor is known to outlast it.

@@ -53,15 +53,25 @@ function SimulationTime({
 }: {
   readonly port: ElectronicsWorkbenchController['nativeOpticalPresentation'];
 }) {
-  const microseconds = useSyncExternalStore(port.subscribeClock, port.readClock, port.readClock);
+  const time = useRef<HTMLSpanElement>(null);
+  const readSeconds = () => Math.floor(port.readClock() / 1_000_000);
+  const seconds = useSyncExternalStore(port.subscribeClock, readSeconds, readSeconds);
+  // Keep the precise committed time observable without a synchronous React
+  // commit in every optical frame. Only the displayed second needs a render.
+  useLayoutEffect(() => {
+    const element = time.current;
+    if (!element) return;
+    const update = () => {
+      element.dataset.timeMs = String(port.readClock() / 1000);
+    };
+    const unsubscribe = port.subscribeClock(update);
+    update();
+    return unsubscribe;
+  }, [port]);
   return (
-    <span
-      className="workbench-simulation-time"
-      aria-label="Время моделирования"
-      data-time-ms={microseconds / 1000}
-    >
+    <span className="workbench-simulation-time" aria-label="Время моделирования" ref={time}>
       <span className="workbench-simulation-time-prefix">Время моделирования: </span>
-      {formatSimulationTime(microseconds / 1_000_000)}
+      {formatSimulationTime(seconds)}
     </span>
   );
 }
