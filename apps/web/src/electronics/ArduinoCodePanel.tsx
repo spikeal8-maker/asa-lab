@@ -128,7 +128,7 @@ function initialArduinoAutocomplete(): boolean {
 }
 
 function responsiveFlyoutScale(flyoutWidth: number, userScale: number): number {
-  const fittedBase = Math.min(0.75, Math.max(0.45, (0.675 * flyoutWidth) / 330));
+  const fittedBase = Math.min(0.75, Math.max(0.45, (flyoutWidth - 20) / 455));
   return Math.min(1.18, Math.max(0.42, fittedBase * ARDUINO_PALETTE_VISUAL_BASELINE * userScale));
 }
 
@@ -275,6 +275,35 @@ function highlightedLine(tokens: readonly ArduinoSourceToken[], lineIndex: numbe
   );
 }
 
+// Before the first caret movement, a statement belongs inside the sketch.
+// Ignore braces in comments, literals and preprocessor lines.
+function firstExamplePosition(source: string, snippet: string): number {
+  if (/^\s*(?:#|void\s+\w+\s*\()/.test(snippet)) return 0;
+  const sketch = tokenizeArduinoSource(source)
+    .map((line) =>
+      line
+        .map((token) =>
+          ['string', 'comment', 'preprocessor'].includes(token.kind)
+            ? ' '.repeat(token.text.length)
+            : token.text,
+        )
+        .join(''),
+    )
+    .join('\n');
+  const setup = /^\s*(?:pinMode|Serial\.begin|servo\.attach|Timer1\.initialize)\s*\(/.test(snippet);
+  const target = setup
+    ? /\bvoid\s+setup\s*\(\s*(?:void)?\s*\)\s*\{/
+    : /\bvoid\s+loop\s*\(\s*(?:void)?\s*\)\s*\{/;
+  const start = target.exec(sketch);
+  if (!start) return source.length;
+  let depth = 1;
+  for (let i = start.index + start[0].length; i < sketch.length; i++) {
+    if (sketch[i] === '{') depth++;
+    if (sketch[i] === '}' && --depth === 0) return i;
+  }
+  return source.length;
+}
+
 function ArduinoSourceEditor({
   source,
   readOnly,
@@ -282,7 +311,7 @@ function ArduinoSourceEditor({
   completionEnabled,
   diagnosticsOpen,
   onChange,
-  onCursorChange,
+  insertExampleRef,
   onDiagnosticsOpenChange,
 }: {
   source: string;
@@ -291,7 +320,7 @@ function ArduinoSourceEditor({
   completionEnabled: boolean;
   diagnosticsOpen: boolean;
   onChange: (source: string) => void;
-  onCursorChange: (position: number) => void;
+  insertExampleRef: Ref<(snippet: string) => void>;
   onDiagnosticsOpenChange: (open: boolean) => void;
 }): JSX.Element {
   const editorRef = useRef<HTMLDivElement>(null);
@@ -339,10 +368,11 @@ function ArduinoSourceEditor({
   const cursorColumn = beforeCursor.length - (beforeCursor.lastIndexOf('\n') + 1);
   const editorWidth = editorRef.current?.clientWidth ?? 600;
   const editorHeight = editorRef.current?.clientHeight ?? 400;
-  const suggestionWidth = Math.min(680, Math.max(280, editorWidth - 64));
+  const inset = editorWidth < 480 ? 6 : 52;
+  const suggestionWidth = Math.min(680, Math.max(0, editorWidth - inset - 8));
   const suggestionPosition = {
     left: Math.max(
-      52,
+      inset,
       Math.min(
         editorWidth - suggestionWidth - 8,
         56 + cursorColumn * fontSize * 0.61 - scroll.left,
@@ -359,9 +389,10 @@ function ArduinoSourceEditor({
 
   useEffect(() => setCompletionDismissed(false), [completionEnabled]);
 
+  const positioned = useRef(false);
   function updateCursor(position: number): void {
     setCursor(position);
-    onCursorChange(position);
+    positioned.current = true;
   }
 
   function syncScroll(target: HTMLTextAreaElement): void {
@@ -400,6 +431,13 @@ function ArduinoSourceEditor({
   function applySnippet(snippet: string, position: number): void {
     applyInsertion(insertArduinoSnippet(source, snippet, position));
   }
+
+  useImperativeHandle(insertExampleRef, () => (snippet: string) => {
+    if (readOnly) return;
+    const at = positioned.current ? cursor : firstExamplePosition(source, snippet);
+    setCompletionDismissed(true);
+    applySnippet(snippet, at);
+  });
 
   function acceptsArduinoSnippet(event: DragEvent<HTMLTextAreaElement>): boolean {
     return !readOnly && Array.from(event.dataTransfer.types).includes(ARDUINO_SNIPPET_MIME);
@@ -675,12 +713,24 @@ export function ArduinoCodePanel({
   const [boardId, setBoardId] = useState(() => preferredBoard?.id ?? boards[0]?.id ?? '');
   const selectedBoard = boards.find((board) => board.id === boardId) ?? boards[0];
   const [preferredFlyoutWidth, setPreferredFlyoutWidth] = useState(initialArduinoFlyoutWidth);
-  const flyoutWidth = clampArduinoFlyoutWidth(preferredFlyoutWidth, drawerWidth);
+  // A bottom sheet and the combined view can be narrower than the saved drawer.
+  const [blockHost, setBlockHost] = useState<HTMLDivElement | null>(null);
+  const [blockWidth, setBlockWidth] = useState<number>();
+  useEffect(() => {
+    if (!blockHost) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width > 0) setBlockWidth(Math.round(entry.contentRect.width));
+    });
+    observer.observe(blockHost);
+    return () => observer.disconnect();
+  }, [blockHost]);
+  const available = blockWidth ?? Math.min(window.innerWidth, drawerWidth);
+  const flyoutWidth =
+    collapsiblePalette && available < 580
+      ? Math.max(ARDUINO_FLYOUT_MIN_WIDTH, Math.min(available - 68, 288, preferredFlyoutWidth))
+      : clampArduinoFlyoutWidth(preferredFlyoutWidth, available);
   const [paletteVisible, setPaletteVisible] = useState<boolean | null>(null);
-  const showPalette =
-    !collapsiblePalette ||
-    (paletteVisible ??
-      (drawerWidth >= 680 || !selectedBoard?.stateProperties?.['arduinoWorkspace']));
+  const showPalette = !collapsiblePalette || (paletteVisible ?? available >= 600);
   const [paletteScale, setPaletteScale] = useState(initialArduinoPaletteScale);
   const effectivePaletteScale = responsiveFlyoutScale(flyoutWidth, paletteScale);
   const [program, setProgram] = useState<ArduinoProgramState>(() =>
@@ -708,7 +758,7 @@ export function ArduinoCodePanel({
     }),
     [revealProgramStart],
   );
-  const sourceCursorRef = useRef(program.source.length);
+  const insertExampleRef = useRef<((snippet: string) => void) | null>(null);
   const [category, setCategory] = useState<ArduinoBlockCategory>('output');
   const [fontSize, setFontSize] = useState(initialArduinoFontSize);
   const [autocompleteEnabled, setAutocompleteEnabled] = useState(initialArduinoAutocomplete);
@@ -767,7 +817,6 @@ export function ArduinoCodePanel({
     pendingReveal.current = null;
     const nextProgram = readArduinoProgramState(board.stateProperties);
     programRef.current = nextProgram;
-    sourceCursorRef.current = nextProgram.source.length;
     setProgram(nextProgram);
     setBoardId(board.id);
     setPendingMode(null);
@@ -960,13 +1009,7 @@ export function ArduinoCodePanel({
   }
 
   function appendCommandSnippet(snippet: string): void {
-    const insertion = insertArduinoSnippet(
-      programRef.current.source,
-      snippet,
-      sourceCursorRef.current,
-    );
-    sourceCursorRef.current = insertion.cursor;
-    updateProgram({ source: insertion.source });
+    insertExampleRef.current?.(snippet);
   }
 
   const blockStatus = loadFailed ? (
@@ -1188,6 +1231,7 @@ export function ArduinoCodePanel({
         {program.mode !== 'text' && ScratchWorkspace && selectedBoard.id === boardId ? (
           <div
             className="arduino-block-editor"
+            ref={setBlockHost}
             data-palette={collapsiblePalette ? (showPalette ? 'open' : 'closed') : undefined}
           >
             <HorizontalResizeHandle
@@ -1216,6 +1260,9 @@ export function ArduinoCodePanel({
               onLayoutReady={() => {
                 if (pendingReveal.current === boardId) revealProgramStart();
               }}
+              onPaletteDrag={
+                collapsiblePalette && available < 580 ? () => setPaletteVisible(false) : undefined
+              }
               category={category}
               flyoutWidth={showPalette ? flyoutWidth : 0}
               paletteScale={effectivePaletteScale}
@@ -1282,9 +1329,7 @@ export function ArduinoCodePanel({
             completionEnabled={autocompleteEnabled}
             diagnosticsOpen={diagnosticsOpen}
             onChange={(source) => updateProgram({ source })}
-            onCursorChange={(position) => {
-              sourceCursorRef.current = position;
-            }}
+            insertExampleRef={insertExampleRef}
             onDiagnosticsOpenChange={setDiagnosticsOpen}
           />
         ) : null}

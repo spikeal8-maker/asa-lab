@@ -78,6 +78,167 @@ await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ headless: true });
 const receipts = [];
 let activePage;
+
+async function checkBlockCopy(page) {
+  // Start with two connected commands and their editable shadow inputs.
+  await page.evaluate(() => {
+    const { S, A } = window.fixture;
+    const w = S.common.getMainWorkspace();
+    const loop = w.getBlockById('loop');
+    const first = w.newBlock('asa_wait', 'copy-first');
+    const last = w.newBlock('asa_wait', 'copy-last');
+    for (const b of [first, last]) {
+      b.initSvg();
+      b.setFieldValue('MILLISECONDS', 'UNIT');
+    }
+    loop.getInput('DO').connection.connect(first.previousConnection);
+    first.nextConnection.connect(last.previousConnection);
+    A.applyArduinoBlockDefaults(w);
+    first.getInputTargetBlock('TIME').setFieldValue('37', 'VALUE');
+    last.getInputTargetBlock('TIME').setFieldValue('81', 'VALUE');
+    loop.render();
+    const p = loop.getRelativeToSurfaceXY();
+    w.scroll(520 - p.x * w.scale, 70 - p.y * w.scale);
+  });
+  // Blockly dispatches edits in a task after its animation frame.
+  const settle = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          window.requestAnimationFrame(() =>
+            window.setTimeout(() => window.requestAnimationFrame(resolve), 0),
+          ),
+        ),
+    );
+  await settle();
+  const before = await page.evaluate(() => {
+    const { S } = window.fixture;
+    const w = S.common.getMainWorkspace();
+    w.clearUndo();
+    window.fixture.beforeCopy = window.latest;
+    return window.latest;
+  });
+  assert.match(before.source, /delay\(37\);\s+delay\(81\);/);
+  const begin = async () => {
+    const start = await page.evaluate(() => {
+      const w = window.fixture.S.common.getMainWorkspace();
+      const m = w.getBlockById('copy-first').getSvgRoot().getScreenCTM();
+      return { x: m.e + 10, y: m.f + 14 };
+    });
+    await page.mouse.click(start.x, start.y, { button: 'right' });
+    await page.getByRole('menuitem', { name: /^Копировать 2 блок(?:а|ов)$/ }).click();
+    await page.waitForFunction(() => window.fixture.S.common.getMainWorkspace().isDragging());
+  };
+  const move = async (x, y) => {
+    await page.mouse.move(x, y, { steps: 6 });
+    const preview = await page.evaluate(() => {
+      const w = window.fixture.S.common.getMainWorkspace();
+      const b = w.getTopBlocks(false).find((b) => b.type === 'asa_wait' && !b.isInsertionMarker());
+      const matrix = b.getSvgRoot().getScreenCTM();
+      return {
+        x: matrix.e,
+        y: matrix.f,
+        id: b.id,
+        next: b.getNextBlock()?.id,
+        input: b.getInputTargetBlock('TIME')?.id,
+        originalInput: w.getBlockById('copy-first').getInputTargetBlock('TIME').id,
+        published: window.latest !== window.fixture.beforeCopy,
+      };
+    });
+    assert.ok(Math.hypot(preview.x - x, preview.y - y) < 30, JSON.stringify(preview));
+    assert.notEqual(preview.id, 'copy-first');
+    assert.ok(preview.next && preview.next !== 'copy-last');
+    assert.ok(preview.input && preview.input !== preview.originalInput);
+    assert.equal(preview.published, false);
+    return preview;
+  };
+  await begin();
+  const carried = await move(980, 160);
+  assert.equal((await move(850, 330)).id, carried.id);
+  await page.keyboard.press('Escape');
+  await settle();
+  const state = () =>
+    page.evaluate(() => {
+      const { S } = window.fixture;
+      const w = S.common.getMainWorkspace();
+      return {
+        saved: window.latest,
+        unchanged: window.latest === window.fixture.beforeCopy,
+        actual: S.serialization.workspaces.save(w),
+        undo: w.getUndoStack().length,
+        dragging: w.isDragging(),
+        connected: w.getBlockById('copy-last').getNextBlock()?.id,
+      };
+    });
+  const cancelled = await state();
+  assert.equal(cancelled.dragging, false);
+  assert.equal(cancelled.unchanged, true);
+  assert.equal(cancelled.undo, 0);
+  assert.deepEqual(cancelled.actual, JSON.parse(before.state));
+
+  await begin();
+  const stack = await move(880, 270);
+  // Use the real rendered connector positions, including viewport zoom and scroll.
+  const drop = await page.evaluate((id) => {
+    const w = window.fixture.S.common.getMainWorkspace();
+    const connector = (block, connection) => {
+      const point = w.getParentSvg().createSVGPoint();
+      Object.assign(point, {
+        x: connection.getOffsetInBlock().x,
+        y: connection.getOffsetInBlock().y,
+      });
+      return point.matrixTransform(block.getSvgRoot().getScreenCTM());
+    };
+    const tail = w.getBlockById('copy-last');
+    const copy = w.getBlockById(id);
+    const target = connector(tail, tail.nextConnection);
+    const origin = connector(copy, copy.previousConnection);
+    return { x: 880 + target.x - origin.x, y: 270 + target.y - origin.y };
+  }, stack.id);
+  await page.mouse.move(drop.x, drop.y, { steps: 10 });
+  await page.mouse.click(drop.x, drop.y);
+  await settle();
+  const placed = await state();
+  assert.equal(placed.dragging, false);
+  assert.equal(placed.connected, stack.id);
+  assert.deepEqual(placed.actual, JSON.parse(placed.saved.state));
+  assert.deepEqual(placed.saved.source.match(/delay\(\d+\);/g), [
+    'delay(37);',
+    'delay(81);',
+    'delay(37);',
+    'delay(81);',
+  ]);
+  await page.keyboard.press('Control+z');
+  await settle();
+  const undone = await state();
+  assert.deepEqual(undone.actual, JSON.parse(before.state));
+  assert.equal(undone.saved.source, before.source);
+  assert.deepEqual(JSON.parse(undone.saved.state), JSON.parse(before.state));
+  assert.equal(undone.undo, 0);
+
+  // Cancelling while the snap preview is active must preserve the redo stack.
+  await page.evaluate(() => {
+    window.fixture.beforeCopy = window.latest;
+  });
+  await begin();
+  await move(880, 270);
+  await page.mouse.move(drop.x, drop.y, { steps: 6 });
+  await page.keyboard.press('Escape');
+  await settle();
+  const afterCancel = await state();
+  assert.equal(afterCancel.unchanged, true);
+  assert.deepEqual(afterCancel.actual, undone.actual);
+  assert.equal(afterCancel.undo, 0);
+  await page.keyboard.press('Control+Shift+z');
+  await settle();
+  const redone = await state();
+  assert.deepEqual(redone.actual, placed.actual);
+  assert.equal(redone.saved.source, placed.saved.source);
+  console.log(
+    'PASS Scratch stack copy follows pointer, Escape preserves draft and redo, click snaps, Ctrl+Z restores both commands',
+  );
+}
+
 try {
   if (!process.argv.includes('--commands-before')) {
     const phone = await browser.newPage({
@@ -140,6 +301,45 @@ try {
     assert.equal(await control.getAttribute('aria-selected'), 'true');
     assert.deepEqual(await program(), before);
     console.log('PASS saved blocks: loading frame and palette preserve category and program');
+    await phone.getByRole('tab', { name: 'Выход' }).tap();
+    await usable('asa_analog_write');
+    const pwm = await phone.evaluate(() => {
+      const w = window.fixture.S.common.getMainWorkspace();
+      const f = w.getFlyout().getWorkspace();
+      const b = f.getTopBlocks(true).find((block) => block.type === 'asa_analog_write');
+      const r = b.getSvgRoot().getBoundingClientRect();
+      return {
+        x: r.left + 19,
+        y: r.top + 16,
+        scale: w.scale,
+        outer: !!w.getBlockById('loop').nextConnection,
+      };
+    });
+    assert.ok(pwm.scale >= 0.75);
+    assert.equal(pwm.outer, false);
+    await phone.touchscreen.tap(pwm.x, pwm.y);
+    assert.match(await phone.locator('.arduino-block-hint').innerText(), /ШИМ.*D3.*D11/);
+    assert.deepEqual(await program(), before);
+    const touch = await phone.context().newCDPSession(phone);
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: pwm.x, y: pwm.y }],
+    });
+    for (let i = 1; i <= 9; i++) {
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: pwm.x + i * 16, y: pwm.y + i * 5 }],
+      });
+    }
+    await show.waitFor();
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await touch.detach();
+    await phone.waitForFunction(() => {
+      const w = window.fixture.S.common.getMainWorkspace();
+      return !w.isDragging() && w.getBlocksByType('asa_analog_write', false).length === 1;
+    });
+    assert.equal(await show.getAttribute('aria-expanded'), 'false');
+    console.log('PASS touch: inspect PWM, drag onto program, palette closes');
     await phone.close();
   }
   if (process.argv.includes('--commands-before')) {
@@ -189,11 +389,27 @@ try {
       await page.evaluate(() => window.fixture.mountPanel());
       const editor = page.getByRole('textbox', { name: 'Код Arduino C++' });
       const original = await editor.inputValue();
+      await page.locator('.arduino-commands-button').click();
+      await page.getByRole('searchbox', { name: 'Поиск команды Arduino' }).fill('digitalWrite');
+      await page
+        .locator('.arduino-command-drag')
+        .filter({ hasText: 'digitalWrite(' })
+        .first()
+        .click();
+      assert.match(await editor.inputValue(), /void loop\(\)\{[^}]*digitalWrite\(13, HIGH\);\s*\}/);
+      assert.ok(await editor.evaluate((e) => document.activeElement === e));
+      await page.getByRole('searchbox', { name: 'Поиск команды Arduino' }).clear();
+      await page.getByRole('button', { name: 'Закрыть справочник команд' }).click();
       for (const attribute of ['autocorrect', 'autocapitalize', 'autocomplete'])
         assert.equal(await editor.getAttribute(attribute), 'off');
       await editor.fill('dela');
       await editor.press('End');
       await page.getByRole('listbox', { name: 'Подсказки Arduino' }).waitFor();
+      const suggestion = await page.locator('.arduino-code-suggestions').boundingBox();
+      const bounds = await page.locator('.arduino-source-editor').boundingBox();
+      assert.ok(
+        suggestion.x >= bounds.x && suggestion.x + suggestion.width <= bounds.x + bounds.width + 1,
+      );
       for (const ime of [
         { isComposing: true, keyCode: 13 },
         { isComposing: false, keyCode: 229 },
@@ -348,6 +564,10 @@ try {
       // receives the tap just below the categories before and after hiding.
       const workspace = mixed.getByTestId('arduino-block-workspace');
       await workspace.locator('.blocklySvg').first().waitFor({ state: 'attached' });
+      const paletteButton = mixed.locator('.arduino-palette-toggle');
+      if ((await paletteButton.getAttribute('aria-expanded')) === 'false')
+        await paletteButton.click();
+      await mixed.locator('.arduino-block-categories').waitFor({ state: 'visible' });
       const hitsPalette = () =>
         workspace.evaluate((host) => {
           const { left, top } = host.getBoundingClientRect();
@@ -537,6 +757,7 @@ try {
       receipts.push({ width, zoom, mobile, category, scale, before, after, scrollbarTop });
     }
 
+    if (!mobile && width === 1440) await checkBlockCopy(page);
     const rgb = await page.evaluate(() => {
       const { S, A } = window.fixture,
         w = S.common.getMainWorkspace();

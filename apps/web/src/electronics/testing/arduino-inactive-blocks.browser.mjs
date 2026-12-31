@@ -171,10 +171,15 @@ try {
           .sort(),
         undo: w.getUndoStack().length,
         publishes: window.publishes,
-        orphan: w.getBlockById('detached-lcd').getSvgRoot().style.opacity,
+        alpha: window.getComputedStyle(w.getBlockById('detached-lcd').getSvgRoot()).opacity,
+        orphan: w
+          .getBlockById('detached-lcd')
+          .getSvgRoot()
+          .classList.contains('arduino-block-inactive'),
       };
     });
-    assert.equal(initial.orphan, '0.45');
+    assert.equal(initial.orphan, true);
+    assert.equal(initial.alpha, '1');
     assert.equal(initial.undo, 0);
     assert.ok(!initial.source.includes('LiquidCrystal'));
     for (const id of [
@@ -233,15 +238,17 @@ try {
         const w = window.fixture.S.common.getMainWorkspace(),
           b = w.getBlockById(id);
         return {
-          opacity: b.getSvgRoot().style.opacity,
+          inactive: b.getSvgRoot().classList.contains('arduino-block-inactive'),
           parent: b.getParent()?.id ?? null,
           dragging: b.getSvgRoot().classList.contains('blocklyDragging'),
           fill: b.getSvgRoot().querySelector('.blocklyPath').getAttribute('fill'),
-          descendants: b.getDescendants(false).map((child) => child.getSvgRoot().style.opacity),
+          descendants: b
+            .getDescendants(false)
+            .map((child) => child.getSvgRoot().classList.contains('arduino-block-inactive')),
         };
       }, id);
       assert.equal(during.fill, point.fill, 'drag preserves capability color');
-      assert.ok(during.descendants.every((opacity) => opacity !== '0.45'));
+      assert.ok(during.descendants.every((inactive) => inactive !== true));
       await page.screenshot({
         path: resolve(output, `${width}-${id}-${touch ? 'touch' : 'mouse'}-drag.png`),
       });
@@ -265,10 +272,12 @@ try {
       const b = w
         .getAllBlocks(false)
         .find((b) => b.getSvgRoot()?.classList.contains('blocklyDragging'));
-      return b ? { id: b.id, opacity: b.getSvgRoot().style.opacity } : null;
+      return b
+        ? { id: b.id, inactive: b.getSvgRoot().classList.contains('arduino-block-inactive') }
+        : null;
     });
     assert.ok(paletteDrag, 'palette creates a native dragged block');
-    assert.equal(paletteDrag.opacity, '');
+    assert.equal(paletteDrag.inactive, false);
     await page.mouse.up();
     await page.waitForTimeout(250);
     await page.click('#undo');
@@ -287,15 +296,17 @@ try {
     const nativeDrag = await drag('repeat', 50, 160);
     console.log('native drag', width, nativeDrag);
     assert.equal(nativeDrag.parent, null);
-    assert.equal(nativeDrag.opacity, '');
+    assert.equal(nativeDrag.inactive, false);
     assert.equal(nativeDrag.dragging, true);
     assert.equal(
-      await page.evaluate(
-        () =>
-          window.fixture.S.common.getMainWorkspace().getBlockById('repeat').getSvgRoot().style
-            .opacity,
+      await page.evaluate(() =>
+        window.fixture.S.common
+          .getMainWorkspace()
+          .getBlockById('repeat')
+          .getSvgRoot()
+          .classList.contains('arduino-block-inactive'),
       ),
-      '0.45',
+      true,
     );
     await drag('repeat', -50, -160);
     await page.waitForFunction((source) => window.latest.source === source, initial.source);
@@ -307,7 +318,7 @@ try {
     );
     const nestedDrag = await drag('print', 60, 100);
     assert.equal(nestedDrag.dragging, true);
-    assert.equal(nestedDrag.opacity, '');
+    assert.equal(nestedDrag.inactive, false);
     await page.click('#undo');
     await page.waitForFunction((source) => window.latest.source === source, initial.source);
     await page.evaluate(() => {
@@ -318,14 +329,16 @@ try {
     });
     const inactiveDrag = await drag('detached-lcd', 35, 45, true);
     assert.equal(inactiveDrag.dragging, true);
-    assert.equal(inactiveDrag.opacity, '');
+    assert.equal(inactiveDrag.inactive, false);
     assert.equal(
-      await page.evaluate(
-        () =>
-          window.fixture.S.common.getMainWorkspace().getBlockById('detached-lcd').getSvgRoot().style
-            .opacity,
+      await page.evaluate(() =>
+        window.fixture.S.common
+          .getMainWorkspace()
+          .getBlockById('detached-lcd')
+          .getSvgRoot()
+          .classList.contains('arduino-block-inactive'),
       ),
-      '0.45',
+      true,
     );
     await page.evaluate(() => window.fixture.S.common.getMainWorkspace().clearUndo());
     await page.evaluate(() => {
@@ -342,8 +355,8 @@ try {
         b = w.getBlockById('repeat');
       return {
         source: window.latest.source,
-        root: b.getSvgRoot().style.opacity,
-        child: w.getBlockById('print').getSvgRoot().style.opacity,
+        root: b.getSvgRoot().classList.contains('arduino-block-inactive'),
+        child: w.getBlockById('print').getSvgRoot().classList.contains('arduino-block-inactive'),
         state: JSON.parse(window.latest.state),
         ids: w
           .getAllBlocks(false)
@@ -352,8 +365,8 @@ try {
         undo: w.getUndoStack().length,
       };
     });
-    assert.equal(detached.root, '0.45');
-    assert.equal(detached.child, '');
+    assert.equal(detached.root, true);
+    assert.equal(detached.child, false);
     assert.deepEqual(detached.ids, initial.ids);
     assert.equal(detached.undo, 1);
     assert.ok(!JSON.stringify(detached.state).includes('disabled'));
@@ -361,12 +374,14 @@ try {
     await page.click('#undo');
     await page.waitForFunction((source) => window.latest.source === source, initial.source);
     assert.equal(
-      await page.evaluate(
-        () =>
-          window.fixture.S.common.getMainWorkspace().getBlockById('repeat').getSvgRoot().style
-            .opacity,
+      await page.evaluate(() =>
+        window.fixture.S.common
+          .getMainWorkspace()
+          .getBlockById('repeat')
+          .getSvgRoot()
+          .classList.contains('arduino-block-inactive'),
       ),
-      '',
+      false,
     );
     await page.click('#redo');
     await page.waitForFunction((source) => window.latest.source === source, detached.source);
@@ -416,25 +431,29 @@ try {
     });
     await page.waitForFunction(() => window.latest.source.includes('LiquidCrystal_I2C'));
     assert.equal(
-      await page.evaluate(
-        () =>
-          window.fixture.S.common.getMainWorkspace().getBlockById('repeat').getSvgRoot().style
-            .opacity,
+      await page.evaluate(() =>
+        window.fixture.S.common
+          .getMainWorkspace()
+          .getBlockById('repeat')
+          .getSvgRoot()
+          .classList.contains('arduino-block-inactive'),
       ),
-      '',
+      false,
     );
     assert.equal(
-      await page.evaluate(
-        () =>
-          window.fixture.S.common.getMainWorkspace().getBlockById('detached-variable').getSvgRoot()
-            .style.opacity,
+      await page.evaluate(() =>
+        window.fixture.S.common
+          .getMainWorkspace()
+          .getBlockById('detached-variable')
+          .getSvgRoot()
+          .classList.contains('arduino-block-inactive'),
       ),
-      '0.45',
+      true,
     );
     const rootlessSource = await page.evaluate(() => window.latest.source);
     const rootlessDrag = await drag('repeat', 25, 25, true);
     assert.equal(rootlessDrag.dragging, true);
-    assert.equal(rootlessDrag.opacity, '');
+    assert.equal(rootlessDrag.inactive, false);
     assert.equal(await page.evaluate(() => window.latest.source), rootlessSource);
     if (width === 1440) {
       const proof = await page.evaluate(() => window.rootlessProof());

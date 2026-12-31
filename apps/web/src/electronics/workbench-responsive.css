@@ -211,6 +211,90 @@
   container-type: inline-size;
   container-name: code-panel;
 }
+.arduino-block-hint {
+  position: absolute;
+  z-index: 66;
+  inset: auto auto 0 0;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: var(--arduino-flyout-width);
+  max-height: 45%;
+  overflow: auto;
+  border: 0;
+  border-top: 1px solid #a6c6d9;
+  padding: 8px 10px;
+  background: #eaf5fb;
+  color: #174263;
+  text-align: left;
+  font:
+    500 13px/1.35 'Segoe UI',
+    Arial,
+    sans-serif;
+  cursor: pointer;
+}
+.arduino-block-hint > span {
+  margin-left: auto;
+  font-size: 19px;
+}
+@container code-panel (max-width: 624px) {
+  .workbench-shell .arduino-code-body.mode-text.commands-open {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workbench-shell .arduino-code-body.mode-text.commands-open .arduino-command-reference {
+    position: absolute;
+    z-index: 70;
+    inset: 0 auto 0 0;
+    width: min(94%, 340px);
+    box-shadow: 5px 0 16px rgb(19 48 69 / 14%);
+  }
+}
+/* Size the split view to the actual editor, including a narrow desktop drawer. */
+@container code-panel (max-width: 1020px) {
+  .workbench-shell .arduino-code-body.mode-blocks-text.commands-open {
+    position: relative;
+  }
+  .workbench-shell .arduino-code-body.mode-blocks-text.commands-open .arduino-command-reference {
+    position: absolute;
+    z-index: 70;
+    inset: 0 auto 0 0;
+    width: min(94%, 340px);
+    box-shadow: 5px 0 16px rgb(19 48 69 / 14%);
+  }
+}
+@container code-panel (min-width: 625px) and (max-width: 1020px) {
+  .workbench-shell .arduino-code-body.mode-blocks-text {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+@container code-panel (max-width: 624px) {
+  .workbench-shell .arduino-code-body.mode-blocks-text {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}
+@container code-panel (max-width: 600px) {
+  .arduino-source-editor .arduino-code-suggestions {
+    max-width: calc(100% - 12px);
+    max-height: min(45%, 208px);
+    border-radius: 8px;
+  }
+  .arduino-code-suggestions > button {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    min-height: 46px;
+  }
+  .arduino-code-suggestions .arduino-code-suggestion-copy {
+    display: grid;
+    gap: 2px;
+  }
+  .arduino-code-suggestion-copy > span {
+    white-space: normal;
+    font-size: 12px;
+  }
+}
 /* Keep the mode selector outside the 12px desktop resize handle. */
 @media (min-width: 981px) {
   .workbench-shell

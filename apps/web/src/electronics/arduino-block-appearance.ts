@@ -126,8 +126,8 @@ export const ARDUINO_SCRATCH_THEME = ScratchBlocks.Theme.defineTheme('asa-arduin
     scrollbarOpacity: 0.75,
   },
   fontStyle: {
-    family: 'Arial, sans-serif',
-    weight: '500',
+    family: 'Segoe UI, Arial, sans-serif',
+    weight: '600',
     size: 12,
   },
 });
