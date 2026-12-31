@@ -602,6 +602,46 @@ try {
         JSON.stringify(overview),
       );
       assert.equal(overview.code, closed.code);
+      if (width === 390 && mode === 'blocks') {
+        // A project opened directly in text mode has no cached Blockly host width.
+        await view.reload();
+        await view.addStyleTag({ content: panelCss });
+        await view.addScriptTag({ content: result.outputFiles[0].text });
+        await view.evaluate(() => window.fixture.mountPanel('text', 460, true));
+        const text = view.locator('textarea');
+        const source = await text.inputValue();
+        const panel = view.locator('.arduino-code-panel');
+        const before = await panel.getAttribute('style');
+        await view.setViewportSize({ width: 320, height });
+        // Cause a real render at the new width while Blockly is unmounted.
+        await view.locator('.arduino-commands-button').tap();
+        await view.getByRole('searchbox', { name: 'Поиск команды Arduino' }).waitFor();
+        assert.equal(
+          await panel.getAttribute('style'),
+          before,
+          'hidden palette must not resize text',
+        );
+        await view.locator('.arduino-commands-button').tap();
+        assert.equal(await text.inputValue(), source);
+        await view.locator('.arduino-mode-menu summary').tap();
+        await view
+          .locator('.arduino-mode-popover')
+          .getByRole('button', { name: 'Блоки', exact: true })
+          .tap();
+        await view.locator('.arduino-confirm-dialog .primary').tap();
+        await view.waitForFunction(
+          () =>
+            window.fixture.S.common.getMainWorkspace()?.getBlocksByType('asa_scan_digits', false)
+              .length === 1,
+        );
+        await view.locator('.arduino-palette-toggle').tap();
+        const restored = await geometry();
+        assert.ok(
+          restored.paletteWidth > 0 && restored.paletteWidth <= 252 && restored.visibleZoom,
+          JSON.stringify(restored),
+        );
+        assert.equal(restored.code, closed.code);
+      }
       await view.close();
     }
     console.log(

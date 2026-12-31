@@ -1063,7 +1063,6 @@ export function ArduinoCodePanel({
       className={`arduino-code-panel ${open ? 'open' : 'closed'}`}
       aria-label="Редактор кода Arduino"
       aria-hidden={!open}
-      style={{ '--arduino-flyout-width': `${flyoutWidth}px` } as CSSProperties}
       onPointerDownCapture={(event) => {
         const menu = modeMenuRef.current;
         if (menu?.open && !menu.contains(event.target as Node)) {
@@ -1254,6 +1253,7 @@ export function ArduinoCodePanel({
           <div
             className="arduino-block-editor"
             ref={setBlockHost}
+            style={{ '--arduino-flyout-width': `${flyoutWidth}px` } as CSSProperties}
             data-palette={collapsiblePalette ? (showPalette ? 'open' : 'closed') : undefined}
           >
             <HorizontalResizeHandle
