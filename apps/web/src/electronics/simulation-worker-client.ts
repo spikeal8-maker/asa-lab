@@ -8,6 +8,7 @@ import {
   ELECTRONICS_SIMULATION_ENGINE_REVISION,
   ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
   completeClockObservation,
+  liveDocumentSender,
   type ElectronicsSimulationWorkerRequest,
   type SimulationPrepareRequest,
   type SimulationDiscardPreparation,
@@ -37,14 +38,16 @@ interface PendingSimulation {
   readonly timeout: ReturnType<typeof setTimeout>;
 }
 
-function defaultWorkerFactory(): ElectronicsSimulationWorkerLike {
+function defaultWorkerFactory(live = false): ElectronicsSimulationWorkerLike {
   const worker = new Worker(new URL('./simulation.worker.ts', import.meta.url), {
     type: 'module',
     name: 'asa-electronics-simulation',
   });
+  const post = worker.postMessage.bind(worker);
   return Object.assign(worker, {
+    ...(live ? { postMessage: liveDocumentSender(post) } : {}),
     postPreparation: (message: SimulationPrepareRequest | SimulationDiscardPreparation) =>
-      worker.postMessage(message),
+      post(message),
   });
 }
 
@@ -62,6 +65,10 @@ export class ElectronicsSimulationWorkerClient {
     private readonly workerFactory: ElectronicsSimulationWorkerFactory = defaultWorkerFactory,
     private readonly requestTimeoutMs = 30_000,
   ) {}
+
+  static forLiveController() {
+    return new ElectronicsSimulationWorkerClient(() => defaultWorkerFactory(true));
+  }
 
   beginGeneration(projectSessionId: string): number {
     this.stopActiveGeneration('Electronics simulation was superseded by a newer document.');

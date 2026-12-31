@@ -179,7 +179,7 @@ export class ElectronicsLiveSimulationWorkerController {
   >();
 
   constructor(
-    private readonly executor: ElectronicsSimulationWorkerExecutor = new ElectronicsSimulationWorkerClient(),
+    private readonly executor: ElectronicsSimulationWorkerExecutor = ElectronicsSimulationWorkerClient.forLiveController(),
     private readonly inputTiming: 'exact' | 'pointer' = 'exact',
   ) {}
 

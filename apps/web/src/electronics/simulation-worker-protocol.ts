@@ -145,3 +145,101 @@ export type ElectronicsSimulationWorkerResponse =
         'protocol-mismatch' | 'solver-mismatch' | 'cancelled' | 'invalid-request' | 'internal';
       readonly message: string;
     });
+
+type Reference = Omit<SimulationAdvanceRequest, 'document'> & {
+  readonly documentRequestId: string;
+};
+
+export type DocumentMessage = ElectronicsSimulationWorkerMessage | Reference;
+
+type Transfer = Pick<
+  SimulationAdvanceRequest,
+  | 'requestId'
+  | 'generationId'
+  | 'projectSessionId'
+  | 'engineRevision'
+  | 'protocolVersion'
+  | 'document'
+>;
+
+function snapshot({
+  requestId,
+  generationId,
+  projectSessionId,
+  engineRevision,
+  protocolVersion,
+  document,
+}: SimulationAdvanceRequest): Transfer {
+  return { requestId, generationId, projectSessionId, engineRevision, protocolVersion, document };
+}
+
+function matches(
+  previous: Transfer | undefined,
+  request: SimulationAdvanceRequest | Reference,
+): previous is Transfer {
+  return (
+    !!previous &&
+    previous.generationId === request.generationId &&
+    previous.projectSessionId === request.projectSessionId &&
+    previous.engineRevision === request.engineRevision &&
+    previous.protocolVersion === request.protocolVersion
+  );
+}
+
+// Only the live controller owns an immutable canonical document. Inputs and
+// checkpoints have separate lifetimes and always travel with the current tick.
+// The dedicated Worker receives posts in order, even while the solver yields.
+export function liveDocumentSender(
+  post: (message: ElectronicsSimulationWorkerRequest | Reference) => void,
+) {
+  let previous: Transfer | undefined;
+  return (request: ElectronicsSimulationWorkerRequest) => {
+    if (request.kind !== 'advance') {
+      previous = undefined;
+      post(request);
+      return;
+    }
+    const { document, ...tick } = request;
+    if (matches(previous, request) && document === previous.document) {
+      post({ ...tick, documentRequestId: previous.requestId });
+      return;
+    }
+    post(request);
+    // Limit this contract to multiplexed displays and motor drives. Other
+    // sessions (including individual LED pulses) keep self-contained posts.
+    previous = document.components.some(
+      (part) => part.kind === 'seven-segment' || part.componentTypeId === 'l298n-motor-driver',
+    )
+      ? snapshot(request)
+      : undefined;
+  };
+}
+
+// A single slot per dedicated channel. Preflight and cancellation invalidate it.
+// A failed lookup must never be treated as permission to use another circuit.
+export function liveDocumentReceiver() {
+  let previous: Transfer | undefined;
+  return (message: DocumentMessage): ElectronicsSimulationWorkerMessage => {
+    if (message.kind !== 'advance') {
+      if (message.kind === 'preflight' || message.kind === 'cancel-generation')
+        previous = undefined;
+      return message;
+    }
+    if (!('documentRequestId' in message)) {
+      previous = snapshot(message);
+      return message;
+    }
+    const { documentRequestId, ...tick } = message;
+    if (
+      'document' in message ||
+      !matches(previous, message) ||
+      !previous.document ||
+      !previous.requestId ||
+      previous.requestId !== documentRequestId
+    ) {
+      previous = undefined;
+      throw new Error('Missing or stale circuit reference.');
+    }
+    return { ...tick, document: previous.document };
+  };
+}
