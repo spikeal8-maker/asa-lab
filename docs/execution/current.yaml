@@ -1802,6 +1802,7 @@ parallel_lanes:
             PR1385 is the only SaveImage implementation. Each next slice requires a fresh
             canonical snapshot, exact planned paths, preflight and independent final-SHA review.
           current_slice: ASAI-COMFY-ACCEPTANCE-1386
+          deployment_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7300530502
           urgent_release: >-
             SaveImage source is integrated at c95a1afb86c0eabc470caf241e1930ed2b28cb4e.
             Exact-source release46531558886 and the guarded asa-test update completed
@@ -1820,7 +1821,7 @@ parallel_lanes:
             immutable historical recipes, no uncertain POST replay, safe profile admission,
             compatible API additions and measured generation time/VRAM. CI or PR alone is
             not installed acceptance. Preserve pending owner acceptance as a separate decision.
-          deployment: not_performed
+          deployment: asa_test_updated_acceptance_pending
         - id: ASAI-COMFY-SAVEIMAGE-1385
           issue: 1386
           source_pr: 1385
@@ -1870,7 +1871,7 @@ parallel_lanes:
           implementation_started: true
           implementation_complete: true
           owner_acceptance: pending
-          deployment: not_performed
+          deployment: included_in_asa_test_release_d5bf36ea
           source_delivery:
             source_pr: 1389
             candidate_sha: bbf1d834b30dd27e029a941d62ac9528e79280f0
@@ -1989,7 +1990,7 @@ parallel_lanes:
           implementation_started: true
           implementation_complete: true
           owner_acceptance: pending
-          deployment: not_performed
+          deployment: included_in_asa_test_release_d5bf36ea
           source_delivery:
             source_pr: 1391
             candidate_sha: 28826bce992994265abb521149c3536d4ea1fbb8
@@ -2094,24 +2095,65 @@ parallel_lanes:
         - id: ASAI-COMFY-ACCEPTANCE-1386
           issue: 1386
           scope: guarded asa-test update and real authenticated FLUX and SDXL acceptance
-          status: ready
+          status: in_progress
           selected_at: '2026-12-01'
           change_class: L3_CRITICAL
-          implementation_started: false
+          implementation_started: true
+          implementation_complete: false
           owner_acceptance: pending
-          deployment: not_performed
+          deployment:
+            target: asa-test
+            status: updated_ui_acceptance_pending
+            source_sha: d5bf36ea36cbabc13f42806c8bf4e065b3a6ec8a
+            reviewed_tree: 9214e02888d649eaf2ead19547037813044753a3
+            release_run: 46570588262
+            publication_job: 142388803893
+            deployment_digest: sha256:50de93b4705e51b38858e7a7bb035e16ddeac6a378ff9aeea39c290ffa5adc0b
+            schema: 341
+            check_operation: dff08d28cc83418ca2c5c6ea90282119
+            update_operation: 3b8e2e043e6f4e899f0c7301d89e4091
+            completed_at: '2026-12-01T04:11:36Z'
+            duration_seconds: 75.726
+            full_backup: verified
+            backup_path: /srv/asa-lab/backups/20261201T041047Z-4cb52a72
+            planned_migrations: 1
+            readiness: passed
+            public_web_api_scratch_revision: d5bf36ea36cbabc13f42806c8bf4e065b3a6ec8a
+            five_service_images_match_manifest: true
+            canonical_root_config_files_and_ports_preserved: true
+            postgres_container_and_started_at_preserved: true
+            minio_data_mount_preserved: true
+            public_health_artifact_integrity: unknown
+            post_update_snapshot_operation: 7d9c30ee30b34c52a577e2b327983a15
+            post_update_snapshot_sha256: b36c3f118a159520caaf24da474627dda5479903181011ab8d01f9a50ec76f4d
+            collector: running_with_fresh_successful_cycle
+            collector_coverage_complete: false
+            collector_operation: 7de749b669b3400396d0c16c9d6d0b8e
+            installed_ui_generation: not_run
+            evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7300530502
           depends_on: [ASAI-COMFY-PROFILES-1386, ASAI-COMFY-ADMIN-1386]
+          activation_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7300451544
           preparation: >-
-            Both source predecessors are independently reviewed and integrated. UI merge
-            d5bf36ea has the identical reviewed tree 9214e028; all exact candidate 288 gates
-            and actual 219 browser tests passed. Exact post-main CI and immutable release are
-            still pending at this controller receipt. Keep this slice ready and not
-            started until its activation condition is met; source acceptance alone does
-            not authorize bypassing release checks. The existing asa-test runs the urgent
-            c95a1afb SaveImage release. Authenticated installed UI, multi-owner queue,
-            actual restart persistence and generation time/VRAM remain NOT_RUN. Use
-            ordinary application UI/API and bounded read-only provider observations;
-            no manual live SQL or AI/school configuration changes are selected.
+            Exact accepted product d5bf36ea, all applicable post-main gates and ordinary
+            immutable release46570588262 passed. Fresh clean50ba controller entry for the
+            two planned evidence paths returned SAFE_TO_START, with no execution blocker
+            or overlap. Canonical pinned check and guarded asa-test update completed with
+            verified backup, schema341 and matching API/Web/Scratch source; installed image
+            references match the release manifest. PostgreSQL identity, actual MinIO mount,
+            canonical root, ordered configuration files and ports are preserved. This is
+            technical deployment evidence, not completed product or owner acceptance.
+          remaining_acceptance: >-
+            Authenticated installed UI FLUX/SDXL generation, private display/save/download,
+            multi-owner queue/isolation, data-only profile admission, incompatible-profile
+            isolation and actual restart-persistent settings remain NOT_RUN. The prepared
+            cloud browser requires an ordinary account login and visible human verification;
+            no credentials, session substitution or CAPTCHA attempt have been performed.
+            The bounded GET-only observer passed independent static review at SHA256
+            03a6e6d7d1fc5206b36e5e1ac05d6815b295e7968ae354361e7859b49d586bdc
+            but has not been executed. Actual new generation time and VRAM remain unknown;
+            old direct-adapter and mocked-browser timings are not installed evidence.
+            Preserve the no-manual-SQL and no-AI/school-configuration boundaries.
+          observer_review_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7300405167
           preparation_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7299252979
           activation_condition: >-
             Begin from final accepted combined source, independent security review,
