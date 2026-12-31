@@ -17,12 +17,12 @@ const LEVELS = [
   ['НИЗКИЙ', 'LOW'],
 ];
 
-const OUTPUT = '#2465bf';
-const INPUT = '#7750b8';
-const COMMENT = '#657184';
-const CONTROL = '#b95808';
-const DATA = '#1a8056';
-const VARIABLES = '#ac418d';
+const OUTPUT = '#4c97ff';
+const INPUT = '#9966ff';
+const COMMENT = '#8e8e8e';
+const CONTROL = '#ffab19';
+const DATA = '#40bf4a';
+const VARIABLES = '#cf63cf';
 const UNSUPPORTED_BLOCK = '#59636b';
 
 let registered = false;
@@ -55,7 +55,7 @@ export function registerArduinoBlockDefinitions(): void {
       message0: 'В начале',
       message1: '%1',
       args1: [{ type: 'input_statement', name: 'DO' }],
-      colour: '#08796f',
+      colour: '#ffb330',
       extensions: ['shape_hat', 'asa_program_root'],
       tooltip: 'Команды, которые выполняются один раз при включении Arduino.',
     },
@@ -64,13 +64,13 @@ export function registerArduinoBlockDefinitions(): void {
       message0: 'Долгое время',
       message1: '%1',
       args1: [{ type: 'input_statement', name: 'DO' }],
-      colour: '#5251ad',
+      colour: '#ffb330',
       extensions: ['shape_hat', 'asa_program_root'],
       tooltip: 'Команды, которые Arduino повторяет непрерывно.',
     },
     {
       type: 'asa_wait',
-      message0: 'Ждать %1 %2',
+      message0: 'ожидать %1 %2',
       args0: [
         { type: 'input_value', name: 'TIME', check: 'Number' },
         {
@@ -141,7 +141,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_for',
-      message0: '%1, шаг %2 %3 %4 от %5 до %6',
+      message0: '%1, шаг %2 • %3 от %4 до %5',
       args0: [
         {
           type: 'field_dropdown',
@@ -152,7 +152,6 @@ export function registerArduinoBlockDefinitions(): void {
           ],
         },
         { type: 'input_value', name: 'STEP', check: 'Number' },
-        { type: 'input_end_row' },
         { type: 'field_input', name: 'NAME', text: 'i' },
         { type: 'input_value', name: 'FROM', check: 'Number' },
         { type: 'input_value', name: 'TO', check: 'Number' },
@@ -441,10 +440,9 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_neopixel_set',
-      message0: 'Светодиод %1 %2 R %3 G %4 B %5',
+      message0: 'LED %1 R %2 G %3 B %4',
       args0: [
         { type: 'input_value', name: 'INDEX', check: 'Number' },
-        { type: 'input_end_row' },
         { type: 'input_value', name: 'R', check: 'Number' },
         { type: 'input_value', name: 'G', check: 'Number' },
         { type: 'input_value', name: 'B', check: 'Number' },
@@ -613,13 +611,11 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_map',
-      message0: '%1 %2 из %3…%4 %5 в %6…%7',
+      message0: 'map( %1, %2, %3, %4, %5 )',
       args0: [
         { type: 'input_value', name: 'VALUE', check: 'Number' },
-        { type: 'input_end_row' },
         { type: 'input_value', name: 'FROM_LOW', check: 'Number' },
         { type: 'input_value', name: 'FROM_HIGH', check: 'Number' },
-        { type: 'input_end_row' },
         { type: 'input_value', name: 'TO_LOW', check: 'Number' },
         { type: 'input_value', name: 'TO_HIGH', check: 'Number' },
       ],

@@ -737,7 +737,7 @@ export function ArduinoCodePanel({
     readArduinoProgramState(selectedBoard?.stateProperties),
   );
   const showPalette =
-    !collapsiblePalette || (paletteVisible ?? (available >= 600 && program.mode === 'blocks'));
+    !collapsiblePalette || (paletteVisible ?? (available >= 860 && program.mode === 'blocks'));
   const programRef = useRef(program);
   const initializeOnConvertRef = useRef<string | undefined>(undefined);
   const programWorkspaceRef = useRef<ArduinoWorkspaceHandle | null>(null);

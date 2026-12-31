@@ -477,6 +477,11 @@ try {
             .getBlocksByType('asa_loop', false)[0]
             .getSvgRoot()
             .getBoundingClientRect();
+          const map = w.getBlocksByType('asa_map', false)[0];
+          const args = ['VALUE', 'FROM_LOW', 'FROM_HIGH', 'TO_LOW', 'TO_HIGH'].map((name) => {
+            const rect = map.getInputTargetBlock(name).getSvgRoot().getBoundingClientRect();
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+          });
           const zoom = [...document.querySelectorAll('.arduino-block-editor .blocklyZoom')].map(
             (e) => e.getBoundingClientRect(),
           );
@@ -490,6 +495,9 @@ try {
             scale: w.scale,
             left: stack.left - host.left,
             right: host.right - stack.right,
+            argumentsInOrder: args.every(
+              (rect, i) => i === 0 || (rect.x > args[i - 1].x && Math.abs(rect.y - args[0].y) < 4),
+            ),
             paletteWidth: palette.width,
             visibleZoom:
               zoom.length === 3 &&
@@ -505,7 +513,7 @@ try {
       const closed = await geometry();
       assert.equal(closed.paletteWidth, 0);
       assert.ok(
-        closed.left >= -1 && closed.right >= -1 && closed.scale >= 0.75 && closed.visibleZoom,
+        closed.left >= -1 && closed.argumentsInOrder && closed.scale >= 0.75 && closed.visibleZoom,
         JSON.stringify(closed),
       );
       assert.match(closed.code, /map\(analogRead\(A0\), 0, 1023, 0, 1024\)/);
@@ -515,6 +523,24 @@ try {
       assert.ok(opened.paletteWidth > 0 && opened.visibleZoom, JSON.stringify(opened));
       await toggle.tap();
       assert.deepEqual(await geometry(), closed);
+      // A single row can be wider than a phone. Keep type legible until the user zooms out.
+      await view.locator('.arduino-block-editor .blocklyZoomReset').tap();
+      await view.waitForFunction(
+        () => {
+          const w = window.fixture.S.common.getMainWorkspace();
+          const host = document.querySelector('.arduino-scratch-host').getBoundingClientRect();
+          const b = w.getBlocksByType('asa_loop', false)[0].getSvgRoot().getBoundingClientRect();
+          return b.left >= host.left - 1 && b.right <= host.right + 1;
+        },
+        undefined,
+        { timeout: 3500 },
+      );
+      const overview = await geometry();
+      assert.ok(
+        overview.left >= -1 && overview.right >= -1 && overview.argumentsInOrder,
+        JSON.stringify(overview),
+      );
+      assert.equal(overview.code, closed.code);
       await view.close();
     }
     console.log(

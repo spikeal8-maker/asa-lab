@@ -296,6 +296,21 @@
     transform: translateY(80px);
   }
 }
+.arduino-block-editor :is(.asa_setup, .asa_loop) > .blocklyPath {
+  stroke: #ce7612;
+  stroke-width: 1.5px;
+}
+.arduino-block-editor :is(.asa_setup, .asa_loop) > .blocklyLabelField > .blocklyText {
+  fill: #54330f !important;
+  font-weight: 700 !important;
+}
+.arduino-block-editor
+  :is(.asa_if, .asa_if_else, .asa_wait, .asa_repeat, .asa_forever, .asa_for, .asa_while)
+  > .blocklyLabelField
+  > .blocklyText {
+  fill: #513208 !important;
+}
+
 /* Size the split view to the actual editor, including a narrow desktop drawer. */
 @container code-panel (max-width: 1020px) {
   .workbench-shell .arduino-code-body.mode-blocks-text.commands-open {

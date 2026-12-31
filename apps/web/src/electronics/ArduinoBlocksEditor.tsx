@@ -96,20 +96,25 @@ function keepWorkspaceClearOfFlyout(
 function centerArduinoProgram(workspace: ScratchBlocks.WorkspaceSvg): void {
   workspace.markFocused();
   workspace.beginCanvasTransition();
-  workspace.setScale(workspace.options.zoomOptions.startScale);
-
+  const initialScale = workspace.options.zoomOptions.startScale;
   const blocks = workspace.getTopBlocks(false);
   if (blocks.length === 0) {
+    workspace.setScale(initialScale);
     workspace.scrollCenter();
   } else {
     const bounds = workspace.getBlocksBoundingBox();
-    const metrics = workspace.getMetrics();
     const flyoutWidth = workspace.getFlyout()?.getWidth() ?? 0;
+    // The explicit centre control can show an entire long expression on a phone.
+    // Automatic layout keeps the larger editing scale until the user asks.
+    const available = workspace.getInjectionDiv().clientWidth - flyoutWidth - 28;
+    const width = Math.max(1, bounds.right - bounds.left);
+    workspace.setScale(available >= 180 ? Math.min(initialScale, available / width) : initialScale);
+    const metrics = workspace.getMetrics();
     const centreX = ((bounds.left + bounds.right) / 2) * workspace.scale;
     const centreY = ((bounds.top + bounds.bottom) / 2) * workspace.scale;
     workspace.scroll(
       -(centreX - metrics.viewWidth / 2) + flyoutWidth / 2,
-      -(centreY - metrics.viewHeight / 2),
+      Math.max(8 - bounds.top * workspace.scale, metrics.viewHeight / 2 - centreY),
     );
   }
 
