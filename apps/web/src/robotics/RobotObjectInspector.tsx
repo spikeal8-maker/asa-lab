@@ -1,3 +1,4 @@
+import { studioAxis, studioCourse, labHeading } from './studio-field-frame';
 import {
   supportBottom,
   bodyExtents,
@@ -6,7 +7,8 @@ import {
   setRoboticsPhysicsMode,
   ROBOTICS_BALL_LIMITS,
   ROBOTICS_BODY_LIMITS,
-  ROBOTICS_FIELD_SURFACES,
+  fieldSurface,
+  objectInertiaFactor,
   type RoboticsBall,
   type RoboticsBody,
   type RoboticsFloorMark,
@@ -133,6 +135,7 @@ export function orientFieldObject(
 }
 
 export function RobotObjectInspector({
+  studioMode = false,
   world,
   selection,
   running,
@@ -142,6 +145,7 @@ export function RobotObjectInspector({
   onDuplicate,
   onRemove,
 }: {
+  studioMode?: boolean;
   world: RoboticsWorldDocument;
   selection: RoboticsObjectKey | null;
   running: boolean;
@@ -340,6 +344,27 @@ export function RobotObjectInspector({
       onValidationReset={() => onError('')}
     />
   );
+  function coordinate(
+    key: 'xMeters' | 'yMeters',
+    label: string,
+    value: number,
+    min: number,
+    max: number,
+    update: (value: number) => boolean,
+    span = 0,
+  ) {
+    if (!studioMode) return numeric(label, value, min, max, update);
+    const axis = studioAxis(world.field, key, span);
+    return numeric(
+      label,
+      axis.read(value),
+      axis.min,
+      axis.max,
+      (v) => update(axis.write(v)),
+      0.1,
+      'см',
+    );
+  }
   function moveGroup(axis: 'xMeters' | 'yMeters', value: number) {
     if (!mark?.groupPivot || !selection) return false;
     try {
@@ -394,21 +419,38 @@ export function RobotObjectInspector({
       <section className="robotics-settings-group" data-testid="robotics-object-inspector">
         <h3>Старт робота</h3>
         <div className="robotics-form-grid">
-          {numeric('Старт X', world.initialPose.xMeters, 0, world.field.widthMeters, (value) =>
-            onCommit({ ...world, initialPose: { ...world.initialPose, xMeters: value } }),
+          {coordinate(
+            'xMeters',
+            'Старт X',
+            world.initialPose.xMeters,
+            0,
+            world.field.widthMeters,
+            (value) =>
+              onCommit({ ...world, initialPose: { ...world.initialPose, xMeters: value } }),
           )}
-          {numeric('Старт Y', world.initialPose.yMeters, 0, world.field.heightMeters, (value) =>
-            onCommit({ ...world, initialPose: { ...world.initialPose, yMeters: value } }),
+          {coordinate(
+            'yMeters',
+            'Старт Y',
+            world.initialPose.yMeters,
+            0,
+            world.field.heightMeters,
+            (value) =>
+              onCommit({ ...world, initialPose: { ...world.initialPose, yMeters: value } }),
           )}
           {numeric(
             'Направление робота',
-            degrees(world.initialPose.headingRadians),
+            studioMode
+              ? studioCourse(world.initialPose.headingRadians)
+              : degrees(world.initialPose.headingRadians),
             -180,
             180,
             (value) =>
               onCommit({
                 ...world,
-                initialPose: { ...world.initialPose, headingRadians: radians(value) },
+                initialPose: {
+                  ...world.initialPose,
+                  headingRadians: studioMode ? labHeading(value) : radians(value),
+                },
               }),
             1,
             '°',
@@ -546,8 +588,10 @@ export function RobotObjectInspector({
                     body.massKg *
                       9.81 *
                       body.slidingFrictionCoefficient *
-                      (ROBOTICS_FIELD_SURFACES.find((item) => item.id === world.field.surface)
-                        ?.resistanceMultiplier ?? 1),
+                      (world.physics && world.field.surface
+                        ? fieldSurface(world.field.surface, world.field.surfaceTuning)
+                            .gripMultiplier
+                        : 1),
                   )}{' '}
                   Н
                 </span>
@@ -728,11 +772,23 @@ export function RobotObjectInspector({
       <div className="robotics-form-grid">
         {decoration ? (
           <>
-            {numeric('X на поле', decoration.xMeters, 0, world.field.widthMeters, (value) =>
-              patchDecoration({ xMeters: value }),
+            {coordinate(
+              'xMeters',
+              'X на поле',
+              decoration.xMeters,
+              0,
+              world.field.widthMeters,
+              (value) => patchDecoration({ xMeters: value }),
+              decoration.widthMeters,
             )}
-            {numeric('Y на поле', decoration.yMeters, 0, world.field.heightMeters, (value) =>
-              patchDecoration({ yMeters: value }),
+            {coordinate(
+              'yMeters',
+              'Y на поле',
+              decoration.yMeters,
+              0,
+              world.field.heightMeters,
+              (value) => patchDecoration({ yMeters: value }),
+              decoration.heightMeters,
             )}
             {numeric(
               decoration.kind === 'circle' ? 'Диаметр круга' : 'Ширина элемента',
@@ -810,7 +866,8 @@ export function RobotObjectInspector({
         ) : null}
         {wall ? (
           <>
-            {numeric(
+            {coordinate(
+              'xMeters',
               wall.appearance ? 'X предмета' : 'X стены',
               wall.xMeters + (wall.appearance ? wall.widthMeters / 2 : 0),
               wall.appearance ? 0 : -Math.hypot(world.field.widthMeters, world.field.heightMeters),
@@ -818,7 +875,8 @@ export function RobotObjectInspector({
               (value) =>
                 patchWall({ xMeters: value - (wall.appearance ? wall.widthMeters / 2 : 0) }),
             )}
-            {numeric(
+            {coordinate(
+              'yMeters',
               wall.appearance ? 'Y предмета' : 'Y стены',
               wall.yMeters + (wall.appearance ? wall.heightMeters / 2 : 0),
               wall.appearance ? 0 : -Math.hypot(world.field.widthMeters, world.field.heightMeters),
@@ -876,10 +934,10 @@ export function RobotObjectInspector({
         ) : null}
         {ball ? (
           <>
-            {numeric('X мяча', ball.xMeters, 0, world.field.widthMeters, (value) =>
+            {coordinate('xMeters', 'X мяча', ball.xMeters, 0, world.field.widthMeters, (value) =>
               patchBall({ xMeters: value }),
             )}
-            {numeric('Y мяча', ball.yMeters, 0, world.field.heightMeters, (value) =>
+            {coordinate('yMeters', 'Y мяча', ball.yMeters, 0, world.field.heightMeters, (value) =>
               patchBall({ yMeters: value }),
             )}
             {numeric(
@@ -909,14 +967,16 @@ export function RobotObjectInspector({
         ) : null}
         {body ? (
           <>
-            {numeric(
+            {coordinate(
+              'xMeters',
               body.kind === 'can' ? 'X банки' : 'X бруска',
               body.xMeters,
               0,
               world.field.widthMeters,
               (value) => patchBody({ ...body, xMeters: value }),
             )}
-            {numeric(
+            {coordinate(
+              'yMeters',
               body.kind === 'can' ? 'Y банки' : 'Y бруска',
               body.yMeters,
               0,
@@ -982,14 +1042,16 @@ export function RobotObjectInspector({
         ) : null}
         {grouped && mark?.groupPivot ? (
           <>
-            {numeric(
+            {coordinate(
+              'xMeters',
               'Центр штампа X',
               mark.groupPivot.xMeters,
               0,
               world.field.widthMeters,
               (value) => moveGroup('xMeters', value),
             )}
-            {numeric(
+            {coordinate(
+              'yMeters',
               'Центр штампа Y',
               mark.groupPivot.yMeters,
               0,
@@ -1000,25 +1062,55 @@ export function RobotObjectInspector({
         ) : null}
         {mark && mark.kind !== 'area' && !grouped ? (
           <>
-            {numeric('Начало линии X', mark.start.xMeters, 0, world.field.widthMeters, (value) =>
-              patchMark({ ...mark, start: { ...mark.start, xMeters: value } }),
+            {coordinate(
+              'xMeters',
+              'Начало линии X',
+              mark.start.xMeters,
+              0,
+              world.field.widthMeters,
+              (value) => patchMark({ ...mark, start: { ...mark.start, xMeters: value } }),
             )}
-            {numeric('Начало линии Y', mark.start.yMeters, 0, world.field.heightMeters, (value) =>
-              patchMark({ ...mark, start: { ...mark.start, yMeters: value } }),
+            {coordinate(
+              'yMeters',
+              'Начало линии Y',
+              mark.start.yMeters,
+              0,
+              world.field.heightMeters,
+              (value) => patchMark({ ...mark, start: { ...mark.start, yMeters: value } }),
             )}
-            {numeric('Конец линии X', mark.end.xMeters, 0, world.field.widthMeters, (value) =>
-              patchMark({ ...mark, end: { ...mark.end, xMeters: value } }),
+            {coordinate(
+              'xMeters',
+              'Конец линии X',
+              mark.end.xMeters,
+              0,
+              world.field.widthMeters,
+              (value) => patchMark({ ...mark, end: { ...mark.end, xMeters: value } }),
             )}
-            {numeric('Конец линии Y', mark.end.yMeters, 0, world.field.heightMeters, (value) =>
-              patchMark({ ...mark, end: { ...mark.end, yMeters: value } }),
+            {coordinate(
+              'yMeters',
+              'Конец линии Y',
+              mark.end.yMeters,
+              0,
+              world.field.heightMeters,
+              (value) => patchMark({ ...mark, end: { ...mark.end, yMeters: value } }),
             )}
             {mark.kind === 'curve' ? (
               <>
-                {numeric('Изгиб X', mark.control.xMeters, 0, world.field.widthMeters, (value) =>
-                  patchMark({ ...mark, control: { ...mark.control, xMeters: value } }),
+                {coordinate(
+                  'xMeters',
+                  'Изгиб X',
+                  mark.control.xMeters,
+                  0,
+                  world.field.widthMeters,
+                  (value) => patchMark({ ...mark, control: { ...mark.control, xMeters: value } }),
                 )}
-                {numeric('Изгиб Y', mark.control.yMeters, 0, world.field.heightMeters, (value) =>
-                  patchMark({ ...mark, control: { ...mark.control, yMeters: value } }),
+                {coordinate(
+                  'yMeters',
+                  'Изгиб Y',
+                  mark.control.yMeters,
+                  0,
+                  world.field.heightMeters,
+                  (value) => patchMark({ ...mark, control: { ...mark.control, yMeters: value } }),
                 )}
               </>
             ) : null}
@@ -1036,11 +1128,23 @@ export function RobotObjectInspector({
           : null}
         {mark?.kind === 'area' ? (
           <>
-            {numeric('X зоны', mark.xMeters, 0, world.field.widthMeters, (value) =>
-              patchMark({ ...mark, xMeters: value }),
+            {coordinate(
+              'xMeters',
+              'X зоны',
+              mark.xMeters,
+              0,
+              world.field.widthMeters,
+              (value) => patchMark({ ...mark, xMeters: value }),
+              mark.widthMeters,
             )}
-            {numeric('Y зоны', mark.yMeters, 0, world.field.heightMeters, (value) =>
-              patchMark({ ...mark, yMeters: value }),
+            {coordinate(
+              'yMeters',
+              'Y зоны',
+              mark.yMeters,
+              0,
+              world.field.heightMeters,
+              (value) => patchMark({ ...mark, yMeters: value }),
+              mark.heightMeters,
             )}
             {numeric('Ширина зоны', mark.widthMeters, 0.02, world.field.widthMeters, (value) =>
               patchMark({ ...mark, widthMeters: value }),
@@ -1084,8 +1188,49 @@ export function RobotObjectInspector({
                   0,
                   1,
                   (value) => patchBall({ rollingResistanceCoefficient: value }),
-                  0.01,
+                  0.001,
                   '',
+                )}
+                {world.physicsProfile === 'rigid-body-3d-v1' && (
+                  <>
+                    {numeric(
+                      'Скольжение по полю',
+                      ball.slidingFrictionCoefficient ?? ball.contactFrictionCoefficient!,
+                      0,
+                      1,
+                      (value) => patchBall({ slidingFrictionCoefficient: value }),
+                      0.01,
+                      '',
+                    )}
+                    {numeric(
+                      'Торможение вращения',
+                      ball.spinResistanceCoefficient ?? 0.01,
+                      0,
+                      1,
+                      (value) => patchBall({ spinResistanceCoefficient: value }),
+                      0.001,
+                      '',
+                    )}
+                    <label className="robotics-select-field">
+                      Распределение массы
+                      <select
+                        aria-label="Распределение массы"
+                        disabled={running}
+                        value={objectInertiaFactor(ball)}
+                        onChange={(e) =>
+                          patchBall({ inertiaFactor: Number(e.currentTarget.value) })
+                        }
+                      >
+                        <option value={0.4}>Сплошной шар</option>
+                        <option value={2 / 3}>Полый мяч</option>
+                        {ball.inertiaFactor &&
+                          ball.inertiaFactor !== 0.4 &&
+                          ball.inertiaFactor !== 2 / 3 && (
+                            <option value={ball.inertiaFactor}>Свой коэффициент</option>
+                          )}
+                      </select>
+                    </label>
+                  </>
                 )}
                 {numeric(
                   'Контактное трение мяча',
@@ -1129,6 +1274,28 @@ export function RobotObjectInspector({
         <details className="robotics-settings-group robotics-object-physics" open>
           <summary>{body.kind === 'can' ? 'Физика банки' : 'Физика бруска'}</summary>
           <div className="robotics-form-grid">
+            {body.kind === 'can' &&
+              world.physicsProfile === 'rigid-body-3d-v1' &&
+              numeric(
+                'Инерция банки',
+                objectInertiaFactor(body),
+                0.5,
+                1,
+                (value) => patchBody({ ...body, inertiaFactor: value }),
+                0.05,
+                '',
+              )}
+            {body.kind === 'can' &&
+              world.physicsProfile === 'rigid-body-3d-v1' &&
+              numeric(
+                'Сопротивление качению',
+                body.rollingResistanceCoefficient ?? 0.002,
+                0,
+                1,
+                (value) => patchBody({ ...body, rollingResistanceCoefficient: value }),
+                0.001,
+                '',
+              )}
             {numeric(
               body.kind === 'can' ? 'Масса банки' : 'Масса бруска',
               body.massKg * (sample ? 1000 : 1),

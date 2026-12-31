@@ -307,26 +307,32 @@ export function RobotFieldSettings({
                 ))}
               </select>
             </label>
-            <label className="robotics-select-field">
-              Покрытие поля
-              <select
-                aria-label="Покрытие поля"
-                value={world.field.surface}
-                disabled={running}
-                onChange={(event) => {
-                  const surface = ROBOTICS_FIELD_SURFACES.find(
-                    (item) => item.id === event.target.value,
-                  )?.id;
-                  if (surface) onCommit({ ...world, field: { ...world.field, surface } });
-                }}
-              >
-                {ROBOTICS_FIELD_SURFACES.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {!compactStudio && (
+              <label className="robotics-select-field">
+                Покрытие поля
+                <select
+                  aria-label="Покрытие поля"
+                  value={world.field.surface}
+                  disabled={running}
+                  onChange={(event) => {
+                    const surface = ROBOTICS_FIELD_SURFACES.find(
+                      (item) => item.id === event.target.value,
+                    )?.id;
+                    if (surface) {
+                      const field = { ...world.field, surface };
+                      delete field.surfaceTuning;
+                      onCommit({ ...world, field });
+                    }
+                  }}
+                >
+                  {ROBOTICS_FIELD_SURFACES.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <details className="robotics-settings-group">
               <summary>Механические параметры робота</summary>
               {assemblyMass !== undefined && (
@@ -371,7 +377,9 @@ export function RobotFieldSettings({
                 )}
               </div>
               <p className="robotics-help">
-                Действуют в режимах динамики. Тяга рассчитывается без учёта тока при упоре.
+                {compactStudio
+                  ? 'Общий предел тяги относится к прежнему профилю Studio. Для комплекта задайте предел в разделе «Двигатели».'
+                  : 'Действуют в режимах динамики. Тяга рассчитывается без учёта тока при упоре.'}
               </p>
             </details>
             <p className="robotics-help">

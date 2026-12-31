@@ -10,13 +10,8 @@ import type { DriveAssembly, MassElement } from '@asa-lab/robotics/runtime';
 import { isRoboticsWorldV3, setRoboticsPhysicsMode, type RoboticsWorldDocument } from './world';
 import * as studio from './assets/studio-constructor/native.js';
 
-type CatalogueMass = {
-  slot: string;
-  x: number;
-  y: number;
-  z: number;
-  mass: number;
-};
+import { fittingDimensions, roverBalance } from './studio-fittings';
+
 type CatalogueContact = { slot: string; x: number; y: number; z: number };
 // Use the very same catalogue entry as the constructor. This also resolves
 // the PP3 holder's installed 9 V battery and the N20 long 18650 pack.
@@ -149,9 +144,8 @@ export function driveAssembly(assembly?: StudioAssemblyDocument): DriveAssembly 
     parts: { ...base.parts, ...settings?.parts },
     placements: { ...settings?.placements },
   });
-  const stability = studio.getRobotStability(config);
-  // The imported Studio declaration exposes only the inspector's scalar fields.
-  const { parts } = stability as typeof stability & { parts: CatalogueMass[] };
+  const { stability, fittings } = roverBalance(config, settings?.fittings);
+  const { parts } = stability;
   const contacts = stability.contacts as readonly CatalogueContact[];
   const left = contacts.find((p) => p.slot === 'wheelLeft'),
     right = contacts.find((p) => p.slot === 'wheelRight');
@@ -223,6 +217,32 @@ export function driveAssembly(assembly?: StudioAssemblyDocument): DriveAssembly 
       });
     }
     elements.push(element);
+  }
+  for (const fitting of fittings) {
+    const p = fittingDimensions[fitting.type];
+    const anchor = { ...local(fitting), z: fitting.mount };
+    const part = contactAt(anchor, 0);
+    const diameter = p.radius * 2;
+    const length = p.shape === 'hex' ? p.radius * Math.sqrt(3) : diameter;
+    // The smallest field solid is wider than an M3 bore. Only the outer
+    // envelope interacts externally. Internal assembly uses fittingConflict.
+    const surface = p.shape === 'hex' ? 'hex' : 'disc';
+    const contacts = [part(0, 0, p.height / 2, length, diameter, p.height, surface)];
+    if (p.shaft)
+      contacts.push(
+        part(0, 0, -p.shaft / 2, p.shaftRadius * 2, p.shaftRadius * 2, p.shaft, 'disc'),
+      );
+    elements.push({
+      ...local(fitting),
+      slot: fitting.slot,
+      mass: fitting.mass,
+      surface,
+      contacts,
+      length: length / 1000,
+      width: diameter / 1000,
+      height: (p.height + p.shaft) / 1000,
+      yaw: 0,
+    });
   }
   const roller = contacts.find((p) => p.slot === 'caster');
   const sonar = studio.resolvedPlacement(config, 'sensor');

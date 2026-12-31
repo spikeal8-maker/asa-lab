@@ -5,12 +5,18 @@ import {
   surfaceAtPoint,
   ROBOTICS_TILE_LIMITS,
   type RoboticsFloorMark,
+  type RoboticsWorldV3Document,
+  type RoboticsBall,
+  type RoboticsBody,
   type RoboticsObjectKey,
   type RoboticsPoint,
   type RoboticsRectObstacle,
   type RoboticsWorldDocument,
 } from './world-document.js';
 import { parseRoboticsWorldDocument } from './world.js';
+import { spatialBottom, spatialEcho } from './world-physics.js';
+import { terrainBottom } from './world-terrain.js';
+import { bodyExtents, dropBottom, intersectsBody } from './world-tilt.js';
 export { sweepEditorRobot } from './world-editor-push.js';
 
 type TrackTile = 'straight' | 'turn' | 'cross' | 't-junction' | 'diagonal' | 'edge-corner';
@@ -142,14 +148,167 @@ function translateStroke(
   return { ...mark, surfaceId: surfaceAtPoint(walls, pivot) };
 }
 
+type Prop = RoboticsBody | RoboticsBall;
+const extentOf = (item: Prop) =>
+  'kind' in item
+    ? bodyExtents(item)
+    : { x: item.radiusMeters, y: item.radiusMeters, z: item.radiusMeters };
+function overlapsXY(a: RoboticsBody, b: Prop) {
+  const u = bodyExtents(a),
+    v = extentOf(b);
+  return Math.abs(a.xMeters - b.xMeters) < u.x + v.x && Math.abs(a.yMeters - b.yMeters) < u.y + v.y;
+}
+
+// SVG paints balls before boxes. A stacked load must still be pickable from
+// above regardless of the order in which the user inserted these objects.
+export function topFieldProp(
+  world: RoboticsWorldDocument,
+  point: RoboticsPoint,
+  input: RoboticsObjectKey,
+) {
+  if (
+    world.physicsProfile !== 'rigid-body-3d-v1' ||
+    (!input.startsWith('body:') && !input.startsWith('ball:'))
+  )
+    return input;
+  let key = input;
+  let highest = -Infinity;
+  for (const item of [...world.field.balls, ...(world.field.bodies ?? [])]) {
+    const extent = extentOf(item);
+    if (
+      Math.abs(point.xMeters - item.xMeters) > extent.x ||
+      Math.abs(point.yMeters - item.yMeters) > extent.y
+    )
+      continue;
+    const from = spatialBottom(world, item) + 2 * extent.z + 0.001;
+    const hit = spatialEcho(world, point, 0, 0, from, item, item, undefined, -1);
+    if (hit === null || from - hit <= highest) continue;
+    highest = from - hit;
+    key = (('kind' in item ? 'body:' : 'ball:') + item.id) as RoboticsObjectKey;
+  }
+  return key;
+}
+
+// A downwards probe tests the same contacts as the document validator.
+// If two pillars support one beam, pulling either one does not pick it up.
+function restingOn(world: RoboticsWorldDocument, item: Prop) {
+  if (!item.baseHeightMeters) return [];
+  const z = item.baseHeightMeters;
+  return (world.field.bodies ?? []).filter(
+    (support) =>
+      support !== item &&
+      overlapsXY(support, item) &&
+      intersectsBody(support, item, spatialBottom(world, support), z - 1e-6),
+  );
+}
+
+const carried = new WeakMap<Prop, { world: RoboticsWorldDocument; items: Set<Prop> }>();
+function stackFor(world: RoboticsWorldDocument, root: Prop) {
+  const cached = carried.get(root);
+  if (cached?.world === world) return cached.items;
+  const items = new Set([root]);
+  if ('kind' in root) {
+    const props = [...(world.field.bodies ?? []), ...world.field.balls];
+    const contacts = new Map<Prop, RoboticsBody[]>();
+    for (const support of items) {
+      if (!('kind' in support)) continue;
+      for (const item of props) {
+        if (items.has(item) || !item.baseHeightMeters || !overlapsXY(support, item)) continue;
+        const under = contacts.get(item) ?? restingOn(world, item);
+        contacts.set(item, under);
+        if (
+          !under.length ||
+          !under.every((s) => items.has(s)) ||
+          item.baseHeightMeters <= terrainBottom(world.field.obstacles, item) + 1e-7
+        )
+          continue;
+        if (item.editLocked)
+          throw Error('Разблокируйте верхний предмет, чтобы переместить стопку.');
+        items.add(item);
+      }
+    }
+  }
+  carried.set(root, { world, items });
+  return items;
+}
+
+// Explicit heights are also used for falling objects. Keep a freely suspended
+// object at its chosen height. A resting load follows its new support instead.
+export function landOnField<T extends Prop>(
+  world: RoboticsWorldDocument,
+  item: T,
+  original?: T,
+  moving?: ReadonlySet<Prop>,
+): T {
+  if (world.physicsProfile !== 'rigid-body-3d-v1') return item;
+  if (
+    item.baseHeightMeters !== undefined &&
+    (!original ||
+      (item.baseHeightMeters > terrainBottom(world.field.obstacles, original) + 1e-7 &&
+        !restingOn(world, original).length))
+  )
+    return item;
+  const ground = terrainBottom(world.field.obstacles, item);
+  let z = ground;
+  const levels: { support: RoboticsBody; base: number; top: number }[] = [];
+  for (const support of world.field.bodies ?? []) {
+    if (moving?.has(support) || support === original || !overlapsXY(support, item)) continue;
+    const base = spatialBottom(world, support);
+    const from = base + 2 * bodyExtents(support).z + 0.001;
+    const distance =
+      'kind' in item && item.kind === 'box'
+        ? null
+        : spatialEcho(world, item, 0, 0, from, support, support, undefined, -1);
+    const top = dropBottom(support, base, item, distance === null ? null : from - distance);
+    if (top !== undefined && top > ground) levels.push({ support, base, top });
+  }
+  // A sloping beam's lowest corner can touch the floor far from the load.
+  // Test actual clearance after each rise. Sorting by the upper contact
+  // endpoint means no later rise can intersect a level already processed.
+  for (const { support, base, top } of levels.sort((a, b) => a.top - b.top)) {
+    if (top > z && intersectsBody(support, item, base, z)) z = top;
+  }
+  if (z > ground + 1e-8) return { ...item, baseHeightMeters: z };
+  // An absent base tracks the terrain, including subsequent slope edits.
+  const { baseHeightMeters, ...placed } = item;
+  return baseHeightMeters === undefined ? item : (placed as T);
+}
+
+function dragLoad(world: RoboticsWorldV3Document, root: Prop, dx: number, dy: number) {
+  if (root.editLocked || (!dx && !dy)) return world;
+  const moving = stackFor(world, root);
+  const target = landOnField(world, { ...root, ...moved(root, dx, dy) }, root, moving);
+  const dz = spatialBottom(world, target) - spatialBottom(world, root);
+  const move = <T extends Prop>(p: T): T => {
+    if (!moving.has(p)) return p;
+    if (p === root) return target as T;
+    return { ...p, ...moved(p, dx, dy), baseHeightMeters: spatialBottom(world, p) + dz };
+  };
+  return checked({
+    ...world,
+    field: {
+      ...world.field,
+      bodies: world.field.bodies.map(move),
+      balls: world.field.balls.map(move),
+    },
+  });
+}
+
 export function translateRoboticsObject(
   world: RoboticsWorldDocument,
   input: RoboticsObjectKey,
   dx: number,
   dy: number,
+  followSupports = false,
 ): RoboticsWorldDocument {
   if (![dx, dy].every(Number.isFinite)) throw new Error('Смещение должно быть конечным числом.');
   const key = assertKey(world, input);
+  if (followSupports && isRoboticsWorldV3(world) && world.physicsProfile === 'rigid-body-3d-v1') {
+    const root =
+      world.field.bodies.find((p) => key === 'body:' + p.id) ??
+      world.field.balls.find((p) => key === 'ball:' + p.id);
+    if (root) return dragLoad(world, root, dx, dy);
+  }
   const transform = (point: RoboticsPoint): RoboticsPoint => moved(point, dx, dy);
   return checked(
     {

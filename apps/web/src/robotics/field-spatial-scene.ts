@@ -1,3 +1,4 @@
+import { createFieldTrail } from './studio-field-trail';
 import { fieldInkGeometry, inkRuns } from './studio-field-ink';
 import type { FieldResize } from './studio-field-handles';
 import { studioLineProbe } from './studio-line-probe';
@@ -54,7 +55,6 @@ import type { RoboticsDistanceMeasurement, RoboticsWorldState } from './world';
 
 const GROUND = 0.002;
 const START_SIZE = 0.3;
-const TRAIL_CAPACITY = 800;
 const BODY_Z = new THREE.Vector3(0, 0, 1);
 // Up to 640 segments must all remain between background images and labels.
 const MARK_ORDER = 10;
@@ -1037,26 +1037,8 @@ function placementGeometryKey(placement: SpatialPlacement): string {
   }
 }
 
-export interface FieldGuides {
-  range: 'always' | 'off';
-  lineSensors: boolean;
-  zoneNumbers: boolean;
-  finishEffects: boolean;
-  trail: boolean;
-  start: boolean;
-  labels: boolean;
-  zones: boolean;
-}
-export const defaultFieldGuides: FieldGuides = {
-  range: 'off',
-  lineSensors: false,
-  zoneNumbers: true,
-  finishEffects: true,
-  trail: true,
-  start: true,
-  labels: true,
-  zones: true,
-};
+import { defaultFieldGuides, type FieldGuides } from './studio-field-display';
+export { defaultFieldGuides, type FieldGuides } from './studio-field-display';
 
 export function createFieldSpatialScene(
   world: RoboticsFieldGeometry,
@@ -1573,19 +1555,8 @@ export function createFieldSpatialScene(
   scene.add(robot);
   addPickable('robot', robot);
 
-  const pathPositions = new THREE.BufferAttribute(new Float32Array(TRAIL_CAPACITY * 3), 3);
-  pathPositions.setUsage(THREE.DynamicDrawUsage);
-  const pathGeometry = new THREE.BufferGeometry().setAttribute('position', pathPositions);
-  pathGeometry.setDrawRange(0, 0);
-  const pathEdges = new THREE.BufferAttribute(new Uint16Array(TRAIL_CAPACITY * 2), 1);
-  pathGeometry.setIndex(pathEdges);
-  const path = new THREE.LineSegments(
-    pathGeometry,
-    new THREE.LineBasicMaterial({ color: 0xb15416 }),
-  );
-  path.name = 'robot-trail';
-  path.frustumCulled = false;
-  scene.add(path);
+  const trail = createFieldTrail(field.obstacles, GROUND * 2);
+  scene.add(trail.group);
 
   const rangePositions = new THREE.BufferAttribute(new Float32Array(6), 3);
   rangePositions.setUsage(THREE.DynamicDrawUsage);
@@ -1991,7 +1962,7 @@ export function createFieldSpatialScene(
         );
     }
     showProbes(shown, shownChassis, guides.lineSensors);
-    path.visible = guides.trail;
+    trail.update(state, guides.trail);
     for (const zone of zones) zone.visible = guides.zones;
     for (const mark of courseSigns) {
       const visited =
@@ -2005,20 +1976,6 @@ export function createFieldSpatialScene(
       else mark.ink.color.copy(mark.color);
     }
     for (const label of labels) if (label) label.visible = guides.labels;
-    const trail = guides.trail ? (state?.trail ?? []) : [];
-    const offset = Math.max(0, trail.length - TRAIL_CAPACITY);
-    let edges = 0;
-    for (let index = offset; index < trail.length; index++) {
-      if (index > offset && !trail[index]!.penStart) {
-        pathEdges.setX(edges++, index - offset - 1);
-        pathEdges.setX(edges++, index - offset);
-      }
-      const point = trail[index]!;
-      pathPositions.setXYZ(index - offset, point.xMeters, point.yMeters, GROUND * 2);
-    }
-    pathPositions.needsUpdate = true;
-    pathEdges.needsUpdate = true;
-    pathGeometry.setDrawRange(0, edges);
     const selectedModel = assembly?.selected;
     const supportsRange =
       !selectedModel ||
@@ -2465,6 +2422,7 @@ export function createFieldSpatialScene(
     scene,
     poseAssembly: (value: StudioAssemblyDocument) => updateStudioRobotPose(robot, value),
     applySnapshot,
+    prepareTrail: trail.prepare,
     setPlacementPreview,
     setStroke,
     readPlacementPreview: () => placementPreview,
@@ -2576,6 +2534,7 @@ export function createRobotSpatialScene(
       return readStudioRobotFit(robot)?.axles;
     },
     applySnapshot: (state) => updateStudioRobotWheels(robot, state),
+    prepareTrail: () => {},
     setPlacementPreview: () => {},
     setStroke: () => {},
     readPlacementPreview: () => null,

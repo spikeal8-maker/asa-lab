@@ -5,13 +5,14 @@ import { assemblyInertia, chassisFrameHeight, type DriveAssembly } from './studi
 import { usesAssemblyMass } from './world-document.js';
 import { roadFrame } from './world-terrain.js';
 import { forkPad, forkPivot } from './studio-fork.js';
-import { ROBOTICS_FIELD_SURFACES, type RoboticsWorldV3Document } from './world-document.js';
+import { fieldSurface, type RoboticsWorldV3Document } from './world-document.js';
 
 export const FORK_GROUP = 2;
 const v = (x = 0, y = 0, z = 0) => new Vec3(x, y, z);
 const Z = v(0, 0, 1);
 const pitch = (angle: number) => new Quaternion().setFromAxisAngle(v(0, 1), angle);
 const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit, value));
+const slipThreshold = 1e-4;
 
 // The document and CAD are positioned at the drive axle. The physical
 // origin is behind it, inside the support triangle. All lengths are SI.
@@ -24,9 +25,10 @@ export function buildDrive(
   material: Body['material'],
   assembly?: DriveAssembly,
   point?: DrivePoint,
+  ev3S2 = true,
 ) {
   const { robot, physics, initialPose: p, field } = source;
-  const road = ROBOTICS_FIELD_SURFACES.find((s) => s.id === source.field.surface)!;
+  const road = fieldSurface(field.surface, field.surfaceTuning);
   const friction = point?.grip ?? physics.tireFrictionCoefficient * road.gripMultiplier;
   const radial = (point?.radialNPerMm ?? 18) * 1000;
   const radius = robot.wheelRadiusMeters,
@@ -46,7 +48,16 @@ export function buildDrive(
   const axle = v(-center.x, -center.y, halfZ - center.z);
   const initial = roadFrame(field.obstacles, p, halfZ);
   const heading = new Quaternion(...initial.rotation);
-  const position = v(p.xMeters, p.yMeters, initial.centerZMeters).vsub(heading.vmult(axle));
+  // A quaternion rotation can put an exactly tangent roller one ulp above
+  // the plane. Start contacts consistently across headings and load offsets.
+  // Fittings shift the centre of mass even on pre-calibration builds.
+  // Leave the original legacy chassis without custom hardware unchanged.
+  const touch =
+    assembly &&
+    ((point && !point.legacy) || assembly.elements.some((item) => item.slot.startsWith('m3-')))
+      ? 1e-12
+      : 0;
+  const position = v(p.xMeters, p.yMeters, initial.centerZMeters - touch).vsub(heading.vmult(axle));
   const chassis = new Body({
     mass: assembly && usesAssemblyMass(physics) ? assembly.mass : physics.robotMassKg,
     position,
@@ -65,9 +76,27 @@ export function buildDrive(
     add(new Box(v(l / 2, w / 2, h / 2)), x, y, z);
   const capAxis = new Quaternion().setFromAxisAngle(v(1), Math.PI / 2);
   if (assembly) {
+    // An edited M3 can project through the wheel plane. Do not start a
+    // deeply penetrating body and turn the constraint impulse into a launch.
+    for (const item of assembly.elements) {
+      if (
+        item.slot.startsWith('m3-') &&
+        item.contacts?.some((part) => part.z - part.height / 2 < -1e-8)
+      )
+        throw Error(
+          'Крепёж ' +
+            item.slot +
+            ' выступает ниже колёс. Поднимите его или выберите более короткую деталь.',
+        );
+    }
     for (const part of assembly.elements.flatMap((e) => e.contacts ?? [e])) {
       if (!part.surface) continue;
-      if (part.surface === 'disc') {
+      if (part.surface === 'hex') {
+        // With the cylinder axis turned upright the first corner lies on
+        // the lateral axis, like the constructor's M3 spacers and nuts.
+        const r = part.width / 2;
+        add(new Cylinder(r, r, part.height, 6), part.x, part.y, part.z, capAxis);
+      } else if (part.surface === 'disc') {
         const r = Math.min(part.length, part.width) / 2;
         add(new Cylinder(r, r, part.height, 32), part.x, part.y, part.z, capAxis);
       } else if (part.surface === 'barrel') {
@@ -91,11 +120,25 @@ export function buildDrive(
       }
     }
   } else if (ev3) {
-    box(-0.027, 0, 0.036, 0.16, 0.086, 0.038);
+    box(-0.048, 0, 0.036, 0.118, 0.086, 0.038);
+    box(0.031, 0, 0.04, 0.04, 0.086, 0.03);
+    for (const side of [-1, 1]) box(0.046, side * 0.04, 0.032, 0.032, 0.008, 0.016);
     box(-0.043, 0, 0.088, 0.128, 0.088, 0.067);
     box(0.01, 0, 0.065, 0.082, 0.076, 0.031);
-    box(0.049, 0, 0.034, 0.023, 0.055, 0.034);
-    for (const side of [-1, 1]) box(0.057, side * 0.059, 0.026, 0.023, 0.024, 0.032);
+    // Axle-frame sections of the assembled 45544 GLB, including its caster
+    // pitch. Only the narrow central S4 bracket descends below the barrels.
+    // Its approach tangent passes through (34.72, 9.67) mm.
+    box(0.0345, 0, 0.0335, 0.044, 0.055, 0.031);
+    box(0.0585, 0, 0.03, 0.004, 0.043, 0.018);
+    box(0.025, 0, 0.0143, 0.0194, 0.008, 0.0092);
+    box(0.0215, 0, 0.014, 0.011, 0.008, 0.0102);
+    for (const side of ev3S2 ? [-1, 1] : [-1]) {
+      // S3 (right) and optional S2 (left). The optical housing ends at
+      // X = 51.28 mm. The bracket extends to 71.57 mm only above Z = 26 mm.
+      box(0.0423, side * 0.059, 0.035, 0.018, 0.024, 0.039);
+      box(0.057, side * 0.059, 0.04, 0.012, 0.022, 0.028);
+      box(0.067, side * 0.059, 0.03, 0.009, 0.016, 0.007);
+    }
   } else {
     const deck = radius * 1.62;
     if (round) {
@@ -155,6 +198,7 @@ export function buildDrive(
       deflection: 0,
       compression: 0,
       surfaceSpeed: 0,
+      longitudinalSlip: 0,
     })),
   );
   let caster: Shape | undefined;
@@ -168,15 +212,19 @@ export function buildDrive(
     caster = add(new Sphere(casterRadius), -casterX, 0, casterRadius);
     box(-casterX, 0, (casterRadius + halfZ) / 2, 0.014, 0.014, halfZ - casterRadius);
   }
-  const fork: { index: number; x: number; y: number; z: number }[] = [];
+  const fork: { index: number; x: number; y: number; z: number; turn: Quaternion }[] = [];
   if (ev3) {
     for (const side of [-1, 1]) {
-      for (const [x, y, z, l, w, h] of [
-        [0.008, 0.032, -0.016, 0.016, 0.008, 0.036],
-        [0.038, 0.032, -0.032, 0.047, 0.008, 0.007],
+      // The Technic liftarm bends at 45°. Filling the bend with one box
+      // makes a shelf under the parked fork that can lift the drive axle
+      // clear of the road when the nose meets a 60 mm cube.
+      for (const [x, y, z, l, w, h, angle = 0] of [
+        [-0.0004, 0.032, -0.007, 0.0075, 0.008, 0.022],
+        [0.0076, 0.032, -0.0235, 0.022, 0.008, 0.0075, Math.PI / 4 - 0.029],
+        [0.038, 0.032, -0.0307, 0.047, 0.008, 0.007],
         [forkPad.x, forkPad.y, forkPad.z, forkPad.length, forkPad.width, forkPad.height],
       ] as const) {
-        fork.push({ index: chassis.shapes.length, x, y: y * side, z });
+        fork.push({ index: chassis.shapes.length, x, y: y * side, z, turn: pitch(angle) });
         box(0, 0, 0.05, l, w, h).collisionFilterGroup = FORK_GROUP;
       }
     }
@@ -187,7 +235,7 @@ export function buildDrive(
       body.shapeOffsets[part.index]!.copy(
         local(forkPivot.x, 0, forkPivot.z).vadd(q.vmult(v(part.x, part.y, part.z))),
       );
-      body.shapeOrientations[part.index]!.copy(q);
+      q.mult(part.turn, body.shapeOrientations[part.index]!);
     }
     if (fork.length) {
       body.updateBoundingRadius();
@@ -273,8 +321,8 @@ export function buildDrive(
       const ahead = axleAxis.cross(normal);
       ahead.normalize();
       const lateral = normal.cross(ahead);
-      const point = chassis.position.vadd(offset);
-      const relative = velocity(chassis, point);
+      const contactPoint = chassis.position.vadd(offset);
+      const relative = velocity(chassis, contactPoint);
       // A tyre can straddle two bodies. Share the velocity and the opposite
       // reaction by normal load instead of selecting the last contact.
       const surface = v();
@@ -297,12 +345,21 @@ export function buildDrive(
       wheel.compression = contact ? compression : 0;
       wheel.contact = contact;
       const grip = wheel.load * friction;
+      const sideSpeed = relative.dot(lateral);
+      // A sliding tread opposes the combined slip vector. Reserving the
+      // whole friction circle for a spinning shaft leaves no lateral grip
+      // even as the tyre slides across the grade. Use the last observed
+      // rim slip for this substep, keeping the static rolling law at rest.
+      const longitudinalGrip =
+        wheel.longitudinalSlip > slipThreshold && Math.abs(sideSpeed) > slipThreshold
+          ? (grip * wheel.longitudinalSlip) / Math.hypot(wheel.longitudinalSlip, sideSpeed)
+          : grip;
       const command = wheel.side > 0 ? left : right;
       const fx = wheel.motor
         ? wheel.motor.force(
             command,
             hub,
-            grip,
+            longitudinalGrip,
             dt,
             contact ? wheel.load + casterLoad / wheels.length : 0,
           )
@@ -313,7 +370,6 @@ export function buildDrive(
       const remaining = Math.sqrt(Math.max(0, grip * grip - fx * fx));
       // Shear of the contact patch. Fresh tread relaxes the stored
       // deflection as it rolls. Sliding cannot build up additional shear.
-      const sideSpeed = relative.dot(lateral);
       const mass = chassis.mass / wheels.length;
       // Estimated lateral stiffness (N/m), limited to 100 rad/s.
       // The contact half-length is sqrt(2 R d) for small deflection d.
@@ -334,7 +390,26 @@ export function buildDrive(
       const fy = clamp(requested, remaining);
       wheel.lateralForce = fy;
       wheel.lateralSliding =
-        contact && Math.abs(sideSpeed) > 1e-4 && Math.abs(requested) > remaining + 1e-8;
+        contact && Math.abs(sideSpeed) > slipThreshold && Math.abs(requested) > remaining + 1e-8;
+      // A loaded tread spans the wheel width. During yaw its two halves
+      // scrub in opposite directions, even if the centre is rolling.
+      // Use the mean absolute arm of a strip with uniform pressure.
+      // The small creep speed regularises static friction on a rolling
+      // tyre. The existing longitudinal and lateral forces have priority.
+      if (contact && point && !point.legacy) {
+        const reserve = Math.sqrt(Math.max(0, remaining ** 2 - fy ** 2));
+        const arm = width / 4;
+        // Only relative spin produces scrub. A common translation of both
+        // contact surfaces must not release the turning resistance.
+        const creep = 0.001;
+        for (const support of supports) {
+          const other = support.body;
+          const spin = chassis.angularVelocity.dot(normal) - other.angularVelocity.dot(normal);
+          const scrub = reserve * arm * Math.tanh((spin * arm) / creep) * (support.force / load);
+          chassis.torque.addScaledVector(-scrub, normal, chassis.torque);
+          if (other.mass > 0) other.torque.addScaledVector(scrub, normal, other.torque);
+        }
+      }
       wheel.traction = grip;
       wheel.force = fx;
       if (contact) {
@@ -363,6 +438,7 @@ export function buildDrive(
       wheel.contact = wheel.lateralSliding = false;
       wheel.load = wheel.traction = wheel.force = wheel.surfaceSpeed = 0;
       wheel.lateralForce = wheel.deflection = wheel.compression = 0;
+      wheel.longitudinalSlip = 0;
     }
   }
   function sampleWheel(index: number, dt: number): WheelSample {
@@ -370,6 +446,8 @@ export function buildDrive(
     // Compare rim and hub velocities at the same end of the substep.
     const hubSpeed = speed(wheel);
     const sample = wheel.motor!.observe(hubSpeed, dt);
+    const slipMetersPerSecond = ((sample.rpm * Math.PI) / 30) * radius - hubSpeed;
+    wheel.longitudinalSlip = wheel.contact && sample.slipping ? Math.abs(slipMetersPerSecond) : 0;
     return {
       ...sample,
       contact: wheel.contact,
@@ -379,7 +457,7 @@ export function buildDrive(
       lateralSliding: wheel.lateralSliding,
       tractionN: wheel.traction,
       forceN: wheel.force,
-      slipMetersPerSecond: ((sample.rpm * Math.PI) / 30) * radius - hubSpeed,
+      slipMetersPerSecond,
     };
   }
   function observe(dt: number) {

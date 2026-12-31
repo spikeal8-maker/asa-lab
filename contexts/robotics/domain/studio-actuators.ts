@@ -6,7 +6,7 @@ import {
   stallTorque,
   rollingTorque,
 } from './studio-motor.js';
-import { ROBOTICS_FIELD_SURFACES, type RoboticsWorldV3Document } from './world-document.js';
+import { fieldSurface, type RoboticsWorldV3Document } from './world-document.js';
 
 export type StudioChassis = 'user' | 'round' | 'ev3';
 export interface WheelSample {
@@ -87,8 +87,7 @@ export function createStudioAxle(
   const resistance = operating
     ? operating.rolling / 0.025
     : !ideal && (powered || model === 'ev3')
-      ? ROBOTICS_FIELD_SURFACES.find((road) => road.id === world.field.surface)!
-          .resistanceMultiplier
+      ? fieldSurface(world.field.surface, world.field.surfaceTuning).resistanceMultiplier
       : 0;
   const createResponse = () =>
     powered

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import * as studio from './assets/studio-constructor/native.js';
 import type { StudioRoverSettings } from './studio-rover';
 export type Fitting = NonNullable<StudioRoverSettings['fittings']>[number];
 
@@ -72,6 +73,104 @@ export const fittingLabels = Object.fromEntries(
   Object.entries(fittingDimensions).map(([type, profile]) => [type, profile.label]),
 ) as Record<Fitting['type'], string>;
 
+// The shaft overlaps the head only inside the base of its hex socket.
+// Disjoint slices keep its mass independent of the number of collision shapes.
+const socketRadius = 2.5 / Math.sqrt(3);
+const socketFloor = 1.6;
+const hexArea = (radius: number) => 1.5 * Math.sqrt(3) * radius ** 2;
+const circleArea = (radius: number) => Math.PI * radius ** 2;
+
+type CatalogueMass = { slot: string; x: number; y: number; z: number; mass: number };
+type Stability = ReturnType<typeof studio.getRobotStability> & {
+  parts: CatalogueMass[];
+  edges: { from: string; to: string; inward: { x: number; z: number }; margin: number }[];
+};
+
+function fittingMass(fitting: Fitting, deck: number) {
+  const part = fittingDimensions[fitting.type];
+  const { shaft, shaftRadius, radius, height, shape, bore } = part;
+  // Catalogue estimates in kg/m³ for brass spacers and steel fasteners.
+  const density = part.kind === 'spacer' ? 8500 : 7850;
+  const area = (shape === 'hex' ? hexArea(radius) : circleArea(radius)) - circleArea(bore);
+  const socket = shaft ? hexArea(socketRadius) * (height - socketFloor) : 0;
+  const rod = circleArea(shaftRadius) * shaft;
+  const volume = area * height + rod - socket;
+  const centerY =
+    (area * height ** 2 - rod * shaft - socket * (height + socketFloor)) / (2 * volume);
+  const mount = deck + fitting.y / 1000;
+  return {
+    slot: fitting.id,
+    type: fitting.type,
+    mount,
+    x: fitting.x / 1000,
+    y: mount + centerY / 1000,
+    z: fitting.z / 1000,
+    mass: volume * density * 1e-9,
+  };
+}
+
+// The native catalogue includes factory fasteners only. Keep the inspector and
+// the dynamics on the same mass centre even before the meshes are available.
+export function roverBalance(config: studio.RoverConfig, items: readonly Fitting[] = []) {
+  const original = studio.getRobotStability(config) as Stability;
+  const plate = original.parts.find((part) => part.slot === 'chassis');
+  const key = config.parts.chassis;
+  const thickness = key && studio.PART_CATALOG[key]?.height;
+  if (!items.length || !plate || !thickness) return { stability: original, fittings: [] };
+  const deck = plate.y + thickness / 2;
+  const fittings = items.map((item) => fittingMass(item, deck));
+  const center = { ...original.center };
+  let totalMass = original.totalMass;
+  for (const fitting of fittings) {
+    totalMass += fitting.mass;
+    for (const dim of ['x', 'y', 'z'] as const)
+      center[dim] += ((fitting[dim] - center[dim]) * fitting.mass) / totalMass;
+  }
+  // Fasteners shift the centre, not the support polygon. Project that
+  // displacement onto the original inward normals in the Studio CAD frame.
+  const dx = center.x - original.center.x;
+  const dz = center.z - original.center.z;
+  const edges = original.edges.map((edge) => ({
+    ...edge,
+    margin: edge.margin + dx * edge.inward.x + dz * edge.inward.z,
+  }));
+  const [a, b, c] = original.contacts;
+  const complete =
+    a &&
+    b &&
+    c &&
+    edges.length === 3 &&
+    Math.abs((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)) > 2e-9;
+  const minimumMargin = complete ? Math.min(...edges.map((edge) => edge.margin)) : 0;
+  const inside = !!complete && minimumMargin >= 0;
+  function critical(x: number, z: number) {
+    if (!inside) return 0;
+    let distance = Infinity;
+    for (const edge of edges) {
+      const rate = x * edge.inward.x + z * edge.inward.z;
+      if (rate < -1e-10) distance = Math.min(distance, edge.margin / -rate);
+    }
+    return (Math.atan2(distance, Math.max(center.y, 1e-6)) * 180) / Math.PI;
+  }
+  return {
+    stability: {
+      ...original,
+      totalMass,
+      center,
+      edges,
+      minimumMargin,
+      inside,
+      criticalSlope: {
+        front: critical(0, -1),
+        rear: critical(0, 1),
+        left: critical(-1, 0),
+        right: critical(1, 0),
+      },
+    },
+    fittings,
+  };
+}
+
 // Display geometry in millimetres. Threads are represented by a smooth bore.
 function hexagon(radius: number) {
   return Array.from(
@@ -92,14 +191,14 @@ function makeGeometry(type: Fitting['type']) {
   const isScrew = length > 0;
   const outer = new THREE.Shape(shape === 'hex' ? hexagon(radius) : undefined);
   if (shape === 'circle') outer.absarc(0, 0, radius, 0, 2 * Math.PI, false);
-  const hole = new THREE.Path(isScrew ? hexagon(2.5 / Math.sqrt(3)) : undefined);
+  const hole = new THREE.Path(isScrew ? hexagon(socketRadius) : undefined);
   if (!isScrew) hole.absarc(0, 0, bore, 0, Math.PI * 2, true);
   outer.holes.push(hole);
   const body = new THREE.ExtrudeGeometry(outer, { depth, bevelEnabled: false, curveSegments: 12 });
   body.rotateX(-Math.PI / 2);
   if (!isScrew) return [body];
-  const shaft = new THREE.CylinderGeometry(shaftRadius, shaftRadius, length + 1.6, 20);
-  shaft.translate(0, 0.8 - length / 2, 0);
+  const shaft = new THREE.CylinderGeometry(shaftRadius, shaftRadius, length + socketFloor, 20);
+  shaft.translate(0, (socketFloor - length) / 2, 0);
   return [body, shaft];
 }
 

@@ -65,6 +65,7 @@ import { useFieldAudio } from './studio-field-audio';
 import { RobotFieldEditor } from './RobotFieldEditor';
 import { RoboticsElectronicsToolbar } from './RoboticsElectronicsToolbar';
 import { saveWindows } from './studio-window-layout';
+import { useFieldDisplay } from './studio-field-display';
 import { StudioWindows } from './studio-windows';
 import { RobotAssemblyPanel, StudioInstruments } from './RobotAssemblyPanel';
 import { StudioDrivePanel, type StudioDrivePanelHandle } from './StudioDrivePanel';
@@ -942,14 +943,23 @@ export function RoboticsWorkspace({
   );
   const runtimeRef = useRef<RoboticsRuntime | null>(null);
   if (!runtimeRef.current)
-    runtimeRef.current = createRoboticsRuntime(sourceWorld, dynamics?.model, dynamics);
+    runtimeRef.current = createRoboticsRuntime(
+      sourceWorld,
+      dynamics?.model,
+      dynamics,
+      undefined,
+      local.fieldProject.studioAssembly?.ev3S2,
+    );
   const processedObservation = useRef<typeof observation>(null);
   const lastSensorAt = useRef(0);
   const [haltReason, setHaltReason] = useState<string | null>(null);
   const haltedRef = useRef<string | null>(null);
   const [lastCommand, setLastCommand] = useState<string | null>(null);
   const selectedRateRef = useRef(1);
-  const [showGrid, setShowGrid] = useState(true);
+  const display = useFieldDisplay(projectId);
+  const [workbenchGrid, setWorkbenchGrid] = useState(true);
+  const showGrid = simple ? display.grid : workbenchGrid;
+  const setShowGrid = simple ? display.setGrid : setWorkbenchGrid;
   const codeOpen = editorVisible && (section === 'program' || codeDrawerVisible);
   const [codeMounted, setCodeMounted] = useState(false);
   const [codeWidth, setCodeWidth] = useState(() =>
@@ -1004,7 +1014,13 @@ export function RoboticsWorkspace({
       (current.studioDrive?.active && current.studioAssembly?.selected === 'user'
         ? 'user'
         : undefined);
-    runtimeRef.current = createRoboticsRuntime(current.world, model, build);
+    runtimeRef.current = createRoboticsRuntime(
+      current.world,
+      model,
+      build,
+      undefined,
+      current.studioAssembly?.ev3S2,
+    );
     const next = runtimeRef.current.read();
     worldRef.current = next;
     arduinoOrigin.current = 0;
@@ -2193,7 +2209,14 @@ export function RoboticsWorkspace({
         <StudioWindows
           key={JSON.stringify([projectId, layoutKey])}
           projectId={projectId}
-          data={{ world: sourceWorld, assembly: fieldAssembly, state: worldState, distance }}
+          data={{
+            world: sourceWorld,
+            assembly: fieldAssembly,
+            state: worldState,
+            distance,
+            guides: display.guides,
+            grid: display.grid,
+          }}
           anchor={windowsButton}
           open={windowsOpen}
           hide={() => showWindows(false)}
@@ -2324,6 +2347,7 @@ export function RoboticsWorkspace({
               </>,
             )}
           <RobotFieldEditor
+            {...(simple ? { display } : {})}
             audio={audio}
             playing={playing}
             onReturn={returnToStart}
@@ -2753,6 +2777,7 @@ export function RoboticsWorkspace({
               </>,
             )}
             <RobotFieldEditor
+              display={display}
               playing={playing}
               studioMode
               observation

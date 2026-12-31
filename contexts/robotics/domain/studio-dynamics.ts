@@ -11,7 +11,7 @@ interface ContactVolume extends LocalPoint {
   width: number;
   height: number;
   yaw: number;
-  surface?: 'box' | 'disc' | 'barrel';
+  surface?: 'box' | 'disc' | 'barrel' | 'hex';
 }
 export interface MassElement extends ContactVolume {
   slot: string;

@@ -1,5 +1,10 @@
+import { studioAxis, studioCourse, labHeading } from './studio-field-frame';
 import { MotorSettings } from './StudioDriveCalibration';
-import { ROBOTICS_FIELD_SURFACES, type CalibratedMotor } from '@asa-lab/robotics/world-document';
+import {
+  ROBOTICS_FIELD_SURFACES,
+  fieldSurface,
+  type CalibratedMotor,
+} from '@asa-lab/robotics/world-document';
 import { editableDimensions, finishes, fieldMaterialMass } from './studio-field-handles';
 import { legacySealedTop } from './studio-field-library';
 import { StudioChoice } from './StudioObservation';
@@ -278,17 +283,17 @@ export function StudioImageCard({
         <div className="studio-image-size">
           <RoboticsNumberField
             label="X, см"
-            min={0}
-            max={Math.max(0, (field.widthMeters - w) * 100)}
-            value={x * 100}
-            onCommit={(v) => patch({ xMeters: v / 100 })}
+            min={studioAxis(field, 'xMeters', w).min}
+            max={studioAxis(field, 'xMeters', w).max}
+            value={studioAxis(field, 'xMeters', w).read(x)}
+            onCommit={(v) => patch({ xMeters: studioAxis(field, 'xMeters', w).write(v) })}
           />
           <RoboticsNumberField
             label="Y, см"
-            min={0}
-            max={Math.max(0, (field.heightMeters - h) * 100)}
-            value={y * 100}
-            onCommit={(v) => patch({ yMeters: v / 100 })}
+            min={studioAxis(field, 'yMeters', h).min}
+            max={studioAxis(field, 'yMeters', h).max}
+            value={studioAxis(field, 'yMeters', h).read(y)}
+            onCommit={(v) => patch({ yMeters: studioAxis(field, 'yMeters', h).write(v) })}
           />
           <RoboticsNumberField
             label="Непрозр., %"
@@ -345,6 +350,62 @@ const floorFinishes = [
   ['#ffffff', 'Белый'],
 ] as const;
 
+function MotionReadings({
+  state,
+  kg,
+}: {
+  state: import('./world').RoboticsWorldState;
+  kg: number | undefined;
+}) {
+  const { drive, chassis } = state;
+  if (!drive || !chassis) return null;
+  const [x, y, z, w] = chassis.rotation;
+  const pitch = (Math.asin(Math.max(-1, Math.min(1, 2 * (x * z - w * y)))) * 180) / Math.PI;
+  const wheels = (drive.axles?.length ? drive.axles : [drive]).flatMap(({ left, right }) => [
+    left,
+    right,
+  ]);
+  const force = wheels.reduce((f, w) => f + (w.forceN ?? 0), 0);
+  const limit = wheels.reduce((f, w) => f + (w.tractionN ?? 0), 0);
+  const status =
+    1 - 2 * (x * x + y * y) < 0
+      ? 'Робот перевёрнут'
+      : wheels.every((w) => w.contact === false)
+        ? 'Нет опоры под колёсами'
+        : wheels.some((w) => w.derated)
+          ? 'Мотор нагрелся'
+          : wheels.some((w) => w.stalled)
+            ? 'Мотор под нагрузкой остановлен'
+            : wheels.some((w) => w.slipping || w.lateralSliding)
+              ? 'Колёса буксуют'
+              : wheels.some((w) => w.contact === false)
+                ? 'Часть колёс без опоры'
+                : Math.abs(pitch) > 1
+                  ? pitch > 0
+                    ? 'Нос поднят'
+                    : 'Нос опущен'
+                  : 'Ровное положение';
+  return (
+    <section className="studio-load-readout" aria-label="Движение на поле">
+      <strong>{status}</strong>
+      <dl>
+        <dt>Наклон корпуса</dt>
+        <dd>{displayNumber.format(pitch)}°</dd>
+        {kg !== undefined && (
+          <>
+            <dt>Масса робота</dt>
+            <dd>{Math.round(kg * 1000)} г</dd>
+          </>
+        )}
+        <dt>Тяга колёс</dt>
+        <dd>{displayNumber.format(force)} Н</dd>
+        <dt>Предел сцепления</dt>
+        <dd>{displayNumber.format(limit)} Н</dd>
+      </dl>
+    </section>
+  );
+}
+
 export function StudioFieldOptions({
   guides,
   onGuides,
@@ -357,6 +418,10 @@ export function StudioFieldOptions({
   onStart,
   onPlaceStart,
   drive,
+  measured,
+  robotKg,
+  spatial,
+  mobileDrive,
   motorModel,
   assembly,
   onAssembly,
@@ -384,6 +449,10 @@ export function StudioFieldOptions({
   onStart: (pose: RoboticsWorldDocument['initialPose']) => boolean;
   onPlaceStart: () => void;
   drive: RoboticsWorldDocument['physics'];
+  measured: import('./world').RoboticsWorldState;
+  spatial: boolean;
+  mobileDrive: boolean;
+  robotKg: number | undefined;
   assembly?: StudioAssemblyDocument | undefined;
   onAssembly?: ((value: StudioAssemblyDocument) => boolean) | undefined;
   motorModel?: CalibratedMotor | undefined;
@@ -409,6 +478,9 @@ export function StudioFieldOptions({
       .join(' · ') + ' см';
   const circle = field.table === 'circle' && field.widthMeters === field.heightMeters;
   const color = field.floorColor?.toLowerCase();
+  const surface = field.surface ?? 'wood';
+  const { surfaceTuning, ...baseField } = field;
+  const contact = fieldSurface(surface, surfaceTuning);
   const customColor = useRef<HTMLInputElement>(null);
   const presetSteps = extended ? [0.1, 0.3, 0.5, 1] : [0.1, 0.3, 0.5];
   const [lastStep, setLastStep] = useState<number>();
@@ -423,6 +495,7 @@ export function StudioFieldOptions({
   };
   return (
     <div className="studio-field-options">
+      {spatial && motorModel && <MotionReadings state={measured} kg={robotKg} />}
       <fieldset className="studio-field-size" disabled={running}>
         <legend>Размер поля</legend>
         <div className="studio-shape-picker" role="group" aria-label="Форма поля">
@@ -500,7 +573,7 @@ export function StudioFieldOptions({
             : 'В старом проекте границы движения остаются прямоугольными.'}
         </small>
         <label className="studio-field-finish">
-          Поверхность
+          Цвет
           <select
             aria-label="Цвет поверхности"
             value={floorFinishes.find(([value]) => value === color)?.[0] ?? 'custom'}
@@ -525,7 +598,75 @@ export function StudioFieldOptions({
             onChange={(event) => onEdit({ ...field, floorColor: event.target.value })}
           />
         </label>
+        <div className="studio-finish-row" role="group" aria-label="Цвет поля">
+          {floorFinishes.slice(0, 3).map(([hex, label]) => (
+            <button
+              type="button"
+              key={hex}
+              title={label}
+              aria-label={label}
+              aria-pressed={color === hex}
+              style={{ backgroundColor: hex }}
+              onClick={() => onEdit({ ...field, floorColor: hex })}
+            />
+          ))}
+        </div>
       </fieldset>
+      {extended && (
+        <details className="studio-grid-section studio-road" open>
+          <summary>Покрытие и трение</summary>
+          <fieldset className="studio-drive-settings" disabled={running}>
+            <label>
+              Покрытие поля
+              <select
+                aria-label="Покрытие поля"
+                value={field.surface ?? 'wood'}
+                onChange={(event) => {
+                  const road = ROBOTICS_FIELD_SURFACES.find(
+                    (item) => item.id === event.currentTarget.value,
+                  );
+                  if (road) onEdit({ ...baseField, surface: road.id });
+                }}
+              >
+                {ROBOTICS_FIELD_SURFACES.map((road) => (
+                  <option key={road.id} value={road.id}>
+                    {road.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="studio-field-metric">
+              <RoboticsNumberField
+                label="Сцепление, ×"
+                min={0}
+                max={2}
+                step={0.05}
+                value={contact.gripMultiplier}
+                onCommit={(grip) => onEdit({ ...field, surfaceTuning: { ...surfaceTuning, grip } })}
+              />
+              <RoboticsNumberField
+                label="Качение, ×"
+                min={0}
+                max={4}
+                step={0.05}
+                value={contact.resistanceMultiplier}
+                onCommit={(resistance) =>
+                  onEdit({ ...field, surfaceTuning: { ...surfaceTuning, resistance } })
+                }
+              />
+            </div>
+            <small>
+              Чем выше сцепление, тем меньше скольжение. Чем выше сопротивление качению, тем быстрее
+              останавливается мяч. За единицу принято дерево.
+            </small>
+            <small>Свои замеры шин для этого покрытия имеют приоритет.</small>
+            <button type="button" disabled={!surfaceTuning} onClick={() => onEdit(baseField)}>
+              Вернуть свойства покрытия
+            </button>
+          </fieldset>
+        </details>
+      )}
       <details className="studio-grid-section" open>
         <summary>
           <FieldPanelIcon name="snap" />
@@ -563,7 +704,7 @@ export function StudioFieldOptions({
           label="Свой шаг, см"
           disabled={running}
           value={field.gridMeters * 100}
-          min={2}
+          min={extended ? 5 : 2}
           max={extended ? 100 : 50}
           step={0.1}
           onCommit={(value) => chooseGridStep(value / 100)}
@@ -692,27 +833,30 @@ export function StudioFieldOptions({
               <StudioIcon name="lock" /> Разблокировать старт
             </button>
           )}
+          <small>От центра поля. X растёт вправо, Y вниз. Курс 0° направлен вверх.</small>
           <div className="studio-field-metric">
             {(['xMeters', 'yMeters'] as const).map((axis) => (
               <RoboticsNumberField
                 key={axis}
                 label={axis === 'xMeters' ? 'Старт X, см' : 'Старт Y, см'}
-                min={0}
+                min={studioAxis(field, axis).min}
                 step={1}
-                max={(axis === 'xMeters' ? field.widthMeters : field.heightMeters) * 100}
+                max={studioAxis(field, axis).max}
                 disabled={!!field.robotEditLocked}
-                value={start[axis] * 100}
-                onCommit={(value) => onStart({ ...start, [axis]: value / 100 })}
+                value={studioAxis(field, axis).read(start[axis])}
+                onCommit={(value) =>
+                  onStart({ ...start, [axis]: studioAxis(field, axis).write(value) })
+                }
               />
             ))}
             <RoboticsNumberField
               disabled={!!field.robotEditLocked}
               label="Курс старта, °"
-              min={-180}
-              max={180}
+              min={-1440}
+              max={1440}
               step={15}
-              value={(start.headingRadians * 180) / Math.PI}
-              onCommit={(value) => onStart({ ...start, headingRadians: (value * Math.PI) / 180 })}
+              value={studioCourse(start.headingRadians)}
+              onCommit={(value) => onStart({ ...start, headingRadians: labHeading(value) })}
             />
             <button
               type="button"
@@ -730,29 +874,10 @@ export function StudioFieldOptions({
           </small>
         </fieldset>
       </details>
-      {drive && (
+      {drive && motorModel && mobileDrive && (
         <details className="studio-grid-section">
           <summary>Двигатели</summary>
           <fieldset aria-label="Двигатели" disabled={running} className="studio-drive-settings">
-            <label>
-              Покрытие поля
-              <select
-                aria-label="Покрытие поля"
-                value={field.surface ?? 'wood'}
-                onChange={(event) => {
-                  const road = ROBOTICS_FIELD_SURFACES.find(
-                    (item) => item.id === event.currentTarget.value,
-                  );
-                  if (road) onEdit({ ...field, surface: road.id });
-                }}
-              >
-                {ROBOTICS_FIELD_SURFACES.map((road) => (
-                  <option key={road.id} value={road.id}>
-                    {road.label}
-                  </option>
-                ))}
-              </select>
-            </label>
             <label>
               Модель привода
               <select
@@ -779,12 +904,13 @@ export function StudioFieldOptions({
                 onCommit={(driveMismatch) => onDrive({ ...drive, driveMismatch })}
               />
             )}
-            {drive.driveMode !== 'ideal' && motorModel && assembly && onAssembly && (
+            {drive.driveMode !== 'ideal' && assembly && onAssembly && (
               <MotorSettings
                 key={motorModel + (assembly.garage?.active ?? '')}
                 assembly={assembly}
                 onAssembly={onAssembly}
-                surface={field.surface ?? 'wood'}
+                surface={surface}
+                tuning={surfaceTuning}
                 drive={drive}
                 model={motorModel}
                 onDrive={onDrive}
@@ -1807,13 +1933,16 @@ export function StudioObjectCard({
                 <RoboticsNumberField
                   key={key}
                   label={i ? 'Y, см' : 'X, см'}
-                  value={center[key] * 100}
-                  min={0}
-                  max={(i ? field.heightMeters : field.widthMeters) * 100}
+                  value={studioAxis(field, key).read(center[key])}
+                  min={studioAxis(field, key).min}
+                  max={studioAxis(field, key).max}
                   step={0.1}
                   disabled={locked}
                   onCommit={(value) =>
-                    apply({ ...item, center: { ...center, [key]: value / 100 } })
+                    apply({
+                      ...item,
+                      center: { ...center, [key]: studioAxis(field, key).write(value) },
+                    })
                   }
                 />
               ))}
