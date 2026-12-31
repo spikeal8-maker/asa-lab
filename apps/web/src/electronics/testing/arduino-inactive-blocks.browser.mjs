@@ -48,6 +48,12 @@ const result = await build({
           w.clear();S.serialization.workspaces.load(saved,w);
           const reopened=A.generateArduinoCode(w);
           const reopenedIds=w.getAllBlocks(false).map(b=>b.id).sort();
+          const loop=w.newBlock('asa_loop');
+          const first=w.getBlockById('first-free-chain');
+          loop.getInput('DO').connection.connect(first.previousConnection);
+          first.nextConnection.connect(w.getBlockById('second-free-chain').previousConnection);
+          const connected=A.generateArduinoCode(w);
+          async function run(source) {
           const document={schemaVersion:4,components:[{id:'uno',kind:'visual',componentTypeId:'arduino-uno',pinIds:['d13','power-5v','power-3v3','power-gnd-1'],position:{x:0,y:0},value:5,stateProperties:{arduinoSource:source}}],connections:[],viewport:{x:0,y:0,zoom:1},simulation:{running:true,maxIterations:24}};
           const client=new ElectronicsSimulationWorkerClient(()=>new Worker('/worker.js',{type:'module'}));
           try {
@@ -56,8 +62,10 @@ const result = await build({
               const advance=await client.advance(generation,document,state,horizon);state=advance.state;
               steps.push({horizon,status:advance.executionStatus,diagnostics:advance.diagnostics,runtime:JSON.parse(state.continuation.serializedState).boards[0].runtime});
             }
-            return {source,reopened,ids,reopenedIds,steps};
+            return steps;
           }finally{client.dispose();}
+          }
+          return {source,reopened,ids,reopenedIds,parked:await run(reopened),steps:await run(connected)};
         }finally{w.dispose();S.Events.enable();}
       };
       const legacy = {variables:[{id:'pupil-variable',name:'pupilCount',type:S.SCALAR_VARIABLE_TYPE}],blocks:{blocks:[
@@ -171,6 +179,13 @@ try {
           .sort(),
         undo: w.getUndoStack().length,
         publishes: window.publishes,
+        parkedBehind: Boolean(
+          w
+            .getBlockById('detached-lcd')
+            .getSvgRoot()
+            .compareDocumentPosition(w.getBlockById('loop').getSvgRoot()) &
+          window.Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
         alpha: window.getComputedStyle(w.getBlockById('detached-lcd').getSvgRoot()).opacity,
         orphan: w
           .getBlockById('detached-lcd')
@@ -179,6 +194,7 @@ try {
       };
     });
     assert.equal(initial.orphan, true);
+    assert.equal(initial.parkedBehind, true);
     assert.equal(initial.alpha, '1');
     assert.equal(initial.undo, 0);
     assert.ok(!initial.source.includes('LiquidCrystal'));
@@ -421,7 +437,7 @@ try {
     const restored = await readMountedProgram(original);
     await page.evaluate(() => window.fixture.reopen());
     await readMountedProgram(restored);
-    // Remove both roots, retaining their pupil chains: rootless fallback becomes active.
+    // Remove both roots, retaining their pupil chains: no remaining stack may start running.
     await page.evaluate(() => {
       const { S } = window.fixture,
         w = S.common.getMainWorkspace();
@@ -429,17 +445,38 @@ try {
       w.getBlockById('setup').dispose(false);
       w.getBlockById('loop').dispose(false);
     });
-    await page.waitForFunction(() => window.latest.source.includes('LiquidCrystal_I2C'));
-    assert.equal(
-      await page.evaluate(() =>
-        window.fixture.S.common
-          .getMainWorkspace()
-          .getBlockById('repeat')
-          .getSvgRoot()
-          .classList.contains('arduino-block-inactive'),
-      ),
-      false,
+    await page.waitForFunction(
+      () =>
+        !window.latest.source.includes('Serial.') &&
+        !JSON.parse(window.latest.state).blocks.blocks.some(
+          (b) => b.type === 'asa_loop' || b.type === 'asa_setup',
+        ),
     );
+    const parked = await page.evaluate(() => {
+      const w = window.fixture.S.common.getMainWorkspace();
+      return { id: w.id, state: JSON.parse(window.latest.state), source: window.latest.source };
+    });
+    assert.doesNotMatch(parked.source, /LiquidCrystal|Serial\.|delay\(|pupilCount/);
+    await page.evaluate(() => window.fixture.reopen());
+    await page.waitForFunction((id) => {
+      const w = window.fixture.S.common.getMainWorkspace();
+      return (
+        w &&
+        w.id !== id &&
+        w.getBlockById('repeat')?.getSvgRoot()?.classList.contains('arduino-block-inactive')
+      );
+    }, parked.id);
+    const reopened = await page.evaluate(() => {
+      const { S, A } = window.fixture;
+      const w = S.common.getMainWorkspace();
+      return {
+        state: S.serialization.workspaces.save(w),
+        source: A.generateArduinoCode(w),
+        active: window.fixture.activeArduinoGraph(w).active.size,
+      };
+    });
+    assert.deepEqual(reopened, { state: parked.state, source: parked.source, active: 0 });
+    await page.waitForTimeout(180);
     assert.equal(
       await page.evaluate(() =>
         window.fixture.S.common
@@ -459,7 +496,15 @@ try {
       const proof = await page.evaluate(() => window.rootlessProof());
       assert.equal(proof.reopened, proof.source);
       assert.deepEqual(proof.reopenedIds, proof.ids);
-      assert.ok(proof.source.includes('void loop()'));
+      assert.match(proof.source, /void loop\(\)\s*\{\s*\}/);
+      assert.doesNotMatch(proof.source, /count|digitalWrite|Serial\.|delay\(/);
+      for (const step of proof.parked) {
+        assert.equal(step.status, 'ready');
+        assert.deepEqual(step.diagnostics, []);
+        assert.equal(step.runtime.outputVoltages.d13 ?? 0, 0);
+        assert.equal(step.runtime.variables.count, undefined);
+        assert.equal(step.runtime.serial, undefined);
+      }
       assert.deepEqual(
         proof.steps.map((s) => s.runtime.outputVoltages.d13),
         [5, 0, 5, 0],
@@ -475,7 +520,7 @@ try {
       );
       await writeFile(resolve(output, 'rootless-worker.json'), JSON.stringify(proof, null, 2));
       console.log(
-        'PASS real Chromium Worker rootless freechains: Serial1,2,tail,3,4,tail; D13=5,0,5,0 at1500/2500/4500/5500us; count2,2,4,4; reopen exact',
+        'PASS real Chromium Worker parked stacks silent, then attached: Serial1,2,tail,3,4,tail; D13=5,0,5,0 at1500/2500/4500/5500us; count2,2,4,4; reopen exact',
       );
     }
     assert.deepEqual(errors, []);
@@ -490,7 +535,7 @@ try {
       detached,
       saved,
       reopen: 'exact serialized state',
-      rootless: 'statement trees active; orphan reporter dim',
+      rootless: 'all stacks preserved and inactive until connected',
       errors,
     });
     await page.close();

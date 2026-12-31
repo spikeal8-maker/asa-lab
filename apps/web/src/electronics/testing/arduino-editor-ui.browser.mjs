@@ -176,6 +176,14 @@ async function checkBlockCopy(page) {
         actual: S.serialization.workspaces.save(w),
         roots: w.getTopBlocks(false).map((b) => b.id),
         code: window.fixture.A.generateArduinoCode(w),
+        delays: w.getTopBlocks(false).flatMap((root) => {
+          const values = [];
+          for (let b = root; b; b = b.getNextBlock()) {
+            if (b.type === 'asa_wait')
+              values.push(Number(b.getInputTargetBlock('TIME').getFieldValue('VALUE')));
+          }
+          return values;
+        }),
         undo: w.getUndoStack().length,
         dragging: w.isDragging(),
         connected: w.getBlockById('copy-last').getNextBlock()?.id,
@@ -273,6 +281,9 @@ async function checkBlockCopy(page) {
   });
   const loose = await state();
   assert.deepEqual(loose.roots, ['copy-first', stack.id]);
+  assert.deepEqual(loose.delays, [37, 81, 46, 81]);
+  assert.doesNotMatch(loose.code, /delay\(/);
+  assert.equal(loose.saved.source, loose.code);
   const flush = async () => {
     await settle();
     await page.evaluate(() => window.fixture.handle.current.flushPendingPublication());
@@ -305,9 +316,10 @@ async function checkBlockCopy(page) {
             : loose.roots,
       );
       assert.equal(confirmed.saved.source, confirmed.code);
+      assert.equal(confirmed.code, loose.code);
       assert.deepEqual(JSON.parse(confirmed.saved.state), confirmed.actual);
       assert.deepEqual(
-        [...confirmed.code.matchAll(/delay\((\d+)\);/g)].map((match) => Number(match[1])),
+        confirmed.delays,
         {
           free: [37, 81, 46, 81, 46, 81],
           before: [46, 81, 37, 81, 46, 81],

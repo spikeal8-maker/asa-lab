@@ -909,7 +909,7 @@ export function ArduinoCodePanel({
   function updateProgram(patch: Partial<ArduinoProgramState>): void {
     // A pending block edit is its own Undo step; commit it before the atomic
     // input-settings/source change, so Undo does not leave stale live blocks.
-    if (patch.inputPins && programRef.current.mode !== 'text') {
+    if ((patch.inputPins || patch.mode) && programRef.current.mode !== 'text') {
       programWorkspaceRef.current?.flushPendingPublication();
     }
     let next = { ...programRef.current, ...patch };
@@ -989,7 +989,10 @@ export function ArduinoCodePanel({
 
   function downloadSource(): void {
     if (!allowDownload) return;
-    const url = URL.createObjectURL(new Blob([program.source], { type: 'text/x-c++src' }));
+    programWorkspaceRef.current?.flushPendingPublication();
+    const url = URL.createObjectURL(
+      new Blob([programRef.current.source], { type: 'text/x-c++src' }),
+    );
     const link = document.createElement('a');
     link.href = url;
     link.download = `${selectedBoard?.name?.trim() || 'arduino-uno'}.ino`;
@@ -998,7 +1001,8 @@ export function ArduinoCodePanel({
   }
 
   function checkProgram(): void {
-    const diagnostics = analyseArduinoSourceSupport(program.source);
+    programWorkspaceRef.current?.flushPendingPublication();
+    const diagnostics = analyseArduinoSourceSupport(programRef.current.source);
     const unsupported = diagnostics.filter((diagnostic) => diagnostic.status === 'unsupported');
     setDiagnosticsOpen(unsupported.length > 0);
     if (unsupported.length > 0) {
