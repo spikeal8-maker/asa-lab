@@ -730,12 +730,14 @@ export function ArduinoCodePanel({
       ? Math.max(ARDUINO_FLYOUT_MIN_WIDTH, Math.min(available - 68, 288, preferredFlyoutWidth))
       : clampArduinoFlyoutWidth(preferredFlyoutWidth, available);
   const [paletteVisible, setPaletteVisible] = useState<boolean | null>(null);
-  const showPalette = !collapsiblePalette || (paletteVisible ?? available >= 600);
+
   const [paletteScale, setPaletteScale] = useState(initialArduinoPaletteScale);
   const effectivePaletteScale = responsiveFlyoutScale(flyoutWidth, paletteScale);
   const [program, setProgram] = useState<ArduinoProgramState>(() =>
     readArduinoProgramState(selectedBoard?.stateProperties),
   );
+  const showPalette =
+    !collapsiblePalette || (paletteVisible ?? (available >= 600 && program.mode === 'blocks'));
   const programRef = useRef(program);
   const initializeOnConvertRef = useRef<string | undefined>(undefined);
   const programWorkspaceRef = useRef<ArduinoWorkspaceHandle | null>(null);

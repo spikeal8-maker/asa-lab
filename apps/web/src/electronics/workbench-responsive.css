@@ -250,6 +250,52 @@
     box-shadow: 5px 0 16px rgb(19 48 69 / 14%);
   }
 }
+.arduino-block-editor[data-palette='closed'] :is(.blocklyFlyout, .blocklyFlyoutScrollbar) {
+  /* Scratch sets a visible inline display on first inject, before the drawer is measured. */
+  display: none !important;
+}
+.arduino-source-editor {
+  container: arduino-source / inline-size;
+}
+@container arduino-source (max-width: 315px) {
+  .workbench-shell .arduino-code-check-count:not(.active) {
+    display: none;
+  }
+  .workbench-shell .arduino-code-check-title strong {
+    white-space: nowrap;
+    font-size: 12px;
+  }
+}
+.arduino-block-editor .blocklySvg g:has(> .blocklyZoomReset) {
+  transform: translate(calc(100% - 132px), 6px);
+}
+.arduino-block-editor .blocklySvg .blocklyZoom {
+  translate: none;
+  transform: none;
+}
+.arduino-block-editor .blocklySvg .blocklyZoomReset {
+  transform: translateX(40px);
+}
+.arduino-block-editor .blocklySvg .blocklyZoomIn {
+  transform: translateX(80px);
+}
+.arduino-block-editor .blocklySvg .blocklyZoom image {
+  opacity: 0.94;
+}
+.arduino-block-editor {
+  container: arduino-blocks / inline-size;
+}
+@container arduino-blocks (max-width: 430px) {
+  .arduino-block-editor[data-palette='open'] .blocklySvg g:has(> .blocklyZoomReset) {
+    transform: translate(calc(100% - 56px), 6px);
+  }
+  .arduino-block-editor[data-palette='open'] .blocklySvg .blocklyZoomReset {
+    transform: translateY(40px);
+  }
+  .arduino-block-editor[data-palette='open'] .blocklySvg .blocklyZoomIn {
+    transform: translateY(80px);
+  }
+}
 /* Size the split view to the actual editor, including a narrow desktop drawer. */
 @container code-panel (max-width: 1020px) {
   .workbench-shell .arduino-code-body.mode-blocks-text.commands-open {

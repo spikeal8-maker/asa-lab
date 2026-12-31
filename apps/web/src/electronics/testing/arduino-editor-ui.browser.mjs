@@ -18,10 +18,11 @@ const result = await build({
     import * as S from 'scratch-blocks'; import * as A from './src/electronics/arduino-blocks';
     import {ArduinoCodePanel} from './src/electronics/ArduinoCodePanel';
     import {ScratchWorkspace} from './src/electronics/ArduinoBlocksEditor';
+    import {fourDigitAssembly} from './src/electronics/four-digit-assembly';
     const initial = JSON.stringify({variables:Array.from({length:12},(_,i)=>({id:'v'+i,name:'переменная '+i,type:S.SCALAR_VARIABLE_TYPE})),blocks:{blocks:[{type:'asa_loop',id:'loop'}]}});
-    window.fixture={S,A,workspace:initial,mountPanel:(mode='text',drawerWidth=700)=>{const board={id:'uno',kind:'visual',componentTypeId:'arduino-uno',stateProperties:{arduinoCodeMode:mode,arduinoWorkspace:initial,arduinoSource:['void setup(){}','void loop(){','  // iii WWW 123','}'].join(String.fromCharCode(10))}};const c={document:{components:[board]},selection:null,simulationRunning:false,arduinoSerialByBoard:{},updateArduinoProgram:(id,properties)=>{window.saved=properties},setNotice:()=>{},sendArduinoSerialRx:()=>{}};createRoot(document.getElementById('app')).render(<ArduinoCodePanel controller={c} open collapsiblePalette drawerWidth={drawerWidth} onDrawerWidthChange={()=>{}} mobileHeightPercent={80} onMobileHeightChange={()=>{}} onClose={()=>{}}/>);},mount:(scale,width)=>{
+    window.fixture={S,A,workspace:initial,mountPanel:(mode='text',drawerWidth=700,digits=false)=>{const board={id:'uno',kind:'visual',componentTypeId:'arduino-uno',stateProperties:digits?{...fourDigitAssembly().parts[0][4].stateProperties,arduinoCodeMode:mode}:{arduinoCodeMode:mode,arduinoWorkspace:initial,arduinoSource:['void setup(){}','void loop(){','  // iii WWW 123','}'].join(String.fromCharCode(10))}};const c={document:{components:[board]},selection:null,simulationRunning:false,arduinoSerialByBoard:{},updateArduinoProgram:(id,properties)=>{window.saved=properties},setNotice:()=>{},sendArduinoSerialRx:()=>{}};createRoot(document.getElementById('app')).render(<ArduinoCodePanel controller={c} open collapsiblePalette drawerWidth={drawerWidth} onDrawerWidthChange={()=>{}} mobileHeightPercent={80} onMobileHeightChange={()=>{}} onClose={()=>{}}/>);},mount:(scale,width)=>{
       const root=createRoot(document.getElementById('app'));
-      function Demo(){const programWorkspaceRef=React.useRef(null);const [category,setCategory]=React.useState('data');return <div className="arduino-block-editor" style={{height:600,'--arduino-flyout-width':width+'px'}}>
+      function Demo(){const programWorkspaceRef=React.useRef(null);window.fixture.handle=programWorkspaceRef;const [category,setCategory]=React.useState('data');return <div className="arduino-block-editor" style={{height:600,'--arduino-flyout-width':width+'px'}}>
         <ScratchWorkspace initialWorkspace={initial} inputPins={[]} programWorkspaceRef={programWorkspaceRef} category={category} flyoutWidth={width} paletteScale={scale} onChange={(state,source)=>{window.latest={state,source}}}/>
         <div className="arduino-block-categories" role="tablist">{['input','output','control','data','variables','comment'].map(name=><button key={name} role="tab" aria-selected={category===name} className={category===name?'active':''} onClick={()=>setCategory(name)}>{name}</button>)}</div>
         <div className="arduino-palette-scale">100%</div>
@@ -119,12 +120,13 @@ async function checkBlockCopy(page) {
     return window.latest;
   });
   assert.match(before.source, /delay\(37\);\s+delay\(81\);/);
-  const begin = async () => {
-    const start = await page.evaluate(() => {
+  const begin = async (id = 'copy-first') => {
+    const start = await page.evaluate((id) => {
       const w = window.fixture.S.common.getMainWorkspace();
-      const m = w.getBlockById('copy-first').getSvgRoot().getScreenCTM();
+      window.fixture.originalRoots = w.getTopBlocks(false).map((b) => b.id);
+      const m = w.getBlockById(id).getSvgRoot().getScreenCTM();
       return { x: m.e + 10, y: m.f + 14 };
-    });
+    }, id);
     await page.mouse.click(start.x, start.y, { button: 'right' });
     await page.getByRole('menuitem', { name: /^Копировать 2 блок(?:а|ов)$/ }).click();
     await page.waitForFunction(() => window.fixture.S.common.getMainWorkspace().isDragging());
@@ -133,7 +135,14 @@ async function checkBlockCopy(page) {
     await page.mouse.move(x, y, { steps: 6 });
     const preview = await page.evaluate(() => {
       const w = window.fixture.S.common.getMainWorkspace();
-      const b = w.getTopBlocks(false).find((b) => b.type === 'asa_wait' && !b.isInsertionMarker());
+      const b = w
+        .getTopBlocks(false)
+        .find(
+          (b) =>
+            b.type === 'asa_wait' &&
+            !b.isInsertionMarker() &&
+            !window.fixture.originalRoots.includes(b.id),
+        );
       const matrix = b.getSvgRoot().getScreenCTM();
       return {
         x: matrix.e,
@@ -165,6 +174,8 @@ async function checkBlockCopy(page) {
         saved: window.latest,
         unchanged: window.latest === window.fixture.beforeCopy,
         actual: S.serialization.workspaces.save(w),
+        roots: w.getTopBlocks(false).map((b) => b.id),
+        code: window.fixture.A.generateArduinoCode(w),
         undo: w.getUndoStack().length,
         dragging: w.isDragging(),
         connected: w.getBlockById('copy-last').getNextBlock()?.id,
@@ -179,22 +190,28 @@ async function checkBlockCopy(page) {
   await begin();
   const stack = await move(880, 270);
   // Use the real rendered connector positions, including viewport zoom and scroll.
-  const drop = await page.evaluate((id) => {
-    const w = window.fixture.S.common.getMainWorkspace();
-    const connector = (block, connection) => {
-      const point = w.getParentSvg().createSVGPoint();
-      Object.assign(point, {
-        x: connection.getOffsetInBlock().x,
-        y: connection.getOffsetInBlock().y,
-      });
-      return point.matrixTransform(block.getSvgRoot().getScreenCTM());
-    };
-    const tail = w.getBlockById('copy-last');
-    const copy = w.getBlockById(id);
-    const target = connector(tail, tail.nextConnection);
-    const origin = connector(copy, copy.previousConnection);
-    return { x: 880 + target.x - origin.x, y: 270 + target.y - origin.y };
-  }, stack.id);
+  const snapPoint = (id, where) =>
+    page.evaluate(
+      ({ id, where }) => {
+        const w = window.fixture.S.common.getMainWorkspace();
+        const connector = (block, connection) => {
+          const point = w.getParentSvg().createSVGPoint();
+          Object.assign(point, {
+            x: connection.getOffsetInBlock().x,
+            y: connection.getOffsetInBlock().y,
+          });
+          return point.matrixTransform(block.getSvgRoot().getScreenCTM());
+        };
+        const before = where === 'before';
+        const tail = w.getBlockById(where === 'after' ? 'copy-last' : 'copy-first');
+        const copy = before ? w.getBlockById(id).getNextBlock() : w.getBlockById(id);
+        const target = connector(tail, before ? tail.previousConnection : tail.nextConnection);
+        const origin = connector(copy, before ? copy.nextConnection : copy.previousConnection);
+        return { x: 880 + target.x - origin.x, y: 270 + target.y - origin.y };
+      },
+      { id, where },
+    );
+  const drop = await snapPoint(stack.id, 'after');
   await page.mouse.move(drop.x, drop.y, { steps: 10 });
   await page.mouse.click(drop.x, drop.y);
   await settle();
@@ -234,6 +251,86 @@ async function checkBlockCopy(page) {
   const redone = await state();
   assert.deepEqual(redone.actual, placed.actual);
   assert.equal(redone.saved.source, placed.saved.source);
+
+  // Two independent stacks without setup/loop. Previewing a connection above
+  // A must not move A behind B or silently change the generated program.
+  await page.evaluate((id) => {
+    const w = window.fixture.S.common.getMainWorkspace();
+    const a = w.getBlockById('copy-first');
+    const b = w.getBlockById(id);
+    a.unplug(false);
+    b.unplug(false);
+    w.getBlockById('loop').dispose(false);
+    a.moveTo(new window.fixture.S.utils.Coordinate(550, 285));
+    b.moveTo(new window.fixture.S.utils.Coordinate(930, 100));
+    b.getInputTargetBlock('TIME').setFieldValue('46', 'VALUE');
+    w.scroll(60, 40);
+  }, stack.id);
+  await settle();
+  await page.evaluate(() => {
+    window.fixture.handle.current.flushPendingPublication();
+    window.fixture.S.common.getMainWorkspace().clearUndo();
+  });
+  const loose = await state();
+  assert.deepEqual(loose.roots, ['copy-first', stack.id]);
+  const flush = async () => {
+    await settle();
+    await page.evaluate(() => window.fixture.handle.current.flushPendingPublication());
+    return state();
+  };
+  for (const action of ['cancel', 'free', 'before', 'between']) {
+    await page.evaluate(() => {
+      window.fixture.beforeCopy = window.latest;
+    });
+    await begin(stack.id);
+    const carried = await move(880, 270);
+    const point = await snapPoint(carried.id, action === 'between' ? 'between' : 'before');
+    await page.mouse.move(point.x, point.y, { steps: 10 });
+    await page.waitForFunction((between) => {
+      const a = window.fixture.S.common.getMainWorkspace().getBlockById('copy-first');
+      return (between ? a.getNextBlock() : a.getPreviousBlock())?.isInsertionMarker();
+    }, action === 'between');
+    if (action === 'cancel') {
+      await page.keyboard.press('Escape');
+    } else {
+      if (action === 'free') await page.mouse.click(840, 445);
+      else await page.mouse.click(point.x, point.y);
+      const confirmed = await flush();
+      assert.deepEqual(
+        confirmed.roots,
+        action === 'free'
+          ? [...loose.roots, carried.id]
+          : action === 'before'
+            ? [carried.id, stack.id]
+            : loose.roots,
+      );
+      assert.equal(confirmed.saved.source, confirmed.code);
+      assert.deepEqual(JSON.parse(confirmed.saved.state), confirmed.actual);
+      assert.deepEqual(
+        [...confirmed.code.matchAll(/delay\((\d+)\);/g)].map((match) => Number(match[1])),
+        {
+          free: [37, 81, 46, 81, 46, 81],
+          before: [46, 81, 37, 81, 46, 81],
+          between: [37, 46, 81, 81, 46, 81],
+        }[action],
+      );
+      await page.keyboard.press('Control+z');
+      const original = await flush();
+      assert.deepEqual(original.actual, loose.actual);
+      await page.keyboard.press('Control+Shift+z');
+      const replayed = await flush();
+      assert.deepEqual(replayed.actual, confirmed.actual);
+      assert.equal(replayed.code, confirmed.code);
+      await page.keyboard.press('Control+z');
+    }
+    const restored = await flush();
+    if (action === 'cancel') assert.equal(restored.unchanged, true);
+    assert.deepEqual(restored.roots, loose.roots);
+    assert.deepEqual(restored.actual, loose.actual);
+    assert.deepEqual(restored.saved, loose.saved);
+    assert.equal(restored.code, loose.code);
+    assert.equal(restored.undo, 0);
+  }
   console.log(
     'PASS Scratch stack copy follows pointer, Escape preserves draft and redo, click snaps, Ctrl+Z restores both commands',
   );
@@ -341,6 +438,88 @@ try {
     assert.equal(await show.getAttribute('aria-expanded'), 'false');
     console.log('PASS touch: inspect PWM, drag onto program, palette closes');
     await phone.close();
+
+    for (const [width, height, mode] of [
+      [320, 700, 'blocks'],
+      [390, 844, 'blocks'],
+      [844, 390, 'blocks-text'],
+    ]) {
+      const view = await browser.newPage({
+        viewport: { width, height },
+        isMobile: true,
+        hasTouch: true,
+      });
+      activePage = view;
+      await view.route('**/*', (route) =>
+        route.fulfill(
+          assets.get(route.request().url()) ?? { contentType: 'text/html', body: panelMarkup },
+        ),
+      );
+      await view.goto('https://asa-fixture.invalid/');
+      await view.addStyleTag({ content: panelCss });
+      await view.addScriptTag({ content: result.outputFiles[0].text });
+      await view.evaluate((mode) => window.fixture.mountPanel(mode, 700, true), mode);
+      await view.waitForFunction(
+        () =>
+          window.fixture.S.common.getMainWorkspace()?.getBlocksByType('asa_scan_digits', false)
+            .length === 1,
+      );
+      const geometry = () =>
+        view.evaluate(async () => {
+          const { S, A } = window.fixture;
+          await S.renderManagement.finishQueuedRenders();
+          await new Promise((resolve) =>
+            window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)),
+          );
+          const w = S.common.getMainWorkspace();
+          const host = document.querySelector('.arduino-scratch-host').getBoundingClientRect();
+          const stack = w
+            .getBlocksByType('asa_loop', false)[0]
+            .getSvgRoot()
+            .getBoundingClientRect();
+          const zoom = [...document.querySelectorAll('.arduino-block-editor .blocklyZoom')].map(
+            (e) => e.getBoundingClientRect(),
+          );
+          const palette = w
+            .getFlyout()
+            .getWorkspace()
+            .getCanvas()
+            .closest('svg')
+            .getBoundingClientRect();
+          return {
+            scale: w.scale,
+            left: stack.left - host.left,
+            right: host.right - stack.right,
+            paletteWidth: palette.width,
+            visibleZoom:
+              zoom.length === 3 &&
+              zoom.every(
+                (z) =>
+                  z.width > 0 &&
+                  z.left >= Math.max(host.left, palette.right) - 1 &&
+                  z.right <= host.right + 1,
+              ),
+            code: A.generateArduinoCode(w, ['0', '1', 'A1', 'A2', 'A3', 'A4', 'A5']),
+          };
+        });
+      const closed = await geometry();
+      assert.equal(closed.paletteWidth, 0);
+      assert.ok(
+        closed.left >= -1 && closed.right >= -1 && closed.scale >= 0.75 && closed.visibleZoom,
+        JSON.stringify(closed),
+      );
+      assert.match(closed.code, /map\(analogRead\(A0\), 0, 1023, 0, 1024\)/);
+      const toggle = view.locator('.arduino-palette-toggle');
+      await toggle.tap();
+      const opened = await geometry();
+      assert.ok(opened.paletteWidth > 0 && opened.visibleZoom, JSON.stringify(opened));
+      await toggle.tap();
+      assert.deepEqual(await geometry(), closed);
+      await view.close();
+    }
+    console.log(
+      'PASS four digits: readable at 320/390/844, controls reachable, no palette over program on close',
+    );
   }
   if (process.argv.includes('--commands-before')) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

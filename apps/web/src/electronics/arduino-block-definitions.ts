@@ -462,7 +462,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_analog_read',
-      message0: 'Аналоговый вход %1',
+      message0: 'Вход %1',
       args0: [{ type: 'field_dropdown', name: 'PIN', options: ANALOG_PINS }],
       output: 'Number',
       colour: INPUT,
@@ -613,11 +613,13 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_map',
-      message0: '%1 из %2…%3 → %4…%5',
+      message0: '%1 %2 из %3…%4 %5 в %6…%7',
       args0: [
         { type: 'input_value', name: 'VALUE', check: 'Number' },
+        { type: 'input_end_row' },
         { type: 'input_value', name: 'FROM_LOW', check: 'Number' },
         { type: 'input_value', name: 'FROM_HIGH', check: 'Number' },
+        { type: 'input_end_row' },
         { type: 'input_value', name: 'TO_LOW', check: 'Number' },
         { type: 'input_value', name: 'TO_HIGH', check: 'Number' },
       ],
@@ -651,7 +653,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_var_get',
-      message0: 'значение %1',
+      message0: '%1',
       args0: [
         {
           type: 'field_variable',
@@ -665,7 +667,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_var_set',
-      message0: '%1 задать %2',
+      message0: '%1 ← %2',
       args0: [
         {
           type: 'field_variable',
