@@ -1260,11 +1260,13 @@ function* iterateArduinoCircuitClock(
         : verifyCircuitQuality(activeDocument, qualityCircuit, frame, qualityOptions),
     };
   };
+  let internalSolve: typeof solvePreparation;
   let solveDocument = ownedPreparation?.solveDocument;
   let solvePreparation = ownedPreparation?.solve;
   const preparation = () => {
     if (!ownedPreparation) return undefined;
     if (solveDocument !== activeDocument || !solvePreparation) {
+      internalSolve = undefined;
       // Reuse only routing. Changed controls still rebuild the numerical stamps.
       solvePreparation = ownedPreparation.layout
         ? prepareCircuitSolve(
@@ -1342,12 +1344,16 @@ function* iterateArduinoCircuitClock(
     );
   // Every physical step still stamps the full netlist. Only the public horizon
   // needs a voltage label for each electrically identical breadboard hole.
-  let internalSolve: typeof solvePreparation;
+  const compactScan =
+    scanQuality &&
+    ownedPreparation?.bank &&
+    document.components.some((c) => c.kind === 'breadboard');
   const physicsPreparation = (time: number) => {
     const solve = preparation();
-    return standalone && solve && time < targetMicroseconds
-      ? (internalSolve ??= internalBreadboardSolve(solve))
-      : solve;
+    if (!solve || time >= targetMicroseconds) return solve;
+    if (internalSolve) return internalSolve;
+    if (!standalone && !(compactScan && solve(activeDocument)?.projection)) return solve;
+    return (internalSolve = internalBreadboardSolve(solve));
   };
   const advancePhysics = (time: number) => {
     // Previous GPIO/PWM is held over this interval. The subsequent zero-time

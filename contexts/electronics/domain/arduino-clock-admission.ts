@@ -304,6 +304,9 @@ export function internalBreadboardSolve(
     if (!prepared) return undefined;
     return (internal ??= {
       ...prepared,
+      // Never let an internal point with omitted hole labels satisfy a public
+      // endpoint, even if the same GPIO and transistor states recur there.
+      scanPoints: prepared.scanPoints ? new Map() : undefined,
       observationRouting: {
         ...prepared.observationRouting,
         components: prepared.observationRouting.components.map((entry) =>
