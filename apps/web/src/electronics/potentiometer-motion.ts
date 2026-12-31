@@ -19,20 +19,26 @@ const physicalStop = (n: number) => (n <= 1e-5 ? 0 : n >= 1 - 1e-5 ? 1 : undefin
 // This never changes timestamps or drops events already admitted by the Worker.
 const DRAG_SAMPLE_MS = 25;
 
+type KnobSample = { position: number; at: number };
+function sampleAt(time?: number) {
+  const now = performance.now();
+  return time !== undefined && Number.isFinite(time) && time > 0 && time <= now ? time : now;
+}
+
 export class PotentiometerMotion {
   private frame: number | undefined;
-  private pending: number | undefined;
+  private pending: KnobSample | undefined;
   private last: number | undefined;
   private nextSampleAt = -Infinity;
   private holdingStop = false;
-  private readonly queuedStops: number[] = [];
+  private readonly queuedStops: KnobSample[] = [];
 
   constructor(
-    private readonly publish: (value: number) => void,
+    private readonly publish: (value: number, at: number) => void,
     private readonly committed?: () => number | undefined,
   ) {}
 
-  private emit(value: number, continuous = false) {
+  private emit({ position: value, at }: KnobSample, continuous = false) {
     if (this.last === value) return;
     this.last = value;
     const now = performance.now();
@@ -42,11 +48,15 @@ export class PotentiometerMotion {
     const credit =
       continuous && late >= 0 && late < DRAG_SAMPLE_MS ? Math.min(late, DRAG_SAMPLE_MS / 2) : 0;
     this.nextSampleAt = now + DRAG_SAMPLE_MS - credit;
-    this.publish(value);
+    this.publish(value, at);
   }
 
-  sample(position: number, coalesced: readonly number[] = []) {
-    const latest = physicalStop(position) ?? position;
+  sample(
+    position: number,
+    coalesced: readonly (number | KnobSample)[] = [],
+    at = performance.now(),
+  ) {
+    const latest = { position: physicalStop(position) ?? position, at };
     if (!this.committed || this.committed() === undefined) {
       this.cancel();
       this.emit(latest);
@@ -56,23 +66,26 @@ export class PotentiometerMotion {
     // Two synchronous publishes in that event would collapse to one React edit.
     let started = false;
     for (let i = 0; i <= coalesced.length; i++) {
-      const stop = physicalStop(i === coalesced.length ? position : coalesced[i]!);
-      if (stop === undefined || stop === (this.queuedStops.at(-1) ?? this.last)) continue;
+      const point = coalesced[i];
+      const input =
+        point === undefined ? latest : typeof point === 'number' ? { position: point, at } : point;
+      const stop = physicalStop(input.position);
+      if (stop === undefined || stop === (this.queuedStops.at(-1)?.position ?? this.last)) continue;
       if (!started && !this.queuedStops.length) {
         this.cancel();
-        this.emit(stop);
+        this.emit({ position: stop, at: input.at });
         this.waitForObservation();
         started = true;
       } else {
         // Keep both extremes and the final direction without a growing backlog
         // when a noisy pointer oscillates across the gap faster than a frame.
         if (this.queuedStops.length === 2) this.queuedStops.pop();
-        else this.queuedStops.push(stop);
+        else this.queuedStops.push({ position: stop, at: input.at });
       }
     }
 
     if (this.frame !== undefined) this.pending = latest;
-    else if (latest !== this.last && performance.now() < this.nextSampleAt) {
+    else if (latest.position !== this.last && performance.now() < this.nextSampleAt) {
       this.pending = latest;
       const publish = () => {
         if (performance.now() < this.nextSampleAt) {
@@ -116,10 +129,10 @@ export class PotentiometerMotion {
     this.frame = requestAnimationFrame(check);
   }
 
-  finish(position: number | null) {
+  finish(position: number | null, at = performance.now()) {
     if (position === null) return;
-    const latest = physicalStop(position) ?? position;
-    if (this.holdingStop && (latest !== this.last || this.queuedStops.length))
+    const latest = { position: physicalStop(position) ?? position, at };
+    if (this.holdingStop && (latest.position !== this.last || this.queuedStops.length))
       this.pending = latest;
     else {
       this.cancel();
@@ -211,7 +224,7 @@ export class PotentiometerGesture {
     event: PointerEvent<SVGCircleElement>,
     component: SchematicComponent,
     point: Point,
-    publish: (position: number) => void,
+    publish: (position: number, at: number) => void,
     committed: () => number | undefined,
   ) {
     this.settle();
@@ -220,7 +233,7 @@ export class PotentiometerGesture {
     this.drag = { pointerId: event.pointerId, component, bounds: trackStageBounds(stage), motion };
     stage.setPointerCapture(event.pointerId);
     const position = wiperPositionFromPointer(component, point);
-    if (position !== null) motion.sample(position);
+    if (position !== null) motion.sample(position, [], sampleAt(event.timeStamp));
   }
 
   move(event: PointerEvent<SVGSVGElement>, viewport: Viewport): boolean {
@@ -234,16 +247,16 @@ export class PotentiometerGesture {
       );
     const position = positionOf(event);
     const points = event.nativeEvent?.getCoalescedEvents?.();
-    const samples: number[] = [];
+    const samples: KnobSample[] = [];
     if (points?.length) {
       for (const p of points) {
         if (p.pointerId !== event.pointerId) continue;
         const v = positionOf(p);
-        if (v !== null) samples.push(v);
+        if (v !== null) samples.push({ position: v, at: sampleAt(p.timeStamp) });
       }
     }
-    const next = position ?? samples.at(-1);
-    if (next !== undefined) drag.motion.sample(next, samples);
+    const next = position === null ? samples.at(-1) : { position, at: sampleAt(event.timeStamp) };
+    if (next !== undefined) drag.motion.sample(next.position, samples, next.at);
     return true;
   }
 
@@ -264,6 +277,6 @@ export class PotentiometerGesture {
     );
     drag.bounds.release();
     this.drag = undefined;
-    drag.motion.finish(wiperPositionFromPointer(drag.component, world));
+    drag.motion.finish(wiperPositionFromPointer(drag.component, world), sampleAt(event.timeStamp));
   }
 }

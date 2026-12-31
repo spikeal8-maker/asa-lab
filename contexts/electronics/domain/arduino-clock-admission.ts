@@ -13,7 +13,11 @@ import {
   passiveScanIdentitiesAreOriginal,
 } from './model-identity.js';
 import { PNP_DEVICE_MODEL } from './models/pnp-dc-model.js';
-import { arduinoRuntimeStateMatchesProgram } from './arduino-program-runtime.js';
+import {
+  analyseArduinoProgramSyntax,
+  cachedArduinoSyntaxKey,
+  arduinoRuntimeStateMatchesProgram,
+} from './arduino-program-runtime.js';
 import {
   arduinoServoProfileIsOriginal,
   arduinoServoDeclarationNames,
@@ -27,7 +31,11 @@ import {
 } from './models/brushed-motor-profiles.js';
 import { captureDeviceModelDefinition } from './models/device-model.js';
 import { piezoProfilesAreOriginal } from './models/piezo-audio-model.js';
-import { originalTextCommandTable, serialDefinitionsAreOriginal } from './arduino-capabilities.js';
+import {
+  analyseArduinoSourceSupport,
+  originalTextCommandTable,
+  serialDefinitionsAreOriginal,
+} from './arduino-capabilities.js';
 import {
   batteryCase,
   breadboardThermalProfilesAreOriginal,
@@ -296,6 +304,9 @@ export function internalBreadboardSolve(
     if (!prepared) return undefined;
     return (internal ??= {
       ...prepared,
+      // Never let an internal point with omitted hole labels satisfy a public
+      // endpoint, even if the same GPIO and transistor states recur there.
+      scanPoints: prepared.scanPoints ? new Map() : undefined,
       observationRouting: {
         ...prepared.observationRouting,
         components: prepared.observationRouting.components.map((entry) =>
@@ -496,6 +507,44 @@ function peripheralLayout(
   return range ? 'range' : 'piezo';
 }
 
+const localUnsupportedCodes = new Set([
+  'member-call',
+  'unsupported-call',
+  'unsupported-syntax',
+  'preprocessor',
+]);
+
+/** Global errors stop the clock. A board-local error preserves the last loaded sketch. */
+export function checkClockProgram(
+  source: string,
+  limit: number,
+  supportBySource?: Map<string, ReturnType<typeof analyseArduinoSourceSupport>>,
+  layout?: { supportedSource?: string },
+) {
+  // Both retained layouts have one Uno and guard the commands allowed by
+  // admission. Do not retain errors or trust an evicted compilation.
+  if (layout && layout.supportedSource === source && cachedArduinoSyntaxKey(source)) return;
+  let support = supportBySource?.get(source);
+  if (!support) {
+    support = analyseArduinoSourceSupport(source);
+    if (supportBySource && supportBySource.size < limit) supportBySource.set(source, support);
+  }
+  const unsupported = support.filter((entry) => entry.status === 'unsupported');
+  const global = unsupported.find(
+    (entry) => entry.code !== 'syntax-error' && !localUnsupportedCodes.has(entry.code),
+  );
+  if (global) return { code: global.code, message: global.message, local: false };
+  const local = unsupported.find((entry) => localUnsupportedCodes.has(entry.code));
+  if (local) return { code: local.code, message: local.message, local: true };
+  const error = analyseArduinoProgramSyntax(source)[0];
+  if (error)
+    return { code: error.code, message: error.message, local: error.code === 'compile_error' };
+  // String diagnostics also consult a mutable public language table.
+  if (layout && !unsupported.length && !/\bString\b/.test(source) && cachedArduinoSyntaxKey(source))
+    layout.supportedSource = source;
+  return undefined;
+}
+
 export function admitClockRequest(
   document: ElectronicsDocument,
   request: {
@@ -511,10 +560,11 @@ export function admitClockRequest(
   let rawDisplay = false;
   let scannedDisplay = false;
   let plainProgram = false;
+  let imported: { text: string; state: ArduinoCircuitClockState } | undefined;
   try {
     const privateGraph = ordinaryOwnedGraph([document, request]) && originalOwnedProducers();
-    // All admission profiles inspect the same private checkpoint. Parsing it
-    // once here leaves the engine's independent continuation validation intact.
+    // Admission only reads the isolated checkpoint. The engine can consume
+    // that same parse once, but still validates its envelope and contents.
     const continuation = privateGraph ? request.state?.continuation : null;
     const serialized = continuation?.serializedState;
     const previous =
@@ -588,6 +638,12 @@ export function admitClockRequest(
       document.components.every(
         (c) => c.componentTypeId !== 'arduino-uno' || ordinaryOwnedSource(arduinoSourceFor(c)),
       );
+    if (
+      previous &&
+      typeof serialized === 'string' &&
+      (admitted || scannedDisplay || peripheral === 'mixed')
+    )
+      imported = { text: serialized, state: previous };
   } catch {
     // Malformed public arguments retain their original validation/exception path.
   }
@@ -606,6 +662,15 @@ export function admitClockRequest(
   };
   return {
     check,
+    takeCheckpoint(text: string) {
+      const current = imported;
+      imported = undefined;
+      return current &&
+        current.text === text &&
+        (admitted || scannedDisplay || peripheral === 'mixed')
+        ? current.state
+        : undefined;
+    },
     privateLayout: () =>
       peripheral ??
       (standalone

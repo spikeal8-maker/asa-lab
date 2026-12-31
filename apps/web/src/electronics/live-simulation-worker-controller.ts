@@ -19,7 +19,8 @@ import {
   workerFailure,
 } from './simulation-failure';
 import { ElectronicsSimulationWorkerClient } from './simulation-worker-client';
-import type { SimulationTimedAdvancePayload } from './simulation-worker-protocol';
+import type { LiveHostClock } from './worker-clock';
+import type { SimulationClockDelivery } from './simulation-worker-protocol';
 import {
   acknowledgedArduinoWake,
   planArduinoWake,
@@ -41,7 +42,8 @@ export interface ElectronicsSimulationWorkerExecutor {
     inputEvents?: readonly ElectronicsTimedInputEvent[],
     preparedRequestId?: string,
     prepareThroughMicroseconds?: number,
-  ): Promise<SimulationTimedAdvancePayload>;
+    clockThroughMicroseconds?: number,
+  ): Promise<SimulationClockDelivery>;
   prepareAdvance?(
     generationId: number,
     document: SchematicDocument,
@@ -65,6 +67,7 @@ export interface LiveSimulationInputBudget {
 type DisplaySample = readonly [SolveResult, ElectronicsLedTemporalObservation];
 
 export interface LiveSimulationWorkerCallbacks {
+  readonly liveClock?: LiveHostClock;
   /** Optional host ceiling; the canonical engine retains its own input limit. */
   readonly inputEventLimit?: number;
   readonly onInputBudget?: (budget: LiveSimulationInputBudget) => void;
@@ -99,6 +102,8 @@ export interface LiveSimulationWorkerCallbacks {
 }
 
 interface SimulationTarget {
+  readonly sampled?: boolean;
+  readonly clockRevision?: number;
   readonly requestedHorizonMicroseconds: number;
 }
 
@@ -141,6 +146,9 @@ export class ElectronicsLiveSimulationWorkerController {
   private publishedInputBudget: LiveSimulationInputBudget | null = null;
   private lastInputEventAtMicroseconds = -1;
   private readonly pointerTiming = new LivePointerTiming();
+  private get gestures() {
+    return this.callbacks?.liveClock?.gestures;
+  }
   private horizonOffsetMicroseconds = 0;
   private acknowledgedWake: ArduinoWake | null = null;
   private balancedWakeDeadline: number | null = null;
@@ -162,7 +170,7 @@ export class ElectronicsLiveSimulationWorkerController {
   private heldAdvance: {
     generationId: number;
     target: SimulationTarget;
-    advance: SimulationTimedAdvancePayload;
+    advance: SimulationClockDelivery;
     inputEventCount: number;
   } | null = null;
   private readonly serialPrograms = new Map<
@@ -225,15 +233,29 @@ export class ElectronicsLiveSimulationWorkerController {
     const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     const eventAtMicroseconds = Math.max(committed + 1, this.lastInputEventAtMicroseconds + 1);
     let events = timedRuntimeEvents(previousDocument, document, eventAtMicroseconds);
+    if (this.gestures) events = this.gestures.acknowledge(events, this.callbacks?.liveClock);
     this.refreshOnReceipt = !this.paused && !events.length ? {} : null;
     if (this.inputTiming === 'pointer' && events.length) {
+      const sample =
+        events.length === 1 &&
+        events[0]?.operation === 'wiperPosition' &&
+        !this.paused &&
+        this.callbacks?.liveClock?.enabled() &&
+        document.components.some((c) => c.kind === 'seven-segment') &&
+        this.timedState.continuation?.clockProfileId === 'electrothermal-v1'
+          ? this.callbacks.liveClock.wiperTime(events[0].targetId)
+          : undefined;
+      // Preserve the timestamp of the gesture, not the later React commit.
+      // Already confirmed history and earlier inputs are immutable.
+      if (sample !== undefined && Number.isSafeInteger(sample) && sample > eventAtMicroseconds)
+        events = [{ ...events[0]!, atMicroseconds: this.gestureTime(sample, events[0]!.targetId) }];
       events = this.pointerTiming.place(
         previousDocument,
         document,
         events,
         this.pendingInputEvents,
         this.observationWindowMicroseconds,
-        this.paused ? undefined : receivedUs,
+        this.paused || events[0]!.atMicroseconds > eventAtMicroseconds ? undefined : receivedUs,
       );
     }
     this.lastRuntimeDocument = document;
@@ -257,6 +279,59 @@ export class ElectronicsLiveSimulationWorkerController {
     this.pump();
   }
 
+  private gestureTime(at: number, id: string) {
+    return (
+      this.gestures?.place(
+        at,
+        id,
+        this.committedHorizonMicroseconds,
+        this.observationWindowMicroseconds,
+        this.lastInputEventAtMicroseconds + 1,
+      ) ?? at
+    );
+  }
+
+  /** Admit a native gesture before the UI renders it. A timer or deferred
+   * React update must never invent a second input from the same gesture. */
+  sampleWiper(
+    document: SchematicDocument,
+    id: string,
+    position: number,
+    at: number,
+    order: number,
+  ): void {
+    const clock = this.callbacks?.liveClock;
+    if (
+      !clock?.enabled() ||
+      this.generationId === null ||
+      this.paused ||
+      this.inputTiming !== 'pointer' ||
+      document !== this.lastRuntimeDocument ||
+      this.timedState.continuation?.clockProfileId !== 'electrothermal-v1'
+    )
+      return;
+    const horizon = clock.gestures.admit(
+      document,
+      id,
+      position,
+      at,
+      order,
+      clock,
+      this.horizonOffsetMicroseconds,
+    );
+    if (horizon === undefined) return;
+    this.pointerTiming.clearTravel();
+    this.queueCommand(
+      {
+        targetId: id,
+        operation: 'wiperPosition',
+        payload: position,
+        atMicroseconds: this.gestureTime(at, id),
+      },
+      horizon,
+    );
+  }
+
   sendSerialRx(componentId: string, text: string, hostHorizonMicroseconds: number): void {
     if (
       this.generationId === null ||
@@ -272,10 +347,14 @@ export class ElectronicsLiveSimulationWorkerController {
     const canonicalHorizon = Math.max(0, hostHorizonMicroseconds - this.horizonOffsetMicroseconds);
     const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     const atMicroseconds = Math.max(committed + 1, this.lastInputEventAtMicroseconds + 1);
-    const requestedHorizonMicroseconds = this.enqueueInputEvents(
-      [{ atMicroseconds, targetId: componentId, operation: 'serialRx', payload: text }],
+    this.queueCommand(
+      { atMicroseconds, targetId: componentId, operation: 'serialRx', payload: text },
       canonicalHorizon,
     );
+  }
+
+  private queueCommand(event: ElectronicsTimedInputEvent, canonicalHorizon: number) {
+    const requestedHorizonMicroseconds = this.enqueueInputEvents([event], canonicalHorizon);
     if (requestedHorizonMicroseconds === null) return;
     this.latestTarget = {
       requestedHorizonMicroseconds: Math.max(
@@ -348,6 +427,7 @@ export class ElectronicsLiveSimulationWorkerController {
   /** A host transition drops obsolete wall demand, never input/continuation work. */
   reanchorHostDemand(): void {
     this.hostDemandRevision++;
+    this.gestures?.reanchor();
     this.refreshOnReceipt = null;
     this.pointerTiming.clearTravel();
     this.balancedWakeDeadline = null;
@@ -436,6 +516,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.acknowledgedWake = null;
     this.balancedWakeDeadline = null;
     this.timedState = resetElectronicsTimedState();
+    this.gestures?.reset();
     this.dispatchedDocument = null;
     this.heldAdvance = null;
     this.continuationTarget = null;
@@ -722,8 +803,8 @@ export class ElectronicsLiveSimulationWorkerController {
     // Only a new host sample can grant a second, already elapsed slice.
     // Saved targets may outlive a reanchor or a change in playback rate.
     let elapsed = trigger === 'receipt' ? pendingTarget.requestedHorizonMicroseconds : 0;
-    // During a drag the previous timer tick can be stale at dispatch.
-    // Refresh bounded demand without changing any input timestamp.
+    // Refresh once per external poll. A slow reply must not keep
+    // extending the same target faster than the Worker can reach it.
     const wiper =
       pendingTarget === this.inputTarget &&
       this.pendingInputEvents.every((e) => e.operation === 'wiperPosition') &&
@@ -744,12 +825,15 @@ export class ElectronicsLiveSimulationWorkerController {
         const demand = wiper
           ? boundedInputObservationHorizon(wiper.atMicroseconds, horizon)
           : horizon;
-        // A reserved wake replaces its earlier poll. Other demand accumulates.
+        const prior = pendingTarget.requestedHorizonMicroseconds;
         pendingTarget = {
+          sampled: true,
           requestedHorizonMicroseconds:
             !wiper && trigger === 'reserved-wake'
               ? demand
-              : Math.max(pendingTarget.requestedHorizonMicroseconds, demand),
+              : pendingTarget.sampled
+                ? prior
+                : Math.max(prior, demand),
         };
         if (wiper) this.inputTarget = pendingTarget;
         else this.latestTarget = pendingTarget;
@@ -812,10 +896,10 @@ export class ElectronicsLiveSimulationWorkerController {
         ? prepared
         : null;
     const next = target.requestedHorizonMicroseconds + COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
+    const noInput = pendingTarget === this.latestTarget && !this.pendingInputEvents.length;
     const fullWindow =
       !admitted &&
-      pendingTarget === this.latestTarget &&
-      !this.pendingInputEvents.length &&
+      (noInput || !!wiper) &&
       committed > 0 &&
       this.timedState.continuation?.clockProfileId === 'electrothermal-v1' &&
       target.requestedHorizonMicroseconds - committed ===
@@ -823,7 +907,25 @@ export class ElectronicsLiveSimulationWorkerController {
       elapsed >= target.requestedHorizonMicroseconds &&
       sameArduinoSources(this.dispatchedDocument, document);
     const scan = fullWindow && document.components.some((c) => c.kind === 'seven-segment');
-    if (scan && elapsed < next && this.callbacks?.readPreparationHorizonMicroseconds) {
+    const mixed =
+      fullWindow &&
+      (scan || document.components.some((c) => c.componentTypeId === 'l298n-motor-driver'));
+    const clock = mixed ? this.callbacks?.liveClock : undefined;
+    const { clockEnd, warmThrough } =
+      clock?.window(
+        !!scan,
+        this.horizonOffsetMicroseconds,
+        target.requestedHorizonMicroseconds,
+        COMPLETE_OBSERVATION_WINDOW_MICROSECONDS,
+      ) ?? {};
+    if (!isCurrent()) return;
+    if (
+      scan &&
+      noInput &&
+      clockEnd === undefined &&
+      elapsed < next &&
+      this.callbacks?.readPreparationHorizonMicroseconds
+    ) {
       // The display may still be one scan behind. A private calculation can
       // overlap that paint, but the next ordinary poll keeps its original cap.
       const clock = this.callbacks.readPreparationHorizonMicroseconds();
@@ -831,15 +933,15 @@ export class ElectronicsLiveSimulationWorkerController {
       if (clock !== null && Number.isSafeInteger(clock))
         elapsed = clock - this.horizonOffsetMicroseconds;
     }
-    const pair =
-      fullWindow &&
-      elapsed >= next &&
-      (scan || document.components.some((c) => c.componentTypeId === 'l298n-motor-driver'));
-    const preparation: [id?: string | undefined, through?: number] = admitted
-      ? [admitted.id]
-      : pair
-        ? [undefined, next]
-        : [];
+    const pair = mixed && noInput && elapsed >= next;
+    const preparation: [id?: string | undefined, through?: number | undefined, clock?: number] =
+      admitted
+        ? [admitted.id]
+        : clockEnd !== undefined
+          ? [undefined, warmThrough, clockEnd]
+          : pair
+            ? [undefined, next]
+            : [];
     // Complete time zero before pursuing host ticks or inputs queued after Start.
     if (!isStartup) {
       if (this.inputTarget) this.inputTarget = null;
@@ -852,6 +954,8 @@ export class ElectronicsLiveSimulationWorkerController {
     this.inFlight = true;
     this.inFlightKind = 'advance';
     this.dispatchedDocument = document;
+    const sent =
+      clockEnd === undefined ? target : { ...target, clockRevision: this.hostDemandRevision };
     void this.executor
       .advance(
         generationId,
@@ -861,7 +965,7 @@ export class ElectronicsLiveSimulationWorkerController {
         inputEvents,
         ...preparation,
       )
-      .then((advance) => this.completeAdvance(generationId, target, advance, inputEvents.length))
+      .then((advance) => this.completeAdvance(generationId, sent, advance, inputEvents.length))
       .catch((error) => this.fail(generationId, error));
     this.publishInputBudget();
   }
@@ -898,7 +1002,7 @@ export class ElectronicsLiveSimulationWorkerController {
   private completeAdvance(
     generationId: number,
     target: SimulationTarget,
-    advance: SimulationTimedAdvancePayload,
+    advance: SimulationClockDelivery,
     inputEventCount: number,
   ): void {
     if (generationId !== this.generationId) return;
@@ -906,8 +1010,11 @@ export class ElectronicsLiveSimulationWorkerController {
       this.heldAdvance = { generationId, target, advance, inputEventCount };
       return;
     }
-    this.inFlight = false;
-    this.inFlightKind = null;
+    // Keep the lane busy across both callbacks, including reentrant edits.
+    // A clock change or new input can invalidate the uncommitted interval.
+    const following = advance.following;
+    this.inFlight = !!following;
+    this.inFlightKind = following ? 'advance' : null;
     this.inFlightInputEventCount = 0;
     const refresh = this.refreshOnReceipt;
     if (advance.executionStatus === 'fault') {
@@ -1077,6 +1184,38 @@ export class ElectronicsLiveSimulationWorkerController {
       if (this.earlierScans.length === 5) this.earlierScans.shift();
       this.earlierScans.push([advance.result, temporal]);
     }
+    if (following) {
+      const through =
+        this.callbacks?.liveClock?.enabled() && !this.paused
+          ? this.callbacks.readHostHorizonMicroseconds?.()
+          : null;
+      if (generationId !== this.generationId) return;
+      if (
+        through == null ||
+        !Number.isSafeInteger(through) ||
+        through - this.horizonOffsetMicroseconds < following.committedHorizonMicroseconds ||
+        target.clockRevision !== this.hostDemandRevision ||
+        this.paused ||
+        this.pendingInputEvents.some(
+          (e) => e.atMicroseconds <= following.committedHorizonMicroseconds,
+        ) ||
+        !this.canonicalDocument ||
+        !sameArduinoSources(completedDocument, this.canonicalDocument)
+      ) {
+        this.inFlight = false;
+        this.inFlightKind = null;
+        this.publishInputBudget();
+        this.pump();
+        return;
+      }
+      this.completeAdvance(
+        generationId,
+        { requestedHorizonMicroseconds: following.requestedHorizonMicroseconds },
+        following,
+        0,
+      );
+      return;
+    }
     const callbacks = this.callbacks;
     if (isStartup && completedDocument && callbacks?.readHostHorizonMicroseconds) {
       const revision = this.hostDemandRevision;
@@ -1147,7 +1286,10 @@ export class ElectronicsLiveSimulationWorkerController {
         idle() &&
         host - this.horizonOffsetMicroseconds - advance.committedHorizonMicroseconds >= 10_000
       ) {
-        this.latestTarget = { requestedHorizonMicroseconds: host - this.horizonOffsetMicroseconds };
+        this.latestTarget = {
+          sampled: true,
+          requestedHorizonMicroseconds: host - this.horizonOffsetMicroseconds,
+        };
         this.pump('receipt');
         return;
       }

@@ -635,6 +635,95 @@ function mixedPeripherals(withDrive: boolean) {
 }
 
 describe('mixed Arduino peripheral layout', () => {
+  it('reuses one private wiring layout across windows, while importing and checking every state', () => {
+    const doc = mixedPeripherals(true);
+    const first = runPrivateSession(doc, { requestedHorizonMicroseconds: 4000 });
+    expect(first.executionStatus).toBe('ready');
+    const request = {
+      state: structuredClone(first.state),
+      requestedHorizonMicroseconds: 18000,
+      inputEvents: [
+        {
+          atMicroseconds: 5000,
+          targetId: 'meter',
+          operation: 'distanceMeters' as const,
+          payload: 0.4,
+        },
+        { atMicroseconds: 5100, targetId: 'uno', operation: 'serialRx' as const, payload: 'L' },
+      ],
+    };
+    const expected = advanceElectronicsToHorizon(doc, request);
+    expect(expected.executionStatus).toBe('ready');
+    // Nothing returned by a previous frame can change the next netlist.
+    (first.observation!.nodes[0]!.terminals as string[]).push('unrelated');
+    const compile = vi.spyOn(simulation, 'compileCircuit');
+    const digest = vi.spyOn(inputDigest, 'simulationInputDigest');
+    const verify = vi.spyOn(simulation, 'verifyCircuitQuality');
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      const actual = runPrivateSession(doc, request);
+      expect(
+        parse.mock.calls.filter(([text]) => text === request.state.continuation!.serializedState),
+      ).toHaveLength(1);
+      expect(actual).toStrictEqual(expected);
+      expect(compile).not.toHaveBeenCalled();
+      expect(digest).not.toHaveBeenCalled();
+      expect(verify).toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+      verify.mockRestore();
+      digest.mockRestore();
+      compile.mockRestore();
+    }
+
+    const invalid = structuredClone(request);
+    const decoded = JSON.parse(invalid.state.continuation!.serializedState);
+    decoded.boards[0].runtime.programCounter = 100000;
+    Object.assign(invalid.state.continuation!, { serializedState: JSON.stringify(decoded) });
+    const rejected = runPrivateSession(doc, invalid);
+    expect(rejected.executionStatus).toBe('fault');
+    expect(rejected).toStrictEqual(advanceElectronicsToHorizon(doc, invalid));
+  });
+
+  it('rechecks the same robot after a sketch edit and rejects an old checkpoint after rewiring', () => {
+    const doc = mixedPeripherals(true);
+    const first = runPrivateSession(doc, { requestedHorizonMicroseconds: 4000 });
+    const request = { state: first.state, requestedHorizonMicroseconds: 8000 };
+    const properties = doc.components.find((c) => c.id === 'uno')!.stateProperties!;
+    Object.assign(properties, {
+      arduinoSource: String(properties['arduinoSource']) + '\nvoid unfinished(',
+    });
+    const edited = runPrivateSession(doc, request);
+    expect(edited).toStrictEqual(advanceElectronicsToHorizon(doc, request));
+    expect(edited.diagnostics.length).toBeGreaterThan(0);
+    Object.assign(doc, { connections: doc.connections.slice(1) });
+    const rewired = runPrivateSession(doc, request);
+    expect(rewired.executionStatus).toBe('fault');
+    expect(rewired).toStrictEqual(advanceElectronicsToHorizon(doc, request));
+  });
+
+  it('discards the successful sketch check if a live command changes between windows', () => {
+    const doc = mixedPeripherals(true);
+    const first = runPrivateSession(doc, { requestedHorizonMicroseconds: 4000 });
+    const request = { state: first.state, requestedHorizonMicroseconds: 8000 };
+    const command = ARDUINO_TEXT_COMMAND_SUPPORT['Serial.println'];
+    const status = Object.getOwnPropertyDescriptor(command, 'status')!;
+    try {
+      Object.defineProperty(command, 'status', { ...status, value: 'unsupported' });
+      const actual = runPrivateSession(doc, request);
+      expect(actual).toStrictEqual(advanceElectronicsToHorizon(doc, request));
+      expect(actual.executionStatus).toBe('fault');
+      expect(actual.diagnostics).toMatchObject([
+        { code: 'physical_advance_failed', message: expect.stringContaining(command.summary) },
+      ]);
+    } finally {
+      Object.defineProperty(command, 'status', status);
+    }
+    const restored = runPrivateSession(doc, request);
+    expect(restored).toStrictEqual(advanceElectronicsToHorizon(doc, request));
+    expect(restored.diagnostics).toHaveLength(0);
+  });
+
   it.each([false, true])(
     'reuses only the wiring across range changes, sound and reversal (drive %s)',
     (withDrive) => {

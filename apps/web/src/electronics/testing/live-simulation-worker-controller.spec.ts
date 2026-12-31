@@ -17,12 +17,14 @@ import {
   ELECTRONICS_SIMULATION_ENGINE_REVISION,
   ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
   type SimulationTimedAdvancePayload,
+  type SimulationClockDelivery,
 } from '../simulation-worker-protocol';
 import {
   evaluateSimulationWorkerRequest,
   evaluateSimulationWorkerRequestBatched,
 } from '../simulation-worker-evaluator';
 import { SimulationWorkerError } from '../simulation-failure';
+import { createLiveHostClock } from '../worker-clock';
 import { LedTemporalPresentation, classroomRequestedHorizon } from '../led-temporal-presentation';
 
 const circuit: SchematicDocument = {
@@ -189,7 +191,8 @@ interface AdvanceCall {
   readonly inputEvents: readonly ElectronicsTimedInputEvent[];
   readonly preparedRequestId?: string;
   readonly prepareThroughMicroseconds?: number;
-  readonly deferred: Deferred<SimulationTimedAdvancePayload>;
+  readonly clockThroughMicroseconds?: number;
+  readonly deferred: Deferred<SimulationClockDelivery>;
 }
 class FakeExecutor implements ElectronicsSimulationWorkerExecutor {
   generation = 0;
@@ -217,8 +220,9 @@ class FakeExecutor implements ElectronicsSimulationWorkerExecutor {
     inputEvents: readonly ElectronicsTimedInputEvent[] = [],
     preparedRequestId?: string,
     prepareThroughMicroseconds?: number,
-  ): Promise<SimulationTimedAdvancePayload> {
-    const request = deferred<SimulationTimedAdvancePayload>();
+    clockThroughMicroseconds?: number,
+  ): Promise<SimulationClockDelivery> {
+    const request = deferred<SimulationClockDelivery>();
     this.advances.push({
       generationId,
       document,
@@ -227,6 +231,7 @@ class FakeExecutor implements ElectronicsSimulationWorkerExecutor {
       inputEvents,
       ...(preparedRequestId ? { preparedRequestId } : {}),
       ...(prepareThroughMicroseconds !== undefined ? { prepareThroughMicroseconds } : {}),
+      ...(clockThroughMicroseconds !== undefined ? { clockThroughMicroseconds } : {}),
       deferred: request,
     });
     return request.promise;
@@ -2366,6 +2371,131 @@ describe('Electronics canonical Worker controller', () => {
   });
 
   it.each([
+    'ready',
+    'during',
+    'boundary',
+    'later',
+    'paused',
+    'stop',
+    'reanchor',
+    'cap',
+    'callback',
+    'gesture',
+    'equal-time',
+    'backlog',
+    'manual',
+  ] as const)(
+    'grants at most two elapsed intervals and rechecks the second before acceptance (%s)',
+    async (mode) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor, 'pointer');
+      let host = 0;
+      let sample = 12_000;
+      let order = 1;
+      const history: number[] = [];
+      const onFailure = vi.fn();
+      const step = (at: number): SimulationTimedAdvancePayload => {
+        const value = timedAdvance('ready', at, at);
+        return {
+          ...value,
+          state: {
+            ...value.state,
+            continuation: { ...value.state.continuation!, clockProfileId: 'electrothermal-v1' },
+          },
+        };
+      };
+      const start = displayWithPot(0.5);
+      controller.start('elapsed', start, {
+        liveClock: createLiveHostClock({
+          enabled: () => mode !== 'manual',
+          elapsed: () => host,
+          wiperTime: () => sample,
+          wiperOrder: () => order,
+        }),
+        readHostHorizonMicroseconds: () => host,
+        onCommittedHorizon: (at) => {
+          history.push(at);
+          if (at === 26_000 && mode === 'stop') controller.stop();
+          if (at === 26_000 && mode === 'callback') controller.update(displayWithPot(0.3), host);
+        },
+        onResult: vi.fn(),
+        onFailure,
+      });
+      await completeCanonicalStart(executor, 1);
+      host = 1_000;
+      controller.update(start, host);
+      executor.advances[1]!.deferred.resolve(step(host));
+      await flush();
+      host = mode === 'backlog' ? 1_000_000 : 51_000;
+      if (mode === 'backlog') {
+        controller.sampleWiper(start, 'pot', 1, 995000, 1);
+        const first = executor.advances[2]!;
+        expect(first.inputEvents).toMatchObject([{ payload: 1, atMicroseconds: 51001 }]);
+        expect(first.clockThroughMicroseconds).toBe(51000);
+        controller.sampleWiper(start, 'pot', 0, 999000, 2);
+        first.deferred.resolve({ ...step(26000), following: step(51000) });
+        await flush();
+        expect(executor.advances[3]!.inputEvents).toMatchObject([
+          { payload: 0, atMicroseconds: 55001 },
+        ]);
+        controller.stop();
+        return;
+      }
+      if (mode === 'gesture' || mode === 'equal-time') {
+        controller.sampleWiper(start, 'pot', 0.8, 12000, 1);
+        // A timer sees the old document, then the first paint lands after
+        // the second gesture. Neither can replay or reverse either input.
+        controller.update(start, host);
+        controller.sampleWiper(start, 'pot', 0.4, mode === 'equal-time' ? 12000 : 41000, 2);
+        controller.sampleWiper(start, 'pot', 0.4, 42000, 3);
+      }
+      controller.update(displayWithPot(0.8), host);
+      const call = executor.advances[2]!;
+      expect(call.requestedHorizonMicroseconds).toBe(26_000);
+      expect(call.inputEvents.map((e) => e.atMicroseconds)).toEqual([
+        mode === 'manual' ? 1001 : 12000,
+      ]);
+      if (mode === 'manual') {
+        expect(call.clockThroughMicroseconds).toBeUndefined();
+        controller.stop();
+        return;
+      }
+      expect(call.clockThroughMicroseconds).toBe(51_000);
+      order = 2;
+      sample =
+        mode === 'equal-time'
+          ? 12000
+          : mode === 'boundary'
+            ? 51000
+            : mode === 'later'
+              ? 51001
+              : 41000;
+      if (['during', 'boundary', 'later', 'gesture', 'equal-time'].includes(mode))
+        controller.update(displayWithPot(0.4), Math.max(host, sample));
+      if (mode === 'paused') controller.setPaused(true);
+      if (mode === 'reanchor') controller.reanchorHostDemand();
+      if (mode === 'cap') host = 31000;
+      call.deferred.resolve({ ...step(26000), following: step(51000) });
+      await flush();
+      if (mode === 'paused') {
+        expect(controller.committedHorizonMicroseconds).toBe(1000);
+        controller.setPaused(false);
+      }
+      const accepted = mode === 'ready' || mode === 'later';
+      expect(history.includes(51000)).toBe(mode === 'ready');
+      if (mode !== 'stop')
+        expect(controller.committedHorizonMicroseconds).toBe(accepted ? 51000 : 26000);
+      if (['during', 'boundary', 'later', 'callback', 'gesture', 'equal-time'].includes(mode)) {
+        expect(executor.advances[3]!.inputEvents.map((e) => e.atMicroseconds)).toEqual([
+          mode === 'equal-time' ? 26001 : sample,
+        ]);
+      }
+      expect(onFailure).not.toHaveBeenCalled();
+      controller.stop();
+    },
+  );
+
+  it.each([
     { mode: 'pointer', peak: 1, next: 0.9, elapsed: 17_000, gap: 12_500 },
     { mode: 'pointer', peak: 0, next: 0.1, elapsed: 9_000, gap: 9_000 },
     { mode: 'pointer', peak: 0.6, next: 0.55, elapsed: 3_000, gap: 3_000 },
@@ -4279,6 +4409,43 @@ describe('Electronics canonical Worker controller', () => {
     expect(readHostHorizonMicroseconds).toHaveBeenCalledTimes(4);
     controller.stop();
   });
+
+  it.each([false, true])(
+    'bounds a slow poll and keeps the next tick (in flight=%s)',
+    async (during) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor);
+      let host = 0;
+      controller.start('slow', circuit, {
+        readHostHorizonMicroseconds: () => host,
+        onResult: vi.fn(),
+        onFailure: vi.fn(),
+      });
+      await completeCanonicalStart(executor, 1);
+      const finish = async (at: number) => {
+        const current = executor.advances.at(-1)!;
+        expect(current.requestedHorizonMicroseconds).toBe(at);
+        current.deferred.resolve(timedAdvance('ready', at, at));
+        await flush();
+      };
+      host = 5000;
+      controller.update(circuit, host);
+      host = 40000;
+      if (during) controller.update(circuit, host);
+      await finish(1000);
+      if (!during) {
+        await finish(5000);
+        expect(executor.advances).toHaveLength(3);
+        controller.update(circuit, host);
+      }
+      host = 80000;
+      await finish(during ? 26000 : 30000);
+      await finish(40000);
+      expect(executor.advances).toHaveLength(during ? 4 : 5);
+      expect(controller.committedHorizonMicroseconds).toBe(40000);
+      controller.stop();
+    },
+  );
 
   it('retains refreshed host demand through the unchanged 25ms observation ceiling', async () => {
     const executor = new FakeExecutor();

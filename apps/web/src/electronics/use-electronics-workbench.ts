@@ -63,7 +63,8 @@ import {
 } from './workbench-geometry';
 import { useWorkbenchButtonPresses } from './use-workbench-button-presses';
 import { useWorkbenchProjectState } from './use-workbench-project-state';
-import { LedTemporalPresentation, classroomRequestedHorizon } from './led-temporal-presentation';
+import { LedTemporalPresentation } from './led-temporal-presentation';
+import { WorkbenchClock, type RuntimeGesture } from './worker-clock';
 import type { LedAssetPreparation, LedAssetReadiness } from './ProductionComponentVisual';
 import {
   NativeOpticalPresentation,
@@ -138,7 +139,6 @@ import {
 import { unlockPiezoAudio, usePiezoAudio } from './use-piezo-audio';
 import {
   applyRuntimeComponentOverrides,
-  type RuntimeComponentOverride,
   type RuntimeComponentOverrides,
 } from './workbench-runtime-controls';
 import {
@@ -361,7 +361,7 @@ function useWorkbenchCore(
   }, [simulationRunning]);
 
   const setRuntimeComponentOverride = useCallback(
-    (componentId: string, patch: RuntimeComponentOverride): void => {
+    (componentId: string, patch: RuntimeGesture): void => {
       setRuntimeOverrides((current) => {
         const previous = current[componentId];
         if (
@@ -391,9 +391,6 @@ function useWorkbenchCore(
     [],
   );
 
-  const simulationStartedAtRef = useRef<number | null>(null);
-  const simulationHostOffsetMicrosecondsRef = useRef(0);
-  const normalHostClockRef = useRef(false);
   // Host demand is not a new electrical frame. Keep the clock out of React
   // state so a pending Worker does not redraw the whole editor every 10 ms.
   const requestedHorizonMicrosecondsRef = useRef(0);
@@ -467,6 +464,9 @@ function useWorkbenchCore(
   const [serialStore] = useState(createSerialProjectionStore);
   const setArduinoSerialByBoard = serialStore.publish;
   const simulationWorkerRef = useRef<ElectronicsLiveSimulationWorkerController | null>(null);
+  const [hostClock] = useState(
+    () => new WorkbenchClock(simulationPacing, ledPresentation, simulationWorkerRef),
+  );
   const simulationCommandRef = useRef<
     ((command: (controller: ElectronicsLiveSimulationWorkerController) => void) => void) | null
   >(null);
@@ -587,6 +587,7 @@ function useWorkbenchCore(
   useLayoutEffect(() => {
     // A suspended render must not publish its document to the active timer.
     runtimeDocumentRef.current = runtimeDocument;
+    hostClock.overrides = runtimeOverrides;
     resetSimulationRef.current = resetSimulation;
     if (nativePreparationSourceRef.current.identity !== nativePreparationSourceIdentity) {
       nativePreparationSourceRef.current = {
@@ -621,40 +622,12 @@ function useWorkbenchCore(
   }
 
   function resetHostClock(): void {
-    simulationStartedAtRef.current = null;
-    normalHostClockRef.current = false;
+    hostClock.reset();
     requestedHorizonMicrosecondsRef.current = 0;
     simulationPacing.reset();
   }
 
-  function readHostHorizonMicroseconds(privateWork = false): number | null {
-    const startedAt = simulationStartedAtRef.current;
-    if (startedAt === null) return null;
-    if (simulationPacing.explicit) {
-      const committed = simulationWorkerRef.current?.committedHorizonMicroseconds ?? 0;
-      const horizon = simulationPacing.horizon(
-        Math.round(window.performance.now() * 1000),
-        committed,
-      );
-      return horizon === null
-        ? null
-        : simulationHostOffsetMicrosecondsRef.current +
-            (normalHostClockRef.current
-              ? horizon
-              : Math.max(
-                  committed,
-                  Math.min(horizon, ledPresentation.presentedMicroseconds + 50_000),
-                ));
-    }
-    const elapsed = Math.max(0, Math.round((window.performance.now() - startedAt) * 1000));
-    return normalHostClockRef.current || privateWork
-      ? simulationHostOffsetMicrosecondsRef.current + elapsed
-      : classroomRequestedHorizon(
-          simulationHostOffsetMicrosecondsRef.current,
-          elapsed,
-          ledPresentation.presentedMicroseconds,
-        );
-  }
+  const readHostHorizonMicroseconds = hostClock.read;
 
   function stopSimulationForCatalogPlacement(): void {
     if (!simulationRunning) return;
@@ -688,7 +661,7 @@ function useWorkbenchCore(
     // Initialization does not advance model time. The first complete time-zero
     // observation below starts this generation's host clock exactly once.
     resetHostClock();
-    simulationHostOffsetMicrosecondsRef.current = 0;
+    hostClock.offset = 0;
     const session = committedHostSessionRef.current;
     let active = true;
     const interval = window.setInterval(() => {
@@ -735,6 +708,11 @@ function useWorkbenchCore(
     let displayed: LiveOpticalObservation | null = null;
     let publishing = false;
     let elapsedWaitingForWitness = false;
+    let elapsedRetry: number | null = null;
+    const cancelElapsedRetry = () => {
+      if (elapsedRetry !== null) window.clearTimeout(elapsedRetry);
+      elapsedRetry = null;
+    };
     let animationFrame: number | null = null;
     let recordedReanchors = ledPresentation.reanchorCount;
     let queuedNativePreparation: { document: SchematicDocument } | null = null;
@@ -752,6 +730,7 @@ function useWorkbenchCore(
     settleSimulationPauseRef.current = settlePause;
     const changePace = (rate: number) => {
       if (!currentSession()) return;
+      cancelElapsedRetry();
       const transition = ++paceTransition;
       const wall = Math.round(window.performance.now() * 1000);
       ledPresentation.setPlaybackRate(rate, wall);
@@ -780,6 +759,7 @@ function useWorkbenchCore(
     cancelNativePreparationRef.current = cancelNativePreparation;
     const cancelOpticalPublication = () => {
       nativeOpticalPresentation.clearRenderWitness();
+      cancelElapsedRetry();
       elapsedWaitingForWitness = false;
       pending = null;
       displayed = null;
@@ -959,7 +939,8 @@ function useWorkbenchCore(
       });
       publishReady(candidate, ownsFrame);
     };
-    const publishElapsedFrame = () => {
+    const publishElapsedFrame = (retry = true) => {
+      cancelElapsedRetry();
       elapsedWaitingForWitness = false;
       const result = latestResult;
       const canAcknowledge = () =>
@@ -980,6 +961,19 @@ function useWorkbenchCore(
       }
       const frame = ledPresentation.prepareElapsedFrame(
         Math.round(window.performance.now() * 1000),
+        retry
+          ? (delay) => {
+              const timer = window.setTimeout(
+                () => {
+                  if (elapsedRetry !== timer) return;
+                  elapsedRetry = null;
+                  if (canAcknowledge()) publishElapsedFrame(false);
+                },
+                Math.ceil(delay / 1000),
+              );
+              elapsedRetry = timer;
+            }
+          : undefined,
       );
       if (!frame) return;
       const assets = opticalFrameAssets(frame, result, runtimeDocumentRef.current);
@@ -1016,7 +1010,8 @@ function useWorkbenchCore(
       animationFrame = window.requestAnimationFrame(presentLeds);
       if (!session?.active) return;
       try {
-        hostWake.dispatchDue();
+        cancelElapsedRetry();
+        hostWake.dispatchDue(controller);
         const wallMicroseconds = Math.round(window.performance.now() * 1000);
         const frame = ledPresentation.prepareFrame(
           wallMicroseconds,
@@ -1089,7 +1084,7 @@ function useWorkbenchCore(
         // Optical commit never flushes a queued whole-Workbench metric update.
         if (currentSession() && nativePreparationSource === nativePreparationSourceRef.current) {
           setCommittedHorizonMicroseconds(latestCommittedHorizon);
-          hostWake.dispatchDue();
+          hostWake.dispatchDue(controller);
           nativeOpticalPresentation.witnessAfterAnimationFrame(
             publishElapsedFrame,
             () => elapsedWaitingForWitness,
@@ -1159,6 +1154,7 @@ function useWorkbenchCore(
                 setRuntimeInputBudget(budget);
               },
             }),
+        liveClock: hostClock.session(() => currentSession() && !!session?.active),
         readHostHorizonMicroseconds: () => {
           return currentSession() && session?.active ? readHostHorizonMicroseconds() : null;
         },
@@ -1169,13 +1165,10 @@ function useWorkbenchCore(
         allowIdlePollCoalescing: () => opticsIdle && !!ledPresentation.displayedFrame,
         scheduleArduinoWake: (due, dispatch) =>
           hostWake.arm(
-            currentSession() &&
-              session?.active &&
-              !normalHostClockRef.current &&
-              !simulationPacing.explicit
-              ? simulationStartedAtRef.current
+            currentSession() && session?.active && !hostClock.mode && !simulationPacing.explicit
+              ? hostClock.startedAt
               : null,
-            due - simulationHostOffsetMicrosecondsRef.current,
+            due - hostClock.offset,
             ledPresentation.presentedMicroseconds,
             () => currentSession() && session?.active && dispatch(),
           ),
@@ -1185,8 +1178,7 @@ function useWorkbenchCore(
           // The first generation keeps the deadline armed before module import.
           if (startup.confirmed) startup.arm();
           initialReceipt = null;
-          simulationStartedAtRef.current = null;
-          normalHostClockRef.current = false;
+          hostClock.reset();
           lastCircuitMessage = null;
           setGenerationPending(true);
           setCommittedHorizonMicroseconds(0);
@@ -1233,19 +1225,20 @@ function useWorkbenchCore(
           initialReceipt = window.performance.now();
         },
         onInitialReady: (hostOffsetMicroseconds) => {
-          if (!currentSession() || simulationStartedAtRef.current !== null) return;
-          simulationHostOffsetMicrosecondsRef.current = hostOffsetMicroseconds;
+          if (!currentSession() || hostClock.startedAt !== null) return;
+          hostClock.offset = hostOffsetMicroseconds;
           requestedHorizonMicrosecondsRef.current = hostOffsetMicroseconds;
-          simulationStartedAtRef.current = initialReceipt ?? window.performance.now();
+          hostClock.startedAt = initialReceipt ?? window.performance.now();
           if (simulationPacing.explicit)
-            simulationPacing.reanchor(0, Math.round(simulationStartedAtRef.current * 1000));
+            simulationPacing.reanchor(0, Math.round(hostClock.startedAt * 1000));
         },
         onResult: (nextResult, ledTemporal, clockProfileId, earlierScans) => {
           if (!currentSession()) return;
+          cancelElapsedRetry();
           latestResult = nextResult;
           latestResultDocument = runtimeDocumentRef.current;
           if (ledTemporal) {
-            normalHostClockRef.current = false;
+            hostClock.observe(clockProfileId, ledTemporal);
             for (const [result, history] of earlierScans ?? [])
               ledPresentation.accept(result, history);
             opticsIdle =
@@ -1270,13 +1263,7 @@ function useWorkbenchCore(
               );
               return;
             }
-            // Accepted generic profiles retain their original host clock. The
-            // classroom pace/cap belongs to an event-history producer; an
-            // unknown capability remains bounded until explicitly supported.
-            normalHostClockRef.current =
-              clockProfileId === 'dc-inputs-v1' ||
-              clockProfileId === 'rc-inputs-v2' ||
-              clockProfileId === 'electrothermal-v1';
+            hostClock.observe(clockProfileId);
             // Generic clock profiles (including mixed Arduino circuits) have
             // real canonical endpoints without event histories. Publish those
             // through the same RAF/native-asset barrier, without inventing samples.
@@ -2020,7 +2007,10 @@ function useWorkbenchCore(
     const component = runtimeDocument.components.find((item) => item.id === selection.id);
     if (!component || component.kind !== 'potentiometer') return;
     knob.settle();
-    setRuntimeComponentOverride(component.id, { wiperPosition: clamp(position, 0, 1) });
+    setRuntimeComponentOverride(
+      component.id,
+      hostClock.gesture(component.id, clamp(position, 0, 1), performance.now()),
+    );
   }
 
   function setSelectedMotorShaftLocked(shaftLocked: boolean): void {
@@ -2382,7 +2372,7 @@ function useWorkbenchCore(
     if (!currentRuntimeDocument) return;
     cancelKnob();
     resetHostClock();
-    simulationHostOffsetMicrosecondsRef.current = 0;
+    hostClock.offset = 0;
     ledPresentation.reset();
     clearDisplayedObservation();
     simulationCommandRef.current?.((worker) => worker.restart(currentRuntimeDocument));
@@ -2867,18 +2857,30 @@ function useWorkbenchCore(
   ): void {
     const stage = stageRef.current;
     if (!stage || event.button !== 0 || !simulationRunning) return;
+    const gestureSession = committedHostSessionRef.current;
     knob.start(
       stage,
       event,
       component,
       toWorld(event),
-      (wiperPosition) => setRuntimeComponentOverride(component.id, { wiperPosition }),
+      (wiperPosition, sampledAt) => {
+        if (!gestureSession?.active || committedHostSessionRef.current !== gestureSession) return;
+        setRuntimeComponentOverride(
+          component.id,
+          hostClock.gesture(component.id, wiperPosition, sampledAt, runtimeDocumentRef.current),
+        );
+      },
       () =>
         simulationPacing.explicit
           ? undefined
           : simulationWorkerRef.current?.committedHorizonMicroseconds,
     );
-    setSelection({ kind: 'component', id: component.id, ids: [component.id] });
+    if (
+      selection?.kind !== 'component' ||
+      selection.id !== component.id ||
+      selection.ids.length !== 1
+    )
+      setSelection({ kind: 'component', id: component.id, ids: [component.id] });
     event.stopPropagation();
     event.preventDefault();
   }

@@ -751,7 +751,10 @@ export class LedTemporalPresentation {
    * Offer one distinct phase after the host has witnessed the prior mounted vector.
    * This does not count an RAF. A successful ACK reserves the next actual one.
    */
-  prepareElapsedFrame(wallMicroseconds: number): LedPresentationFrame | null {
+  prepareElapsedFrame(
+    wallMicroseconds: number,
+    retryAfter?: (microseconds: number) => void,
+  ): LedPresentationFrame | null {
     if (
       this.k ||
       !this.j ||
@@ -797,7 +800,7 @@ export class LedTemporalPresentation {
     if (
       !changed ||
       this.balanceShortPulse(target, wallMicroseconds, true) ||
-      this.waitForPaint(target, wallMicroseconds, 'offer')
+      this.waitForPaint(target, wallMicroseconds, 'offer', false, retryAfter)
     )
       return null;
     const lastUnaveraged = this.o(this.d, false);
@@ -888,6 +891,7 @@ export class LedTemporalPresentation {
     wall: number,
     path: 'offer' | 'raf',
     idleNextFrame = false,
+    retryAfter?: (microseconds: number) => void,
   ): boolean {
     const shown = this.j;
     if (
@@ -902,13 +906,9 @@ export class LedTemporalPresentation {
     )
       return false;
     const sinceCommit = wall - this.distinctCommitWallMicroseconds;
-    // A commit just after a refresh can spend almost one refresh interval in
-    // the DOM before its first display opportunity. For long phases the first
-    // actual RAF provides a lower bound on how long the phase has been visible.
+    // A DOM commit may precede the first visible refresh by a full interval.
     const established = sinceCommit >= ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS;
-    // A delayed first refresh can consume an entire display interval after
-    // a commit. Once a subsequent refresh is available, use that observed
-    // start for both publication paths. Never defer the first refresh itself.
+    // After a missed refresh both paths use its observed start. Never defer that refresh.
     const missedRefresh =
       this.opticalTransitions === 2 &&
       this.firstRafAfterCommit !== null &&
@@ -943,23 +943,15 @@ export class LedTemporalPresentation {
       }
       if (to - from < 2 * FAST_PHASE_MICROSECONDS || elapsed >= to - from) return false;
     }
-    // A between-paint commit cannot be seen until the reserved RAF. If a
-    // refresh was missed, protect the visible part of a long phase once.
-    // The next sample still uses the original wall epoch and solved history.
+    // Keep the original wall epoch when protecting a late phase's exposure.
     const transitionWall = this.e.w + (to - this.e.m);
-    // A delayed mount can shorten even the first long phase. Count an
-    // out-of-RAF mount from its reserved refresh, and only defer once if
-    // the next slot fits within one refresh of the intended duration.
+    // For the first phase count an inter-frame mount from its reserved refresh.
     const first = this.opticalTransitions === 1;
     const mounted = first ? elapsed : sinceCommit;
-    // An inter-frame ACK reserves the next refresh without a synchronous
-    // mount there. Its measured post-RAF paint still uses part of that slot.
-    // Charge it once, separately from any synchronous layout in this phase.
+    // A reserved refresh incurs paint cost but no synchronous mount.
     const slotCost =
       (this.i === this.elapsedAckSlot ? 0 : this.layout.last) + (this.pulse?.paintTail ?? 0);
-    // Beyond the short-pulse history window a steady level can still have
-    // an expensive SVG mount. Use its cost only after a synchronous commit
-    // and a real post-render witness. A reserved RAF omits the mount itself.
+    // Measure a steady SVG mount only after synchronous commit and a paint witness.
     const measuredSteadySlot =
       to - from > HISTORY_MICROSECONDS &&
       this.i !== this.elapsedAckSlot &&
@@ -1063,7 +1055,22 @@ export class LedTemporalPresentation {
     // opportunities to paint. The next call samples the current confirmed history.
     if (this.h > this.i + 1 && withinOneRefresh) return false;
     const unaveraged = this.o(cursor, false);
-    return unaveraged !== null && sameOpticalFrame(shown, { ...unaveraged, token: shown.token });
+    if (!unaveraged || !sameOpticalFrame(shown, { ...unaveraged, token: shown.token }))
+      return false;
+    // A long phase first painted late can finish its minimum exposure
+    // between refreshes. Offer a time to recheck, never an ACK or a cached frame.
+    const remaining = to - from - elapsed - FAST_PHASE_MICROSECONDS;
+    if (
+      retryAfter &&
+      established &&
+      this.h > this.i + 1 &&
+      to - from > HISTORY_MICROSECONDS &&
+      lateBy >= 0 &&
+      remaining > 0 &&
+      remaining <= FAST_PHASE_MICROSECONDS
+    )
+      retryAfter(remaining);
+    return true;
   }
 
   private sampleDueFrame(

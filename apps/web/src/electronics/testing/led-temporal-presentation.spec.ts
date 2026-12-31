@@ -1350,6 +1350,38 @@ describe('one early elapsed optical phase', () => {
     expect(presenter.arduinoLStates().get('uno')).toBe(false);
   });
 
+  it('can mount a solved long successor between refreshes after a late first paint', () => {
+    const presenter = withDarkFrame();
+    const edge = 40_000_007;
+    const change = (from: number, at: number, level: number) => {
+      const observation = accepted(from, at, [point(from, 80 - level), point(at, level)]);
+      presenter.accept(solved(observation), observation, at);
+    };
+    change(0, 2, 80);
+    for (const t of [6_000, 14_000, 33_000, 19_989_000]) drawFrame(presenter, t);
+    change(2, 20_000_004, 0);
+    const low = presenter.prepareElapsedFrame(20_004_000)!;
+    expect(presenter.acknowledgeFrame(low, 20_005_000)).toBe(true);
+    expect(presenter.prepareFrame(20_027_000)).toBeNull();
+    for (const t of [20_050_000, 30_000_000, 40_001_490]) drawFrame(presenter, t);
+    change(20_000_004, edge, 80);
+    const retries: number[] = [];
+    const arrived = 40_004_590;
+    expect(presenter.prepareElapsedFrame(arrived, (us) => retries.push(us))).toBeNull();
+    expect(retries).toHaveLength(1);
+    const due = arrived + retries[0]!;
+    expect(due).toBeGreaterThan(arrived);
+    expect(due).toBeLessThan(40_016_667);
+    expect(presenter.prepareElapsedFrame(due - 1)).toBeNull();
+    const high = presenter.prepareElapsedFrame(due)!;
+    expect(presenter.arduinoLStates().get('uno')).toBe(false);
+    expect(presenter.acknowledgeFrame(high, due)).toBe(true);
+    expect(presenter.arduinoLStates().get('uno')).toBe(true);
+    expect(presenter.prepareFrame(40_034_590)).toBeNull();
+    expect(presenter.presentedMicroseconds).toBe(edge);
+    expect(presenter.reanchorCount).toBe(0);
+  });
+
   it('keeps the usual early offer once steady cycling has begun', () => {
     const presenter = withDarkFrame();
     const observation = accepted(0, 310_000, [
@@ -2936,6 +2968,13 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       ts.isArrowFunction(node.initializer)
     )
       hostClosures.set('raf', node.initializer.getText(host));
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      ['publishElapsedFrame', 'cancelElapsedRetry'].includes(node.name.text) &&
+      node.initializer
+    )
+      hostClosures.set(node.name.text, node.initializer.getText(host));
     if (ts.isFunctionDeclaration(node) && node.name?.text === 'finishNativeLayout' && node.body)
       hostClosures.set('layout', `() => ${node.body.getText(host)}`);
     if (ts.isFunctionDeclaration(node) && node.name?.text === 'rollbackComponentLedAsset')
@@ -2945,8 +2984,73 @@ describe('ordinary LED native readiness and the shared host publication barrier'
     ts.forEachChild(node, visitHost);
   };
   visitHost(host);
-  if (hostClosures.size !== 4)
+  if (hostClosures.size !== 6)
     throw new Error('actual host rollback/RAF closure declarations not found');
+
+  it.each(['elapsed', 'cancelled', 'replaced', 'hidden'])(
+    'rechecks the mounted vector once after a long hold (%s)',
+    (mode) => {
+      const session = { active: true };
+      const source = {};
+      let fire: (() => void) | undefined;
+      let calls = 0;
+      const state = {
+        window: {
+          document: { visibilityState: 'visible' },
+          performance: { now: () => 40_004.59 },
+          setTimeout(fn: () => void, delay: number) {
+            expect(delay).toBe(6);
+            expect(fire).toBeUndefined();
+            fire = fn;
+            return 7;
+          },
+          clearTimeout(timer: number) {
+            expect(timer).toBe(7);
+          },
+        },
+        currentSession: () => true,
+        session,
+        simulationPacing: { explicit: false },
+        opticsIdle: true,
+        latestResult: {},
+        displayed: {},
+        publishing: false,
+        pending: null,
+        latestResultDocument: source,
+        runtimeDocumentRef: { current: source },
+        nativePreparationSource: source,
+        nativePreparationSourceRef: { current: source },
+        nativeOpticalPresentation: { canReplaceMountedFrame: () => true },
+        ledPresentation: {
+          prepareElapsedFrame(_wall: number, arm?: (us: number) => void) {
+            calls++;
+            if (calls === 1) arm!(5746);
+            else expect(arm).toBeUndefined();
+            return null;
+          },
+        },
+      };
+      const cancel = runInNewContext(
+        ts.transpileModule(
+          `
+        let elapsedRetry=null, elapsedWaitingForWitness=false;
+        const cancelElapsedRetry=${hostClosures.get('cancelElapsedRetry')};
+        const publishElapsedFrame=${hostClosures.get('publishElapsedFrame')};
+        publishElapsedFrame(); cancelElapsedRetry;
+      `,
+          { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+        ).outputText,
+        state,
+      );
+      expect(calls).toBe(1);
+      if (mode === 'cancelled') cancel();
+      if (mode === 'replaced') state.latestResult = {};
+      if (mode === 'hidden') state.window.document.visibilityState = 'hidden';
+      fire!();
+      fire!();
+      expect(calls).toBe(mode === 'elapsed' ? 2 : 1);
+    },
+  );
 
   function fixture() {
     const frame = {
@@ -3087,6 +3191,7 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       state.nativePreparationSourceRef = { current: source };
       state.controller = null;
       state.hostWake = new ArduinoHostWake();
+      state.cancelElapsedRetry = () => {};
       state.latestCommittedHorizon = 0;
       state.readLayoutClock = () => Math.round((state.window as Window).performance.now() * 1000);
       state.startup = { positiveRefresh: () => {} };

@@ -17,6 +17,7 @@ import {
   committedResultProjection,
   useCommittedObservation,
 } from './committed-result-presentation';
+import { isLineSensorType } from './line-sensor';
 import {
   EMPTY_NATIVE_OPTICAL_SNAPSHOT,
   NativeOpticalPresentation,
@@ -85,6 +86,25 @@ export function ProductionComponentVisual(props: ComponentProps<typeof OwnerVisu
           <OwnerVisual {...props} />
         </LedBodyRequests.Provider>
       );
+    // These bodies depend on the component, controls and selection only. Drop
+    // frame props so an unrelated knob turn can reuse the mounted artwork.
+    // Line probes share the potentiometer model but display the loaded signal.
+    const { key, familyId } = props.entry;
+    if (
+      props.component.kind === 'breadboard' ||
+      key === 'resistor-axial' ||
+      key === 'transistor-npn' ||
+      key === 'button-tactile-6mm' ||
+      (key === 'potentiometer' && !isLineSensorType(familyId))
+    )
+      return (
+        <OwnerVisual
+          {...props}
+          result={undefined}
+          simulationTimeMs={0}
+          onLedAssetReadiness={undefined}
+        />
+      );
     return nativeKind >= 0 ? <OwnerVisual {...props} /> : <CommittedComponentVisual {...props} />;
   }
   // Servo and raw display follow committed physics without waiting for an editor render.
@@ -150,16 +170,8 @@ export function ProductionComponentVisual(props: ComponentProps<typeof OwnerVisu
 /** Ordinary electrical visuals share the committed result, never a proposed optical frame. */
 function CommittedComponentVisual(props: ComponentProps<typeof OwnerVisual>) {
   const port = useContext(Context);
-  // This existing asset has no runtime-result branch in OwnerVisual. Unknown
-  // assets keep the live subscription, including future dynamic components.
-  // Hole focus and wire state live in WorkbenchStage. Static board artwork
-  // has no result-driven state, even when hundreds of holes are available.
-  const passiveAsset =
-    props.entry.key === 'resistor-axial' || props.component.kind === 'breadboard';
-  const observation = useCommittedObservation(
-    props.simulationRunning && !passiveAsset ? port : null,
-  );
-  if (!port || !props.simulationRunning || passiveAsset) return <OwnerVisual {...props} />;
+  const observation = useCommittedObservation(props.simulationRunning ? port : null);
+  if (!port || !props.simulationRunning) return <OwnerVisual {...props} />;
   const result = committedResultProjection(observation?.result ?? null).resultByComponent.get(
     props.component.id,
   );
