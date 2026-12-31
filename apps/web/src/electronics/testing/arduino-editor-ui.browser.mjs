@@ -455,12 +455,13 @@ try {
       [320, 700, 'blocks'],
       [390, 844, 'blocks'],
       [844, 390, 'blocks-text'],
+      [844, 390, 'blocks'],
       [1024, 900, 'blocks'],
       [1440, 900, 'blocks'],
     ]) {
       const view = await browser.newPage({
         viewport: { width, height },
-        isMobile: width < 980,
+        isMobile: width <= 980,
         hasTouch: true,
       });
       activePage = view;
@@ -531,6 +532,40 @@ try {
         JSON.stringify(closed),
       );
       assert.match(closed.code, /map\(analogRead\(A0\), 0, 1023, 0, 1024\)/);
+      if (mode === 'blocks' && width <= 980) {
+        const bar = view.locator('.arduino-code-toolbar');
+        const panel = await view.locator('.arduino-code-panel').boundingBox();
+        const body = await view.locator('.arduino-code-body').boundingBox();
+        assert.ok(body.y - panel.y <= 44, 'one row above the workspace');
+        assert.equal(await bar.locator('.arduino-download-button').isVisible(), false);
+        for (const selector of [
+          'summary',
+          '.arduino-palette-toggle',
+          '.arduino-mobile-panel-grip',
+          '.arduino-mobile-panel-header button:first-of-type',
+          '.arduino-mobile-panel-header button:last-of-type',
+        ]) {
+          const owned = await bar.locator(selector).evaluate((el) => {
+            const rect = el.getBoundingClientRect();
+            const top = document.elementFromPoint(
+              rect.x + rect.width / 2,
+              rect.y + rect.height / 2,
+            );
+            return rect.width > 0 && rect.height > 0 && el.contains(top);
+          });
+          assert.equal(owned, true, selector);
+        }
+        await bar.locator('summary').tap();
+        const menu = await bar.locator('.arduino-mode-popover').boundingBox();
+        assert.ok(Math.abs(menu.y - body.y) < 6 && menu.y + menu.height <= panel.y + panel.height);
+        const [download] = await Promise.all([
+          view.waitForEvent('download', { timeout: 5000 }),
+          bar.getByRole('button', { name: 'Скачать .ino', exact: true }).tap(),
+        ]);
+        assert.match(download.suggestedFilename(), /\.ino$/);
+        assert.equal(await bar.locator('.arduino-mode-popover').isVisible(), false);
+        assert.equal(await view.evaluate(() => window.saved), undefined);
+      }
       const background = view.locator('.arduino-block-editor .blocklyMainBackground');
       const box = await background.boundingBox();
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -569,7 +604,9 @@ try {
       assert.equal(overview.code, closed.code);
       await view.close();
     }
-    console.log('PASS four digits: inline map, zoom and workspace menu at 320/390/844/1024/1440');
+    console.log(
+      'PASS four digits: inline map, one mobile row with menu download, zoom and workspace menu at 320/390/844/1024/1440',
+    );
   }
   if (process.argv.includes('--commands-before')) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

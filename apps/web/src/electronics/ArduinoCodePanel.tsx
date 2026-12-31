@@ -1026,6 +1026,14 @@ export function ArduinoCodePanel({
     <span role="status">Открываем блоки…</span>
   );
 
+  const compactBlocks = collapsiblePalette && program.mode === 'blocks';
+  const mobileControls = (
+    <MobileCodeHandle
+      height={mobileHeightPercent}
+      onHeightChange={onMobileHeightChange}
+      onClose={onClose}
+    />
+  );
   if (!selectedBoard) {
     return (
       <section
@@ -1041,11 +1049,7 @@ export function ArduinoCodePanel({
           width={drawerWidth}
           onWidthChange={onDrawerWidthChange}
         />
-        <MobileCodeHandle
-          height={mobileHeightPercent}
-          onHeightChange={onMobileHeightChange}
-          onClose={onClose}
-        />
+        {mobileControls}
         <div className="arduino-code-empty-state">
           <strong>Добавьте Arduino Uno R3</strong>
           <p>После добавления платы здесь появятся Scratch-блоки, C++ и монитор порта.</p>
@@ -1075,12 +1079,11 @@ export function ArduinoCodePanel({
         width={drawerWidth}
         onWidthChange={onDrawerWidthChange}
       />
-      <MobileCodeHandle
-        height={mobileHeightPercent}
-        onHeightChange={onMobileHeightChange}
-        onClose={onClose}
-      />
-      <header className={`arduino-code-toolbar mode-${program.mode}`}>
+      {compactBlocks ? null : mobileControls}
+      <header
+        className={`arduino-code-toolbar mode-${program.mode}`}
+        data-compact-blocks={compactBlocks || undefined}
+      >
         {/* Keep this popover outside the scrolling tools so its menu is not clipped. */}
         <details className="arduino-mode-menu" ref={modeMenuRef}>
           <summary
@@ -1111,6 +1114,18 @@ export function ArduinoCodePanel({
                 onClick={openInputSettings}
               >
                 Настройки блоков
+              </button>
+            ) : null}
+            {compactBlocks && allowDownload ? (
+              <button
+                type="button"
+                className="arduino-mode-download"
+                onClick={() => {
+                  modeMenuRef.current?.removeAttribute('open');
+                  downloadSource();
+                }}
+              >
+                Скачать .ino
               </button>
             ) : null}
           </div>
@@ -1213,6 +1228,7 @@ export function ArduinoCodePanel({
             ))}
           </select>
         </ArduinoToolbarOverflow>
+        {compactBlocks ? mobileControls : null}
         {toolbarAccessory ? (
           <div className="arduino-code-toolbar-accessory">{toolbarAccessory}</div>
         ) : null}
