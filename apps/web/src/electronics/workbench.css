@@ -4278,14 +4278,19 @@ html.arduino-palette-resizing * {
   line-height: normal;
   text-align: center;
 }
-/* Dim an entire disconnected stack without blending overlapping labels. */
-.arduino-block-editor .arduino-block-inactive {
-  filter: grayscale(0.94) drop-shadow(0 1px 2px rgb(22 37 52 / 28%));
+/* Keep selection outlines and white inputs clear of the stripes. */
+.arduino-block-striped > .blocklyPath:not(.blocklyPathSelected) {
+  fill: var(--arduino-block-hatch);
+  stroke-opacity: 0.6;
 }
-.arduino-block-editor .arduino-block-inactive > .blocklyPath {
-  stroke: #f0f3f6;
-  stroke-width: 2px;
-  stroke-dasharray: 6 4;
+.arduino-block-striped
+  > .blocklyShadow:has(> .blocklyDropdownField)
+  > .blocklyPath:not(.blocklyPathSelected) {
+  fill: color-mix(in srgb, var(--arduino-block-tint) 48%, white);
+  stroke: var(--arduino-block-tint);
+}
+.arduino-block-striped :is(.blocklyLabelField, .blocklyDropdownField) > .blocklyText {
+  fill: #213952 !important;
 }
 .arduino-block-editor .blocklyScrollbarHandle {
   fill: #b9c1c7;

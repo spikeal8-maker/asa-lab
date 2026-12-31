@@ -1,4 +1,5 @@
 import { arduinoBlockSupport } from '@asa-lab/electronics/rendering';
+import { createArduinoBlockHatch } from './arduino-block-appearance';
 import { beginArduinoBlockCopy } from './arduino-block-copy';
 import { activeArduinoGraph } from './arduino-pin-inputs';
 import { ARDUINO_DIGITAL_PIN_OPTIONS } from './arduino-block-schema';
@@ -434,31 +435,47 @@ export function ScratchWorkspace({
     });
 
     const draggedBlocks = new Set<string>();
+    const canvas = workspace.rendered ? workspace.getCanvas() : null;
+    const hatch = canvas && createArduinoBlockHatch(canvas);
+    const programs = new Set<Element>();
+    // Blockly brings a stack to the front even on a simple field click.
+    // Keep an active drag on top, otherwise lift only the program roots.
+    // Don't detach a focused field or mutate the serialized Blockly order.
+    const restoreLayers = () => {
+      if (!canvas || !programs.size || draggedBlocks.size || workspace.isDragging()) return;
+      const ordered: Element[] = [];
+      let covered = false;
+      for (const layer of Array.from(canvas.children)) {
+        if (programs.has(layer)) ordered.push(layer);
+        else if (ordered.length && layer.classList.contains('arduino-block-inactive'))
+          covered = true;
+      }
+      if (covered) canvas.append(...ordered);
+    };
+    const layers = canvas && new MutationObserver(restoreLayers);
+    if (canvas) layers?.observe(canvas, { childList: true });
     const updateBlockActivity = (): void => {
       const { active } = activeArduinoGraph(workspace);
-      const programs = new Set<Element>();
+      programs.clear();
       for (const block of workspace.getAllBlocks(false)) {
         const svg = block.getSvgRoot();
         if (!svg) continue;
         const parent = block.getParent();
         if (!parent && active.has(block)) programs.add(svg);
-        const inactiveRoot = !active.has(block) && (!parent || active.has(parent));
-        svg.classList.toggle(
-          'arduino-block-inactive',
-          inactiveRoot && !draggedBlocks.has(block.id),
-        );
-      }
-      // SVG paints later siblings on top. Keep parked stacks behind the
-      // program without reordering Blockly's saved roots or moving any block.
-      if (!programs.size || draggedBlocks.size || workspace.isDragging()) return;
-      const canvas = workspace.getCanvas();
-      let front: Element | undefined;
-      for (const layer of Array.from(canvas.children)) {
-        if (programs.has(layer)) front ??= layer;
-        else if (front && layer.classList.contains('arduino-block-inactive')) {
-          canvas.insertBefore(layer, front);
+        const inactive =
+          !active.has(block) && !draggedBlocks.has(block.id) && !block.isInsertionMarker();
+        svg.classList.toggle('arduino-block-inactive', inactive && (!parent || active.has(parent)));
+        const striped = inactive && !block.isShadow();
+        svg.classList.toggle('arduino-block-striped', striped);
+        if (striped && hatch) {
+          svg.style.setProperty('--arduino-block-hatch', hatch.paint(block.getColour()));
+          svg.style.setProperty('--arduino-block-tint', block.getColour());
+        } else {
+          svg.style.removeProperty('--arduino-block-hatch');
+          svg.style.removeProperty('--arduino-block-tint');
         }
       }
+      restoreLayers();
     };
     const serialize = (): string =>
       JSON.stringify(ScratchBlocks.serialization.workspaces.save(workspace));
@@ -546,6 +563,8 @@ export function ScratchWorkspace({
     });
     resizeObserver.observe(host);
     return () => {
+      layers?.disconnect();
+      hatch?.dispose();
       window.cancelAnimationFrame(assetFrame);
       resizeObserver.disconnect();
       host.removeEventListener('pointerdown', handleZoomReset, true);

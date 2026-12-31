@@ -257,6 +257,9 @@ try {
           inactive: b.getSvgRoot().classList.contains('arduino-block-inactive'),
           parent: b.getParent()?.id ?? null,
           dragging: b.getSvgRoot().classList.contains('blocklyDragging'),
+          striped: b
+            .getDescendants(false)
+            .some((child) => child.getSvgRoot().classList.contains('arduino-block-striped')),
           fill: b.getSvgRoot().querySelector('.blocklyPath').getAttribute('fill'),
           descendants: b
             .getDescendants(false)
@@ -264,6 +267,7 @@ try {
         };
       }, id);
       assert.equal(during.fill, point.fill, 'drag preserves capability color');
+      assert.equal(during.striped, false, 'all dragged blocks show their original colours');
       assert.ok(during.descendants.every((inactive) => inactive !== true));
       await page.screenshot({
         path: resolve(output, `${width}-${id}-${touch ? 'touch' : 'mouse'}-drag.png`),
@@ -356,6 +360,69 @@ try {
       ),
       true,
     );
+    // A plain click raises the entire stack in Blockly, without any data change.
+    // Park the left edge of an LCD block behind the loop, then click its exposed end.
+    const overlap = await page.evaluate(() => {
+      const { S } = window.fixture,
+        w = S.common.getMainWorkspace();
+      const b = w.getBlockById('detached-lcd'),
+        p = w.getBlockById('loop').getRelativeToSurfaceXY();
+      const previous = b.getRelativeToSurfaceXY();
+      b.moveTo(new S.utils.Coordinate(p.x + 88, p.y + 31));
+      return { x: previous.x, y: previous.y };
+    });
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          window.requestAnimationFrame(() => window.requestAnimationFrame(done)),
+        ),
+    );
+    const checkLayers = () =>
+      page.evaluate(() => {
+        const { S } = window.fixture,
+          w = S.common.getMainWorkspace();
+        const root = w.getBlockById('detached-lcd').getSvgRoot(),
+          loop = w.getBlockById('loop').getSvgRoot();
+        const path = root.querySelector(':scope > .blocklyPath'),
+          rect = path.getBoundingClientRect();
+        let exposed, covered;
+        for (let x = rect.left + 3; x < Math.min(rect.right, window.innerWidth) - 3; x += 4) {
+          const y = rect.top + rect.height / 2;
+          const hits = document.elementsFromPoint(x, y);
+          if (hits.includes(path) && loop.contains(hits[0])) covered = true;
+          if (hits[0] === path) exposed = { x, y };
+        }
+        return {
+          exposed,
+          covered,
+          behind: !!(root.compareDocumentPosition(loop) & window.Node.DOCUMENT_POSITION_FOLLOWING),
+          paint: window.getComputedStyle(path).fill,
+          state: window.latest.state,
+          publishes: window.publishes,
+        };
+      });
+    const layers = await checkLayers();
+    assert.equal(layers.covered, true);
+    assert.ok(layers.exposed);
+    assert.equal(layers.behind, true);
+    assert.match(layers.paint, /asa-block-hatch-/);
+    await page.mouse.click(layers.exposed.x, layers.exposed.y);
+    const clicked = await checkLayers();
+    assert.equal(clicked.behind, true);
+    assert.equal(clicked.covered, true);
+    assert.equal(clicked.publishes, layers.publishes);
+    assert.equal(clicked.state, layers.state);
+    await page.evaluate(({ x, y }) => {
+      const { S } = window.fixture,
+        w = S.common.getMainWorkspace();
+      w.getBlockById('detached-lcd').moveTo(new S.utils.Coordinate(x, y));
+    }, overlap);
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          window.requestAnimationFrame(() => window.requestAnimationFrame(done)),
+        ),
+    );
     await page.evaluate(() => window.fixture.S.common.getMainWorkspace().clearUndo());
     await page.evaluate(() => {
       const { S } = window.fixture,
@@ -373,6 +440,21 @@ try {
         source: window.latest.source,
         root: b.getSvgRoot().classList.contains('arduino-block-inactive'),
         child: w.getBlockById('print').getSvgRoot().classList.contains('arduino-block-inactive'),
+        dropdownText: ['print', 'wait', 'detached-lcd'].map(
+          (id) =>
+            window.getComputedStyle(
+              w
+                .getBlockById(id)
+                .getSvgRoot()
+                .querySelector(':scope > .blocklyDropdownField > .blocklyText'),
+            ).fill,
+        ),
+        paints: ['repeat', 'print', 'wait'].map(
+          (id) =>
+            window.getComputedStyle(
+              w.getBlockById(id).getSvgRoot().querySelector(':scope > .blocklyPath'),
+            ).fill,
+        ),
         state: JSON.parse(window.latest.state),
         ids: w
           .getAllBlocks(false)
@@ -383,6 +465,10 @@ try {
     });
     assert.equal(detached.root, true);
     assert.equal(detached.child, false);
+    assert.deepEqual(detached.dropdownText, Array(3).fill('rgb(33, 57, 82)'));
+    for (const paint of detached.paints) assert.match(paint, /asa-block-hatch-/);
+    assert.equal(detached.paints[0], detached.paints[2]);
+    assert.notEqual(detached.paints[0], detached.paints[1]);
     assert.deepEqual(detached.ids, initial.ids);
     assert.equal(detached.undo, 1);
     assert.ok(!JSON.stringify(detached.state).includes('disabled'));

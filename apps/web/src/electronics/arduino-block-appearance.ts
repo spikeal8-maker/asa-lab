@@ -131,3 +131,42 @@ export const ARDUINO_SCRATCH_THEME = ScratchBlocks.Theme.defineTheme('asa-arduin
     size: 12,
   },
 });
+
+let hatchSequence = 0;
+
+/** Reuse one opaque, two-tone paint per category in this workspace only. */
+export function createArduinoBlockHatch(canvas: SVGGElement) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const defs = document.createElementNS(ns, 'defs');
+  canvas.ownerSVGElement?.prepend(defs);
+  const paints = new Map<string, string>();
+  return {
+    paint(colour: string) {
+      const current = paints.get(colour);
+      if (current) return current;
+      const pattern = document.createElementNS(ns, 'pattern');
+      pattern.id = 'asa-block-hatch-' + ++hatchSequence;
+      pattern.setAttribute('patternUnits', 'userSpaceOnUse');
+      pattern.setAttribute('patternTransform', 'rotate(45)');
+      pattern.setAttribute('width', '22');
+      pattern.setAttribute('height', '22');
+      for (const [width, fill, opacity] of [
+        ['22', colour, '1'],
+        ['22', '#fff', '0.32'],
+        ['11', '#fff', '0.22'],
+      ] as const) {
+        const rect = document.createElementNS(ns, 'rect');
+        rect.setAttribute('width', width);
+        rect.setAttribute('height', '22');
+        rect.setAttribute('fill', fill);
+        rect.setAttribute('fill-opacity', opacity);
+        pattern.append(rect);
+      }
+      defs.append(pattern);
+      const paint = `url(#${pattern.id})`;
+      paints.set(colour, paint);
+      return paint;
+    },
+    dispose: () => defs.remove(),
+  };
+}
