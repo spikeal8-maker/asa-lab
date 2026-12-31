@@ -28022,6 +28022,59 @@ parallel_lanes:
     - tests/student-progress/rating-rules.spec.ts
     task:
       id: TASK-STUDENT-PROGRESS-RATING-RULES-001
+      issue: 1574
+      programme_issue: 1090
+      program: ASA-STUDENT-PROGRESS-001
+      selected_step: SP-06
+      profile_scope: SP-07 private display of earned points only
+      previous_step: SP-05
+      normative_refs:
+      - document: STUDENT-PROGRESS-MASTER-V1
+        revision: '1.0'
+      - document: STUDENT-PROGRESS-DATA-V1
+        revision: '1.0'
+      - document: STUDENT-PROGRESS-PLAN-V1
+        revision: '1.0'
+      - document: STUDENT-PROGRESS-ACCEPTANCE-V1
+        revision: '1.0'
+      context_hints:
+      - docs/product/student-progress/UI_CONTRACT.md
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: in_progress
+      kind: implementation
+      risk: high
+      checkpoint: selected_pending_source_and_evidence
+      owner_acceptance: pending
+      owner_authorization: >-
+        On 2026-12-31 the owner explicitly selected one bounded task for the
+        personal rating ledger and private display, including new author credit,
+        publication-aware sidebar and in-class places. Registration, product PR
+        and merge after checks are authorized. No deployment or live database.
+      dependencies:
+        - SP-05 calibration B accepted in PR 1150 on main with C3 from PR 1152.
+        - Existing personal summary, own home, publication and participant metrics on main.
+      scope: >-
+        Keep the SP05-B-1.0.0 fixtures intact. Version the extension for original
+        substantive projects, first publication and independently used activities.
+        Reconcile confirmed learning and qualified external reactions. Keep
+        corrections traceable, deterministic and idempotent. Award no login,
+        raw save, copy or elapsed-time points. Do not mix in group scores.
+        Show personal points only after a positive result, center the avatar
+        until first publication and show server places 1 through 3 in the roster.
+      boundaries: >-
+        Account and Seat must use verified identity and restricted projections.
+        No public cross-user leaderboard, change to admission rules, access v2,
+        new service, tenant model change, production data access or deployment.
+        The SP-05 acceptance blocker remains open. Production activation is excluded.
+        This selection authorizes SP-06/07 development and isolated verification
+        only after merge of this registration. Require independent implementation
+        and security review, restricted PostgreSQL, actual browser journeys and
+        exact-source CI before merging the product change. No owner acceptance implied.
+    previous_task:
+      id: TASK-STUDENT-PROGRESS-RATING-RULES-001
       issue: 1128
       branch: main
       base_branch: main
