@@ -27,6 +27,8 @@ export interface SimulationAdvanceRequest extends SimulationWorkerRequestBase {
   readonly preparedRequestId?: string;
   /** A bounded second interval already covered by this host poll. Never a publication grant. */
   readonly prepareThroughMicroseconds?: number;
+  /** A second elapsed observation granted by the live host, in this same delivery. */
+  readonly clockThroughMicroseconds?: number;
   readonly kind: 'advance';
   readonly document: SchematicDocument;
   readonly state: ElectronicsTimedState;
@@ -36,7 +38,11 @@ export interface SimulationAdvanceRequest extends SimulationWorkerRequestBase {
 
 export interface SimulationPrepareRequest extends Omit<
   SimulationAdvanceRequest,
-  'kind' | 'preparedRequestId' | 'inputEvents' | 'prepareThroughMicroseconds'
+  | 'kind'
+  | 'preparedRequestId'
+  | 'inputEvents'
+  | 'prepareThroughMicroseconds'
+  | 'clockThroughMicroseconds'
 > {
   readonly kind: 'prepare-advance';
 }
@@ -66,6 +72,34 @@ export interface SimulationTimedAdvancePayload {
   readonly ledTemporal?: ElectronicsLedTemporalObservation;
   readonly serial: readonly ElectronicsArduinoSerialProjection[];
   readonly diagnostics: readonly ElectronicsTimedDiagnostic[];
+}
+
+/** Reject gaps, partial checkpoints and nested runs on either side of the Worker boundary. */
+export function completeClockObservation(
+  step: SimulationTimedAdvancePayload,
+  start: number | undefined,
+  stop: number,
+  scan: boolean,
+): boolean {
+  return (
+    start !== undefined &&
+    !('following' in step) &&
+    step.executionStatus === 'ready' &&
+    step.requestedHorizonMicroseconds === stop &&
+    step.committedHorizonMicroseconds === stop &&
+    step.result?.solved === true &&
+    step.result.quality?.passed === true &&
+    step.state.continuation?.clockProfileId === 'electrothermal-v1' &&
+    step.state.continuation.committedHorizonMicroseconds === stop &&
+    (!scan || !!step.ledTemporal?.sevenSegments?.length) &&
+    (!step.ledTemporal ||
+      (step.ledTemporal.fromMicroseconds === start && step.ledTemporal.toMicroseconds === stop))
+  );
+}
+
+/** The two observations remain separate. No input event or Serial byte is replayed. */
+export interface SimulationClockDelivery extends SimulationTimedAdvancePayload {
+  readonly following?: SimulationTimedAdvancePayload;
 }
 
 export interface SimulationWorkerMetrics {
@@ -99,7 +133,7 @@ export type SimulationWorkerSuccessResponse =
   | (SimulationWorkerResponseBase & {
       readonly ok: true;
       readonly kind: 'advance';
-      readonly advance: SimulationTimedAdvancePayload;
+      readonly advance: SimulationClockDelivery;
       readonly metrics: SimulationWorkerMetrics;
     });
 
@@ -111,3 +145,101 @@ export type ElectronicsSimulationWorkerResponse =
         'protocol-mismatch' | 'solver-mismatch' | 'cancelled' | 'invalid-request' | 'internal';
       readonly message: string;
     });
+
+type Reference = Omit<SimulationAdvanceRequest, 'document'> & {
+  readonly documentRequestId: string;
+};
+
+export type DocumentMessage = ElectronicsSimulationWorkerMessage | Reference;
+
+type Transfer = Pick<
+  SimulationAdvanceRequest,
+  | 'requestId'
+  | 'generationId'
+  | 'projectSessionId'
+  | 'engineRevision'
+  | 'protocolVersion'
+  | 'document'
+>;
+
+function snapshot({
+  requestId,
+  generationId,
+  projectSessionId,
+  engineRevision,
+  protocolVersion,
+  document,
+}: SimulationAdvanceRequest): Transfer {
+  return { requestId, generationId, projectSessionId, engineRevision, protocolVersion, document };
+}
+
+function matches(
+  previous: Transfer | undefined,
+  request: SimulationAdvanceRequest | Reference,
+): previous is Transfer {
+  return (
+    !!previous &&
+    previous.generationId === request.generationId &&
+    previous.projectSessionId === request.projectSessionId &&
+    previous.engineRevision === request.engineRevision &&
+    previous.protocolVersion === request.protocolVersion
+  );
+}
+
+// Only the live controller owns an immutable canonical document. Inputs and
+// checkpoints have separate lifetimes and always travel with the current tick.
+// The dedicated Worker receives posts in order, even while the solver yields.
+export function liveDocumentSender(
+  post: (message: ElectronicsSimulationWorkerRequest | Reference) => void,
+) {
+  let previous: Transfer | undefined;
+  return (request: ElectronicsSimulationWorkerRequest) => {
+    if (request.kind !== 'advance') {
+      previous = undefined;
+      post(request);
+      return;
+    }
+    const { document, ...tick } = request;
+    if (matches(previous, request) && document === previous.document) {
+      post({ ...tick, documentRequestId: previous.requestId });
+      return;
+    }
+    post(request);
+    // Limit this contract to multiplexed displays and motor drives. Other
+    // sessions (including individual LED pulses) keep self-contained posts.
+    previous = document.components.some(
+      (part) => part.kind === 'seven-segment' || part.componentTypeId === 'l298n-motor-driver',
+    )
+      ? snapshot(request)
+      : undefined;
+  };
+}
+
+// A single slot per dedicated channel. Preflight and cancellation invalidate it.
+// A failed lookup must never be treated as permission to use another circuit.
+export function liveDocumentReceiver() {
+  let previous: Transfer | undefined;
+  return (message: DocumentMessage): ElectronicsSimulationWorkerMessage => {
+    if (message.kind !== 'advance') {
+      if (message.kind === 'preflight' || message.kind === 'cancel-generation')
+        previous = undefined;
+      return message;
+    }
+    if (!('documentRequestId' in message)) {
+      previous = snapshot(message);
+      return message;
+    }
+    const { documentRequestId, ...tick } = message;
+    if (
+      'document' in message ||
+      !matches(previous, message) ||
+      !previous.document ||
+      !previous.requestId ||
+      previous.requestId !== documentRequestId
+    ) {
+      previous = undefined;
+      throw new Error('Missing or stale circuit reference.');
+    }
+    return { ...tick, document: previous.document };
+  };
+}

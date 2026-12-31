@@ -298,6 +298,7 @@ function schedulerInputEvent(event: ElectronicsTimedInputEvent): ArduinoCircuitI
 function decodeTimedContinuation(
   continuation: ElectronicsTimedContinuation,
   modelSetDigest: string,
+  ownership?: ReturnType<typeof createOwnedArduinoCircuitClockRequest>,
 ): ArduinoCircuitClockState | null {
   if (
     continuation.version !== ELECTRONICS_TIMED_ENGINE_CONTRACT_VERSION ||
@@ -308,7 +309,8 @@ function decodeTimedContinuation(
     return null;
   }
   try {
-    const state = JSON.parse(continuation.serializedState) as ArduinoCircuitClockState;
+    const text = continuation.serializedState;
+    const state = ownership?.takeCheckpoint(text) ?? (JSON.parse(text) as ArduinoCircuitClockState);
     return state &&
       state.version === 1 &&
       state.profile === continuation.clockProfileId &&
@@ -1164,7 +1166,7 @@ function* advanceElectronicsRequest(
   const modelSetDigest = simulationModelSetDigest();
   let previous: ArduinoCircuitClockState | undefined;
   if (previousContinuation) {
-    const decoded = decodeTimedContinuation(previousContinuation, modelSetDigest);
+    const decoded = decodeTimedContinuation(previousContinuation, modelSetDigest, ownership);
     if (!decoded) {
       return {
         executionStatus: 'fault',

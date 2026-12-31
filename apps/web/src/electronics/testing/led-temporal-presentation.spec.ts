@@ -426,6 +426,62 @@ describe('one early elapsed optical phase', () => {
     },
   );
 
+  it.each([
+    { idleUntil: 150044, hold: true },
+    { idleUntil: 120000, hold: false },
+    { idleUntil: undefined, hold: false },
+  ])(
+    'protects a late three-LED phase only with known spare time ($idleUntil)',
+    ({ idleUntil, hold }) => {
+      // Measured times from the 50 ms blink, relative to 300 ms. The output
+      // writes to D13, D12 and D11 are separate instructions, one us apart.
+      const presenter = new LedTemporalPresentation();
+      const push = (from: number, to: number, wall: number, edge?: number, level = 0) => {
+        const signals = [0, 1, 2].map((index) => {
+          const samples = [point(from, edge === undefined ? level : 70 - level)];
+          if (edge !== undefined) samples.push(point(edge + index, level));
+          if (to > from) samples.push(point(to, level));
+          return channel('led' + index, samples);
+        });
+        const observation = {
+          ...accepted(from, to, [...signals[0]!.samples]),
+          components: signals,
+        };
+        presenter.accept(solved(observation), observation, wall);
+      };
+      const refresh = (at: number, committed = at, idleUntil?: number) => {
+        const frame = presenter.prepareFrame(at, idleUntil);
+        if (frame) expect(presenter.acknowledgeFrame(frame, committed)).toBe(true);
+        return frame;
+      };
+      push(0, 0, 0);
+      refresh(0);
+      push(0, 300, 9600, 30, 70);
+      expect(refresh(20700, 21900)?.brightness.get('led0')).toBe(70);
+      push(300, 25300, 33500, undefined, 70);
+      refresh(46000);
+      push(25300, 50300, 52700, 50035);
+      push(50300, 75300, 78500);
+      expect(refresh(84400, 85400)?.brightness.get('led0')).toBe(0);
+      refresh(100100);
+      push(75300, 100300, 105400, 100040, 70);
+      // DARK was mounted at 85.4 ms but only observed at 100.1 ms. Changing
+      // it at 112.8 ms would expose it for 24.3 ms at the next observation.
+      expect(presenter.prepareElapsedFrame(105400)).toBeNull();
+      const next = refresh(112800, 114200, idleUntil);
+      if (!hold) {
+        expect(next?.brightness.get('led0')).toBe(70);
+        return;
+      }
+      expect(next).toBeNull();
+      expect(presenter.arduinoLStates().get('uno')).toBe(false);
+      const lit = refresh(124400, 125400, 150044);
+      expect([...lit!.brightness.values()]).toEqual([70, 70, 70]);
+      expect(presenter.arduinoLStates().get('uno')).toBe(true);
+      expect(presenter.reanchorCount).toBe(0);
+    },
+  );
+
   it('protects a late first paint when two quick refreshes follow a missed Blockly frame', () => {
     const presenter = withDarkFrame();
     const push = (samples: ElectronicsLedTemporalSample[], wall: number) => {
@@ -1094,6 +1150,49 @@ describe('one early elapsed optical phase', () => {
     expect(pulse.skew).toBe(sign * 32_000);
   });
 
+  it.each([false, true])(
+    'offers a balanced short edge after its held refresh without skipping later input (changed=%s)',
+    (changed) => {
+      const presenter = withDarkFrame();
+      let from = 0;
+      const push = (index: number) => {
+        const edge = 2 + index * 20_000 + Math.floor(index / 2) * 5 + (index % 2) * 2;
+        const level = index % 2 ? 0 : 80;
+        const next = accepted(from, edge, [point(from, 80 - level), point(edge, level)]);
+        presenter.accept(solved(next), next, edge);
+        from = edge;
+      };
+      // Observed short20 refreshes. The last HIGH was too brief to switch
+      // at 187.6 ms, but its successor is already electrically confirmed.
+      const refreshes = [
+        22_300, 45_200, 70_900, 84_300, 111_800, 131_500, 151_000, 162_800, 178_200,
+      ];
+      for (const [index, time] of refreshes.entries()) {
+        push(index);
+        expect(drawFrame(presenter, time).get('led')).toBe(index % 2 ? 0 : 80);
+      }
+      push(9);
+      let offers = 0;
+      expect(presenter.prepareFrame(187_600, undefined, true, () => offers++)).toBeNull();
+      expect(offers).toBe(1);
+      expect(presenter.arduinoLStates().get('uno')).toBe(true);
+      if (changed) push(10);
+      const offer = presenter.prepareElapsedFrame(changed ? 203_100 : 189_000);
+      if (changed) {
+        expect(offer).toBeNull();
+        expect(presenter.prepareFrame(207_400)?.brightness.get('led')).toBe(0);
+        return;
+      }
+      expect(offer?.brightness.get('led')).toBe(0);
+      expect(presenter.acknowledgeFrame(offer!, 198_500, true)).toBe(true);
+      push(10);
+      expect(presenter.prepareFrame(207_400)).toBeNull();
+      expect(presenter.arduinoLStates().get('uno')).toBe(false);
+      expect(drawFrame(presenter, 220_300).get('led')).toBe(80);
+      expect(presenter.reanchorCount).toBe(0);
+    },
+  );
+
   it('keeps a late 20 ms edge after a slow synchronous SVG commit', () => {
     const presenter = withDarkFrame();
     let from = 0;
@@ -1328,6 +1427,45 @@ describe('one early elapsed optical phase', () => {
     },
   );
 
+  it.each([
+    { reserved: 5_030_300, idle: 7_000_020, defer: true },
+    { reserved: 5_016_800, idle: 7_000_020, defer: false },
+    { reserved: 5_030_300, idle: undefined, defer: false },
+  ])(
+    'measures a long LOW from its reserved refresh at $reserved with idle until $idle',
+    ({ reserved, idle, defer }) => {
+      const presenter = withDarkFrame();
+      const push = (samples: ElectronicsLedTemporalSample[]) => {
+        const observation = accepted(
+          samples[0]!.atMicroseconds,
+          samples.at(-1)!.atMicroseconds,
+          samples,
+        );
+        presenter.accept(solved(observation), observation);
+      };
+      push([point(0, 0), point(4_000_012, 80), point(4_975_400, 80)]);
+      drawFrame(presenter, 4_010_000);
+      drawFrame(presenter, 4_016_000);
+      drawFrame(presenter, 5_003_500);
+      push([point(4_975_400, 80), point(5_000_014, 0), point(5_000_400, 0)]);
+      const low = presenter.prepareElapsedFrame(5_006_100)!;
+      expect(presenter.acknowledgeFrame(low, 5_010_000, true)).toBe(true);
+      expect(presenter.prepareFrame(reserved)).toBeNull();
+      push([point(5_000_400, 0), point(5_975_400, 0)]);
+      for (let slot = 0; slot < 58; slot++) drawFrame(presenter, 5_036_800 + slot * 16_672);
+      push([point(5_975_400, 0), point(6_000_017, 80), point(6_000_400, 80)]);
+      if (defer) expect(presenter.prepareElapsedFrame(6_003_400)).toBeNull();
+      const due = presenter.prepareFrame(6_004_500, idle);
+      expect(due === null).toBe(defer);
+      expect(presenter.arduinoLStates().get('uno')).toBe(false);
+      const high = due ?? presenter.prepareFrame(6_020_300, idle)!;
+      expect(high.brightness.get('led')).toBe(80);
+      expect(presenter.acknowledgeFrame(high, 6_021_300, true)).toBe(true);
+      expect(presenter.presentedMicroseconds).toBe(6_000_400);
+      expect(presenter.reanchorCount).toBe(0);
+    },
+  );
+
   it('avoids shortening a steady five-second phase by two refreshes after a late commit', () => {
     const presenter = withDarkFrame();
     const change = (from: number, at: number, level: number) => {
@@ -1348,6 +1486,38 @@ describe('one early elapsed optical phase', () => {
     expect(presenter.arduinoLStates().get('uno')).toBe(true);
     expect(drawFrame(presenter, 15_020_200).get('led')).toBe(0);
     expect(presenter.arduinoLStates().get('uno')).toBe(false);
+  });
+
+  it('can mount a solved long successor between refreshes after a late first paint', () => {
+    const presenter = withDarkFrame();
+    const edge = 40_000_007;
+    const change = (from: number, at: number, level: number) => {
+      const observation = accepted(from, at, [point(from, 80 - level), point(at, level)]);
+      presenter.accept(solved(observation), observation, at);
+    };
+    change(0, 2, 80);
+    for (const t of [6_000, 14_000, 33_000, 19_989_000]) drawFrame(presenter, t);
+    change(2, 20_000_004, 0);
+    const low = presenter.prepareElapsedFrame(20_004_000)!;
+    expect(presenter.acknowledgeFrame(low, 20_005_000)).toBe(true);
+    expect(presenter.prepareFrame(20_027_000)).toBeNull();
+    for (const t of [20_050_000, 30_000_000, 40_001_490]) drawFrame(presenter, t);
+    change(20_000_004, edge, 80);
+    const retries: number[] = [];
+    const arrived = 40_004_590;
+    expect(presenter.prepareElapsedFrame(arrived, (us) => retries.push(us))).toBeNull();
+    expect(retries).toHaveLength(1);
+    const due = arrived + retries[0]!;
+    expect(due).toBeGreaterThan(arrived);
+    expect(due).toBeLessThan(40_016_667);
+    expect(presenter.prepareElapsedFrame(due - 1)).toBeNull();
+    const high = presenter.prepareElapsedFrame(due)!;
+    expect(presenter.arduinoLStates().get('uno')).toBe(false);
+    expect(presenter.acknowledgeFrame(high, due)).toBe(true);
+    expect(presenter.arduinoLStates().get('uno')).toBe(true);
+    expect(presenter.prepareFrame(40_034_590)).toBeNull();
+    expect(presenter.presentedMicroseconds).toBe(edge);
+    expect(presenter.reanchorCount).toBe(0);
   });
 
   it('keeps the usual early offer once steady cycling has begun', () => {
@@ -2936,6 +3106,15 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       ts.isArrowFunction(node.initializer)
     )
       hostClosures.set('raf', node.initializer.getText(host));
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      ['publishElapsedFrame', 'cancelElapsedRetry', 'requestAfterHeldRefresh'].includes(
+        node.name.text,
+      ) &&
+      node.initializer
+    )
+      hostClosures.set(node.name.text, node.initializer.getText(host));
     if (ts.isFunctionDeclaration(node) && node.name?.text === 'finishNativeLayout' && node.body)
       hostClosures.set('layout', `() => ${node.body.getText(host)}`);
     if (ts.isFunctionDeclaration(node) && node.name?.text === 'rollbackComponentLedAsset')
@@ -2945,8 +3124,91 @@ describe('ordinary LED native readiness and the shared host publication barrier'
     ts.forEachChild(node, visitHost);
   };
   visitHost(host);
-  if (hostClosures.size !== 4)
+  if (hostClosures.size !== 7)
     throw new Error('actual host rollback/RAF closure declarations not found');
+
+  it.each(['current', 'stopped', 'manual', 'averaged', 'unmounted'])(
+    'requires a fresh paint for a held short pulse only in a live session (%s)',
+    (mode) => {
+      let cleared = 0;
+      const state = {
+        currentSession: () => mode !== 'stopped',
+        simulationPacing: { explicit: mode === 'manual' },
+        opticsIdle: mode !== 'averaged',
+        displayed: mode === 'unmounted' ? null : {},
+        nativeOpticalPresentation: { clearRenderWitness: () => cleared++ },
+        elapsedWaitingForWitness: false,
+      };
+      runInNewContext(`(${hostClosures.get('requestAfterHeldRefresh')!})();`, state);
+      expect(cleared).toBe(mode === 'current' ? 1 : 0);
+      expect(state.elapsedWaitingForWitness).toBe(mode === 'current');
+    },
+  );
+
+  it.each(['elapsed', 'cancelled', 'replaced', 'hidden'])(
+    'rechecks the mounted vector once after a long hold (%s)',
+    (mode) => {
+      const session = { active: true };
+      const source = {};
+      let fire: (() => void) | undefined;
+      let calls = 0;
+      const state = {
+        window: {
+          document: { visibilityState: 'visible' },
+          performance: { now: () => 40_004.59 },
+          setTimeout(fn: () => void, delay: number) {
+            expect(delay).toBe(6);
+            expect(fire).toBeUndefined();
+            fire = fn;
+            return 7;
+          },
+          clearTimeout(timer: number) {
+            expect(timer).toBe(7);
+          },
+        },
+        currentSession: () => true,
+        session,
+        simulationPacing: { explicit: false },
+        opticsIdle: true,
+        latestResult: {},
+        displayed: {},
+        publishing: false,
+        pending: null,
+        latestResultDocument: source,
+        runtimeDocumentRef: { current: source },
+        nativePreparationSource: source,
+        nativePreparationSourceRef: { current: source },
+        nativeOpticalPresentation: { canReplaceMountedFrame: () => true },
+        ledPresentation: {
+          prepareElapsedFrame(_wall: number, arm?: (us: number) => void) {
+            calls++;
+            if (calls === 1) arm!(5746);
+            else expect(arm).toBeUndefined();
+            return null;
+          },
+        },
+      };
+      const cancel = runInNewContext(
+        ts.transpileModule(
+          `
+        let elapsedRetry=null, elapsedWaitingForWitness=false;
+        const cancelElapsedRetry=${hostClosures.get('cancelElapsedRetry')};
+        const publishElapsedFrame=${hostClosures.get('publishElapsedFrame')};
+        publishElapsedFrame(); cancelElapsedRetry;
+      `,
+          { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+        ).outputText,
+        state,
+      );
+      expect(calls).toBe(1);
+      if (mode === 'cancelled') cancel();
+      if (mode === 'replaced') state.latestResult = {};
+      if (mode === 'hidden') state.window.document.visibilityState = 'hidden';
+      fire!();
+      fire!();
+      expect(calls).toBe(mode === 'elapsed' ? 2 : 1);
+    },
+  );
 
   function fixture() {
     const frame = {
@@ -3087,6 +3349,7 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       state.nativePreparationSourceRef = { current: source };
       state.controller = null;
       state.hostWake = new ArduinoHostWake();
+      state.cancelElapsedRetry = () => {};
       state.latestCommittedHorizon = 0;
       state.readLayoutClock = () => Math.round((state.window as Window).performance.now() * 1000);
       state.startup = { positiveRefresh: () => {} };
@@ -3094,7 +3357,10 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       state.publishElapsedFrame = () => {};
       state.elapsedWaitingForWitness = false;
     }
-    const text = `${hostClosures.get('clearDisplay')!}\nconst presentLeds = ${hostClosures.get(name)!}; presentLeds();`;
+    const text = `${hostClosures.get('clearDisplay')!}
+      const requestAfterHeldRefresh = ${hostClosures.get('requestAfterHeldRefresh')!};
+      const presentLeds = ${hostClosures.get(name)!};
+      presentLeds();`;
     runInNewContext(
       ts.transpileModule(text, {
         compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },

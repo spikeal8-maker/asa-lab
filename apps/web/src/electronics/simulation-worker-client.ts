@@ -7,13 +7,15 @@ import { SimulationWorkerError, type SimulationWorkerErrorCode } from './simulat
 import {
   ELECTRONICS_SIMULATION_ENGINE_REVISION,
   ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
+  completeClockObservation,
+  liveDocumentSender,
   type ElectronicsSimulationWorkerRequest,
   type SimulationPrepareRequest,
   type SimulationDiscardPreparation,
   type ElectronicsSimulationWorkerResponse,
   type SimulationAdvanceRequest,
   type SimulationPreflightRequest,
-  type SimulationTimedAdvancePayload,
+  type SimulationClockDelivery,
   type SimulationWorkerSuccessResponse,
 } from './simulation-worker-protocol';
 
@@ -36,14 +38,16 @@ interface PendingSimulation {
   readonly timeout: ReturnType<typeof setTimeout>;
 }
 
-function defaultWorkerFactory(): ElectronicsSimulationWorkerLike {
+function defaultWorkerFactory(live = false): ElectronicsSimulationWorkerLike {
   const worker = new Worker(new URL('./simulation.worker.ts', import.meta.url), {
     type: 'module',
     name: 'asa-electronics-simulation',
   });
+  const post = worker.postMessage.bind(worker);
   return Object.assign(worker, {
+    ...(live ? { postMessage: liveDocumentSender(post) } : {}),
     postPreparation: (message: SimulationPrepareRequest | SimulationDiscardPreparation) =>
-      worker.postMessage(message),
+      post(message),
   });
 }
 
@@ -61,6 +65,10 @@ export class ElectronicsSimulationWorkerClient {
     private readonly workerFactory: ElectronicsSimulationWorkerFactory = defaultWorkerFactory,
     private readonly requestTimeoutMs = 30_000,
   ) {}
+
+  static forLiveController() {
+    return new ElectronicsSimulationWorkerClient(() => defaultWorkerFactory(true));
+  }
 
   beginGeneration(projectSessionId: string): number {
     this.stopActiveGeneration('Electronics simulation was superseded by a newer document.');
@@ -168,13 +176,15 @@ export class ElectronicsSimulationWorkerClient {
     inputEvents: readonly ElectronicsTimedInputEvent[] = [],
     preparedRequestId?: string,
     prepareThroughMicroseconds?: number,
-  ): Promise<SimulationTimedAdvancePayload> {
+    clockThroughMicroseconds?: number,
+  ): Promise<SimulationClockDelivery> {
     try {
       return this.send({
         ...this.requestBase(generationId),
         kind: 'advance',
         ...(preparedRequestId === undefined ? {} : { preparedRequestId }),
         ...(prepareThroughMicroseconds === undefined ? {} : { prepareThroughMicroseconds }),
+        ...(clockThroughMicroseconds === undefined ? {} : { clockThroughMicroseconds }),
         document,
         state,
         requestedHorizonMicroseconds,
@@ -185,6 +195,32 @@ export class ElectronicsSimulationWorkerClient {
             'invalid-response',
             'Electronics Worker returned the wrong response kind.',
           );
+        }
+        if (response.advance.following !== undefined) {
+          const { following, ...first } = response.advance;
+          const scan = !!first.ledTemporal?.sevenSegments?.length;
+          if (
+            clockThroughMicroseconds === undefined ||
+            !Number.isSafeInteger(clockThroughMicroseconds) ||
+            clockThroughMicroseconds <= requestedHorizonMicroseconds ||
+            clockThroughMicroseconds - requestedHorizonMicroseconds > 25_000 ||
+            !completeClockObservation(
+              first,
+              state.continuation?.committedHorizonMicroseconds,
+              requestedHorizonMicroseconds,
+              scan,
+            ) ||
+            !completeClockObservation(
+              following,
+              requestedHorizonMicroseconds,
+              clockThroughMicroseconds,
+              scan,
+            )
+          )
+            throw new SimulationWorkerError(
+              'invalid-response',
+              'Unexpected simulation clock interval.',
+            );
         }
         return response.advance;
       });

@@ -1412,6 +1412,37 @@ describe('resident LED body preparation and joint DOM commit', () => {
     expect(f.images()).toHaveLength(2);
   });
 
+  it('checks one live binding for OFF and both bindings for HIGH without retaining stale reads', async () => {
+    const f = fixture();
+    const off = { token: 'off', asset: f.asset(0) };
+    const high = { token: 'on', asset: f.asset(70) };
+    await f.render({ prepared: off });
+    const dark = f.imageFor(off.asset);
+    await f.load(dark);
+    const first = f.ready(off.token);
+    await f.render({ committed: first, prepared: high });
+    await f.load(f.imageFor(high.asset));
+    const lit = f.ready(high.token);
+    const reads = vi.spyOn(MutationObserver.prototype, 'takeRecords');
+    try {
+      expect(first.isCurrent()).toBe(true);
+      expect(reads).toHaveBeenCalledTimes(1);
+      reads.mockClear();
+      expect(lit.isCurrent()).toBe(true);
+      expect(reads).toHaveBeenCalledTimes(2);
+    } finally {
+      reads.mockRestore();
+    }
+    await f.render({ committed: lit, brightness: 70, rollback: first });
+    expect(lit.isActive()).toBe(true);
+    dark.setAttribute('href', off.asset + '?stale');
+    dark.setAttribute('href', off.asset);
+    expect(lit.isActive()).toBe(false);
+    expect(first.isCurrent()).toBe(false);
+    await f.load(dark);
+    expect(first.isCurrent()).toBe(false);
+  });
+
   it('recognizes a loaded hidden slot without reactivating its old display token', async () => {
     const f = fixture();
     const high = { token: 'first', asset: f.asset(70) };

@@ -346,6 +346,41 @@ it('restores a fast sweep on 882 holes without losing button edges, ADC, heat or
   expect(runScan(doc, follow)).toStrictEqual(expected);
 }, 30000);
 
+it.each(['breadboard-small', 'breadboard-medium', 'breadboard-large'])(
+  'publishes every hole on %s after internal scans and a wiper change within a step',
+  (size) => {
+    const doc = connected(size);
+    const request = {
+      requestedHorizonMicroseconds: 21_001,
+      inputEvents: [
+        { ...events[0], atMicroseconds: 3_500 },
+        { ...events[1], atMicroseconds: 10_750 },
+        { ...events[0], atMicroseconds: 19_500 },
+      ],
+    };
+    const result = runScan(doc, request);
+    // The public engine returns one batch at a time. The scan session
+    // consumes all batches, including any queued input after a yield.
+    let reference = advanceElectronicsToHorizon(doc, request);
+    while (reference.executionStatus === 'yielded') {
+      const previous = reference.committedHorizonMicroseconds;
+      reference = advanceElectronicsToHorizon(doc, {
+        requestedHorizonMicroseconds: request.requestedHorizonMicroseconds,
+        state: reference.state,
+      });
+      expect(reference.committedHorizonMicroseconds).toBeGreaterThan(previous);
+    }
+    expect(result).toStrictEqual(reference);
+    if (result.executionStatus !== 'ready') throw Error(JSON.stringify(result.diagnostics));
+    const board = result.observation.components.find((c) => c.componentId === 'board')!;
+    const part = doc.components.find((c) => c.id === 'board')!;
+    for (const hole of part.internalConnections!.flat())
+      expect(Number.isFinite(board.terminalVoltages[hole])).toBe(true);
+    expect(result.observation.quality.passed).toBe(true);
+  },
+  20_000,
+);
+
 it('invalidates a warm scan when an existing breadboard jumper changes holes', () => {
   const doc = connected('breadboard-large');
   // Probe while digit 0 is actually selected on both sides of the edit.

@@ -444,6 +444,25 @@ describe('PSU pupil settings use the real document/recovery/save queue', () => {
     expect(c().serverRevision).toBe(2);
   });
 
+  it('finishes the initial PSU observation even when each Worker reply costs 40 ms', async () => {
+    await prepare();
+    // Only the startup poll requests 5 ms. The host then exceeds the
+    // duration of each 25 ms observation. Cap the synthetic delay so a
+    // regressing microtask chain fails with a trace instead of hanging.
+    let first = true;
+    vi.spyOn(window.performance, 'now').mockImplementation(() => {
+      if (!deliveredAdvances.length) return 0;
+      if (first) {
+        first = false;
+        return 0;
+      }
+      return 5 + 40 * Math.min(10, deliveredAdvances.length - 1);
+    });
+    await toggle();
+    expect(deliveredAdvances.map((a) => a.committedMicroseconds)).toEqual([0, 1000, 5000]);
+    expect(c().simulationStatus).toBe('running');
+  });
+
   it('does not let an old in-flight save replace the latest U/I or scoped recovery', async () => {
     const save = await prepare();
     await toggle();

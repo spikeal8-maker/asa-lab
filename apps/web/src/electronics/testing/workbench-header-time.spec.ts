@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { act, createElement } from 'react';
+import { act, createElement, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createSimulationReadiness } from '../simulation-startup-budget';
@@ -67,6 +67,65 @@ describe('mounted production WorkbenchHeader committed time', () => {
     act(() => status.setPending(false));
     expect(button.getAttribute('data-simulation-status')).toBe('running');
     expect(renders).toBe(1);
+  });
+
+  it('keeps exact time without React commits between whole seconds', async () => {
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    const port = new NativeOpticalPresentation();
+    let commits = 0;
+    const controller = {
+      projectTitle: 'Таймер',
+      saveStatus: 'saved',
+      simulationRunning: true,
+      simulationStatus: 'running',
+      nativeOpticalPresentation: port,
+      activeWireColor: '#e3212b',
+    } as unknown as ElectronicsWorkbenchController;
+    await act(async () =>
+      root!.render(
+        createElement(
+          Profiler,
+          {
+            id: 'clock',
+            onRender: () => {
+              commits++;
+            },
+          },
+          createElement(WorkbenchHeader, {
+            controller,
+            user: { id: 'time', displayName: 'Ученик', email: '' },
+            view: 'breadboard',
+            notesOpen: false,
+            codeOpen: false,
+            onBack: noop,
+            onViewChange: noop,
+            onToggleNotes: noop,
+            onToggleCode: noop,
+            onToggleLibrary: noop,
+            onOpenShare: noop,
+            onExportView: noop,
+          }),
+        ),
+      ),
+    );
+    const timer = host.querySelector('.workbench-simulation-time')!;
+    const initial = commits;
+    for (const value of [2, 1000, 25000, 999999]) {
+      act(() => port.setClock(value));
+      expect(timer.getAttribute('data-time-ms')).toBe(String(value / 1000));
+      expect(commits).toBe(initial);
+    }
+    act(() => port.setClock(1_000_000));
+    expect(timer.textContent).toContain('00:00:01');
+    expect(commits).toBe(initial + 1);
+    act(() => port.setClock(0));
+    expect(timer.textContent).toContain('00:00:00');
+    expect(timer.getAttribute('data-time-ms')).toBe('0');
+    act(() => root!.unmount());
+    root = null;
+    port.setClock(25000);
+    expect(timer.getAttribute('data-time-ms')).toBe('0');
   });
 
   it('floors only the displayed seconds across rollovers and long durations', async () => {

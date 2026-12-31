@@ -277,14 +277,18 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(headerSource).toContain('ASA Lab');
     expect(headerSource).not.toContain('workbench-brand-grid');
     expect(headerSource).toContain('Время моделирования:');
+    // The label only needs whole seconds. The DOM still exposes every committed tick.
+    expect(headerSource).toContain('Math.floor(port.readClock() / 1_000_000)');
     expect(headerSource).toContain(
-      'useSyncExternalStore(port.subscribeClock, port.readClock, port.readClock)',
+      'useSyncExternalStore(port.subscribeClock, readSeconds, readSeconds)',
     );
+    expect(headerSource).toContain('element.dataset.timeMs = String(port.readClock() / 1000)');
+    expect(headerSource).toContain('port.subscribeClock(update)');
     // Additional UI props do not change the sole authoritative clock port.
     expect(headerSource).toMatch(
       /<SimulationClock\s+port=\{c\.nativeOpticalPresentation\}(?:\s|\/>)/,
     );
-    expect(headerSource).toContain('formatSimulationTime(microseconds / 1_000_000)');
+    expect(headerSource).toContain('formatSimulationTime(seconds)');
     expect(headerSource).not.toContain('formatSimulationTime(c.simulationTimeMs');
     expect(headerSource).not.toContain('Date.now() - startedAt');
     expect(headerSource).toContain('<EditorPersistenceIndicator');

@@ -5,7 +5,8 @@ import {
   earliestHeldChange,
   fastCycleBrightness,
   filledOpticalPhase,
-  heldValue,
+  sameHeldState,
+  sharedHeldInterval,
   holdsVisibleValue,
   needsExposureSlot,
   sampleShortPulse,
@@ -92,14 +93,6 @@ export function sameOpticalFrame(left: LedPresentationFrame, right: LedPresentat
     ) &&
     left.arduinoLStates.size === right.arduinoLStates.size &&
     [...left.arduinoLStates].every(([id, value]) => right.arduinoLStates.get(id) === value)
-  );
-}
-
-function sameState(left: HeldPresentationSample, right: HeldPresentationSample) {
-  return (
-    heldValue(left) === heldValue(right) &&
-    ('current' in left ? left.current : undefined) ===
-      ('current' in right ? right.current : undefined)
   );
 }
 
@@ -201,7 +194,7 @@ function retainHistory<T extends HeldPresentationSample>(
   const continuous =
     !component.truncated &&
     previousEnd?.atMicroseconds === first.atMicroseconds &&
-    sameState(previousEnd, first);
+    sameHeldState(previousEnd, first);
   const combined = continuous
     ? [...previous!.samples.slice(0, -1), ...component.samples]
     : [...component.samples];
@@ -209,7 +202,7 @@ function retainHistory<T extends HeldPresentationSample>(
   for (let index = 0; index < combined.length; index++) {
     const sample = combined[index]!;
     const last = samples.at(-1);
-    if (last && sameState(last, sample) && index !== combined.length - 1) continue;
+    if (last && sameHeldState(last, sample) && index !== combined.length - 1) continue;
     samples.push(sample);
   }
   const firstRecent = samples.findIndex(
@@ -684,6 +677,7 @@ export class LedTemporalPresentation {
     wallMicroseconds: number,
     confirmedIdleUntil?: number,
     measureLayout = false,
+    onShortHold?: () => void,
   ): LedPresentationFrame | null {
     this.measuringLayout = measureLayout;
     this.h++;
@@ -718,8 +712,12 @@ export class LedTemporalPresentation {
       if (
         frame.atMicroseconds === target &&
         this.balanceShortPulse(target, wallMicroseconds, false)
-      )
+      ) {
+        // Keep this refresh for duty balance. A single-refresh pulse can
+        // mount its confirmed successor after paint, before the next RAF.
+        if (this.pulse && this.pulse.duration < 1.5 * FAST_PHASE_MICROSECONDS) onShortHold?.();
         return null;
+      }
       // Do not queue stale frames or suppress a recovered intermediate phase.
       if (
         !this.paintDeferred &&
@@ -751,7 +749,10 @@ export class LedTemporalPresentation {
    * Offer one distinct phase after the host has witnessed the prior mounted vector.
    * This does not count an RAF. A successful ACK reserves the next actual one.
    */
-  prepareElapsedFrame(wallMicroseconds: number): LedPresentationFrame | null {
+  prepareElapsedFrame(
+    wallMicroseconds: number,
+    retryAfter?: (microseconds: number) => void,
+  ): LedPresentationFrame | null {
     if (
       this.k ||
       !this.j ||
@@ -797,7 +798,7 @@ export class LedTemporalPresentation {
     if (
       !changed ||
       this.balanceShortPulse(target, wallMicroseconds, true) ||
-      this.waitForPaint(target, wallMicroseconds, 'offer')
+      this.waitForPaint(target, wallMicroseconds, 'offer', false, retryAfter)
     )
       return null;
     const lastUnaveraged = this.o(this.d, false);
@@ -888,6 +889,7 @@ export class LedTemporalPresentation {
     wall: number,
     path: 'offer' | 'raf',
     idleNextFrame = false,
+    retryAfter?: (microseconds: number) => void,
   ): boolean {
     const shown = this.j;
     if (
@@ -902,13 +904,9 @@ export class LedTemporalPresentation {
     )
       return false;
     const sinceCommit = wall - this.distinctCommitWallMicroseconds;
-    // A commit just after a refresh can spend almost one refresh interval in
-    // the DOM before its first display opportunity. For long phases the first
-    // actual RAF provides a lower bound on how long the phase has been visible.
+    // A DOM commit may precede the first visible refresh by a full interval.
     const established = sinceCommit >= ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS;
-    // A delayed first refresh can consume an entire display interval after
-    // a commit. Once a subsequent refresh is available, use that observed
-    // start for both publication paths. Never defer the first refresh itself.
+    // After a missed refresh both paths use its observed start. Never defer that refresh.
     const missedRefresh =
       this.opticalTransitions === 2 &&
       this.firstRafAfterCommit !== null &&
@@ -920,51 +918,51 @@ export class LedTemporalPresentation {
         ? wall - this.firstRafAfterCommit
         : sinceCommit;
     const cursor = shown.atMicroseconds;
-    let from = 0;
-    let to = target;
-    // Intersect the actual held intervals for the complete LED and Uno vector.
-    // A truncated interval or rapid change cannot qualify a short pulse for a hold.
-    for (const history of [...this.b.values(), ...this.c.values()]) {
-      const { samples } = history;
-      let index = samples.length - 1;
-      while (index >= 0 && samples[index]!.atMicroseconds > cursor) index--;
-      if (index < 0) return false;
-      const held = samples[index]!;
-      let first = index;
-      while (first > 0 && sameState(samples[first - 1]!, held)) first--;
-      from = Math.max(from, history.completeSince, samples[first]!.atMicroseconds);
-      for (let next = index + 1; next < samples.length; next++) {
-        const sample = samples[next]!;
-        if (sample.atMicroseconds > target + FAST_PHASE_MICROSECONDS) break;
-        if (sameState(samples[next - 1]!, sample)) continue;
-        // The successor may end before the next paint. Offer it now if so.
-        if (sample.atMicroseconds > target) return false;
-        to = Math.min(to, sample.atMicroseconds);
-      }
-      if (to - from < 2 * FAST_PHASE_MICROSECONDS || elapsed >= to - from) return false;
-    }
-    // A between-paint commit cannot be seen until the reserved RAF. If a
-    // refresh was missed, protect the visible part of a long phase once.
-    // The next sample still uses the original wall epoch and solved history.
+    const interval = sharedHeldInterval(
+      [...this.b.values(), ...this.c.values()],
+      cursor,
+      target,
+      elapsed,
+    );
+    if (!interval) return false;
+    const { from, to } = interval;
+    // Keep the original wall epoch when protecting a late phase's exposure.
     const transitionWall = this.e.w + (to - this.e.m);
-    // A delayed mount can shorten even the first long phase. Count an
-    // out-of-RAF mount from its reserved refresh, and only defer once if
-    // the next slot fits within one refresh of the intended duration.
+    // For the first phase count an inter-frame mount from its reserved refresh.
     const first = this.opticalTransitions === 1;
-    const mounted = first ? elapsed : sinceCommit;
-    // An inter-frame ACK reserves the next refresh without a synchronous
-    // mount there. Its measured post-RAF paint still uses part of that slot.
-    // Charge it once, separately from any synchronous layout in this phase.
+    // A long phase committed between refreshes may start much later on
+    // screen. Protect its actual exposure only for a known idle successor.
+    const reservedLate =
+      idleNextFrame &&
+      missedRefresh &&
+      this.i === this.elapsedAckSlot &&
+      to - from > HISTORY_MICROSECONDS;
+    const mounted = first || reservedLate ? elapsed : sinceCommit;
+    // A reserved refresh incurs paint cost but no synchronous mount.
     const slotCost =
       (this.i === this.elapsedAckSlot ? 0 : this.layout.last) + (this.pulse?.paintTail ?? 0);
-    // Beyond the short-pulse history window a steady level can still have
-    // an expensive SVG mount. Use its cost only after a synchronous commit
-    // and a real post-render witness. A reserved RAF omits the mount itself.
+    // Measure a steady SVG mount only after synchronous commit and a paint witness.
     const measuredSteadySlot =
       to - from > HISTORY_MICROSECONDS &&
       this.i !== this.elapsedAckSlot &&
       this.pulse?.paintTail !== undefined;
     const lateBy = wall - transitionWall;
+    // Two closely spaced refreshes can follow a late mount. Counting the
+    // unobserved part of that mount as visible clips a full held phase. Allow
+    // just one more refresh, only with a known idle successor and spare time.
+    if (
+      idleNextFrame &&
+      this.h === this.i + 2 &&
+      this.firstRafAfterCommit !== null &&
+      wall - this.firstRafAfterCommit < FAST_PHASE_MICROSECONDS &&
+      to - from >= 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
+      sinceCommit < 2 * FAST_PHASE_MICROSECONDS &&
+      this.distinctCommitWallMicroseconds - (this.e.w + from - this.e.m) >
+        2 * FAST_PHASE_MICROSECONDS &&
+      lateBy >= 0 &&
+      lateBy + slotCost < FAST_PHASE_MICROSECONDS
+    )
+      return true;
     // When the first visible edge missed a refresh, recovering the entire
     // delay at once can clip both the next phase and its period. Spend at
     // most one slot and only when the successor is known to outlast it.
@@ -1063,7 +1061,22 @@ export class LedTemporalPresentation {
     // opportunities to paint. The next call samples the current confirmed history.
     if (this.h > this.i + 1 && withinOneRefresh) return false;
     const unaveraged = this.o(cursor, false);
-    return unaveraged !== null && sameOpticalFrame(shown, { ...unaveraged, token: shown.token });
+    if (!unaveraged || !sameOpticalFrame(shown, { ...unaveraged, token: shown.token }))
+      return false;
+    // A long phase first painted late can finish its minimum exposure
+    // between refreshes. Offer a time to recheck, never an ACK or a cached frame.
+    const remaining = to - from - elapsed - FAST_PHASE_MICROSECONDS;
+    if (
+      retryAfter &&
+      established &&
+      this.h > this.i + 1 &&
+      to - from > HISTORY_MICROSECONDS &&
+      lateBy >= 0 &&
+      remaining > 0 &&
+      remaining <= FAST_PHASE_MICROSECONDS
+    )
+      retryAfter(remaining);
+    return true;
   }
 
   private sampleDueFrame(
