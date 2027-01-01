@@ -37,7 +37,7 @@ import {
   snapComponentToBreadboard,
   terminalPositionInDocument,
 } from '../apps/web/src/electronics/workbench-document';
-import { loginWithOrganization } from './organization-login';
+import { isolateOptionalMaxSdk, loginWithOrganization } from './organization-login';
 import { e2eAdminPool, seedTeacher } from './seed';
 import type { SimulationTimedAdvancePayload } from '../apps/web/src/electronics/simulation-worker-protocol';
 
@@ -1024,6 +1024,7 @@ test.describe('Issue 682 acknowledged native realtime baseline', () => {
     const context = await browser.newContext(baseURL === undefined ? {} : { baseURL });
     try {
       const page = await context.newPage();
+      await isolateOptionalMaxSdk(context);
       await loginWithOrganization(
         page,
         await seedTeacher(pool, `realtime-682-${info.workerIndex}`),
@@ -1089,6 +1090,7 @@ test.describe('Issue 682 acknowledged native realtime baseline', () => {
           : -1;
       };
       try {
+        await isolateOptionalMaxSdk(page.context());
         await page.context().addCookies(cookies);
         await page.setViewportSize({ width: 1600, height: 1000 });
         await page.goto('/#/home');
@@ -4951,6 +4953,7 @@ touchVideoTest.describe('interaction: native touch', () => {
   touchVideoTest(
     'one-finger pan and two-finger pinch use the same screen coordinates',
     async ({ page, context }) => {
+      await isolateOptionalMaxSdk(context);
       const { errors } = await openEditor(page);
       const session = await context.newCDPSession(page);
       const send = (
@@ -8469,6 +8472,7 @@ test.describe('ELECTRONICS-E03 native field boundary real API', () => {
         page,
         browser,
       }, info) => {
+        await isolateOptionalMaxSdk(page.context());
         await page.context().addCookies(authCookies);
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto('/#/home');
@@ -8912,6 +8916,7 @@ test.describe('ELECTRONICS-E03 native field boundary real API', () => {
             hasTouch: true,
           });
           try {
+            await isolateOptionalMaxSdk(profile);
             await profile.addCookies(await page.context().cookies());
             const reopened = await profile.newPage();
             await observeInput(reopened);
