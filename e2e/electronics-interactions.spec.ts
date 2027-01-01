@@ -1719,22 +1719,9 @@ for (const [variant, holeCount] of [
 
 test('BREADBOARD_PROFILE large board with a rigid two-pin part', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const sdkUrl = 'https://st.max.ru/js/max-web-app.js';
   const startedAt = performance.now();
   let navigation: 'initial' | 'reopen' = 'initial';
-  const sdkRequests = new Map<
-    Request,
-    {
-      id: number;
-      navigation: 'initial' | 'reopen';
-      requestedMs: number;
-      heldMs?: number;
-      responseStatus?: number;
-      finishedMs?: number;
-      failedMs?: number;
-      failure?: string;
-    }
-  >();
+  let sdkRequests = 0;
   const assetPaths = [
     catalogEntry('breadboard-large')!.asset,
     catalogEntry('resistor-axial')!.asset,
@@ -1745,16 +1732,9 @@ test('BREADBOARD_PROFILE large board with a rigid two-pin part', async ({ page }
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   page.on('request', (request) => {
-    if (request.url() === sdkUrl)
-      sdkRequests.set(request, {
-        id: sdkRequests.size + 1,
-        navigation,
-        requestedMs: performance.now() - startedAt,
-      });
+    if (new URL(request.url()).hostname === 'st.max.ru') sdkRequests++;
   });
   page.on('response', (response) => {
-    const sdk = sdkRequests.get(response.request());
-    if (sdk) sdk.responseStatus = response.status();
     const path = new URL(response.url()).pathname;
     if (assetPaths.includes(path))
       assetResponses.push({
@@ -1763,27 +1743,6 @@ test('BREADBOARD_PROFILE large board with a rigid two-pin part', async ({ page }
         status: response.status(),
         atMs: performance.now() - startedAt,
       });
-  });
-  page.on('requestfinished', (request) => {
-    const sdk = sdkRequests.get(request);
-    if (sdk) sdk.finishedMs = performance.now() - startedAt;
-  });
-  page.on('requestfailed', (request) => {
-    const sdk = sdkRequests.get(request);
-    if (sdk) {
-      sdk.failedMs = performance.now() - startedAt;
-      const failure = request.failure();
-      if (failure) sdk.failure = failure.errorText;
-    }
-  });
-  await page.route(sdkUrl, async (route) => {
-    const sdk = sdkRequests.get(route.request());
-    if (sdk) sdk.heldMs = performance.now() - startedAt;
-    // Keep this exact external request genuinely pending. Navigation/context
-    // teardown owns its cancellation; no SDK response or capability is invented.
-    await new Promise<void>(() => {
-      // Intentionally unresolved for this request's browser lifetime.
-    });
   });
   await page.addInitScript(() => {
     const loads: { componentId: string; path: string; atMs: number }[] = [];
@@ -1839,14 +1798,13 @@ test('BREADBOARD_PROFILE large board with a rigid two-pin part', async ({ page }
       navigation,
       elapsedMs: performance.now() - startedAt,
       browser,
-      sdkRequests: Array.from(sdkRequests.values(), (sdk) => ({ ...sdk })),
+      sdkRequests,
       assetResponses: assetResponses.map((response) => ({ ...response })),
     };
     console.log('BREADBOARD_READINESS ' + JSON.stringify(receipt));
     return receipt;
   };
   const requireProductionReady = async () => {
-    // Commit navigation admits the app, but never an unready placeholder/mask.
     await observeReadiness('application-mounted-before-asset-assertions');
     await expect(part(page, 'board')).toHaveAttribute('data-hit-mask-status', 'ready');
     await expect(part(page, 'resistor')).toHaveAttribute('data-hit-mask-status', 'ready');
@@ -1860,14 +1818,10 @@ test('BREADBOARD_PROFILE large board with a rigid two-pin part', async ({ page }
       )
       .toContain(assetPaths[0]);
     const receipt = await observeReadiness('production-ready-before-assertions');
-    const pending = receipt.sdkRequests.filter((sdk) => sdk.navigation === navigation);
-    expect(pending).toHaveLength(1);
-    expect(pending[0].heldMs).toBeDefined();
-    expect(pending[0].responseStatus).toBeUndefined();
-    expect(pending[0].finishedMs).toBeUndefined();
-    expect(pending[0].failedMs).toBeUndefined();
-    expect(receipt.browser.loadEndMs).toBe(0);
-    expect(receipt.browser.domContentLoadedEndMs).toBe(0);
+    expect(receipt.sdkRequests).toBe(0);
+    expect(receipt.browser.readyState).toBe('complete');
+    expect(receipt.browser.domContentLoadedEndMs).toBeGreaterThan(0);
+    expect(receipt.browser.loadEndMs).toBeGreaterThan(0);
     for (const path of assetPaths)
       expect(
         receipt.assetResponses.some(
@@ -1879,7 +1833,6 @@ test('BREADBOARD_PROFILE large board with a rigid two-pin part', async ({ page }
     expect(receipt.browser.components.every((component) => component.ownerImageErrors === 0)).toBe(
       true,
     );
-    return receipt;
   };
   let document = addComponentToDocument(
     {
@@ -1918,9 +1871,9 @@ test('BREADBOARD_PROFILE large board with a rigid two-pin part', async ({ page }
   const { readDocument, readEditorDocument, errors } = await openEditor(
     page,
     document,
-    'commit',
+    'load',
     async () => {
-      await observeReadiness('navigation-commit-before-component-assertion');
+      await observeReadiness('native-load-before-component-assertion');
     },
   );
   await requireProductionReady();
@@ -1963,19 +1916,15 @@ test('BREADBOARD_PROFILE large board with a rigid two-pin part', async ({ page }
     .toEqual(beforeReopen.components.find((item) => item.id === 'resistor')?.holeBindings);
   await expect.poll(() => readDocument()).toEqual(beforeReopen);
   navigation = 'reopen';
-  await page.reload({ waitUntil: 'commit' });
-  await observeReadiness('reload-commit-before-component-assertion');
+  await page.reload();
+  await observeReadiness('native-reload-before-component-assertion');
   await expect(page.getByTestId('schematic-component')).toHaveCount(2);
-  const reopened = await requireProductionReady();
-  const previousSdk = reopened.sdkRequests.find((sdk) => sdk.navigation === 'initial')!;
-  expect(previousSdk.failedMs).toBeDefined();
-  expect(previousSdk.failure).toBe('net::ERR_ABORTED');
-  expect(previousSdk.responseStatus).toBeUndefined();
-  expect(previousSdk.finishedMs).toBeUndefined();
+  await requireProductionReady();
   await expect.poll(readEditorDocument).toEqual(beforeReopen);
   await expect(part(page, 'resistor')).toHaveAttribute('data-hole-bindings', '2');
   await expect(page.locator('.workbench-breadboard-hole-hit')).toHaveCount(882);
   await observeReadiness('profile-complete-before-final-assertions');
+  expect(sdkRequests).toBe(0);
   expect(errors).toEqual([]);
   expect(consoleErrors).toEqual([]);
   console.log(
@@ -1984,8 +1933,7 @@ test('BREADBOARD_PROFILE large board with a rigid two-pin part', async ({ page }
         variant: 'breadboard-large-rigid-2pin',
         holeCount: 882,
         mountMs,
-        mountMetric:
-          'commit-navigation-plus-production-asset-readiness; not global-load or school T3',
+        mountMetric: 'native-load-plus-production-asset-readiness',
         idleDom,
         samples,
       }),
@@ -2702,12 +2650,9 @@ async function expectAlignedCatalogCards(page: Page) {
 async function openEditor(
   page: Page,
   initial = documentFixture(),
-  navigationWaitUntil: 'load' | 'domcontentloaded' | 'commit' = 'load',
+  navigationWaitUntil: 'load' | 'domcontentloaded' = 'load',
   beforeReadyAssertion?: () => Promise<void>,
 ) {
-  // This local project never signs in with MAX. A stalled deferred SDK
-  // otherwise holds window.load before the first circuit interaction.
-  await isolateOptionalMaxSdk(page.context());
   let doc = initial;
   let revision = 1;
   const user = { id: ID, displayName: 'Проверка интерфейса', email: 'interaction@example.test' };

@@ -407,14 +407,10 @@ export function App(): JSX.Element {
   );
   const [maxVerificationDue, setMaxVerificationDue] = useState(false);
   const adminAccessRequest = useRef(0);
-  const maxLaunchData = useRef<string | null>(readMaxInitData());
-  const maxLaunchAttempted = useRef(false);
+  const maxLaunchData = useRef<string | null>(null);
+  const maxLaunchAttempt = useRef<AbortController | null>(null);
   const [pendingMaxLink, setPendingMaxLink] = useState<string | null>(null);
-  const [maxLaunchMessage, setMaxLaunchMessage] = useState<string | null>(() =>
-    isMaxLaunchLocation() && maxLaunchData.current === null
-      ? 'Вернитесь на страницу входа ASA Lab и нажмите «Войти через MAX». В боте останется нажать «Начать».'
-      : null,
-  );
+  const [maxLaunchMessage, setMaxLaunchMessage] = useState<string | null>(null);
 
   const acceptedLocation = useRef(window.location.href);
   const acceptedHistoryIndex = useRef(historyEntryIndex() ?? 0);
@@ -539,33 +535,45 @@ export function App(): JSX.Element {
     setPortalSessionKey(portalSessionKey({ kind: 'checking' }));
     setTelemetryContext(null, false, telemetryContext().route);
     setSession({ kind: 'checking' });
-    const launchData = maxLaunchData.current;
     const isMaxLaunch = isMaxLaunchLocation();
-    if (launchData && !maxLaunchAttempted.current) {
-      maxLaunchAttempted.current = true;
+    if (isMaxLaunch && !maxLaunchAttempt.current) {
+      const attempt = new AbortController();
+      maxLaunchAttempt.current = attempt;
       setPublicViewState({ kind: 'sign-in' });
-      const maxResult = await api.maxSession(launchData);
-      if (maxResult.ok) {
-        maxLaunchData.current = null;
-        leaveMaxLaunch();
-        setSession({ kind: 'authenticated', session: maxResult.data });
-        return;
-      }
-      if (maxResult.status === 409 && maxResult.error.code === 'max_link_required') {
-        setPendingMaxLink(launchData);
-      } else if (maxResult.error.code === 'max_init_data_expired') {
+      const launchData = await readMaxInitData(window.location, attempt.signal);
+      if (attempt.signal.aborted) return;
+      maxLaunchData.current = launchData;
+      if (!launchData) {
         setMaxLaunchMessage(
-          'Ссылка MAX устарела. Вернитесь на страницу входа и откройте бота ещё раз.',
+          'Вернитесь на страницу входа ASA Lab и нажмите «Войти через MAX». В боте останется нажать «Начать».',
         );
-      } else if (maxResult.error.code === 'max_auth_disabled') {
-        setMaxLaunchMessage('Вход через MAX пока не подключён. Войдите по почте.');
       } else {
-        setMaxLaunchMessage(
-          'MAX не смог подтвердить вход. Вернитесь на страницу входа и откройте бота ещё раз.',
-        );
+        const maxResult = await api.maxSession(launchData, attempt.signal);
+        if (attempt.signal.aborted) return;
+        if (maxResult.ok) {
+          maxLaunchData.current = null;
+          leaveMaxLaunch();
+          setSession({ kind: 'authenticated', session: maxResult.data });
+          return;
+        }
+        if (maxResult.status === 409 && maxResult.error.code === 'max_link_required') {
+          setPendingMaxLink(launchData);
+        } else if (maxResult.error.code === 'max_init_data_expired') {
+          setMaxLaunchMessage(
+            'Ссылка MAX устарела. Вернитесь на страницу входа и откройте бота ещё раз.',
+          );
+        } else if (maxResult.error.code === 'max_auth_disabled') {
+          setMaxLaunchMessage('Вход через MAX пока не подключён. Войдите по почте.');
+        } else {
+          setMaxLaunchMessage(
+            'MAX не смог подтвердить вход. Вернитесь на страницу входа и откройте бота ещё раз.',
+          );
+        }
       }
     }
-    const result = await api.me();
+    const signal = isMaxLaunch ? maxLaunchAttempt.current?.signal : undefined;
+    const result = await api.me(signal);
+    if (signal?.aborted) return;
     if (
       !result.ok &&
       (result.error.code === 'request_cancelled' || result.error.code === 'auth_cancelled')
@@ -591,12 +599,20 @@ export function App(): JSX.Element {
   }, [resolveStudent]);
 
   useEffect(() => {
-    void checkSession();
+    // StrictMode replays mount effects. Do not race a MAX exchange with a second /me.
+    if (!maxLaunchAttempt.current) void checkSession();
   }, [checkSession]);
 
   useEffect(
     () =>
       onSessionLoggedOut(() => {
+        if (maxLaunchAttempt.current) {
+          maxLaunchAttempt.current.abort();
+          maxLaunchData.current = null;
+          setPendingMaxLink(null);
+          setMaxLaunchMessage(null);
+          if (isMaxLaunchLocation()) leaveMaxLaunch();
+        }
         clearGuestSession();
         setSession({ kind: 'anonymous' });
         setAdminAccess({ kind: 'idle' });
