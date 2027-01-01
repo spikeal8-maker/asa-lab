@@ -1,0 +1,191 @@
+/* The public page and the editor preview use the same reading measure. Images,
+   exercises and reference tables have room to extend beyond the text column. */
+.kd-reading,
+.kd-article,
+.kd-story {
+  --kd-measure: 44.5rem;
+}
+.portal-content.kd-reading {
+  padding-top: clamp(0.5rem, 1.8vw, 1.5rem);
+}
+.kd-article,
+.kd-story {
+  max-width: 52rem;
+  margin: 1.5rem auto;
+}
+.kd-story-head,
+.kd-reading-nav,
+.kd-reading-end,
+.kd-reading > p,
+.kd-story > :is(h2, h3, p, ul, ol, blockquote, hr) {
+  box-sizing: border-box;
+  max-width: var(--kd-measure);
+  margin-inline: auto;
+}
+.kd-reading-nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 44px;
+  font-weight: 600;
+  color: #155e8b;
+  text-decoration: none;
+}
+.kd-reading-nav a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.kd-story-head {
+  container: story-head / inline-size;
+  padding-bottom: 1.2rem;
+  border-bottom: 1px solid #d6e3ec;
+  margin-bottom: 1.5rem;
+}
+.kd-story-info,
+.kd-story-info > span {
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+}
+.kd-story-info {
+  flex-wrap: wrap;
+  column-gap: 1.15rem;
+  font-size: 0.92rem;
+  line-height: 1.4;
+  color: #50697e;
+}
+.kd-story-info svg {
+  width: 1.2em;
+  height: 1.2em;
+  flex-shrink: 0;
+}
+.kd-story-kind {
+  color: #135f93;
+  font-weight: 700;
+}
+.kd-story-kind-news {
+  color: #98420a;
+}
+.kd-story-head h1 {
+  color: #102f49;
+  font-weight: 750;
+  font-size: clamp(1.75rem, 1rem + 4cqi, 2.8rem);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+  margin: 0.8rem 0 0;
+}
+.kd-story-head .kd-intro {
+  margin: 0.8rem 0 0;
+  color: #385970;
+  font-size: clamp(1.125rem, 0.97rem + 0.75cqi, 1.3rem);
+  line-height: 1.5;
+  white-space: pre-line;
+  text-wrap: pretty;
+}
+.kd-byline {
+  margin-top: 1.15rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, auto) max-content;
+  justify-content: start;
+  align-items: center;
+  column-gap: 0.65rem;
+  line-height: 1.4;
+  font-size: 0.94rem;
+}
+.kd-byline > span {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: #e0effa;
+  color: #13577f;
+  font-weight: 700;
+}
+.kd-byline bdi {
+  font-weight: 650;
+  color: #1b3d58;
+}
+.kd-byline time {
+  color: #50697e;
+  font-size: 0.9rem;
+}
+.kd-story {
+  container: story / inline-size;
+  color: #20394c;
+  line-height: 1.66;
+}
+.kd-story > :is(p, ol, ul, blockquote) {
+  font-size: clamp(1.05rem, 0.96rem + 0.4cqi, 1.16rem);
+  text-wrap: pretty;
+}
+.kd-story > :is(h2, h3) {
+  color: #123553;
+  font-size: clamp(1.4rem, 1rem + 1.55cqi, 1.8rem);
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  margin-block: 1.65em 0.55em;
+  text-wrap: balance;
+}
+.kd-story > h3 {
+  font-size: clamp(1.2rem, 1rem + 0.9cqi, 1.45rem);
+  margin-top: 1.35em;
+}
+.kd-story > :is(p, ol, ul) {
+  margin-block: 0.95em;
+}
+.kd-story > :is(h2, h3) + :is(p, ol, ul) {
+  margin-top: 0;
+}
+.kd-story li::marker {
+  color: #176697;
+  font-weight: 700;
+}
+.kd-story a {
+  color: #075e93;
+  text-decoration: underline;
+  text-decoration-color: #80b0ca;
+  text-underline-offset: 0.18em;
+}
+.kd-story a:hover {
+  text-decoration-color: currentColor;
+}
+.kd-story > :is(.kd-lamp, .kd-table, .kd-story-media, .kd-story-video, .interactive-lesson) {
+  margin-block: clamp(1.2rem, 4cqi, 2rem);
+}
+.kd-story > :first-child {
+  margin-top: 0;
+}
+.kd-story > :last-child {
+  margin-bottom: 0;
+}
+.kd-reading-end {
+  margin-top: 2.4rem;
+  border-top: 1px solid #d6e3ec;
+}
+.kd-reading-end .kd-quiet {
+  color: #486178;
+  padding-inline: 0;
+  background: transparent;
+  text-underline-offset: 0.18em;
+}
+@container story-head (max-width: 31rem) {
+  .kd-byline {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .kd-byline > span {
+    grid-row: span 2;
+    width: 2.35rem;
+    height: 2.35rem;
+  }
+  .kd-byline time,
+  .kd-story-info {
+    font-size: 0.86rem;
+  }
+}
+@container knowledge (max-width: 32rem) {
+  .kd-reading > .kd-article {
+    margin-top: 0.75rem;
+  }
+}

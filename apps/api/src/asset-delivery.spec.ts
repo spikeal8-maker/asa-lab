@@ -38,7 +38,7 @@ describe('production web policy', () => {
     }
   });
 
-  it('limits lesson frames to local PDFs and the two embedded players with plugins disabled', () => {
+  it('limits frames to local PDFs and approved video players with plugins disabled', () => {
     const portal = /header @shell \{\s+Content-Security-Policy "([^"]+)"/.exec(caddy)?.[1];
     const api = contentSecurityPolicyFor('https', 'asa.invalid');
     expect(portal).toContain("object-src 'none'");
@@ -46,7 +46,7 @@ describe('production web policy', () => {
     const report = /Content-Security-Policy-Report-Only "([^"]+)"/.exec(caddy)?.[1];
     for (const policy of [api, report]) {
       expect(policy?.split('; ').filter((item) => item.startsWith('frame-src '))).toEqual([
-        "frame-src 'self' blob: https://rutube.ru/play/embed/ https://vkvideo.ru/video_ext.php",
+        "frame-src 'self' blob: https://rutube.ru/play/embed/ https://vkvideo.ru/video_ext.php https://www.youtube-nocookie.com/embed/",
       ]);
     }
     expect(api).toContain("media-src 'self' blob:;");
