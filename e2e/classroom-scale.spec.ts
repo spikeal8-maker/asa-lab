@@ -1354,7 +1354,7 @@ test.describe('P0 full editor classroom capacity — isolated hosted runner only
           await page.locator(SCALE_PROJECTS_LINK_SELECTOR).click();
           await projectsVisible(page);
         }
-        const menu = page.locator(':is(.portal-header, .project-hub) .portal-quick-create:visible');
+        const menu = page.locator('.portal-header .portal-quick-create');
         await menu.locator('summary').click();
         const creation = page.waitForResponse(
           (response) =>
