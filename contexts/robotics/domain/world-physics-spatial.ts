@@ -53,6 +53,7 @@ import type { RoboticsMechanicalSnapshot } from './world-physics-planck.js';
 // scale this keeps solver noise alive until even a centred tower slides.
 // Require a quiet period in metres at the centre AND at the outer edge.
 class StudioBody extends Body {
+  foamBox = false;
   round?: { radius: number; can: boolean; rolling: number; spin: number };
   private quietSince: number | undefined;
   private restingCap?: Vec3;
@@ -292,6 +293,12 @@ export function createSpatialPhysics(
           c.setSpookParams(driveModel.radial, 3, dt);
         const load = deck.has(c.bi) ? c.bj : deck.has(c.bj) ? c.bi : undefined;
         const cargo = load ?? (isSupport(c.bi) ? c.bj : isSupport(c.bj) ? c.bi : undefined);
+        // The rigid default (100 MN/m) makes gram-scale foam blocks
+        // chatter on a stationary deck. Use the same estimated 1.5 kN/m
+        // compliance as the grip model. Bound sag for edited masses at
+        // 0.1 mm per supporting point under the block's own weight.
+        if (load instanceof StudioBody && load.foamBox)
+          c.setSpookParams(Math.max(1500, (load.mass * g) / 0.0001), 3, dt);
         const axis = cargo instanceof StudioBody ? sideContact(c, cargo) : undefined;
         const { bi, bj } = c;
         const pair =
@@ -462,6 +469,7 @@ export function createSpatialPhysics(
       linearDamping: 0.001,
       angularDamping: 0.012,
     });
+    body.foamBox = box && item.appearance?.material === 'foam';
     body.addShape(shape, vector(), !box && !ball ? pitch : undefined);
     // Use the object's own axes. Inertia derived from a world-aligned
     // bounding box would change merely by turning a box on the field.

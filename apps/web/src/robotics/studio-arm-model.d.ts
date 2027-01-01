@@ -51,10 +51,20 @@ export interface ArmPartSpec {
   size: [number, number, number];
   quaternion: [number, number, number, number];
 }
-export function getManipulatorContacts(
+export function getManipulatorLinks(
   robot: { manipulator: ArmConfig },
   pose?: ReturnType<typeof getManipulatorPose>,
-): Array<ArmPartSpec & { part: string; round: boolean }>;
+): Array<
+  Omit<ArmPartSpec, 'size'> & {
+    part: string;
+    solids: readonly {
+      size: [number, number, number];
+      offset: [number, number, number];
+      rotation?: [number, number, number, number];
+      round: boolean;
+    }[];
+  }
+>;
 export function createManipulatorModel(
   robot: { manipulator: ArmConfig },
   options?: { decorative: boolean },

@@ -235,33 +235,50 @@ it.each([
   'arm-articulated',
   'arm-parallel',
   'arm-articulated-long',
-])('lifts, transports and releases a cube with %s', (id) => {
-  const scene = studioScene(studioFields.find((f) => f.id === id)!);
-  const result = openStudioTask(original, id, scene);
-  if (!result.ok) throw Error(result.message);
-  const run = createMechanicalSession(result.project);
-  const before = run(0).state.bodies![0]!;
-  let top = 0,
-    after = before;
-  let held = false;
-  for (let us = 50000; us <= 38000000; us += 50000) {
-    const step = run(us);
-    after = step.state.bodies![0]!;
-    if (step.state.grasp?.id === before.id) {
-      held = true;
-      expect(step.state.grasp.forceN).toBeGreaterThanOrEqual(step.state.grasp.massKg * 9.81);
+])(
+  'lifts, transports and releases a cube with %s',
+  (id) => {
+    const scene = studioScene(studioFields.find((f) => f.id === id)!);
+    const result = openStudioTask(original, id, scene);
+    if (!result.ok) throw Error(result.message);
+    const run = createMechanicalSession(result.project);
+    const before = run(0).state.bodies![0]!;
+    let top = 0,
+      after = before;
+    let held = false;
+    let finished = false;
+    const lifted = new Set<string>();
+    for (let us = 50000; us <= 38000000; us += 50000) {
+      const step = run(us);
+      after = step.state.bodies![0]!;
+      if (step.state.grasp?.id) lifted.add(step.state.grasp.id);
+      if (step.state.grasp?.id === before.id) {
+        held = true;
+        expect(step.state.grasp.forceN).toBeGreaterThanOrEqual(step.state.grasp.massKg * 9.81);
+      }
+      top = Math.max(top, after.elevationMeters ?? 0);
+      if (step.finished) {
+        expect(step.state.haltReason).toBeNull();
+        expect(step.state.movingIn3D).toBe(false);
+        for (const box of step.state.bodies!) {
+          expect(lifted.has(box.id)).toBe(true);
+          expect(box.elevationMeters).toBe(0);
+        }
+        finished = true;
+        break;
+      }
     }
-    top = Math.max(top, after.elevationMeters ?? 0);
-    if (step.finished) break;
-  }
-  expect(held).toBe(true);
-  expect(top).toBeGreaterThan(0.015);
-  expect(
-    Math.hypot(after.xMeters - before.xMeters, after.yMeters - before.yMeters),
-  ).toBeGreaterThan(0.15);
-  expect(after.elevationMeters).toBe(0);
-  expect(result.project.world.field.bodies?.[0]?.xMeters).toBe(before.xMeters);
-});
+    expect(finished).toBe(true);
+    expect(held).toBe(true);
+    expect(top).toBeGreaterThan(0.015);
+    expect(
+      Math.hypot(after.xMeters - before.xMeters, after.yMeters - before.yMeters),
+    ).toBeGreaterThan(0.15);
+    expect(after.elevationMeters).toBe(0);
+    expect(result.project.world.field.bodies?.[0]?.xMeters).toBe(before.xMeters);
+  },
+  30000,
+); // Simulate up to 38 s at the full solver rate on shared CI runners.
 it.each(['arm-parallel-draw', 'arm-articulated-draw'])('marks a path with the pen for %s', (id) => {
   const scene = studioScene(studioFields.find((f) => f.id === id)!);
   const result = openStudioTask(original, id, scene);

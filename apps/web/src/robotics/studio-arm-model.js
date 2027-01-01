@@ -476,16 +476,15 @@ function opticalModule(w, h, d) {
 
 const cylinderX = new THREE.Quaternion().setFromAxisAngle(v(0, 0, 1), Math.PI / 2);
 const belt = { left: -0.0255, right: 0.0345, large: 0.0175, small: 0.0085, thickness: 0.0012 };
-function localContacts(spec, key) {
+function localContacts(spec) {
   const [w, h, d] = spec.size,
     pieces = [];
   function add(size, offset = [0, 0, 0], axis, orientation) {
     pieces.push({
-      id: key + ':' + pieces.length,
       size,
       offset,
       round: !!axis,
-      orientation: axis === 'x' ? cylinderX : orientation,
+      rotation: (axis === 'x' ? cylinderX : orientation)?.toArray(),
     });
   }
   const pin = (diameter, width, offset) => add([diameter, width, diameter], offset, 'x');
@@ -591,32 +590,23 @@ function localContacts(spec, key) {
 // The solver reuses a shape by id. Tool and profile changes must replace it,
 // while angles, jaw opening and sensor switches merely move or remove parts.
 const contactTemplates = new Map();
-export function getManipulatorContacts(robot, pose = getManipulatorPose(robot)) {
+// Rigid pieces of a link share one kinematic body. Keep every local solid
+// and offset, including the holes between the cheek plates and belt runs.
+export function getManipulatorLinks(robot, pose = getManipulatorPose(robot)) {
   if (!pose) return [];
   const prefix = pose.arm.kind + ':' + pose.arm.profile + ':';
-  const contacts = [],
-    rotation = new THREE.Quaternion(),
-    point = v();
-  for (const spec of getAssemblyParts(robot, pose)) {
+  return getAssemblyParts(robot, pose).map((spec) => {
     const key = spec.id + ':' + prefix + spec.style;
-    if (!contactTemplates.has(key)) contactTemplates.set(key, localContacts(spec, key));
-    rotation.fromArray(spec.quaternion);
-    for (const piece of contactTemplates.get(key)) {
-      point.fromArray(piece.offset).applyQuaternion(rotation);
-      contacts.push({
-        id: piece.id,
-        part: spec.id,
-        style: spec.style,
-        size: piece.size,
-        round: piece.round,
-        center: [spec.center[0] + point.x, spec.center[1] + point.y, spec.center[2] + point.z],
-        quaternion: piece.orientation
-          ? rotation.clone().multiply(piece.orientation).toArray()
-          : spec.quaternion,
-      });
-    }
-  }
-  return contacts;
+    if (!contactTemplates.has(key)) contactTemplates.set(key, localContacts(spec));
+    return {
+      id: key,
+      part: spec.id,
+      style: spec.style,
+      center: spec.center,
+      quaternion: spec.quaternion,
+      solids: contactTemplates.get(key),
+    };
+  });
 }
 function roundedPlateGeometry(width, height, depth) {
   const shape = new THREE.Shape(),

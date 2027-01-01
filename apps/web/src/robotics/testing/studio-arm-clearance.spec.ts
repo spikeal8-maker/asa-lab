@@ -4,7 +4,7 @@ import {
   createManipulatorConfig,
   createManipulatorModel,
   getAssemblyParts,
-  getManipulatorContacts,
+  getManipulatorLinks,
   getManipulatorPose,
   MANIPULATOR_PRESETS,
   type ArmConfig,
@@ -42,7 +42,28 @@ function checkGeometry(manipulator: ArmConfig) {
   const robot = { manipulator };
   const model = createManipulatorModel(robot, { decorative: false });
   model.group.updateMatrixWorld(true);
-  const contacts = getManipulatorContacts(robot);
+  const links = getManipulatorLinks(robot);
+  expect(links.some((link) => link.solids.length > 1)).toBe(true);
+  expect(new Set(links.map((link) => link.part)).size).toBe(links.length);
+  const contacts = links.flatMap((link) =>
+    link.solids.map((solid, index) => {
+      const q = new Quaternion().fromArray(link.quaternion);
+      const center = new Vector3()
+        .fromArray(solid.offset)
+        .applyQuaternion(q)
+        .add(new Vector3().fromArray(link.center))
+        .toArray();
+      if (solid.rotation) q.multiply(new Quaternion().fromArray(solid.rotation));
+      return {
+        id: link.id + ':' + index,
+        part: link.part,
+        center,
+        quaternion: q.toArray(),
+        size: solid.size,
+        round: solid.round,
+      };
+    }),
+  );
   const specs = getAssemblyParts(robot, getManipulatorPose(robot));
   expect(new Set(contacts.map((c) => c.id)).size).toBe(contacts.length);
   expect(new Set(contacts.map((c) => c.part))).toEqual(new Set(specs.map((s) => s.id)));

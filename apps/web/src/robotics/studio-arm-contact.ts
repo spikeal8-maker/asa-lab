@@ -14,7 +14,7 @@ import { drawingSurface, isRoboticsWorldV3 } from './world';
 import { STUDIO_ARM_TOOLS, type StudioGripCalibration } from '@asa-lab/robotics/document';
 import type { RoboticsWorldState } from './world';
 import type { RoboticsProject } from './robotics-project';
-import { getManipulatorContacts, getManipulatorPose, type ArmConfig } from './studio-arm-model.js';
+import { getManipulatorLinks, getManipulatorPose, type ArmConfig } from './studio-arm-model.js';
 
 // Contact detection uses the same tool centre as the drawing. The original
 // tabletop integrator remains available for earlier project profiles.
@@ -286,6 +286,10 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
   let previousTarget:
     { x: number; y: number; z: number; vx: number; vy: number; vz: number } | undefined;
   const falling = new Map<string, number>();
+  // Only link transforms can be reused while a program waits. The bodies,
+  // contacts, grip pressure and joint reactions are still solved every tick.
+  type Geometry = NonNullable<Parameters<ReturnType<typeof createSpatialPhysics>['step']>[3]>;
+  let cachedLinks: { key: string; parts: Geometry } | undefined;
   let previousGap: number | undefined;
   let unloading: { id: string; span: number; bothAt: number; area: number } | undefined;
   return function update(
@@ -639,36 +643,54 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
     // constraint on the first free step. Leave 0.05 mm per side on the
     // rigid proxy while elastic contact accounts for the real compression.
     const clearance = grip.id || unloading ? 0.0001 : 0;
-    const visible =
-      contactOpening === undefined
-        ? pose
-        : getManipulatorPose({
-            manipulator: { ...arm, gripper: Math.min(1, contactOpening + clearance / 0.06) },
-          });
-    const parts =
-      spatial && dt
-        ? getManipulatorContacts({ manipulator: arm }, visible).map((part) => {
-            const [u, v, w] = part.center;
-            return {
-              id: part.id,
-              size:
-                part.style === 'suction-cup'
-                  ? ([cup.rim * 2, part.size[1], cup.rim * 2] as const)
-                  : part.size,
-              center: [
-                x - w * Math.cos(a) + u * Math.sin(a),
-                y - w * Math.sin(a) - u * Math.cos(a),
-                v,
-              ] as const,
-              rotation: frame
-                .clone()
-                .multiply(toolRotation.clone().fromArray(part.quaternion))
-                .toArray(),
-              pad: part.style === 'finger' || part.style === 'suction-cup',
-              round: part.round,
-            };
-          })
-        : [];
+    const opening =
+      contactOpening === undefined ? arm.gripper : Math.min(1, contactOpening + clearance / 0.06);
+    let parts: Geometry = [];
+    if (spatial && dt) {
+      const key = [
+        arm.kind,
+        arm.profile,
+        arm.tool,
+        arm.sensors.distance,
+        arm.sensors.color,
+        x,
+        y,
+        a,
+        opening,
+        ...arm.angles,
+      ].join('/');
+      if (cachedLinks?.key === key) parts = cachedLinks.parts;
+      else {
+        const visible =
+          opening === arm.gripper
+            ? pose
+            : getManipulatorPose({ manipulator: { ...arm, gripper: opening } });
+        parts = getManipulatorLinks({ manipulator: arm }, visible).map((part) => {
+          const [u, v, w] = part.center;
+          return {
+            id: part.id,
+            solids:
+              part.style === 'suction-cup'
+                ? part.solids.map((s) => ({
+                    ...s,
+                    size: [cup.rim * 2, s.size[1], cup.rim * 2] as const,
+                  }))
+                : part.solids,
+            center: [
+              x - w * Math.cos(a) + u * Math.sin(a),
+              y - w * Math.sin(a) - u * Math.cos(a),
+              v,
+            ] as const,
+            rotation: frame
+              .clone()
+              .multiply(toolRotation.clone().fromArray(part.quaternion))
+              .toArray(),
+            pad: part.style === 'finger' || part.style === 'suction-cup',
+          };
+        });
+        cachedLinks = { key, parts };
+      }
+    }
     const result = spatial ? (dt ? spatial.step(0, 0, hand, parts) : spatial.read()) : undefined;
     // Project each contact onto its upstream axes in the same coordinate
     // system as the rendered links. A parallel carrier does not tilt with
