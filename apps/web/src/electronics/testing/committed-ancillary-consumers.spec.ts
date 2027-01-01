@@ -438,6 +438,57 @@ describe('committed ancillary result consumers', () => {
     expect(controller.selectComponent).toHaveBeenCalledWith('led', true);
   });
 
+  it('reuses unchanged live bodies across knob moves without retaining old event handlers', async () => {
+    const passive = {
+      id: 'passive',
+      kind: 'resistor' as const,
+      componentTypeId: 'resistor-axial',
+      value: 220,
+      position: { x: 0, y: 0 },
+    };
+    const seen = vi.fn(controller.componentVisualState);
+    const original = controller.selectComponent;
+    const controllerRef = { current: { ...controller, componentVisualState: seen } };
+    const draw = async (maskRevision: number) => {
+      await act(async () =>
+        root.render(
+          createElement(
+            'svg',
+            null,
+            createElement(WorkbenchComponentBody, {
+              controller: controllerRef.current,
+              controllerRef,
+              maskRevision,
+              component: passive,
+            }),
+          ),
+        ),
+      );
+    };
+    await draw(0);
+    const select = vi.fn();
+    controllerRef.current = {
+      ...controllerRef.current,
+      selectComponent: select,
+      document: { ...schematic, components: [passive] },
+    };
+    await draw(0);
+    expect(seen).toHaveBeenCalledTimes(1);
+    const part = host.querySelector('.workbench-part')!;
+    part.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(original).not.toHaveBeenCalled();
+    expect(select).toHaveBeenCalledWith('passive', false);
+    controllerRef.current = {
+      ...controllerRef.current,
+      selection: { kind: 'component', id: 'passive', ids: ['passive'] },
+    };
+    await draw(0);
+    expect(part.classList.contains('selected')).toBe(true);
+    controllerRef.current = { ...controllerRef.current };
+    await draw(1);
+    expect(seen).toHaveBeenCalledTimes(3);
+  });
+
   it('does not reconcile a passive resistor visual for committed electrical-only frames', async () => {
     const passive = {
       id: 'passive',

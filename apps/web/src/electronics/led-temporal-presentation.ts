@@ -3,7 +3,9 @@ import {
   FAST_PHASE_MICROSECONDS,
   HISTORY_MICROSECONDS,
   LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS,
-  MAX_HISTORY_SAMPLES,
+  validArduinoIndicator,
+  validComponent,
+  changesPolarityAt,
   earliestHeldChange,
   fastCycleBrightness,
   filledOpticalPhase,
@@ -25,7 +27,6 @@ import {
 } from './seven-segment-scan-window';
 import type {
   ElectronicsArduinoIndicatorSample,
-  ElectronicsArduinoIndicatorTemporal,
   ElectronicsLedTemporalComponent,
   ElectronicsLedTemporalObservation,
   ElectronicsLedTemporalSample,
@@ -93,92 +94,6 @@ export function sameOpticalFrame(left: LedPresentationFrame, right: LedPresentat
   );
 }
 
-function validArduinoIndicator(
-  indicator: ElectronicsArduinoIndicatorTemporal,
-  from: number,
-  to: number,
-): boolean {
-  return (
-    typeof indicator?.componentId === 'string' &&
-    typeof indicator.truncated === 'boolean' &&
-    Array.isArray(indicator.samples) &&
-    indicator.samples.length > 0 &&
-    indicator.samples.length <= MAX_HISTORY_SAMPLES &&
-    (indicator.truncated || indicator.samples[0]?.atMicroseconds === from) &&
-    indicator.samples.at(-1)?.atMicroseconds === to &&
-    indicator.samples.every(
-      (sample, index) =>
-        sample !== null &&
-        sample !== undefined &&
-        Number.isSafeInteger(sample.atMicroseconds) &&
-        sample.atMicroseconds >= from &&
-        sample.atMicroseconds <= to &&
-        Number.isFinite(sample.voltage) &&
-        (index === 0 || sample.atMicroseconds > indicator.samples[index - 1]!.atMicroseconds),
-    )
-  );
-}
-
-function validComponent(
-  component: ElectronicsLedTemporalComponent,
-  from: number,
-  to: number,
-): boolean {
-  const duration = to - from;
-  if (
-    typeof component?.componentId !== 'string' ||
-    typeof component.truncated !== 'boolean' ||
-    !Number.isFinite(component.brightnessIntegral) ||
-    component.brightnessIntegral < 0 ||
-    component.brightnessIntegral > 100 * duration + 1e-6 ||
-    !Number.isSafeInteger(component.litDurationMicroseconds) ||
-    component.litDurationMicroseconds < 0 ||
-    component.litDurationMicroseconds > duration ||
-    !Number.isSafeInteger(component.transitionCount) ||
-    component.transitionCount < 0 ||
-    !Array.isArray(component.samples) ||
-    component.samples.length < 1 ||
-    component.samples.length > MAX_HISTORY_SAMPLES
-  )
-    return false;
-  let integral = 0;
-  let litDuration = 0;
-  let transitions = 0;
-  for (let index = 0; index < component.samples.length; index++) {
-    const sample = component.samples[index]!;
-    if (
-      !sample ||
-      !Number.isSafeInteger(sample.atMicroseconds) ||
-      sample.atMicroseconds < from ||
-      sample.atMicroseconds > to ||
-      !Number.isFinite(sample.brightness) ||
-      sample.brightness < 0 ||
-      sample.brightness > 100 ||
-      !Number.isFinite(sample.current) ||
-      (sample.brightness > 0 && sample.current <= 0)
-    )
-      return false;
-    const previous = component.samples[index - 1];
-    if (previous) {
-      const elapsed = sample.atMicroseconds - previous.atMicroseconds;
-      if (elapsed <= 0) return false;
-      integral += previous.brightness * elapsed;
-      if (previous.brightness > 0) litDuration += elapsed;
-      if (previous.brightness !== sample.brightness) transitions++;
-    }
-  }
-  if (component.samples.at(-1)!.atMicroseconds !== to) return false;
-  const tolerance = Math.max(1, component.brightnessIntegral) * 1e-9;
-  return component.truncated
-    ? integral <= component.brightnessIntegral + tolerance &&
-        litDuration <= component.litDurationMicroseconds &&
-        transitions <= component.transitionCount
-    : component.samples[0]!.atMicroseconds === from &&
-        Math.abs(integral - component.brightnessIntegral) <= tolerance &&
-        litDuration === component.litDurationMicroseconds &&
-        transitions === component.transitionCount;
-}
-
 /** Only accepted optical observations are retained; electrical results stay untouched. */
 export class LedTemporalPresentation {
   private a: number | null = null;
@@ -211,7 +126,7 @@ export class LedTemporalPresentation {
   private measuringLayout = false;
   private distinctCommitWallMicroseconds: number | null = null;
   private firstRafAfterCommit: number | null = null;
-  private paintDeferred = false;
+  private paintDeferred: 'frame' | 'witness' | null = null;
   private opticalTransitions: 0 | 1 | 2 = 0;
   private firstPulse: OpticalPulse | null = null;
   private pulse: OpticalPulse | null = null;
@@ -336,7 +251,7 @@ export class LedTemporalPresentation {
     this.i = -3;
     this.distinctCommitWallMicroseconds = null;
     this.firstRafAfterCommit = null;
-    this.paintDeferred = false;
+    this.paintDeferred = null;
     this.opticalTransitions = 0;
     this.firstPulse = null;
     this.pulse = null;
@@ -654,7 +569,7 @@ export class LedTemporalPresentation {
     wallMicroseconds: number,
     confirmedIdleUntil?: number,
     measureLayout = false,
-    onShortHold?: () => void,
+    afterHeldRefresh?: () => void,
   ): LedPresentationFrame | null {
     this.measuringLayout = measureLayout;
     this.h++;
@@ -692,7 +607,7 @@ export class LedTemporalPresentation {
       ) {
         // Keep this refresh for duty balance. A single-refresh pulse can
         // mount its confirmed successor after paint, before the next RAF.
-        if (this.pulse && this.pulse.duration < 1.5 * FAST_PHASE_MICROSECONDS) onShortHold?.();
+        if (this.pulse && this.pulse.duration < 1.5 * FAST_PHASE_MICROSECONDS) afterHeldRefresh?.();
         return null;
       }
       // Do not queue stale frames or suppress a recovered intermediate phase.
@@ -714,7 +629,16 @@ export class LedTemporalPresentation {
           confirmedIdleUntil !== undefined && confirmedIdleUntil > due + FAST_PHASE_MICROSECONDS,
         )
       ) {
-        this.paintDeferred = true;
+        // A delayed long level can finish its minimum exposure before
+        // the next refresh. Recheck after the current paint, never before.
+        const retry =
+          this.opticalTransitions === 2 &&
+          this.pulse?.paintTail !== undefined &&
+          frame.atMicroseconds - this.pulse.edge > HISTORY_MICROSECONDS &&
+          confirmedIdleUntil !== undefined &&
+          confirmedIdleUntil > due + FAST_PHASE_MICROSECONDS;
+        this.paintDeferred = retry ? 'witness' : 'frame';
+        if (retry) afterHeldRefresh?.();
         return null;
       }
     }
@@ -929,6 +853,30 @@ export class LedTemporalPresentation {
       this.i !== this.elapsedAckSlot &&
       this.pulse?.paintTail !== undefined;
     const lateBy = wall - transitionWall;
+    // The first RAF after an ordinary mount may be much later than its
+    // witnessed SVG. A held refresh has already paid for the outgoing
+    // frame. Ask the host to resample at the actual exposure boundary.
+    if (
+      path === 'offer' &&
+      this.paintDeferred === 'witness' &&
+      to - from > HISTORY_MICROSECONDS &&
+      this.pulse?.edge === from &&
+      this.pulse.paintTail !== undefined &&
+      lateBy >= 0 &&
+      changesPolarityAt(this.pulse, this.c.values().next().value!, to)
+    ) {
+      // The first complete period still needs its own minimum exposure.
+      const periodStart = this.firstPulse;
+      const deadline = Math.max(
+        this.pulse.wall + (to - from),
+        periodStart?.paintTail !== undefined && periodStart.high !== this.pulse.high
+          ? periodStart.wall + (to - periodStart.edge)
+          : 0,
+      );
+      const remaining = deadline - FAST_PHASE_MICROSECONDS - wall;
+      if (remaining > 0 && remaining <= FAST_PHASE_MICROSECONDS) retryAfter?.(remaining);
+      return remaining > 0;
+    }
     if (
       path === 'raf' &&
       idleNextFrame &&
@@ -1166,7 +1114,7 @@ export class LedTemporalPresentation {
       this.paceFrame = null;
     }
     if (changed) {
-      this.paintDeferred = false;
+      this.paintDeferred = null;
       this.distinctCommitWallMicroseconds = wallMicroseconds;
       this.firstRafAfterCommit = null;
       const reserved = this.elapsedFrame?.proposal === frame ? this.elapsedFrame.slot : this.h;

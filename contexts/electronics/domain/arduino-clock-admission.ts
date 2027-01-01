@@ -401,7 +401,7 @@ function originalPeripheralModels(kind: PeripheralLayout): boolean {
     return false;
   if (kind === 'drive') return motorDriverIsOriginal() && motorRegistryIsStable();
   // A mixed request must retain every device guard at each yield. It never
-  // qualifies for the isolated piezo shortcut or a reusable interpreter.
+  // qualifies for the isolated piezo shortcut or a persistent interpreter.
   if (kind === 'mixed')
     return (
       motorDriverIsOriginal() &&
@@ -420,9 +420,9 @@ function originalPeripheralModels(kind: PeripheralLayout): boolean {
   );
 }
 
-// No instruction or controller reuse. Only the electrical preparation belongs
-// to this private request. Applying a switch or range change replaces the
-// document, invalidating both the stamps and the quality traversal.
+// Controller memory never crosses batches. An isolated drive can reuse the
+// immediately preceding instruction's exact state within a single batch.
+// Changing an input invalidates electrical stamps and the quality traversal.
 const mixedInputs = ['state', 'distanceMeters', 'echoAvailable', 'wiperPosition', 'serialRx'];
 function peripheralLayout(
   document: ElectronicsDocument,

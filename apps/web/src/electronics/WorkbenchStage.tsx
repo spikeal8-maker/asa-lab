@@ -31,8 +31,8 @@ import { CanvasAnnotationEditor, CanvasAnnotationLayer } from './CanvasAnnotatio
 import {
   useCommittedWorkbenchPresentation,
   type WorkbenchDiagnosticIndicatorsController,
-  type WorkbenchComponentBodyController,
 } from './committed-result-presentation';
+import { sameLiveBody, type BodyProps } from './workbench-body-update';
 import {
   paintedComponentBounds,
   paintedComponentPoint,
@@ -342,15 +342,12 @@ export function WorkbenchDiagnosticIndicators({
   );
 }
 
-export function WorkbenchComponentBody({
+export const WorkbenchComponentBody = memo(function WorkbenchComponentBody({
   controller,
+  controllerRef,
   component,
   onSupplySwitchAvailability,
-}: {
-  controller: WorkbenchComponentBodyController;
-  component: SchematicComponent;
-  onSupplySwitchAvailability?: ((id: string, available: boolean) => void) | undefined;
-}): JSX.Element | null {
+}: BodyProps): JSX.Element | null {
   const c = useCommittedWorkbenchPresentation(controller, (projection) => {
     const result = projection.runtimePresentationResultByComponent.get(component.id);
     return JSON.stringify([
@@ -460,13 +457,13 @@ export function WorkbenchComponentBody({
         transform={componentTransform(component)}
         onPointerDown={(e) => {
           if (isVisibleComponentBody(e, entry, baseSize)) {
-            c.startComponentDrag(e, component);
+            (controllerRef?.current ?? c).startComponentDrag(e, component);
           }
         }}
         onClick={(e) => {
           if (!isVisibleComponentBody(e, entry, baseSize)) return;
           e.stopPropagation();
-          c.selectComponent(component.id, e.shiftKey);
+          (controllerRef?.current ?? c).selectComponent(component.id, e.shiftKey);
         }}
         role="button"
         tabIndex={0}
@@ -474,7 +471,7 @@ export function WorkbenchComponentBody({
         onKeyDown={(e: ReactKeyboardEvent<SVGGElement>) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            c.selectComponent(component.id, e.shiftKey);
+            (controllerRef?.current ?? c).selectComponent(component.id, e.shiftKey);
           }
         }}
       >
@@ -507,7 +504,9 @@ export function WorkbenchComponentBody({
           simulationRunning={c.simulationRunning}
           simulationTimeMs={c.simulationTimeMs}
           onArduinoReset={
-            entry.key === 'arduino-uno' ? () => c.resetArduinoRuntime(component.id) : undefined
+            entry.key === 'arduino-uno'
+              ? () => (controllerRef?.current ?? c).resetArduinoRuntime(component.id)
+              : undefined
           }
           onSwitchActuate={
             c.simulationRunning && component.kind === 'switch'
@@ -621,7 +620,7 @@ export function WorkbenchComponentBody({
       </g>
     </g>
   );
-}
+}, sameLiveBody);
 
 // A knob move changes a runtime component but not its alpha mask. Retain the
 // existing consumers, pending image loads and retries while the keys match.
@@ -698,7 +697,7 @@ export function WorkbenchStage({
     stage.addEventListener('wheel', handleWheel, { passive: false });
     return () => stage.removeEventListener('wheel', handleWheel);
   });
-  const [, setHitMaskRevision] = useState(0);
+  const [maskRevision, setHitMaskRevision] = useState(0);
   const pointerSequenceRef = useRef(0);
   const touchedPart = useRef<Element | null>(null);
   const lastWireClick = useRef<{
@@ -1065,6 +1064,8 @@ export function WorkbenchStage({
         key={component.id}
         controller={c}
         component={component}
+        controllerRef={controllerRef}
+        maskRevision={maskRevision}
         onSupplySwitchAvailability={onSupplySwitchAvailability}
       />
     );

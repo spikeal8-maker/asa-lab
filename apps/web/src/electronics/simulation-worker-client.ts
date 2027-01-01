@@ -9,6 +9,8 @@ import {
   ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
   completeClockObservation,
   liveDocumentSender,
+  elapsedPairs,
+  nextWindowId,
   type ElectronicsSimulationWorkerRequest,
   type SimulationPrepareRequest,
   type SimulationDiscardPreparation,
@@ -54,6 +56,17 @@ function defaultWorkerFactory(live = false): ElectronicsSimulationWorkerLike {
 type EvaluationRequest = SimulationPreflightRequest | SimulationAdvanceRequest;
 
 export class ElectronicsSimulationWorkerClient {
+  // The live editor owns immutable documents and advances in order. Other
+  // clients can mutate requests, so they always send self-contained work.
+  private streamEnabled = false;
+  private stream?:
+    | {
+        document: SchematicDocument;
+        generationId: number;
+        pending: Map<string, ElectronicsSimulationWorkerResponse | null>;
+        next?: { id: string; state: ElectronicsTimedState; scan: boolean; from: number };
+      }
+    | undefined;
   private worker: ElectronicsSimulationWorkerLike | null = null;
   private generationId = 0;
   private requestSequence = 0;
@@ -67,7 +80,9 @@ export class ElectronicsSimulationWorkerClient {
   ) {}
 
   static forLiveController() {
-    return new ElectronicsSimulationWorkerClient(() => defaultWorkerFactory(true));
+    const client = new ElectronicsSimulationWorkerClient(() => defaultWorkerFactory(true));
+    client.streamEnabled = true;
+    return client;
   }
 
   beginGeneration(projectSessionId: string): number {
@@ -109,6 +124,7 @@ export class ElectronicsSimulationWorkerClient {
   }
 
   preflight(generationId: number, document: SchematicDocument): Promise<SolveResult> {
+    this.stream = undefined;
     try {
       return this.send({
         ...this.requestBase(generationId),
@@ -137,6 +153,7 @@ export class ElectronicsSimulationWorkerClient {
     state: ElectronicsTimedState,
     horizon: number,
   ): string | null {
+    this.stream = undefined;
     const worker = this.worker;
     if (!worker?.postPreparation || !this.isCurrent(generationId)) return null;
     try {
@@ -179,26 +196,95 @@ export class ElectronicsSimulationWorkerClient {
     clockThroughMicroseconds?: number,
   ): Promise<SimulationClockDelivery> {
     try {
-      return this.send({
-        ...this.requestBase(generationId),
+      const base = this.requestBase(generationId);
+      const stream = this.stream;
+      const next = stream?.next;
+      const claim =
+        stream &&
+        next &&
+        stream.generationId === generationId &&
+        next.state === state &&
+        stream.document === document &&
+        !inputEvents.length &&
+        preparedRequestId === undefined &&
+        requestedHorizonMicroseconds === next.from + 25_000 &&
+        clockThroughMicroseconds === next.from + 50_000
+          ? next.id
+          : undefined;
+      // A new wiper sample invalidates a prepared scan. Keep the granted
+      // pair intact but bound the unclaimed work during a drag to one pair.
+      const limit =
+        !claim &&
+        this.streamEnabled &&
+        clockThroughMicroseconds !== undefined &&
+        (prepareThroughMicroseconds === clockThroughMicroseconds + 50_000 ||
+          prepareThroughMicroseconds === clockThroughMicroseconds + 100_000)
+          ? inputEvents.length
+            ? clockThroughMicroseconds + 50_000
+            : prepareThroughMicroseconds
+          : undefined;
+      const request: SimulationAdvanceRequest = {
+        ...base,
+        requestId: claim ?? base.requestId,
         kind: 'advance',
         ...(preparedRequestId === undefined ? {} : { preparedRequestId }),
-        ...(prepareThroughMicroseconds === undefined ? {} : { prepareThroughMicroseconds }),
+        ...(limit !== undefined
+          ? { streamThroughMicroseconds: limit }
+          : prepareThroughMicroseconds === undefined
+            ? {}
+            : { prepareThroughMicroseconds }),
         ...(clockThroughMicroseconds === undefined ? {} : { clockThroughMicroseconds }),
         document,
         state,
         requestedHorizonMicroseconds,
         ...(inputEvents.length > 0 ? { inputEvents } : {}),
-      }).then((response) => {
+      };
+      if (!claim) {
+        this.stream = undefined;
+        let left = elapsedPairs(request);
+        if (left) {
+          const pending = new Map<string, ElectronicsSimulationWorkerResponse | null>();
+          let id = request.requestId;
+          while (left-- > 0) {
+            id = nextWindowId(id);
+            pending.set(id, null);
+          }
+          this.stream = { document, generationId, pending };
+        }
+      }
+      const active = this.stream;
+      const buffered = claim && active ? active.pending.get(claim) : undefined;
+      if (claim && active) {
+        delete active.next;
+        active.pending.delete(claim);
+      }
+      return this.send(request, claim !== undefined, buffered).then((response) => {
         if (response.kind !== 'advance') {
           throw new SimulationWorkerError(
             'invalid-response',
             'Electronics Worker returned the wrong response kind.',
           );
         }
+        if (
+          claim &&
+          next &&
+          response.advance.following === undefined &&
+          response.advance.executionStatus === 'ready' &&
+          !completeClockObservation(
+            response.advance,
+            next.from,
+            requestedHorizonMicroseconds,
+            next.scan,
+          )
+        ) {
+          throw new SimulationWorkerError(
+            'invalid-response',
+            'Unexpected prepared clock interval.',
+          );
+        }
         if (response.advance.following !== undefined) {
           const { following, ...first } = response.advance;
-          const scan = !!first.ledTemporal?.sevenSegments?.length;
+          const scan = claim && next ? next.scan : !!first.ledTemporal?.sevenSegments?.length;
           if (
             clockThroughMicroseconds === undefined ||
             !Number.isSafeInteger(clockThroughMicroseconds) ||
@@ -221,6 +307,21 @@ export class ElectronicsSimulationWorkerClient {
               'invalid-response',
               'Unexpected simulation clock interval.',
             );
+        }
+        if (active && this.stream === active) {
+          const id = nextWindowId(request.requestId);
+          if (response.nextWindow && response.advance.following && active.pending.has(id)) {
+            // A checkpoint consists of two readonly records with scalar fields.
+            // Its identity is a valid key only while both stay immutable.
+            Object.freeze(response.advance.following.state.continuation);
+            Object.freeze(response.advance.following.state);
+            active.next = {
+              id,
+              scan: !!response.advance.following.ledTemporal?.sevenSegments?.length,
+              state: response.advance.following.state,
+              from: response.advance.following.committedHorizonMicroseconds,
+            };
+          } else this.stream = undefined;
         }
         return response.advance;
       });
@@ -268,7 +369,11 @@ export class ElectronicsSimulationWorkerClient {
     };
   }
 
-  private send(request: EvaluationRequest): Promise<SimulationWorkerSuccessResponse> {
+  private send(
+    request: EvaluationRequest,
+    claimed = false,
+    buffered?: ElectronicsSimulationWorkerResponse | null,
+  ): Promise<SimulationWorkerSuccessResponse> {
     if (!this.worker) {
       return Promise.reject(
         this.workerFailure ??
@@ -295,7 +400,8 @@ export class ElectronicsSimulationWorkerClient {
         timeout,
       });
       try {
-        worker.postMessage(request);
+        if (buffered) this.handleMessage(buffered);
+        else if (!claimed) worker.postMessage(request);
       } catch (error) {
         this.failWorker(
           worker,
@@ -334,6 +440,7 @@ export class ElectronicsSimulationWorkerClient {
   }
 
   private releaseWorker(): void {
+    this.stream = undefined;
     const worker = this.worker;
     this.worker = null;
     if (!worker) return;
@@ -356,7 +463,11 @@ export class ElectronicsSimulationWorkerClient {
 
   private handleMessage(response: ElectronicsSimulationWorkerResponse): void {
     const pending = this.pending.get(response.requestId);
-    if (!pending) return;
+    if (!pending) {
+      if (this.stream?.pending.get(response.requestId) === null)
+        this.stream.pending.set(response.requestId, response);
+      return;
+    }
     this.pending.delete(response.requestId);
     clearTimeout(pending.timeout);
 
