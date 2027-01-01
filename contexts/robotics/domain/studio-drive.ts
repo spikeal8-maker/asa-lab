@@ -1,4 +1,4 @@
-import { studioAxleError } from './studio-geometry.js';
+import { studioAxleError, studioRobotGeometry } from './studio-geometry.js';
 import { rangeSockets, usesStudioPing, pingRangeError } from './studio-range.js';
 import type { RoboticsProject } from './document.js';
 import { createInitialRoboticsProject } from './default-project.js';
@@ -476,6 +476,28 @@ export function studioRoverAssemblyError(
     )
       continue;
     return 'Установите ' + label + ' в разделе «Робот».';
+  }
+  if (rover?.liftKit && assembly) {
+    // The rack is an axle-mounted CAD part with fixed pin and pad spacing.
+    // Recalibrating a generic Arduino chassis cannot resize that attachment.
+    const robot = project.world.robot;
+    const standard = studioRobotGeometry(assembly);
+    if (
+      !project.studioDrive?.active &&
+      (
+        [
+          'bodyLengthMeters',
+          'bodyWidthMeters',
+          'wheelRadiusMeters',
+          'wheelWidthMeters',
+          'wheelTrackMeters',
+        ] as const
+      ).some((key) => Math.abs(robot[key] - standard[key]) > 1e-6)
+    )
+      return 'Складской захват рассчитан на штатные габариты. Восстановите размеры шасси и колёс или снимите захват.';
+    const sideClearance = (standard.wheelTrackMeters - standard.wheelWidthMeters) / 2;
+    if (rover.parts?.drivePack?.endsWith('-6wd') && sideClearance < 0.039)
+      return 'Передние колёса задевают складской захват. Увеличьте колею или снимите захват.';
   }
   const axleError = studioAxleError(id, rover);
   if (axleError) return axleError;

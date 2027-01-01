@@ -1,6 +1,14 @@
 import type { DrivePoint } from './studio-calibration.js';
 import { addRoundBorder, isRoundTable, roundGap } from './field-perimeter.js';
 import { graspSurface, bodyRotation, bodyExtents } from './world-tilt.js';
+import {
+  openGap,
+  liftTravel,
+  jawContact,
+  carriageKg,
+  clampForce,
+  rackForce,
+} from './studio-warehouse-lift.js';
 import { forkPatches } from './studio-fork.js';
 import {
   Body,
@@ -501,27 +509,39 @@ export function createSpatialPhysics(
   let degrees = EV3_PARK,
     target = EV3_PARK,
     liftRate = 0;
-  let held: { body: Body; id: string; joint: ReturnType<typeof forkGrip> } | undefined;
+  const rack = assembly?.liftKit === 'gripper';
+  const equipped = model === 'ev3' || rack;
+  let gap = openGap;
+  let rackStall: number | undefined;
+  let held:
+    { body: Body; id: string; joint: ReturnType<typeof forkGrip>; force?: number } | undefined;
   function release() {
     if (held) {
       held.joint.release();
     }
     held = undefined;
+    gap = openGap;
   }
   function stopDrive() {
     if (arm) return;
     driveModel.stop();
     target = degrees;
     liftRate = 0;
+    rackStall = undefined;
+    if (rack && !held && gap !== openGap) {
+      gap = openGap;
+      updateFork(degrees, chassis, gap);
+    }
     if (model) {
       drive = { ...observe(0) };
-      if (model === 'ev3')
+      if (equipped)
         drive.lift = {
           degrees,
           target,
           blocked: false,
+          ...(rack ? { gapMeters: gap } : {}),
           torqueNm: 0,
-          loadKg: held?.body.mass ?? 0,
+          loadKg: held && rack ? supportedLoad(held.body).mass : (held?.body.mass ?? 0),
           ...(held ? { carried: held.id } : {}),
         };
     }
@@ -552,7 +572,7 @@ export function createSpatialPhysics(
     );
     probe.shapeOffsets = chassis.shapeOffsets.map((v) => v.clone());
     probe.shapeOrientations = chassis.shapeOrientations.map((q) => q.clone());
-    if (model === 'ev3') updateFork(EV3_PARK, probe);
+    if (equipped) updateFork(EV3_PARK, probe);
     const others = engine.bodies.filter((b) => b !== chassis);
     const hits: World['contacts'] = [];
     new Narrowphase(engine).getContacts(
@@ -570,7 +590,7 @@ export function createSpatialPhysics(
         throw Error('Нельзя поставить робота на колёса. Мешает препятствие или предмет.');
     }
     release();
-    if (model === 'ev3') {
+    if (equipped) {
       degrees = EV3_PARK;
       updateFork(degrees);
     }
@@ -586,6 +606,168 @@ export function createSpatialPhysics(
     // A previous tyre contact cannot propel a newly righted robot.
     engine.contacts = engine.contacts.filter((c) => c.bi !== chassis && c.bj !== chassis);
     stopDrive();
+  }
+  // Only a real upward contact can unload a descending gripper. Table edges
+  // and lateral impacts must not detach a carried box.
+  function resisted(body: Body, sign: number, carriage = false) {
+    const up = chassis.vectorToWorldFrame(Z);
+    return engine.contacts.some((c) => {
+      const first = c.bi === body;
+      if (!c.enabled || (!first && c.bj !== body)) return false;
+      const other = first ? c.bj : c.bi;
+      if (other === chassis || other === held?.body) return false;
+      if (carriage && !driveModel.carriageShapes.has(first ? c.si : c.sj)) return false;
+      return sign * (first ? 1 : -1) * up.dot(c.ni) > 0.6;
+    });
+  }
+
+  // Follow the compressive contacts above the pads. Count a crate once
+  // even when a box manifold has four corners. A ceiling is a hard stop,
+  // not a zero-mass payload. Recompute as upper crates can slide off.
+  function supportedLoad(body: Body) {
+    const stack = new Set([body]);
+    const up = chassis.vectorToWorldFrame(Z);
+    let mass = body.mass,
+      ceiling = false;
+    for (const lower of stack) {
+      for (const c of engine.contacts) {
+        if (!c.enabled) continue;
+        const first = c.bi === lower;
+        if (!first && c.bj !== lower) continue;
+        const other = first ? c.bj : c.bi;
+        if (other === chassis || stack.has(other) || (first ? 1 : -1) * up.dot(c.ni) <= 0.6)
+          continue;
+        if (!other.mass) ceiling = true;
+        else {
+          stack.add(other);
+          mass += other.mass;
+        }
+      }
+    }
+    return { mass, ceiling };
+  }
+
+  function moveRack(dt: number): NonNullable<DriveSample['lift']> {
+    let blocked = false;
+    const sign = Math.sign(target - degrees);
+    let load = 0;
+    const sample = () => ({
+      degrees,
+      target,
+      gapMeters: gap,
+      blocked,
+      loadKg: load,
+      torqueNm: Math.min(rackForce, (carriageKg + load) * g) * 0.01,
+      ...(held ? { carried: held.id } : {}),
+    });
+    const stall = () => {
+      liftRate = 0;
+      blocked = true;
+      rackStall = load;
+      return sample();
+    };
+    if (held) {
+      const landed = sign < 0 && resisted(held.body, -1);
+      if (landed || held.joint.separated()) {
+        release();
+        load = 0;
+        liftRate = 0;
+        updateFork(degrees, chassis, gap);
+        // A landing ends this downstroke. Driving the carriage farther
+        // would push the jaws through the supporting object.
+        if (landed) {
+          rackStall = undefined;
+          target = degrees;
+          return sample();
+        }
+        // Slipping ends the stroke. Never close on another object during it.
+        return stall();
+      }
+      const top = supportedLoad(held.body);
+      load = top.mass;
+      if (sign > 0 && (top.ceiling || (load + carriageKg) * g >= rackForce)) return stall();
+    }
+    if (rackStall !== undefined) {
+      if (!held) load = rackStall;
+      return stall();
+    }
+    if (!held && sign <= 0 && gap !== openGap) {
+      gap = openGap;
+      updateFork(degrees, chassis, gap);
+    }
+    if (!sign) {
+      liftRate = 0;
+      return sample();
+    }
+    if (resisted(chassis, sign, true)) return stall();
+    if (sign > 0 && !held && !liftRate) {
+      const picks = [];
+      for (const spec of bodies) {
+        const body = objects.get(spec.id)!;
+        const loc = chassis.pointToLocalFrame(body.position).vsub(axle);
+        if (Math.abs(loc.x - 0.126) > 0.08 || Math.abs(loc.y) > 0.005) continue;
+        const q = chassis.quaternion.conjugate().mult(body.quaternion);
+        const contact = jawContact(
+          spec.kind,
+          loc.x,
+          loc.y,
+          loc.z + halfZ,
+          degrees,
+          graspSurface(spec, [q.x, q.y, q.z, q.w]),
+        );
+        if (contact) picks.push({ spec, body, ...contact });
+      }
+      if (picks.length > 1) {
+        blocked = true;
+        return sample();
+      }
+      const pick = picks[0];
+      if (pick) {
+        const { spec, body, points } = pick;
+        const force = clampForce(spec.contactFrictionCoefficient ?? 0.3);
+        // Close before transmitting any force. Recheck the object each step
+        // so a load that has left the jaws cannot be picked up remotely.
+        gap = Math.max(pick.gap, gap - 0.24 * dt);
+        updateFork(degrees, chassis, gap);
+        if (gap > pick.gap) return sample();
+        const top = supportedLoad(body);
+        load = top.mass;
+        if (!body.mass || top.ceiling || load * g >= force || (load + carriageKg) * g >= rackForce)
+          return stall();
+        held = {
+          id: spec.id,
+          body,
+          force,
+          joint: forkGrip(engine, chassis, body, points, axle, halfZ),
+        };
+      } else if (gap !== openGap) {
+        gap = openGap;
+        updateFork(degrees, chassis, gap);
+      }
+    }
+    // Linear rack with a finite force/speed curve and acceleration limit.
+    // Motion is transmitted via the two jaw patches, never by setting cargo poses.
+    const available = Math.max(0, 1 - ((load + carriageKg) * g) / rackForce);
+    const acceleration = Math.min(5, (rackForce * available) / (load + carriageKg));
+    const maxSpeed = sign > 0 ? 0.27 * available : 0.27;
+    const distance = liftTravel(target - degrees);
+    const desired = sign * Math.min(maxSpeed, Math.sqrt(2 * acceleration * Math.abs(distance)));
+    const step = acceleration * dt;
+    liftRate += Math.max(-step, Math.min(step, desired - liftRate));
+    const delta = liftRate * dt;
+    const next =
+      sign * delta >= Math.abs(distance)
+        ? target
+        : Math.max(0, Math.min(EV3_PARK, degrees + delta * 1000));
+    held?.joint.translate(vector(0, 0, liftTravel(next - degrees)));
+    degrees = next;
+    if (degrees === target) liftRate = 0;
+    if (held && degrees === 0 && sign < 0) {
+      release();
+      load = 0;
+    }
+    updateFork(degrees, chassis, gap);
+    return sample();
   }
   function lift(dt: number): NonNullable<DriveSample['lift']> {
     if (!held && degrees === 0 && target > 0) {
@@ -708,8 +890,9 @@ export function createSpatialPhysics(
     armReactions: () => manipulator?.reactions() ?? [],
     releaseIfSeparated: () => manipulator?.releaseIfSeparated() ?? false,
     setLift(angle: number) {
-      if (model !== 'ev3' || !Number.isFinite(angle) || angle < 0 || angle > EV3_PARK)
+      if (!equipped || !Number.isFinite(angle) || angle < 0 || angle > EV3_PARK)
         throw Error('Для мотора A задайте угол от 0 до 105°.');
+      if (angle !== target) rackStall = undefined;
       target = angle;
     },
     sweepUpperServo(from: number, to: number, seconds: number) {
@@ -785,14 +968,14 @@ export function createSpatialPhysics(
       const n = Math.max(precise ? 4 : 2, Math.min(32, Math.ceil((speed * tick) / 0.004)));
       const dt = tick / n;
       for (let i = 0; i < n; i++) {
-        const fork = model === 'ev3' ? lift(dt) : undefined;
+        const fork = rack ? moveRack(dt) : equipped ? lift(dt) : undefined;
         if (!arm) actuate(left, right, dt);
-        held?.joint.limit(4, dt);
+        held?.joint.limit(held.force ?? 4, dt);
         manipulator?.limit(hand?.force ?? 0, dt);
         // A slow encoder approach is often below Cannon's wake speed.
         // Keep only cargo touching a driven chassis awake. Otherwise it
         // becomes an immovable obstacle in the last millimetres of a push.
-        if (!arm && (left || right))
+        if (!arm && (left || right || (rack && liftRate)))
           for (const c of engine.contacts) {
             if (!c.enabled) continue;
             const load = c.bi === chassis ? c.bj : c.bj === chassis ? c.bi : undefined;

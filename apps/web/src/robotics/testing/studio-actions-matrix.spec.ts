@@ -284,6 +284,81 @@ for (const cpp of [true, false]) {
       }
     }
   });
+  it.each(['user', 'round', 'ev3'])(
+    'builds a load interlock from the %s touch menu in ' + mode,
+    (model) => {
+      // No rangefinder is needed to choose a condition on an equipped rover.
+      const h = {
+        ...tt,
+        tt: model === 'user',
+        ev3: model === 'ev3',
+        lift: model !== 'ev3',
+        ports: [],
+      };
+      const cards = shortCommands(h, cpp).map(([text]) => text);
+      const select = (code: string, label: string) => {
+        const arg = commandArguments(h, code).find((arg) => arg.choices?.name === 'Условие')!;
+        const option = arg.choices!.options.find(([, name]) => name === label)![0];
+        return code.slice(0, arg.index) + option + code.slice(arg.index + arg.value.length);
+      };
+      const stop = cards.find((text) => text.startsWith('if ') && text.includes('stuck()'))!;
+      const drive = cards.find((text) => text.startsWith('if ') && text.includes('key('))!;
+      const loaded = select(drive, 'Груз поднят без перегрузки');
+      const limit = select(stop, 'Груз тяжелее, г');
+      const mass = commandArguments(h, limit).find((arg) => arg.value === '100')!;
+      expect(argumentRule(limit, mass.index)).toMatchObject({ label: 'Масса груза, г', min: 0 });
+      const edited =
+        limit.slice(0, mass.index) + '75' + limit.slice(mass.index + mass.value.length);
+      expect(select(edited, 'Груз тяжелее, г')).toBe(edited);
+      const angle = select(stop, h.ev3 ? 'Угол меньше, °' : 'Ход меньше, мм');
+      expect(argumentRule(angle, angle.indexOf('60'))).toEqual(numberRule('lift'));
+      expect(select(edited, 'Перегрузка')).toBe(stop);
+
+      const wheel = {
+        turns: 0,
+        rpm: 0,
+        torqueNm: 0,
+        powerW: 0,
+        slipping: false,
+        workJ: 0,
+        utilization: 0,
+        derated: false,
+        stalled: false,
+      };
+      function rpm(card: string, grams: number, blocked = false, degrees = 70) {
+        let text = '',
+          caret = 0;
+        for (const command of [
+          card,
+          ...(card === loaded ? [] : [line('drive(40)')]),
+          line('wait(1)'),
+        ]) {
+          ({ text, caret } = insertStudioCommand(text, cpp, command, caret, caret));
+        }
+        const lift = { degrees, target: 70, loadKg: grams / 1000, blocked, torqueNm: 0 };
+        const runner = createLessonMachine(parseStudioText(text, cpp), {
+          input: { keys: new Set<string>() },
+          rpm: 160,
+          mark: () => false,
+          reflection: () => 0,
+          distance: () => 0,
+          lift: () => {},
+          drive: () => ({ left: wheel, right: wheel, lift }),
+        });
+        return runner.step(0).leftRpm;
+      }
+      expect(rpm(stop, 60)).toBe(64);
+      expect(rpm(stop, 400, true)).toBe(0);
+      expect(rpm(edited, 75)).toBe(64);
+      expect(rpm(edited, 76)).toBe(0);
+      expect(rpm(select(stop, 'Нет груза'), 0)).toBe(0);
+      expect(rpm(angle, 60, false, 55)).toBe(0);
+      expect(rpm(loaded, 60)).toBe(64);
+      expect(rpm(loaded, 0)).toBe(0);
+      expect(rpm(loaded, 400, true)).toBe(0);
+      expect(rpm(loaded, 60, false, 15)).toBe(0);
+    },
+  );
   it('rejects loop controls outside a loop even in an untaken branch in ' + mode, () => {
     const text = cpp ? 'if (false) {break;}' : 'if False:\n    break';
     expect(() => execute(parseStudioText(text, cpp), tt)).toThrow(/цикл|Повторить/);

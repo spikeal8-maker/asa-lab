@@ -19,10 +19,15 @@ export function driveLayout(id: StudioRoverPreset, settings?: StudioRoverSetting
 // Studio's original single axle CAD does not know the ASA drive kit. Keep
 // the user's caster choice in the document for a reversible conversion.
 export function platformSettings(settings?: StudioRoverSettings) {
-  if (!settings?.parts?.drivePack) return settings;
+  if (!settings?.parts?.drivePack && !settings?.liftKit) return settings;
   const parts = { ...settings.parts };
-  delete parts.drivePack;
-  return { ...settings, parts: { ...parts, caster: null, casterRiser: null } };
+  // The rack replaces the front pusher. Restore the original arm on removal.
+  if (settings.liftKit) parts.servo = null;
+  if (parts.drivePack) {
+    delete parts.drivePack;
+    parts.caster = parts.casterRiser = null;
+  }
+  return { ...settings, parts };
 }
 
 export const driveComponent = (slot: string) =>

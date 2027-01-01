@@ -1,3 +1,4 @@
+import { warehouseParts, liftTravel } from '@asa-lab/robotics/document';
 import * as THREE from 'three';
 import * as studio from './assets/studio-constructor/native.js';
 import type { StudioRoverSettings } from './studio-rover';
@@ -111,17 +112,34 @@ function fittingMass(fitting: Fitting, deck: number) {
 
 // The native catalogue includes factory fasteners only. Keep the inspector and
 // the dynamics on the same mass centre even before the meshes are available.
-export function roverBalance(config: studio.RoverConfig, items: readonly Fitting[] = []) {
+export function roverBalance(
+  config: studio.RoverConfig,
+  items: readonly Fitting[] = [],
+  lift?: 'user' | 'round',
+) {
   const original = studio.getRobotStability(config) as Stability;
   const plate = original.parts.find((part) => part.slot === 'chassis');
   const key = config.parts.chassis;
   const thickness = key && studio.PART_CATALOG[key]?.height;
-  if (!items.length || !plate || !thickness) return { stability: original, fittings: [] };
+  if ((!items.length && !lift) || !plate || !thickness)
+    return { stability: original, fittings: [] };
   const deck = plate.y + thickness / 2;
   const fittings = items.map((item) => fittingMass(item, deck));
   const center = { ...original.center };
   let totalMass = original.totalMass;
-  for (const fitting of fittings) {
+  const wheels = (original.contacts as readonly { slot: string; x: number; z: number }[]).filter(
+    (p) => p.slot === 'wheelLeft' || p.slot === 'wheelRight',
+  );
+  const added =
+    lift && wheels.length === 2
+      ? warehouseParts(lift, !!config.parts.topPlate).map((p) => ({
+          x: (wheels[0]!.x + wheels[1]!.x) / 2 - p.y,
+          z: (wheels[0]!.z + wheels[1]!.z) / 2 - p.x,
+          y: p.z + (p.moving ? liftTravel(105) : 0),
+          mass: p.mass,
+        }))
+      : [];
+  for (const fitting of [...fittings, ...added]) {
     totalMass += fitting.mass;
     for (const dim of ['x', 'y', 'z'] as const)
       center[dim] += ((fitting[dim] - center[dim]) * fitting.mass) / totalMass;

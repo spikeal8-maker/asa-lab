@@ -1,5 +1,6 @@
 import { MANIPULATOR_LIMITS } from './studio-arm-model.js';
 import type * as Scratch from 'scratch-blocks';
+import { ROBOTICS_BODY_LIMITS } from '@asa-lab/robotics/world-document';
 import { lessonKeys, studioSteps, isStudioStep } from '@asa-lab/robotics/document';
 // The robot_* types, field names and DO inputs are Studio's simple drive vocabulary.
 export const choices = [
@@ -24,7 +25,7 @@ export const choices = [
   ['robot_wheels', 'Скорость колёс', 'Движение'],
   ['robot_motor_stop', 'Остановка', 'Движение'],
   ['lesson_servo', 'Толкатель TT', 'Движение'],
-  ['lesson_lift', 'Подъёмник EV3', 'Движение'],
+  ['lesson_lift', 'Подъёмник', 'Движение'],
   ['studio_if_distance', 'Если расстояние', 'Датчики'],
   ['studio_if_mark', 'Если S3 над разметкой', 'Датчики'],
   ['asa_serial_print', 'Вывести на монитор', 'Датчики'],
@@ -59,8 +60,8 @@ export const choices = [
   ['lesson_pin_mode', 'Настроить вывод', 'Движение'],
   ['lesson_pin_write', 'Записать на вывод', 'Движение'],
   ['lesson_line', 'Линия', 'Датчики'],
-  ['lesson_lift_angle', 'Угол подъёмника', 'Датчики'],
-  ['lesson_lift_load', 'Груз на вилке', 'Датчики'],
+  ['lesson_lift_angle', 'Положение подъёмника', 'Датчики'],
+  ['lesson_lift_load', 'Масса груза', 'Датчики'],
   ['lesson_lift_blocked', 'Перегрузка подъёмника', 'Датчики'],
   ['lesson_motor_angle', 'Угол мотора', 'Датчики'],
   ['lesson_motor_power', 'Мощность на валу', 'Датчики'],
@@ -363,10 +364,12 @@ export interface Hardware {
   axes: number;
   ports?: readonly number[] | undefined;
   pusher?: boolean;
+  lift?: boolean;
 }
 export function availableCommands({
   arm,
   ev3,
+  lift,
   tt,
   lineCount,
   rear,
@@ -382,9 +385,9 @@ export function availableCommands({
       (type !== 'lesson_color' || (arm && colorSensor)) &&
       (type !== 'lesson_distance' || !arm || distanceSensor) &&
       (type !== 'lesson_range' || (!arm && !ev3)) &&
-      (!type.startsWith('lesson_servo') || tt) &&
+      (!type.startsWith('lesson_servo') || (tt && !lift)) &&
       (!(type.startsWith('lesson_pin_') || type === 'lesson_pulse') || (!arm && !ev3)) &&
-      (!type.startsWith('lesson_lift') || ev3) &&
+      (!type.startsWith('lesson_lift') || (!arm && (ev3 || lift))) &&
       (type !== 'studio_if_mark' || ev3) &&
       (type !== 'asa_serial_print' || (hasSerial && tt)) &&
       (type !== 'lesson_write' || !tt || !hasSerial) &&
@@ -429,7 +432,7 @@ export function numberRule(command: string, option?: string): NumberRule | undef
       return { label: 'Толкатель, °', min: 0, max: 180 };
     case 'lift':
     case 'lesson_lift':
-      return { label: 'Подъёмник, °', min: 0, max: 105 };
+      return { label: 'Положение подъёмника', min: 0, max: 105 };
     case 'wheel':
     case 'lesson_wheel':
       return { label: 'Угол колеса, °', min: -36000, max: 36000 };
@@ -467,7 +470,11 @@ export function numberRule(command: string, option?: string): NumberRule | undef
   }
 }
 export function argumentRule(code: string, index: number) {
-  const call = /(\w+)\((?:(-?\d+(?:\.\d+)?), )?$/.exec(code.slice(0, index));
+  const prefix = code.slice(0, index);
+  if (prefix.endsWith('load() > '))
+    return { label: 'Масса груза, г', min: 0, max: ROBOTICS_BODY_LIMITS.massKg.max * 1000 };
+  if (/height\(\) (?:<|>=) $/.test(prefix)) return numberRule('lift');
+  const call = /(\w+)\((?:(-?\d+(?:\.\d+)?), )?$/.exec(prefix);
   return call ? numberRule(call[1]!, call[2]) : undefined;
 }
 const keyLabels: Record<string, string> = {
@@ -502,22 +509,42 @@ export function commandArguments(h: Hardware, code: string): Argument[] {
   const note = /^(?:# |\/\/ )/.exec(code);
   if (note) return [{ index: note[0].length, value: code.slice(note[0].length), text: true }];
   const args: Argument[] = [];
-  const condition = /^if (?:\()?((?:dist\(\d*\) < -?\d+(?:\.\d+)?)|(?:key\("\w+"\)))/.exec(code);
-  const port = (h.ports ?? [1])[0];
-  if (condition && (h.arm ? h.distanceSensor : port !== undefined)) {
-    const current = condition[1]!;
-    const distance = 'dist(' + (h.arm || h.ev3 ? '' : port) + ') < 20';
-    args.push({
-      value: current,
-      index: code.indexOf(current),
-      choices: {
-        name: 'Условие',
-        options: [
-          [current.startsWith('key') ? current : 'key("up")', 'Клавиша нажата'],
-          [current.startsWith('dist') ? current : distance, 'Расстояние меньше, см'],
+  // Keep the selected condition in the dropdown when a threshold changes.
+  const header = /^if (?:\((.+)\) \{|(.+):)/.exec(code);
+  const current = header?.[1] ?? header?.[2];
+  if (current) {
+    const lift = !h.arm && (h.ev3 || h.lift);
+    const options: [string, string][] = [];
+    if (code.includes('else')) {
+      options.push([current.startsWith('key') ? current : 'key("up")', 'Клавиша нажата']);
+      const port = (h.ports ?? [1])[0];
+      if (h.arm ? h.distanceSensor : port !== undefined) {
+        const distance = 'dist(' + (h.arm || h.ev3 ? '' : port) + ') < 20';
+        options.push([current.startsWith('dist') ? current : distance, 'Расстояние меньше, см']);
+      }
+      if (lift) {
+        const loaded = header?.[1]
+          ? 'load() > 0 && !stuck() && height() >= 60'
+          : 'load() > 0 and not stuck() and height() >= 60';
+        options.push([current.startsWith('load') ? current : loaded, 'Груз поднят без перегрузки']);
+      }
+    } else if (lift) {
+      options.push(
+        ['stuck()', 'Перегрузка'],
+        [current.startsWith('load() >') ? current : 'load() > 100', 'Груз тяжелее, г'],
+        [header?.[1] ? '!load()' : 'not load()', 'Нет груза'],
+        [
+          current.startsWith('height') ? current : 'height() < 60',
+          h.ev3 ? 'Угол меньше, °' : 'Ход меньше, мм',
         ],
-      },
-    });
+      );
+    }
+    if (options.length > 1)
+      args.push({
+        value: current,
+        index: code.indexOf(current),
+        choices: { name: 'Условие', options },
+      });
   }
 
   for (const m of code.matchAll(/"([^"]*)"|-?\b\d+(?:\.\d+)?\b/g)) {
@@ -594,6 +621,11 @@ export function hardwareChoices(h: Hardware, code: string, index: number) {
       return;
   }
 }
+export function liftHint(ev3: boolean | undefined) {
+  return ev3
+    ? 'Вилка EV3 · 0° опустить и отпустить, 70° перевозить, 105° поднять до упора.'
+    : 'Опустите захват до 0 мм. Подъедьте так, чтобы груз шириной 40 мм оказался между губками. Поднимите на 70 мм. Для укладки задайте 0 мм. Губки откроются на опоре.';
+}
 export function shortCommands(h: Hardware, cpp: boolean) {
   const list: [string, string][] = [];
   const add = (code: string, label: string) => list.push([code + (cpp ? ';' : ''), label]);
@@ -607,15 +639,21 @@ export function shortCommands(h: Hardware, cpp: boolean) {
     add('stop(1)', 'Остановить один мотор · 1 левый, 2 правый');
     add('power(35)', 'Мощность мотора для команды wheel · %');
     add('wheel(1, 360)', 'Повернуть колесо на угол · 1 левое, 2 правое, минус назад');
-    if (h.tt && h.pusher !== false) {
+    if (h.tt && !h.lift && h.pusher !== false) {
       add('push(90)', 'Толкатель · °');
       read('push_pos()', 'Угол толкателя · °');
     }
+    if (h.ev3 || h.lift) {
+      add('lift(0)', liftHint(h.ev3));
+      read('height()', h.ev3 ? 'Угол подъёмника · °' : 'Ход захвата · мм');
+      read('load()', 'Масса груза · г');
+      read('stuck()', 'Перегрузка подъёмника');
+      list.push([
+        cpp ? 'if (stuck()) {\n  stop();\n  return;\n}' : 'if stuck():\n    stop()\n    return',
+        'Остановить моторы и выйти, если выполнено условие. Проверьте перегрузку, массу или положение подъёмника.',
+      ]);
+    }
     if (h.ev3) {
-      add('lift(105)', 'Подъёмник EV3 · °');
-      read('height()', 'Угол подъёмника · °');
-      read('load()', 'Нагрузка · г');
-      read('stuck()', 'Перегрузка');
       read('mark()', 'Метка под S3');
       read('color()', 'Цвет под S3');
     }
@@ -679,7 +717,9 @@ export function shortCommands(h: Hardware, cpp: boolean) {
       : 'if key("up"):\n    ' + onKey + '\nelse:\n    ' + action2,
     h.arm
       ? 'Выполнить при условии · иначе'
-      : 'Удерживайте ↑ на клавиатуре или пульте, чтобы ехать. Отпустите для остановки.',
+      : h.ev3 || h.lift
+        ? 'Ехать, если условие выполнено. Для перевозки выберите «Груз поднят без перегрузки». Затем добавьте ожидание и остановку.'
+        : 'Удерживайте ↑ на клавиатуре или пульте, чтобы ехать. Отпустите для остановки.',
   ]);
   list.push([
     !h.arm
@@ -831,7 +871,9 @@ export const blockHints: Partial<Record<Command, string>> = {
   lesson_abs: 'Расстояние от числа до нуля, всегда положительное или ноль.',
   lesson_int: 'Отбрасывает дробную часть числа.',
   lesson_random: 'Случайное целое число, включая обе границы.',
-  lesson_lift: 'Перемещает вилку EV3 на заданный угол от 0° до 105°.',
+  lesson_lift_angle: 'На EV3 это угол вилки в градусах, на TT и N20 ход захвата в миллиметрах.',
+  lesson_lift_load: 'Масса груза в граммах. При перегрузке груз может остаться на поле.',
+  lesson_lift_blocked: 'Если подъёмник перегружен, остановите моторы и опустите груз.',
   lesson_joint_set: 'Установите нужный угол выбранного сустава манипулятора.',
   lesson_gripper: 'Раскрытие захвата от 0 % (закрыт) до 100 % (открыт).',
 };

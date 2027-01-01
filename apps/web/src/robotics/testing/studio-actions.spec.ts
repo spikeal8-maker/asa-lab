@@ -29,7 +29,8 @@ import {
 import { studioArmConfig } from '../studio-arm-config';
 import { readArmSensor } from '../studio-arm-sensors';
 import { sensorBlocks } from '../studio-sensor-blocks';
-import { connectedPorts, sampleInstrument } from '../studio-simple';
+import { createCopy, standardAssembly, updateRover } from '../studio-garage';
+import { connectedPorts, liftAvailable, pusherAvailable, sampleInstrument } from '../studio-simple';
 
 type Block = ReturnType<typeof createStudioBlockWorkspace>['blocks']['blocks'][number];
 const sensors = {
@@ -107,6 +108,86 @@ describe('Studio simple palette', () => {
       expect(sim.step(0.02)).toMatchObject({ leftRpm: 0, rightRpm: 0 });
     }
   });
+  it.each(['user', 'round', 'ev3'] as const)(
+    'uses the installed lift on the saved %s without borrowing EV3 sensors',
+    (selected) => {
+      const base = toRoboticsWebProject(createStudioRoboticsProject());
+      const defaultAssembly = { ...base.studioAssembly!, selected };
+      const installed =
+        selected === 'ev3'
+          ? defaultAssembly
+          : updateRover(createCopy(defaultAssembly, 'Погрузчик', selected, false), selected, {
+              ...defaultAssembly.rovers?.[selected],
+              liftKit: 'gripper',
+            });
+      const saved = parseRoboticsProject(
+        JSON.parse(
+          JSON.stringify({
+            ...base,
+            studioAssembly: installed,
+            world: { ...base.world, robot: studioRobotGeometry(installed) },
+          }),
+        ),
+      );
+      if (!saved.ok) throw Error(saved.message);
+      const { studioAssembly: assembly, world } = saved.project;
+      const state = createRoboticsWorldState(world);
+      const live = { assembly, world, state, distance: measureRoboticsDistance(world, state.pose) };
+      const h = {
+        ...wheels,
+        tt: selected === 'user',
+        ev3: selected === 'ev3',
+        lift: liftAvailable(assembly),
+        pusher: pusherAvailable(live),
+      };
+      expect(h.lift).toBe(true);
+      expect(h.pusher).toBe(false);
+      expect(simplePalette(h, 'Движение').flat()).not.toContain('lesson_servo');
+      expect(simplePalette(h, 'Движение').flat()).toContain('lesson_lift');
+      const readings = simplePalette(h, 'Датчики').flat();
+      expect(readings).toEqual(
+        expect.arrayContaining(['lesson_lift_angle', 'lesson_lift_load', 'lesson_lift_blocked']),
+      );
+      expect(readings.includes('lesson_ev3_color')).toBe(h.ev3);
+      expect(sampleInstrument(live, 'lesson_lift_angle', () => '', 0)).toBe(
+        selected === 'ev3' ? '105°' : '105 мм',
+      );
+      expect(sampleInstrument(live, 'lesson_lift_load', () => '', 0)).toBe('0 г');
+      expect(sampleInstrument(live, 'lesson_lift_blocked', () => '', 0)).toBe('Нет');
+      for (const cpp of [true, false]) {
+        const keys = shortCommands(h, cpp)
+          .map(([code]) => code)
+          .join(' ');
+        expect(keys).toContain('lift(0)');
+        expect(keys).not.toContain('push(');
+        expect(keys).toContain('show(load())');
+        expect(keys).toContain('show(height())');
+        expect(keys).toContain('show(stuck())');
+        expect(keys.includes('show(mark())')).toBe(h.ev3);
+      }
+      const switched = standardAssembly(assembly!);
+      if (selected === 'ev3') expect(liftAvailable(switched)).toBe(true);
+      else {
+        expect(liftAvailable(switched)).toBe(false);
+        expect(
+          sampleInstrument({ ...live, assembly: switched }, 'lesson_lift_angle', () => '', 0),
+        ).toBe('Подъёмник не установлен');
+      }
+      const bare = { ...h, lift: false, ev3: false };
+      for (const category of ['Движение', 'Датчики'] as const)
+        expect(
+          simplePalette(bare, category)
+            .flat()
+            .some((type) => type.startsWith('lesson_lift')),
+        ).toBe(false);
+      for (const cpp of [true, false])
+        expect(
+          shortCommands(bare, cpp)
+            .map(([code]) => code)
+            .join(' '),
+        ).not.toMatch(/\b(?:lift|load|height|stuck)\(/);
+    },
+  );
   it('only offers connected hardware while keeping numeric arguments editable', () => {
     const h = { ...wheels, ports: [2, 4], rear: 1 };
     const options = (code: string) =>

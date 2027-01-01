@@ -208,6 +208,7 @@ export interface StudioRoverSettings {
   readonly explode?: number;
   readonly lineSensorCount?: number;
   readonly servoAngle?: number;
+  readonly liftKit?: 'gripper';
   readonly servoLevel?: 'lower' | 'upper';
   readonly lineSensorLayout?: 'terrain' | 'front' | 'inset' | 'narrow' | 'wide';
   readonly roundLineLayout?: 'terrain' | 'front' | 'wide' | 'near';
@@ -423,6 +424,7 @@ function parseFasteners(id: StudioRoverPreset, value: unknown): StudioFastener[]
 }
 function parseStudioRover(id: StudioRoverPreset, value: unknown): StudioRoverSettings {
   const layouts = {
+    liftKit: ['gripper'],
     servoLevel: ['upper', 'lower'],
     lineSensorLayout: ['terrain', 'front', 'inset', 'narrow', 'wide'],
     roundLineLayout: ['terrain', 'front', 'wide', 'near'],

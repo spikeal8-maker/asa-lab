@@ -50,62 +50,73 @@ const forwardCm = (result: ReturnType<typeof run>) =>
   100 * (result.state.pose.yMeters - start.yMeters);
 
 describe('One program clock and motor model per Studio run', () => {
-  it.each(models)('uses the original timed example to travel 50 cm on %s', (selected) => {
-    const workspace = exampleWorkspace(forward, selected);
-    const source = generateStudioSimple(workspace, false);
-    const cppSource = generateStudioSimple(workspace, true);
-    // No saved blocks to help the text parser. Keep the two v29 durations
-    // independent of the simulator's actual velocity and final position.
-    if (selected === 'user') expect(source).toContain('wait(2.7914826680777445)');
-    if (selected === 'round') expect(source).toContain('wait(2.9130409523831964)');
-    for (const physics of ['spatial', 'dynamic'] as const) {
-      const traces = modes.map((mode) => {
-        const program =
-          mode === 'blocks'
-            ? { mode, workspace, source: '' }
-            : mode === 'cpp'
-              ? { mode, cppSource, source: '' }
-              : { mode, source };
-        const p = project(selected, { active: true, ...program }, physics);
-        expect(isMechanical(p)).toBe(true);
-        const runner = createMechanicalSession(p);
-        const trace = [0, 50_000, 800_000, 2_000_000, 3_100_000, 5_000_000].map((t) => runner(t));
-        const last = trace.at(-1)!;
-        expect(last.finished).toBe(true);
-        expect(last.state.haltReason).toBeFalsy();
-        expect(Math.abs(forwardCm(last) - 50)).toBeLessThan(physics === 'spatial' ? 0.25 : 1);
-        expect(Math.abs(last.state.pose.xMeters - start.xMeters)).toBeLessThan(0.002);
-        for (const wheel of [last.state.drive?.left, last.state.drive?.right])
-          expect(Math.abs(wheel!.rpm)).toBeLessThanOrEqual(0.1);
-        expect(run(p)).toEqual(last);
-        return trace.map(({ state: s }) => [s.atMicroseconds, s.pose, s.drive]);
-      });
-      expect(traces[1]).toEqual(traces[0]);
-      expect(traces[2]).toEqual(traces[0]);
-    }
-  });
-  it.each(models)('uses encoders for a hand-written 50 cm move on %s', (selected) => {
-    const source = 'power(35)\ngo(50)\nstop()';
-    const workspace = parseStudioText(source, false);
-    const results = modes.map((mode) =>
-      createMechanicalSession(
-        project(selected, {
-          mode,
-          active: true,
-          workspace,
-          source,
-          cppSource: 'power(35); go(50); stop();',
-        }),
-      )(12_000_000),
+  // Both 50 cm cases run three editors on a shared CI worker. Its timeout
+  // is independent of the 5 s timed trace and the 12 s encoder deadline.
+  const threeEditorTimeoutMs = 20_000;
+  describe.each(['spatial', 'dynamic'] as const)('50 cm in %s', (physics) => {
+    it.each(models)(
+      'uses the original timed example to travel 50 cm on %s',
+      (selected) => {
+        const workspace = exampleWorkspace(forward, selected);
+        const source = generateStudioSimple(workspace, false);
+        const cppSource = generateStudioSimple(workspace, true);
+        // No saved blocks to help the text parser. Keep the two v29 durations
+        // independent of the simulator's actual velocity and final position.
+        if (selected === 'user') expect(source).toContain('wait(2.7914826680777445)');
+        if (selected === 'round') expect(source).toContain('wait(2.9130409523831964)');
+        const traces = modes.map((mode) => {
+          const program =
+            mode === 'blocks'
+              ? { mode, workspace, source: '' }
+              : mode === 'cpp'
+                ? { mode, cppSource, source: '' }
+                : { mode, source };
+          const p = project(selected, { active: true, ...program }, physics);
+          expect(isMechanical(p)).toBe(true);
+          const runner = createMechanicalSession(p);
+          const trace = [0, 50_000, 800_000, 2_000_000, 3_100_000, 5_000_000].map((t) => runner(t));
+          const last = trace.at(-1)!;
+          expect(last.finished).toBe(true);
+          expect(last.state.haltReason).toBeFalsy();
+          expect(Math.abs(forwardCm(last) - 50)).toBeLessThan(physics === 'spatial' ? 0.25 : 1);
+          expect(Math.abs(last.state.pose.xMeters - start.xMeters)).toBeLessThan(0.002);
+          for (const wheel of [last.state.drive?.left, last.state.drive?.right])
+            expect(Math.abs(wheel!.rpm)).toBeLessThanOrEqual(0.1);
+          expect(run(p)).toEqual(last);
+          return trace.map(({ state: s }) => [s.atMicroseconds, s.pose, s.drive]);
+        });
+        expect(traces[1]).toEqual(traces[0]);
+        expect(traces[2]).toEqual(traces[0]);
+      },
+      threeEditorTimeoutMs,
     );
-    for (const result of results) {
-      expect(result.finished).toBe(true);
-      expect(result.state.haltReason).toBeFalsy();
-      expect(Math.abs(forwardCm(result) - 50)).toBeLessThan(0.25);
-    }
-    expect(results[0].state.pose).toEqual(results[1].state.pose);
-    expect(results[0].state.pose).toEqual(results[2].state.pose);
   });
+  it.each(models)(
+    'uses encoders for a hand-written 50 cm move on %s',
+    (selected) => {
+      const source = 'power(35)\ngo(50)\nstop()';
+      const workspace = parseStudioText(source, false);
+      const results = modes.map((mode) =>
+        createMechanicalSession(
+          project(selected, {
+            mode,
+            active: true,
+            workspace,
+            source,
+            cppSource: 'power(35); go(50); stop();',
+          }),
+        )(12_000_000),
+      );
+      for (const result of results) {
+        expect(result.finished).toBe(true);
+        expect(result.state.haltReason).toBeFalsy();
+        expect(Math.abs(forwardCm(result) - 50)).toBeLessThan(0.25);
+      }
+      expect(results[0].state.pose).toEqual(results[1].state.pose);
+      expect(results[0].state.pose).toEqual(results[2].state.pose);
+    },
+    threeEditorTimeoutMs,
+  );
   it('keeps unplugged and disabled blocks inert, even in the forever stack', () => {
     const workspace = exampleWorkspace(forward, 'user');
     const p = project('user', { active: true, mode: 'blocks', source: 'drive(-35)', workspace });

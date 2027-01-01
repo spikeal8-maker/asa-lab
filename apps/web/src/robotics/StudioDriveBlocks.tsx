@@ -6,6 +6,7 @@ import {
   type NumberRule,
   keyLabel,
   blockHints,
+  liftHint,
   blockTemplate,
   choices,
   isValue,
@@ -268,10 +269,10 @@ function registerDriveBlocks() {
     ].map(([key, label]) => ({ ...motion('lesson_' + key, label!, []), style: 'control' })),
     reporter('millis', 'время, мс'),
     motion('lesson_servo', 'толкатель · угол %1 °', [numberSlot('ANGLE')]),
-    motion('lesson_lift', 'подъёмник A · угол %1 °', [numberSlot('ANGLE')]),
-    reporter('lift_angle', 'угол подъёмника A, °'),
-    reporter('lift_load', 'нагрузка A, г'),
-    reporter('lift_blocked', 'перегрузка A?'),
+    motion('lesson_lift', 'подъёмник до %1', [numberSlot('ANGLE')]),
+    reporter('lift_angle', 'положение подъёмника'),
+    reporter('lift_load', 'масса груза, г'),
+    reporter('lift_blocked', 'перегрузка подъёмника?'),
     reporter('motor_angle', 'угол %1 · °', [dropdown('MOTOR', motorSides)]),
     reporter('motor_power', 'мощность %1 · Вт', [dropdown('MOTOR', motorSides)]),
     reporter('motor_slip', 'буксует %1?', [dropdown('MOTOR', motorSides)]),
@@ -518,6 +519,21 @@ function adaptHardware(
   ev3?: boolean,
   rear = 0,
 ) {
+  if (block.type === 'lesson_lift' || block.type === 'lesson_lift_angle') {
+    // Change the visible label only. Module settings are shared by all
+    // workspaces, including a preview of a different robot.
+    const field = block.inputList[0]?.fieldRow[0];
+    const label =
+      block.type === 'lesson_lift'
+        ? ev3
+          ? 'вилка, °'
+          : 'захват, мм'
+        : ev3
+          ? 'угол вилки, °'
+          : 'ход захвата, мм';
+    if (field && !field.name && field.getText() !== label) field.setValue(label);
+    return;
+  }
   if (block.type === 'lesson_line' || block.type === 'lesson_reflectance') {
     const index = block.getField('INDEX');
     if (!(index instanceof Scratch.FieldDropdown)) return;
@@ -588,6 +604,7 @@ export const StudioDriveBlocks = forwardRef<
     readonly ping?: boolean;
     readonly readOnly: boolean;
     readonly ev3?: boolean | undefined;
+    readonly lift?: boolean;
     readonly hasSerial: boolean;
     readonly onHistory: (canUndo: boolean, canRedo: boolean) => void;
     readonly onChange: (value: StudioBlockWorkspace) => void;
@@ -610,6 +627,7 @@ export const StudioDriveBlocks = forwardRef<
     readOnly,
     onChange,
     ev3,
+    lift = false,
     hasSerial,
     onHistory,
   },
@@ -632,7 +650,7 @@ export const StudioDriveBlocks = forwardRef<
     nameKey = names.join(',');
   const [preferredName, preferName] = useState('');
   const defaultName = names.includes(preferredName) ? preferredName : (names[0] ?? 'a');
-  const hw = { axes, lineCount, ev3, rear, ports, names };
+  const hw = { axes, lineCount, ev3, lift, rear, ports, names };
   const hardware = useRef(hw);
   hardware.current = hw;
   function configureBlock(block: Scratch.Block) {
@@ -640,8 +658,13 @@ export const StudioDriveBlocks = forwardRef<
     adaptHardware(block, hw.axes, hw.lineCount, hw.ev3, hw.rear);
     const type = block.type;
     const label = choices.find(([id]) => id === type);
+    const disconnected = type.startsWith('lesson_lift') && !hw.ev3 && !hw.lift;
     const hint =
-      blockHints[type as Command] ??
+      (disconnected
+        ? 'Выберите EV3 или установите захват на TT или N20.'
+        : type === 'lesson_lift'
+          ? liftHint(hw.ev3)
+          : blockHints[type as Command]) ??
       (label
         ? label[1] +
           (isValue(label[0])
@@ -731,7 +754,20 @@ export const StudioDriveBlocks = forwardRef<
   const palette = (paletteOpen ?? localOpen) ? selected : null;
   const [notice, setNotice] = useState('');
   const groups = simplePalette(
-    { ports, arm, ev3, tt, ping, lineCount, rear, distanceSensor, colorSensor, hasSerial, axes },
+    {
+      ports,
+      arm,
+      ev3,
+      lift,
+      tt,
+      ping,
+      lineCount,
+      rear,
+      distanceSensor,
+      colorSensor,
+      hasSerial,
+      axes,
+    },
     selected,
   );
   const available = groups.flat();
@@ -1046,7 +1082,12 @@ export const StudioDriveBlocks = forwardRef<
   }, [readOnly]);
   useLayoutEffect(() => {
     workspace.current?.getAllBlocks(false).forEach(configureBlock);
-  }, [axes, lineCount, ev3, rear, portKey, nameKey]);
+  }, [axes, lineCount, ev3, lift, rear, portKey, nameKey]);
+  useLayoutEffect(() => {
+    // Drop a pending sensor insertion when switching to different hardware.
+    setPicking(undefined);
+    showTip(undefined);
+  }, [arm, ev3, lift, tt, lineCount, rear, portKey]);
 
   useLayoutEffect(() => {
     const board = workspace.current;
@@ -1108,6 +1149,7 @@ export const StudioDriveBlocks = forwardRef<
   }, [
     arm,
     ev3,
+    lift,
     hasSerial,
     palette,
     readOnly,

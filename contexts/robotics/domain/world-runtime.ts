@@ -84,8 +84,8 @@ export function createRoboticsRuntime(
           },
         }
       : {}),
-    ...(model === 'ev3' &&
-    (world.physicsProfile === 'rigid-body-2d-v1' || world.physicsProfile === 'rigid-body-3d-v1')
+    ...((model === 'ev3' && world.physicsProfile === 'rigid-body-2d-v1') ||
+    ((model === 'ev3' || assembly?.liftKit) && world.physicsProfile === 'rigid-body-3d-v1')
       ? { setLift: physics.setLift }
       : {}),
     sweepUpperServo(fromDegrees, toDegrees) {
