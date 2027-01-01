@@ -126,6 +126,17 @@ export function platformStandingsContract(fixture: ReturnType<typeof chessNetwor
       expect(current.self.honors).toContain('memory');
     }
 
+    await f.service.namePolicy(f.source, f.classroomId, true, 0);
+    await f.service.renamePlayer(last.source, 'memory', 'Память');
+    const [named, seen] = await Promise.all([board(last), board(absent)]);
+    expect(named.self).toMatchObject({ alias: 'Память', editable: true, custom: true });
+    expect(seen).toEqual(await board(absent));
+    expect(seen.leaders[0]).toMatchObject({ alias: 'Память', me: false });
+    await f.service.namePolicy(f.source, f.classroomId, false, 1);
+    const [hidden, fromPeer] = await Promise.all([board(last), board(absent)]);
+    expect(hidden.self).toMatchObject({ alias: last.alias, editable: false, custom: false });
+    expect(fromPeer.leaders[0]!.alias).toBe(last.alias);
+
     // A real account's name is available only in the owner's private view.
     await f.admin.query("UPDATE profiles SET display_name='Private teacher' WHERE account_id=$1", [
       f.identity['account_id'],

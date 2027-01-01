@@ -11,11 +11,11 @@ type Reader = {
   timer: GameTimer;
   result?: unknown;
 };
-type Group = { readers: Reader[]; done: Promise<void> };
+type Group = { readers: Reader[]; done: Promise<void>; join: (next: Reader) => boolean };
 type Execute = (
   timer: GameTimer,
   slot: GameSlot,
-  batch?: (client: pg.PoolClient) => Promise<void>,
+  selectBatch: () => ((client: pg.PoolClient) => Promise<void>) | undefined,
 ) => Promise<unknown>;
 
 const collecting = new WeakMap<pg.Pool, Map<string, Group>>();
@@ -87,8 +87,8 @@ async function calculate(client: pg.PoolClient, board: Board, readers: Reader[])
   }
 }
 
-// Collect only while awaiting ranking admission. No timer, completed cache
-// or stale read joining a query whose database snapshot has already begun.
+// Collect during admission, checkout and setup, never after authentication
+// starts. No artificial delay or reuse of a completed response.
 export async function platformRead(
   pool: pg.Pool,
   capacity: ReturnType<typeof networkCapacity>,
@@ -104,30 +104,47 @@ export async function platformRead(
   const timer = new GameTimer('standings', true);
   const reader: Reader = { source, consume, timer };
   let group = groups.get(key);
-  if (group) {
+  if (group?.join(reader)) {
     timer.shared = true;
     group.readers.push(reader);
     if (group.readers.length === MAX_VIEWERS) groups.delete(key);
   } else {
     const readers = [reader];
+    let held: GameSlot | undefined;
+    const join = (next: Reader) => {
+      if (timer.phase === 'ranking') return true;
+      if (
+        (timer.phase !== 'pool' && timer.phase !== 'setup') ||
+        !held?.tryJoin?.(source.kind + ':' + next.source.sessionHash)
+      )
+        return false;
+      next.timer.enter(timer.phase);
+      timer.followers!.push(next.timer);
+      return true;
+    };
     const close = () => {
       if (groups.get(key)?.readers === readers) groups.delete(key);
     };
     const done = capacity.ranking
       .run(async () => {
-        close();
         timer.followers = readers.slice(1).map((r) => r.timer);
         timer.enter('slot');
         const sessions = readers.map((r) => source.kind + ':' + r.source.sessionHash);
         await capacity.all.run(
           async (slot) => {
-            if (readers.length === 1) reader.result = await execute(timer, slot);
-            else await execute(timer, slot, (client) => calculate(client, board, readers));
+            held = slot;
+            const single = await execute(timer, slot, () => {
+              close();
+              return readers.length === 1
+                ? undefined
+                : (client) => calculate(client, board, readers);
+            });
+            if (readers.length === 1) reader.result = single;
           },
           sessions,
           true,
         );
-      })
+      }, key)
       .catch((error: unknown) => {
         if (timer.failedAt)
           for (const other of readers.slice(1)) other.timer.failedAt = timer.failedAt;
@@ -137,7 +154,7 @@ export async function platformRead(
         close();
         delete timer.followers;
       });
-    group = { readers, done };
+    group = { readers, done, join };
     groups.set(key, group);
   }
   try {

@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { expect, it, vi } from 'vitest';
 import type { GameObservation } from '../infrastructure/game-observation.js';
-import { GameReadBudget } from '../infrastructure/network-capacity.js';
+import { GameReadBudget, GameSlots } from '../infrastructure/network-capacity.js';
 import {
   PgChessNetworkRepository,
   type ChessNetworkSource,
@@ -16,6 +16,7 @@ function setup() {
   const groups: { game: string; size: number; days: number; kind: Kind; hashes: string[] }[] = [];
   const statements: string[] = [];
   const release = vi.fn();
+  const onSetup = vi.fn(async () => {});
   const onAuth = vi.fn(async () => {});
   const onCalculate = vi.fn(async () => {});
   const connect = vi.fn(async () => {
@@ -24,7 +25,10 @@ function setup() {
       release,
       async query(sql: string, args: unknown[] = []) {
         statements.push(sql);
-        if (sql.startsWith('BEGIN')) return { command: 'BEGIN' };
+        if (sql.startsWith('BEGIN')) {
+          await onSetup();
+          return { command: 'BEGIN' };
+        }
         if (sql === 'COMMIT' || sql === 'ROLLBACK') return { command: sql };
         if (sql.includes('games.authenticate')) {
           const input = args[1] as string | string[];
@@ -88,6 +92,7 @@ function setup() {
     events,
     release,
     onAuth,
+    onSetup,
     onCalculate,
   };
 }
@@ -149,6 +154,72 @@ it('keeps distinct pools, source kinds, games, sizes and periods separate', asyn
     expect(first.groups).toContainEqual({ game, size, days, kind, hashes: ['x' + i, 'y' + i] });
   });
   expect(other.groups.map((group) => group.hashes)).toEqual([['a', 'b']]);
+});
+
+it('can join at BEGIN only when the arriving session is free, and releases every claim', async () => {
+  const { read, repo, source, groups, onSetup } = setup();
+  let unblock!: () => void;
+  let entered!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const setupGate = new Promise<void>((resolve) => {
+    unblock = resolve;
+  });
+  onSetup.mockImplementationOnce(async () => {
+    entered();
+    await setupGate;
+  });
+  const first = read('x');
+  await ready;
+  const joined = read('y');
+  const move = vi.fn(async () => {});
+  const command = repo.transaction(source('y'), move);
+  let release!: () => void;
+  let locked!: () => void;
+  const lock = new Promise<void>((resolve) => {
+    locked = resolve;
+  });
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const holding = repo.transaction(source('z'), async () => {
+    locked();
+    await wait;
+  });
+  await lock;
+  const separate = read('z');
+  try {
+    expect(move).not.toHaveBeenCalled();
+    unblock();
+    expect(await Promise.all([first, joined])).toEqual([board('x'), board('y')]);
+    await command;
+    expect(move).toHaveBeenCalledOnce();
+    expect(groups.map((g) => g.hashes)).toEqual([['x', 'y']]);
+  } finally {
+    release();
+    unblock();
+  }
+  await holding;
+  expect(await separate).toEqual(board('z'));
+});
+
+it('never takes a late session away from a queued move on a saturated pool', async () => {
+  const slots = new GameSlots(2);
+  let move!: Promise<void>;
+  await slots.run(
+    async (slot) => {
+      await slots.run(async () => {
+        move = slots.run(async () => {}, 'player');
+        expect(slot.tryJoin?.('player')).toBe(false);
+        expect(slot.tryJoin?.('free')).toBe(true);
+      }, 'foreground');
+      await move;
+    },
+    ['reader'],
+    true,
+  );
+  await expect(slots.run(async () => 1, 'free')).resolves.toBe(1);
 });
 
 it('closes before authentication and holds every participating session against commands', async () => {

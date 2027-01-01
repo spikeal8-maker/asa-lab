@@ -10,13 +10,17 @@ DECLARE seats uuid[]; seat uuid; classroom uuid; access_row jsonb;
 BEGIN
  p_player:=games.canonical(p_player);
  IF p_player IS NULL OR p_game IS NULL OR p_game NOT IN ('chess','checkers','schulte','memory') THEN RETURN false; END IF;
- seats:=ARRAY(SELECT games.pupil_seats(p_player));
- IF cardinality(seats)<>1 THEN
-   RETURN games.chess_scope_allowed(games.access_for(p_game,p_player),'platform');
+ -- An authenticated seat identifies the lock target, never the permission.
+ -- Verify the entire current set after taking the lock in either path.
+ IF current_setting('app.games_source_kind',true)='student_seat' AND games.actor_id()=p_player THEN
+   seats:=ARRAY[NULLIF(current_setting('app.games_source_id',true),'')::uuid];
+ ELSE
+   seats:=ARRAY(SELECT games.pupil_seats(p_player));
+   IF cardinality(seats)<>1 THEN
+     RETURN games.chess_scope_allowed(games.access_for(p_game,p_player),'platform');
+   END IF;
  END IF;
  seat:=seats[1];
- IF current_setting('app.games_source_kind',true)='student_seat' AND games.actor_id()=p_player
-    AND current_setting('app.games_source_id',true) IS DISTINCT FROM seat::text THEN RETURN false; END IF;
  SELECT c.id INTO classroom FROM public.classrooms c JOIN public.classroom_student_seats s
    ON s.classroom_id=c.id AND s.tenant_id=c.tenant_id
    WHERE s.id=seat AND c.status='active' FOR SHARE OF c;
@@ -42,6 +46,28 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION games.standings_allowed(text,uuid) FROM PUBLIC,asalab_app;
 
+-- Resolve the pupil's seats just once for profile, nickname and editability
+-- (0353, 0358). Accounts and multi-seat aliases retain their original selection.
+CREATE FUNCTION games.standings_card(p_player uuid,p_game text,p_own boolean) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE seats uuid[]:=ARRAY(SELECT games.pupil_seats(p_player)); card jsonb;
+BEGIN
+ IF cardinality(seats)=1 THEN
+   SELECT jsonb_build_object('alias',coalesce(n.nickname,p.alias),'custom',n.nickname IS NOT NULL,
+     'avatarOnly',n.nickname IS NULL,'seed',seat.id,'face',seat.avatar_key)
+     || CASE WHEN p_own THEN jsonb_build_object('editable',perm.enabled IS TRUE) ELSE '{}'::jsonb END
+   INTO card FROM public.classroom_student_seats seat
+   JOIN games.players p ON p.id=p_player
+   LEFT JOIN games.nick_permissions perm ON perm.classroom_id=seat.classroom_id
+   LEFT JOIN games.nicknames n ON n.player_id=p.id AND n.game=p_game AND perm.enabled IS TRUE
+   WHERE seat.id=seats[1];
+   IF card IS NOT NULL THEN RETURN card; END IF;
+ END IF;
+ RETURN games.profile_face(p_player,p_game)||
+   CASE WHEN p_own THEN jsonb_build_object('editable',games.can_name(p_player)) ELSE '{}'::jsonb END;
+END $$;
+REVOKE ALL ON FUNCTION games.standings_card(uuid,text,boolean) FROM PUBLIC,asalab_app;
+
 CREATE FUNCTION games.platform_honors(p_awards jsonb,p_visible text[]) RETURNS jsonb
 LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
  SELECT coalesce(jsonb_agg(badge ORDER BY i),'[]'::jsonb)
@@ -61,7 +87,7 @@ DECLARE
  candidate record; ladder text; sport text; place_no int; remaining int;
  eligibility jsonb:='{}'; allowed boolean; awards jsonb:='{}'; decorated jsonb;
  places jsonb:='{}'; top_ids uuid[]:='{}'; faces jsonb[]; peer_id uuid;
- leaders jsonb; own jsonb; personal int; recent bigint; badges jsonb; own_wins bigint;
+ public_leaders jsonb:='[]'; leaders jsonb; own jsonb; personal int; recent bigint; badges jsonb; own_wins bigint;
 BEGIN
  IF n IS NULL OR n NOT BETWEEN 1 AND 64 OR array_ndims(p_hashes)<>1
     OR array_lower(p_hashes,1)<>1 OR array_dims(p_hashes) IS DISTINCT FROM array_dims(p_expected)
@@ -148,11 +174,19 @@ BEGIN
        END IF;
        IF place_no<=10 THEN
          top_ids:=array_append(top_ids,candidate.id);
-         faces[place_no]:=games.profile_face(candidate.id,base_game);
+         faces[place_no]:=games.standings_card(candidate.id,base_game,false);
        END IF;
      END IF;
    END LOOP;
  END IF;
+
+ -- The common case sees every discipline. Build its public rows once.
+ -- No source binding, private field or viewer-specific mask is stored here.
+ FOR j IN 1..cardinality(top_ids) LOOP
+   peer_id:=top_ids[j];
+   public_leaders:=public_leaders||jsonb_build_array((places->(peer_id::text))||jsonb_build_object(
+     'me',false,'honors',coalesce(awards->(peer_id::text),'[]'::jsonb)));
+ END LOOP;
 
  FOR i IN 1..n LOOP
    pos:=i;
@@ -166,8 +200,8 @@ BEGIN
        visible:=array_append(visible,sport);
      END IF;
    END LOOP;
-   own:=games.profile_face(actor,base_game)||jsonb_build_object(
-       'editable',games.can_name(actor),'me',true,'wins',0,'games',0,
+   own:=games.standings_card(actor,base_game,true)||jsonb_build_object(
+       'me',true,'wins',0,'games',0,
        'honors',games.platform_honors(awards->(actor::text),visible))
        ||coalesce(places->(actor::text),'{}'::jsonb);
    personal:=NULL; recent:=NULL; badges:=NULL; own_wins:=NULL;
@@ -183,13 +217,20 @@ BEGIN
        FROM games.bot_wins WHERE game=base_game AND player_id IN(SELECT games.lineage(actor))
        AND played_at>=since_time AND 'platform'=ANY(circles);
    END IF;
-   leaders:='[]';
-   FOR j IN 1..cardinality(top_ids) LOOP
-     peer_id:=top_ids[j];
-     leaders:=leaders||jsonb_build_array(CASE WHEN peer_id=actor THEN own ELSE
-       (places->(peer_id::text))||jsonb_build_object(
-         'me',false,'honors',games.platform_honors(awards->(peer_id::text),visible)) END);
-   END LOOP;
+   IF sports <@ visible THEN
+     leaders:=public_leaders;
+     IF (own->>'rank')::int BETWEEN 1 AND 10 THEN
+       leaders:=jsonb_set(leaders,ARRAY[((own->>'rank')::int-1)::text],own,false);
+     END IF;
+   ELSE
+     leaders:='[]';
+     FOR j IN 1..cardinality(top_ids) LOOP
+       peer_id:=top_ids[j];
+       leaders:=leaders||jsonb_build_array(CASE WHEN peer_id=actor THEN own ELSE
+         (places->(peer_id::text))||jsonb_build_object(
+           'me',false,'honors',games.platform_honors(awards->(peer_id::text),visible)) END);
+     END LOOP;
+   END IF;
    data:=jsonb_build_object('self',own,'leaders',leaders,'personal',personal,'recent',recent,'badges',badges,'wins',own_wins);
    -- Send public profiles (including potentially large inline avatars)
    -- only once. The caller never uses a private self as another viewer's card.

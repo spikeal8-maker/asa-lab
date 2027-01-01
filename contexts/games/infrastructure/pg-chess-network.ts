@@ -123,23 +123,23 @@ export class PgChessNetworkRepository {
       source,
       { game, size, days },
       consume,
-      (timer, slot, batch) =>
-        this.execute(
+      (timer, slot, selectBatch) =>
+        this.execute<unknown>(
           source,
-          batch
-            ? { batch }
-            : async (tx) => {
-                consume(tx.actorId);
-                return tx.query('SELECT games.champions($1,$2,$3,$4) data', [
-                  game,
-                  'platform',
-                  size,
-                  days,
-                ]);
-              },
+          async (tx) => {
+            consume(tx.actorId);
+            return tx.query('SELECT games.champions($1,$2,$3,$4) data', [
+              game,
+              'platform',
+              size,
+              days,
+            ]);
+          },
           true,
           timer,
           slot,
+          undefined,
+          selectBatch,
         ),
       checkedNetworkResult,
     );
@@ -231,13 +231,12 @@ export class PgChessNetworkRepository {
   }
   private async execute<T>(
     source: ChessNetworkSource,
-    operation:
-      | ((tx: ChessNetworkTransaction) => Promise<T>)
-      | { batch: (client: pg.PoolClient) => Promise<T> },
+    operation: (tx: ChessNetworkTransaction) => Promise<T>,
     ranking: boolean,
     timer: GameTimer,
     slot: GameSlot,
     closePair?: () => void,
+    selectBatch?: () => ((client: pg.PoolClient) => Promise<T>) | undefined,
   ) {
     timer.enter('pool');
     const lease = slot.inbox;
@@ -262,8 +261,9 @@ export class PgChessNetworkRepository {
       timer.enter('auth');
       timer.queries++;
       let result: T;
-      if (typeof operation !== 'function') {
-        result = await operation.batch(client);
+      const batch = selectBatch?.();
+      if (batch) {
+        result = await batch(client);
       } else {
         const authenticated = await client.query<{
           data: { playerId: string; sourceId: string } | null;

@@ -32,7 +32,7 @@ export function busy(reason: 'queue_full' | 'slot_timeout' | 'statement_timeout'
 // An offer lasts only until the synchronous grant below. No idle connection
 // or transaction is retained in the queue, including when a waiter expires.
 type Checkout = { client: pg.PoolClient; acquiredAt: number; transactions: number };
-export type GameSlot = { inbox?: Checkout };
+export type GameSlot = { inbox?: Checkout; tryJoin?: (key: string) => boolean };
 
 const NORMAL_BATCH = 4;
 const NORMAL_WINDOW_MS = 250;
@@ -129,9 +129,31 @@ export class GameSlots {
     inbox = false,
   ): Promise<T> {
     const slot = await this.enter(session, background, inbox);
+    // A standings reader may arrive during checkout or BEGIN. It may
+    // join only if its session can be claimed synchronously on this slot.
+    const extra: string[] = [];
+    if (Array.isArray(session)) {
+      slot.tryJoin = (key) => {
+        if (this.sessions.has(key)) return false;
+        // A foreground move queued on a saturated pool already has priority.
+        for (const waiter of this.waiting) {
+          if (
+            !waiter.background &&
+            (waiter.session === key ||
+              (Array.isArray(waiter.session) && waiter.session.includes(key)))
+          )
+            return false;
+        }
+        this.sessions.add(key);
+        extra.push(key);
+        return true;
+      };
+    }
     try {
       return await operation(slot);
     } finally {
+      delete slot.tryJoin;
+      for (const key of extra) this.sessions.delete(key);
       if (this.rotating === slot) this.rotating = undefined;
       if (typeof session === 'string') this.sessions.delete(session);
       else if (session) for (const key of session) this.sessions.delete(key);
