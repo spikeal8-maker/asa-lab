@@ -7,7 +7,7 @@ import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { assertTarget, client, origin, runtime } from './client.mjs';
 import { prepareCourse } from './learning.mjs';
 import { prepareMemoryClass } from './games.mjs';
-import { shardIds } from './plan.mjs';
+import { describe, shardIds } from './plan.mjs';
 
 export function isolated(e) {
   if (
@@ -126,6 +126,8 @@ export async function host(p, sourceSha, web = false) {
     const dir = mkdtempSync(join(tmpdir(), 'c3000-'));
     const save = (file, data) =>
       writeFileSync(join(dir, file), JSON.stringify(data), { mode: 0o600, flag: 'wx' });
+    const epoch = Date.now() + 1000 * (describe(p).warmupSeconds + 300);
+    for (const packet of packets) packet.epoch = epoch;
     if (web) save('browser.json', { ...packets[0].fixtures[0], runId });
     else for (const packet of packets) save('worker-' + packet.shard + '.json', packet);
     lag.enable();

@@ -3,7 +3,8 @@ on:
   push:
     branches: ['perf/optimization-c3000-classroom-events']
     paths:
-      - 'tools/capacity/c3000/**'
+      - 'tools/capacity/c3000/*.mjs'
+      - 'tools/capacity/c3000/*.sh'
       - '.github/workflows/c3000-events.yml'
   workflow_dispatch:
 permissions:
@@ -11,7 +12,7 @@ permissions:
 jobs:
   contracts-and-smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 22
     env:
       NX_SKIP_NX_CACHE: 'true'
     steps:
@@ -31,3 +32,10 @@ jobs:
       - run: pnpm exec nx build api --skip-nx-cache
       - name: Six synthetic participants in a fresh local API
         run: bash tools/capacity/c3000/lab.sh smoke
+
+      - name: 30 memory players, two partitions and one shared leaderboard
+        run: bash tools/capacity/c3000/lab.sh tournament
+      - run: pnpm exec nx build web --skip-nx-cache
+      - run: pnpm exec playwright install chromium
+      - name: Check one memory player through the actual UI on a separate fresh database
+        run: bash tools/capacity/c3000/lab.sh browser-smoke

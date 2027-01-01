@@ -5,6 +5,7 @@ import { record } from './stats.mjs';
 export const origin = 'http://127.0.0.1:4612';
 export async function assertTarget(runId) {
   if (!/^[a-f0-9-]{36}$/.test(runId)) throw Error('invalid-run');
+  const start = Date.now();
   const response = await fetch(origin + '/health/live', {
     redirect: 'error',
     signal: AbortSignal.timeout(3500),
@@ -12,6 +13,16 @@ export async function assertTarget(runId) {
   await response.arrayBuffer();
   if (!response.ok || response.headers.get('x-c3000-run') !== runId)
     throw Error('missing-lab-marker');
+  const end = Date.now();
+  const clock = Number(response.headers.get('x-c3000-clock'));
+  if (
+    !Number.isSafeInteger(clock) ||
+    clock < start - 150 ||
+    clock > end + 150 ||
+    end - start > 1000
+  )
+    throw Error('synchronise-lab-clocks');
+  return { rtt: end - start, offset: Math.round(clock - (start + end) / 2) };
 }
 export function client(runtime, label) {
   const jar = new FixtureCookieJar();

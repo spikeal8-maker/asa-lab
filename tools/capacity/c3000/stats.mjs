@@ -155,7 +155,8 @@ export function merge(reports) {
     writeErrors,
     failures,
     exceeded,
-    generators: reports.map(({ shard, lagP99Ms, peakInFlight, rssMaxBytes }) => ({
+    generators: reports.map(({ shard, lagP99Ms, peakInFlight, rssMaxBytes, clock }) => ({
+      clock,
       shard,
       lagP99Ms,
       peakInFlight,

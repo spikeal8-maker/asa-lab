@@ -3,8 +3,8 @@
 set -euo pipefail
 umask 077
 case "${1:-}" in
-  smoke|host) ;;
-  *) echo 'Use smoke or host with explicit arguments' >&2; exit 1 ;;
+  smoke|tournament|browser-smoke|host) ;;
+  *) echo 'Choose smoke, tournament, browser-smoke or host' >&2; exit 1 ;;
 esac
 test -f apps/api/dist/app.factory.js
 test -z "$(git status --porcelain --untracked-files=no)"

@@ -39,7 +39,7 @@ export async function worker(packet, epoch, source) {
   const lead = describe(p).warmupSeconds * 1000;
   if (!Number.isSafeInteger(epoch) || epoch < Date.now() + lead || epoch > Date.now() + 86400000)
     throw Error('choose-a-later-start-with-warmup');
-  await assertTarget(runId);
+  const clock = await assertTarget(runId);
   const r = runtime(runId);
   const lag = monitorEventLoopDelay({ resolution: 20 });
   lag.enable();
@@ -132,6 +132,7 @@ export async function worker(packet, epoch, source) {
     planHash,
     shard,
     actors,
+    clock,
     book: r.book,
     peakInFlight: r.peakInFlight,
     rssMaxBytes,

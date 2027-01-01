@@ -1,5 +1,5 @@
-import { parseArgs } from 'node:util';
-import { execFileSync } from 'node:child_process';
+import { parseArgs, promisify } from 'node:util';
+import { execFileSync, execFile } from 'node:child_process';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { plan, describe, scenarios } from './plan.mjs';
@@ -19,8 +19,14 @@ function source() {
 async function main() {
   const [cmd, ...args] = process.argv.slice(2);
   if (cmd === 'worker') {
-    if (args.length !== 3 || !args[1].endsWith('Z')) throw Error('worker-needs-packet-utc-output');
-    const result = await worker(read(args[0]), Date.parse(args[1]), source());
+    if (args.length !== 3 || (args[1] !== 'auto' && !args[1].endsWith('Z')))
+      throw Error('worker-needs-packet-utc-output');
+    const packet = read(args[0]);
+    const result = await worker(
+      packet,
+      args[1] === 'auto' ? packet.epoch : Date.parse(args[1]),
+      source(),
+    );
     save(args[2], result);
     const failures = result.actors.filter((a) => a.error);
     print({ shard: result.shard, failed: failures.length, firstError: failures[0]?.error });
@@ -58,12 +64,35 @@ async function main() {
     print(rows);
     return;
   }
-  if (cmd === 'smoke') {
+  if (cmd === 'browser-smoke') {
+    if (args.length) throw Error('browser-smoke-takes-no-arguments');
+    const lab = await host(plan({ users: 1, mix: 'games' }), source(), true);
+    const packet = join(lab.dir, 'browser.json');
+    try {
+      const child = await promisify(execFile)(
+        process.execPath,
+        ['tools/capacity/c3000/browser.mjs', packet],
+        { env: { ...process.env, ASA_C3000_BROWSER: 'isolated' }, timeout: 90000 },
+      ).catch((e) => {
+        const line = e.stderr?.split('\n').find((row) => row.startsWith('{"ok":false'));
+        if (line) console.error(line);
+        throw Error('browser-smoke-failed');
+      });
+      print(JSON.parse(child.stdout));
+    } finally {
+      await lab.stop();
+      rmSync(packet, { force: true });
+    }
+    return;
+  }
+  if (cmd === 'smoke' || cmd === 'tournament') {
+    const tournament = cmd === 'tournament';
     if (args.length) throw Error('smoke-takes-no-arguments');
     const p = plan({
-      users: 6,
-      mix: 'smoke',
-      seconds: 20,
+      users: tournament ? 30 : 6,
+      mix: tournament ? 'games' : 'smoke',
+      shards: tournament ? 2 : 1,
+      seconds: tournament ? 60 : 20,
       arrival: 'burst',
       admission: 'fresh',
       pace: 'sync',
@@ -71,13 +100,20 @@ async function main() {
     const sha = source();
     const lab = await host(p, sha);
     try {
-      const report = merge([await worker(lab.packets[0], Date.now() + 2500, sha)]);
+      const epoch = Date.now() + 3500;
+      const reports = await Promise.all(lab.packets.map((packet) => worker(packet, epoch, sha)));
+      const report = merge(reports);
       print(report);
-      if (report.complete !== 6 || report.ticks !== 6 || report.identities !== 6)
+      if (
+        report.complete !== p.config.users ||
+        report.ticks !== p.config.users ||
+        report.identities !== p.config.users
+      )
         process.exitCode = 2;
     } finally {
       await lab.stop();
-      rmSync(join(lab.dir, 'worker-0.json'), { force: true });
+      for (const packet of lab.packets)
+        rmSync(join(lab.dir, 'worker-' + packet.shard + '.json'), { force: true });
     }
     return;
   }
@@ -96,10 +132,10 @@ async function main() {
   const lab = await host(p, source(), values.web);
   console.log('ready ' + lab.dir);
   console.log('UTC ' + new Date().toISOString());
-  console.log(
-    'Example common start (UTC) ' +
-      new Date(Date.now() + 1000 * (describe(p).warmupSeconds + 300)).toISOString(),
-  );
+  console.log('Common start (UTC) ' + new Date(lab.packets[0].epoch).toISOString());
+  if (!values.web)
+    for (const { shard } of lab.packets)
+      console.log('bash tools/capacity/c3000/generator.sh ' + lab.dir + ' ' + shard);
   await new Promise((resolve) => {
     process.once('SIGINT', resolve);
     process.once('SIGTERM', resolve);
