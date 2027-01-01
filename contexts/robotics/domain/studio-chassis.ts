@@ -4,6 +4,7 @@ import { createStudioAxle, type StudioChassis, type WheelSample } from './studio
 import { assemblyInertia, chassisFrameHeight, type DriveAssembly } from './studio-dynamics.js';
 import { usesAssemblyMass } from './world-document.js';
 import { roadFrame } from './world-terrain.js';
+import { warehouseParts, liftTravel, openGap } from './studio-warehouse-lift.js';
 import { forkPad, forkPivot } from './studio-fork.js';
 import { fieldSurface, type RoboticsWorldV3Document } from './world-document.js';
 
@@ -206,7 +207,10 @@ export function buildDrive(
     const c = assembly.caster;
     caster = add(new Sphere(c.radius), c.x, c.y, c.z + c.radius);
     const top = assembly.elements.find((p) => p.surface)?.z ?? halfZ;
-    if (top > c.z + c.radius)
+    if (
+      top > c.z + c.radius &&
+      !assembly.elements.some((e) => e.slot === 'caster' && e.contacts?.length)
+    )
       box(c.x, c.y, (top + c.z + c.radius) / 2, 0.014, 0.014, top - c.z - c.radius);
   } else if (!assembly) {
     caster = add(new Sphere(casterRadius), -casterX, 0, casterRadius);
@@ -229,7 +233,21 @@ export function buildDrive(
       }
     }
   }
-  function updateFork(degrees: number, body = chassis) {
+  const carriage = assembly?.liftKit
+    ? warehouseParts(assembly.model)
+        .filter((part) => part.moving)
+        .map((part) => {
+          const index = chassis.shapes.length;
+          const shape = box(part.x, part.y, part.z, part.length, part.width, part.height);
+          if (part.side) shape.collisionFilterGroup = FORK_GROUP;
+          return { index, part };
+        })
+    : [];
+  function updateFork(degrees: number, body = chassis, gap = openGap) {
+    for (const { index, part } of carriage) {
+      const cross = part.side ? (part.side * (gap + part.width)) / 2 : part.y;
+      body.shapeOffsets[index]!.copy(local(part.x, cross, part.z + liftTravel(degrees)));
+    }
     const q = pitch((-degrees * Math.PI) / 180);
     for (const part of fork) {
       body.shapeOffsets[part.index]!.copy(
@@ -237,7 +255,7 @@ export function buildDrive(
       );
       q.mult(part.turn, body.shapeOrientations[part.index]!);
     }
-    if (fork.length) {
+    if (fork.length || carriage.length) {
       body.updateBoundingRadius();
       body.aabbNeedsUpdate = true;
     }
@@ -512,6 +530,7 @@ export function buildDrive(
     actuate,
     observe,
     updateFork,
+    carriageShapes: new Set(carriage.map((c) => chassis.shapes[c.index]!)),
     halfZ,
     treads,
     radial,

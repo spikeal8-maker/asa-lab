@@ -334,3 +334,5 @@ export function upgradeRoboticsProjectToV3(project: RoboticsProject): RoboticsPr
   if (!parsed.ok) throw new Error(parsed.message);
   return parsed.project;
 }
+
+export { warehouseParts, liftTravel, openGap } from './studio-warehouse-lift.js';

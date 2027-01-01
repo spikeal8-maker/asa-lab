@@ -5,6 +5,7 @@ import {
   driveLayout,
   type AxleSamples,
 } from './studio-axles';
+import { poseWarehouseLift } from './studio-warehouse-lift';
 import { EV3_PARK_ANGLE } from './studio-ev3-preview';
 import { studioRobotGeometry, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { Group, InstancedMesh, Matrix4, Vector3 } from 'three';
@@ -22,7 +23,13 @@ const ev3ToField = new Matrix4().makeBasis(
   new Vector3(1, 0, 0),
 );
 const ev3Axle = new Vector3(0, 1, 0);
-type Spin = (left: number, right: number, lift?: number, samples?: AxleSamples) => void;
+type Spin = (
+  left: number,
+  right: number,
+  lift?: number,
+  samples?: AxleSamples,
+  gap?: number,
+) => void;
 interface Template {
   model: Group;
   release?: () => void;
@@ -127,7 +134,11 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
       },
       bind(instance) {
         const rotate = bindWheelPivots(instance);
-        return (left, right, _lift, samples) => rotate(left, right, samples);
+        const module = instance.getObjectByName('warehouse-lift');
+        return (left, right, lift, samples, gap) => {
+          rotate(left, right, samples);
+          if (module) poseWarehouseLift(module, lift, gap);
+        };
       },
     };
   }
@@ -183,6 +194,9 @@ function fitRover(instance: Group, assembly: StudioAssemblyDocument, robot: Robo
   for (const part of instance.children) {
     const slot = part.userData.slot;
     part.position.multiply(scale);
+    // The rack origin lies on the wheel axle. Only its mounting datum
+    // follows the resized carrier. Jaw opening and lift travel are in SI.
+    if (slot === 'warehouse-lift') continue;
     if (slot === 'wheelLeft' || slot === 'wheelRight') {
       const side = slot === 'wheelLeft' ? -1 : 1;
       part.position.x = instance.position.y + (side * robot.wheelTrackMeters) / 2;

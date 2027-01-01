@@ -1,6 +1,7 @@
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { attachWarehouseLift } from './studio-warehouse-lift';
 import { attachFittings, roverBalance, type Fitting } from './studio-fittings';
 import { disposeStudioModel } from './studio-model-resources';
 import * as studio from './assets/studio-constructor/native.js';
@@ -17,13 +18,17 @@ function configuration(id: StudioRoverPreset, settings?: StudioRoverSettings) {
   return studio.normalizeRobot({
     ...base,
     ...settings,
-    parts: { ...base.parts, ...settings?.parts },
+    parts: { ...base.parts, ...settings?.parts, ...(settings?.liftKit ? { servo: null } : {}) },
     placements: { ...settings?.placements },
   });
 }
 export function roverInspector(id: StudioRoverPreset, settings?: StudioRoverSettings) {
   const config = configuration(id, settings);
-  const { stability } = roverBalance(config, settings?.fittings);
+  const { stability } = roverBalance(
+    config,
+    settings?.fittings,
+    settings?.liftKit ? id : undefined,
+  );
   const slots = Object.entries(studio.SLOT_LABELS).map(([id, label]) => ({
     id,
     label,
@@ -211,6 +216,7 @@ async function assembled(id: StudioRoverPreset, settings?: StudioRoverSettings) 
   model.group.updateMatrixWorld(true);
   for (const [slot, part] of model.parts) batchPart(part, slot);
   attachFittings(model.group, model.parts, settings?.fittings ?? []);
+  if (settings?.liftKit) attachWarehouseLift(id, model.group, model.parts);
   return { model, config };
 }
 
@@ -260,7 +266,7 @@ export async function createStudioRover(
     attachFittings(model.group, model.parts, items);
     outlineFittings();
     previousFittings = key;
-    center = roverBalance(config, items).stability.center;
+    center = roverBalance(config, items, settings?.liftKit ? id : undefined).stability.center;
     updateGravity();
     return true;
   }
@@ -275,7 +281,11 @@ export async function createStudioRover(
     return { done: total - pending.length, total };
   }
   if (!progressive) addContours(Infinity);
-  const { stability } = roverBalance(config, settings?.fittings);
+  const { stability } = roverBalance(
+    config,
+    settings?.fittings,
+    settings?.liftKit ? id : undefined,
+  );
   let center = stability.center;
   const marker = model.group.getObjectByName('estimated-centre-of-mass');
   const projection = model.group.children.find(
