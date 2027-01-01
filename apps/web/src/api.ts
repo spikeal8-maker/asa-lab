@@ -756,6 +756,8 @@ export interface CatalogueEntry {
 
 export interface PublicKnowledgeItem {
   id: string;
+  cover?: string | null;
+  featured?: boolean;
   title: string;
   summary: string | null;
   authorName: string;

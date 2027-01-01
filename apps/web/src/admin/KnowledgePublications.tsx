@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { registerEditorLeaveGuard } from '../creator-portal/portal-navigation-guard';
+import { Editor } from './KnowledgeEditor';
+import { KnowledgeSettings } from './KnowledgeSettings';
+import { KnowledgeCover } from '../learning/KnowledgeCover';
 import { call } from '../api-call';
 import { CrmUserCardLauncher } from './CrmUserCard';
 import { KnowledgeReader } from '../components/SelfStudyCourses';
 import type { ReadingPreview } from '../learning/self-study';
 import { ArticleBody } from '../learning/knowledge-editorial';
-import { electronicsStory } from '../learning/electronics-story';
 import {
   actions,
   available,
@@ -15,6 +16,7 @@ import {
   desk,
   kinds,
   states,
+  type Access,
   type Action,
   type Detail,
   type Draft,
@@ -54,173 +56,16 @@ type Context = {
   back: () => void;
   done: (message: string, createdId?: string) => void;
 };
-function Editor({ initial, entry, back, done }: Context & { initial: Draft; entry?: Entry }) {
-  const [draft, setDraft] = useState(initial),
-    [preview, setPreview] = useState(false),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
-  const course = draft.kind === 'course';
-  const live = entry?.state === 'published';
-  const changed =
-    draft.title !== initial.title ||
-    draft.summary !== initial.summary ||
-    draft.body !== initial.body;
-  useEffect(() => {
-    if (!changed && !busy) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = true;
-    };
-    const unregister = registerEditorLeaveGuard({
-      needsSave: () => true,
-      request: (proceed) => {
-        if (!busy && window.confirm('Выйти без сохранения изменений?')) proceed();
-      },
-    });
-    window.addEventListener('beforeunload', warn);
-    return () => {
-      unregister();
-      window.removeEventListener('beforeunload', warn);
-    };
-  }, [changed, busy]);
-  return (
-    <form
-      className="kd-form"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (busy) return;
-        setBusy(true);
-        setError('');
-        const result = await command(course ? 'describe' : entry ? 'edit' : 'create', {
-          ...draft,
-          ...(entry ? { id: entry.id, revision: entry.revision } : {}),
-        });
-        setBusy(false);
-        if (result.ok)
-          done(
-            entry
-              ? course
-                ? decisions.describe
-                : decisions.edit
-              : 'Черновик сохранён. Проверьте текст перед публикацией.',
-            entry ? undefined : result.data.id,
-          );
-        else if (result.status === 403 || result.status === 401)
-          setError(
-            'Сохранить не удалось. Проверьте вход и права автора. Текст остался в форме, его можно скопировать.',
-          );
-        else setError(result.error.message);
-      }}
-    >
-      <div className="kd-bar">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            if (!changed || window.confirm('Выйти без сохранения изменений?')) back();
-          }}
-        >
-          ‹ Назад
-        </button>
-        <h2>
-          {kinds[draft.kind]} · {entry ? states[entry.state] : 'черновик'}
-        </h2>
-      </div>
-      {!entry && draft.kind === 'article' && (
-        <div className="kd-bar">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              if (!changed || window.confirm('Заменить текст шаблоном?'))
-                setDraft(electronicsStory);
-            }}
-          >
-            Вставить статью о схемах ASA Lab
-          </button>
-        </div>
-      )}
-      <label>
-        Заголовок
-        <input
-          required
-          minLength={3}
-          maxLength={180}
-          readOnly={busy}
-          value={draft.title}
-          onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-        />
-      </label>
-      <label>
-        Краткое описание
-        <textarea
-          maxLength={400}
-          rows={2}
-          readOnly={busy}
-          value={draft.summary}
-          onChange={(e) => setDraft({ ...draft, summary: e.target.value })}
-        />
-      </label>
-      {!course && (
-        <>
-          {' '}
-          <label>
-            Текст
-            <textarea
-              required
-              minLength={10}
-              maxLength={50000}
-              rows={13}
-              readOnly={busy}
-              value={draft.body}
-              onChange={(e) => setDraft({ ...draft, body: e.target.value })}
-            />
-          </label>
-          <small>
-            Начните подзаголовок с «## ». Для таблицы разделите ячейки знаком | с обоих краёв.
-            Ссылка пишется отдельной строкой в формате [Название](https://example.org).
-          </small>
-        </>
-      )}
-      {course && (
-        <p>
-          Здесь меняется только карточка этой версии в «Знаниях». Уроки и задания редактируются в
-          исходном курсе.
-        </p>
-      )}
-      <div className="kd-bar">
-        <button className="kd-primary" disabled={busy}>
-          {busy
-            ? 'Сохраняем…'
-            : live
-              ? 'Обновить публикацию'
-              : entry
-                ? 'Сохранить изменения'
-                : 'Сохранить черновик'}
-        </button>
-        <button type="button" aria-pressed={preview} onClick={() => setPreview(!preview)}>
-          {preview ? 'Закрыть просмотр' : 'Предпросмотр'}
-        </button>
-      </div>
-      {error && <p role="alert">{error}</p>}
-      {preview && (
-        <article className="kd-article">
-          <h2>{draft.title}</h2>
-          <p>{draft.summary}</p>
-          <ArticleBody body={draft.body} />
-        </article>
-      )}
-    </form>
-  );
-}
 function Review({
   entry,
   back,
   done,
   onAccessDenied,
   mine,
-  canWrite,
-}: Context & { entry: Entry; mine: boolean; canWrite: boolean }) {
+  access,
+}: Context & { entry: Entry; mine: boolean; access: Access | undefined }) {
+  const canWrite = !mine || !!(entry.kind === 'news' ? access?.canNews : access?.canWrite);
+  const low = mine && entry.kind === 'article' && access?.canPublishArticle === false;
   const [detail, setDetail] = useState<Detail>(),
     [error, setError] = useState(''),
     [editing, setEditing] = useState(false);
@@ -234,7 +79,7 @@ function Review({
     void desk<Detail>(mine ? 'own' : 'detail', { id: entry.id }).then((r) => {
       if (!active) return;
       if (!r.ok) {
-        if (r.status === 403) onAccessDenied();
+        if (r.status === 403 && !mine) onAccessDenied();
         else setError(r.error.message);
       } else if (r.data.revision !== entry.revision)
         setError('Данные изменились. Вернитесь в список и откройте публикацию заново.');
@@ -246,15 +91,18 @@ function Review({
   }, [entry, onAccessDenied, mine]);
   const mustExplain = action && ['hide', 'return', 'block', 'remove', 'dismiss'].includes(action);
   const course = entry.kind === 'course';
+  const restoreDraft = entry.privateDraft && (action === 'restore' || action === 'unblock');
   if (editing && detail)
     return (
       <Editor
+        access={access}
         entry={entry}
         initial={{
           kind: entry.kind,
           title: entry.title,
           summary: entry.summary ?? '',
           body: detail.body ?? '',
+          cover: detail.cover ?? '',
         }}
         back={() => setEditing(false)}
         done={done}
@@ -271,7 +119,7 @@ function Review({
           {kinds[entry.kind]} · {states[entry.state]} · {dateLabel(entry.date)}
         </span>
       </div>
-      <h2>{entry.title}</h2>
+      <h2>{entry.title || 'Без названия'}</h2>
       <p>{entry.summary}</p>
       {!mine && (
         <div className="kd-author">
@@ -314,7 +162,7 @@ function Review({
               </a>
             </p>
           )}
-          {mine && entry.state === 'published' && !entry.withdrawn && (
+          {(mine || !course) && entry.state === 'published' && !entry.withdrawn && (
             <a href={'/#/knowledge/' + (course ? '' : 'post-') + entry.id}>Открыть публикацию →</a>
           )}
           {!mine && course && !entry.withdrawn && (
@@ -339,6 +187,15 @@ function Review({
               </button>
               {failed && <span role="alert">Версия недоступна. Обновите список.</span>}
             </div>
+          )}
+          {low && (
+            <p className="kd-note">
+              Для публикации нужен общий рейтинг от {access.articleThreshold}. Последнее значение —{' '}
+              {access.rating}. При публикации рейтинг пересчитается.
+            </p>
+          )}
+          {mine && !canWrite && entry.kind === 'news' && (
+            <p>Писать новости могут администраторы и назначенные редакторы.</p>
           )}
           {canWrite &&
             !entry.withdrawn &&
@@ -389,13 +246,24 @@ function Review({
                   reason: reason.trim(),
                 });
                 setBusy(false);
-                if (r.ok) done(decisions[action]);
-                else if (r.status === 403) onAccessDenied();
-                else setError(r.error.message);
+                if (r.ok)
+                  done(
+                    restoreDraft ? 'Материал возвращён в черновики автора.' : decisions[action],
+                    !course && action === 'publish' ? entry.id : undefined,
+                  );
+                else if (r.status === 403 && !mine) onAccessDenied();
+                else if (r.status === 403) {
+                  choose(undefined);
+                  setError('Действие больше недоступно. Вернитесь к списку, чтобы обновить права.');
+                } else setError(r.error.message);
               }}
             >
               <strong>{actions[action]}</strong>
-              <span>{confirmation[action]}</span>
+              <span>
+                {restoreDraft
+                  ? 'Материал вернётся в личные черновики автора.'
+                  : confirmation[action]}
+              </span>
               {course && action === 'withdraw' && !entry.withdrawn && (
                 <span>
                   Доступ для преподавателей в библиотеке сохранится. Чтобы закрыть и его, выберите
@@ -443,6 +311,11 @@ function Review({
               Исправьте текст и сохраните черновик. Затем откройте его и нажмите «Опубликовать».
             </p>
           )}
+          {detail.cover && !detail.body?.includes('[[image:' + detail.cover + ']]') && (
+            <div className="kd-lead">
+              <KnowledgeCover kind={entry.kind} cover={detail.cover} large />
+            </div>
+          )}
           {detail.body && <ArticleBody body={detail.body} />}
           {!mine && (
             <section className="kd-history">
@@ -464,7 +337,8 @@ function Review({
   );
 }
 
-export function OwnPublications({ openId }: { openId?: string | undefined }) {
+type Launch = { openId?: string | undefined; create?: 'article' | 'news' | undefined };
+export function OwnPublications({ openId, create }: Launch) {
   const [denied, setDenied] = useState(false);
   if (denied)
     return (
@@ -472,20 +346,30 @@ export function OwnPublications({ openId }: { openId?: string | undefined }) {
         Публикации доступны из личного аккаунта. Выйдите из режима класса, чтобы создать статью.
       </p>
     );
-  return <KnowledgePublications mine openId={openId} onAccessDenied={() => setDenied(true)} />;
+  return (
+    <KnowledgePublications
+      mine
+      openId={openId}
+      create={create}
+      onAccessDenied={() => setDenied(true)}
+    />
+  );
 }
 export function KnowledgePublications({
   onAccessDenied,
   mine = false,
   openId,
-}: {
+  create,
+}: Launch & {
   onAccessDenied: () => void;
   mine?: boolean;
-  openId?: string | undefined;
 }) {
   const [target, setTarget] = useState(openId);
   const [more, setMore] = useState(false);
-  const [canWrite, setCanWrite] = useState(!mine);
+  const [access, setAccess] = useState<Access>();
+  const [settings, showSettings] = useState(false);
+  const [start, launch] = useState(create);
+  const canWrite = !mine || !!access?.canWrite;
   const [filter, setFilter] = useState('all'),
     [input, setInput] = useState(''),
     [search, setSearch] = useState(''),
@@ -497,11 +381,11 @@ export function KnowledgePublications({
     [notice, setNotice] = useState(''),
     [reload, setReload] = useState(0);
   useEffect(() => {
-    if (selected || draft) return;
+    if (selected || draft || settings) return;
     let active = true;
     setItems(undefined);
     setError('');
-    void desk<{ items: Entry[]; canWrite: boolean }>(mine ? 'mine' : 'desk', {
+    void desk<{ items: Entry[] } & Access>(mine ? 'mine' : 'desk', {
       filter: target ? 'all' : filter,
       search: target ? '' : search,
       skip: target ? '0' : String(skip),
@@ -510,7 +394,12 @@ export function KnowledgePublications({
       if (!active) return;
       if (r.ok) {
         setItems(r.data.items);
-        setCanWrite(!mine || r.data.canWrite);
+        setAccess(r.data);
+        if (start) {
+          launch(undefined);
+          if (start === 'article' ? r.data.canWrite : r.data.canNews) setDraft(empty(start));
+          else setNotice('Право на создание публикации изменилось. Обновите список.');
+        }
         if (target) {
           const item = r.data.items.find((value) => value.id === target);
           if (item) select(item);
@@ -523,7 +412,19 @@ export function KnowledgePublications({
     return () => {
       active = false;
     };
-  }, [filter, search, skip, selected, draft, reload, onAccessDenied, mine, target]);
+  }, [
+    filter,
+    search,
+    skip,
+    selected,
+    draft,
+    reload,
+    onAccessDenied,
+    mine,
+    target,
+    settings,
+    start,
+  ]);
   const back = () => {
     select(undefined);
     setDraft(undefined);
@@ -538,10 +439,12 @@ export function KnowledgePublications({
       setNotice(message);
       setSkip(0);
       if (
+        message === decisions.publish ||
+        message === decisions.withdraw ||
         draft ||
         (message === decisions.edit && selected?.state === 'revision' && selected.isAuthor)
       ) {
-        setFilter('draft');
+        setFilter(message === decisions.publish ? 'published' : 'draft');
         setInput('');
         setSearch('');
       }
@@ -549,7 +452,9 @@ export function KnowledgePublications({
   };
   return (
     <section className="kd-desk" aria-label="Управление знаниями">
-      {target ? (
+      {settings ? (
+        <KnowledgeSettings back={() => showSettings(false)} />
+      ) : target ? (
         error ? (
           <div role="alert">
             {error}
@@ -560,11 +465,15 @@ export function KnowledgePublications({
           <p role="status">Открываем публикацию…</p>
         )
       ) : draft ? (
-        <Editor initial={draft} {...context} />
+        <Editor access={access} initial={draft} {...context} />
       ) : selected ? (
         <>
-          {notice && <p role="status">{notice}</p>}
-          <Review canWrite={canWrite} mine={mine} entry={selected} {...context} />
+          {notice && (
+            <p className="kd-review-notice" role="status">
+              {notice}
+            </p>
+          )}
+          <Review access={access} mine={mine} entry={selected} {...context} />
         </>
       ) : (
         <>
@@ -575,10 +484,17 @@ export function KnowledgePublications({
                 Новая статья
               </button>
             )}
-            {!mine && <button onClick={() => setDraft(empty('news'))}>Добавить новость</button>}
+            {(!mine || access?.canNews) && (
+              <button onClick={() => setDraft(empty('news'))}>Добавить новость</button>
+            )}
+            {!mine && <button onClick={() => showSettings(true)}>Права публикации</button>}
           </div>
-          {mine && items && !canWrite && (
-            <p>Для создания статьи включите авторство в настройках аккаунта.</p>
+          {mine && items && !canWrite && <p>Для создания статьи войдите в личный аккаунт.</p>}
+          {mine && access?.canPublishArticle === false && (
+            <p className="kd-note">
+              Черновики доступны сразу. Для публикации статьи нужен общий рейтинг от{' '}
+              {access.articleThreshold}. Последнее значение — {access.rating}.
+            </p>
           )}
           <div className="kd-bar kd-tabs">
             {Object.entries(filters)
@@ -653,11 +569,12 @@ export function KnowledgePublications({
                 {items.slice(0, 20).map((item) => (
                   <li key={item.id}>
                     <button onClick={() => select(item)}>
+                      <KnowledgeCover kind={item.kind} cover={item.cover} circuit={item.circuit} />
                       <span>
                         <small>
                           {kinds[item.kind]} · {dateLabel(item.date)}
                         </small>
-                        <strong>{item.title}</strong>
+                        <strong>{item.title || 'Без названия'}</strong>
                         <span>{item.authorName}</span>
                       </span>
                       <span>

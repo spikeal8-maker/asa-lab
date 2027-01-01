@@ -48,6 +48,7 @@ import {
 import { createMutationSessionResolver, MutationAbuseProtection } from './abuse-protection.js';
 import { requestMutationAdmission } from './mutation-session-proof.js';
 import { registerLearningFileTransport } from './learning-file-transport.js';
+import { registerKnowledgeMediaTransport } from './knowledge-media.js';
 import { registerCadDraftTransport } from './cad-draft-transport.js';
 import { registerAiAttachmentTransport } from './ai-attachments/transport.js';
 import { assertTrustedProxyConfiguration } from './client-address.js';
@@ -76,8 +77,8 @@ const SECURITY_HEADERS = {
     "img-src 'self' data: blob:",
     // Lesson attachments use local object URLs for audio, video and the native PDF frame.
     "media-src 'self' blob:",
-    // Keep local PDF frames and restrict external lesson players to their embed paths.
-    "frame-src 'self' blob: https://rutube.ru/play/embed/ https://vkvideo.ru/video_ext.php",
+    // Keep local PDF frames and restrict external video players to their embed paths.
+    "frame-src 'self' blob: https://rutube.ru/play/embed/ https://vkvideo.ru/video_ext.php https://www.youtube-nocookie.com/embed/",
     "font-src 'self' data:",
     // Monaco and the browser-side electronics toolchain bootstrap their local
     // module workers from object URLs. These URLs contain bytes created by this
@@ -372,6 +373,7 @@ export async function createApiApp(
     registerCadDraftTransport(fastify);
     registerAiAttachmentTransport(fastify);
     registerLearningFileTransport(fastify);
+    registerKnowledgeMediaTransport(fastify);
     await fastify.register(fastifyCookie);
 
     fastify.addHook('onSend', async (request, reply, payload) => {
