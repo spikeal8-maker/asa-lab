@@ -3,6 +3,13 @@ import { makeInteractive } from './interactive-package';
 import { uploadKnowledgeMedia } from './knowledge-desk';
 import { StoryMedia } from './knowledge-composer-reader';
 import {
+  CalloutIcon,
+  callouts,
+  isCallout,
+  StoryCallout,
+  type CalloutKind,
+} from './knowledge-composer-callout';
+import {
   dropPosition,
   focusAt,
   selectionIn,
@@ -107,6 +114,8 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
   );
   const videoFile = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<Mark>();
+  const [choosing, setChoosing] = useState(false);
+  const chooseButton = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLFieldSetElement>(null);
   const selection = useRef(cursor(Infinity));
   const restore = useRef<Cursor>();
@@ -114,6 +123,12 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
   const redo = useRef<Snapshot[]>([]);
   const typing = useRef(0);
   const locked = disabled || !!uploading;
+  useLayoutEffect(() => {
+    if (choosing)
+      root.current
+        ?.querySelector<HTMLButtonElement>('.kc-callouts button')
+        ?.focus({ preventScroll: true });
+  }, [choosing]);
   const text = isText(row);
   const getField = (at: number) =>
     root.current?.querySelector<HTMLElement>('[data-row="' + at + '"] .kc-text');
@@ -136,6 +151,7 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
   }, [snapshot, locked]);
 
   function apply(next: Snapshot, where?: Cursor, mode: Edit = 'command') {
+    setChoosing(false);
     const serialized = printDocument(next.rows);
     if (mode !== 'history') {
       const now = Date.now();
@@ -169,6 +185,7 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
     apply(target, cursor(Infinity), 'history');
   }
   function select(at: number) {
+    setChoosing(false);
     if (at === index) return;
     typing.current = 0;
     selection.current = cursor();
@@ -207,6 +224,27 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
     if (!isText(row)) return insert(block(kind));
     splice(index, 1, [{ ...row, kind }], index, remember());
   }
+  function placeCallout(kind: CalloutKind) {
+    // The style selector formats an entire paragraph. The insertion palette
+    // instead wraps the selection or inserts at the caret like other media.
+    const range = remember();
+    if (isCallout(row.kind)) return style(kind);
+    if (!text || range.start === range.end) return insert(block(kind));
+    const before = writeInline(sliceRuns(row.value, 0, range.start));
+    const middle = writeInline(sliceRuns(row.value, range.start, range.end));
+    const after = writeInline(sliceRuns(row.value, range.end));
+    splice(
+      index,
+      1,
+      [
+        ...(before ? [{ ...row, value: before }] : []),
+        block(kind, middle),
+        ...(after ? [block('text', after)] : []),
+      ],
+      index + (before ? 1 : 0),
+      cursor(visible(middle).length),
+    );
+  }
   function format(mark: Mark) {
     if (!text) return;
     const range = remember();
@@ -228,6 +266,7 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
     splice(index, 1, [{ ...row, value }], index, range);
   }
   function openLink() {
+    setChoosing(false);
     if (!text) return;
     setVideo(null);
     setError('');
@@ -350,6 +389,7 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
     return true;
   }
   function showVideo(url = '') {
+    setChoosing(false);
     setError('');
     setLink(null);
     setVideo({ url, position: remember().end, replace: !!url });
@@ -597,6 +637,24 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
             ))}
             <button
               type="button"
+              ref={chooseButton}
+              aria-expanded={choosing}
+              title="Врезка"
+              aria-label="Врезка"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                remember();
+                setChoosing(!choosing);
+                setVideo(null);
+                setLink(null);
+                setError('');
+              }}
+            >
+              <CalloutIcon kind="tip" />
+              <span>Врезка</span>
+            </button>
+            <button
+              type="button"
               title="Таблица"
               aria-label="Таблица"
               onClick={() => insert(block('table', '|||\n|||\n|||'))}
@@ -617,6 +675,42 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
             </button>
           </div>
         </div>
+        {choosing && (
+          <div
+            className="kc-tools kc-callouts"
+            role="group"
+            aria-label="Виды врезок"
+            onBlur={(e) => {
+              if (
+                e.relatedTarget &&
+                !e.currentTarget.contains(e.relatedTarget) &&
+                e.relatedTarget !== chooseButton.current
+              )
+                setChoosing(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setChoosing(false);
+                chooseButton.current?.focus();
+              }
+            }}
+          >
+            {(Object.keys(callouts) as CalloutKind[]).map((kind) => (
+              <button
+                type="button"
+                key={kind}
+                aria-pressed={kind === row.kind}
+                data-callout={kind}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => placeCallout(kind)}
+              >
+                <CalloutIcon kind={kind} />
+                {callouts[kind]}
+              </button>
+            ))}
+          </div>
+        )}
         {video && (
           <div
             className="kc-video kc-link kc-tools"
@@ -636,14 +730,14 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
           >
             <label>
               YouTube, VK Видео или RUTUBE
-              <small>Выберите ролик с разрешённым встраиванием.</small>
+              <small>Вставьте ссылку на открытый ролик или код плеера VK Видео.</small>
               <input
                 autoFocus
                 aria-label="Ссылка на видео"
-                type="url"
+                type="text"
                 inputMode="url"
                 placeholder="https://…"
-                maxLength={2000}
+                maxLength={4096}
                 value={video.url}
                 onChange={(e) => {
                   setVideo({ ...video, url: e.target.value });
@@ -730,6 +824,24 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
       <div className="kc-sheet">
         {rows.map((entry, i) => {
           const media = entry.kind === 'media' && parseStoryMedia(entry.value);
+          const field = isText(entry) ? (
+            <TextField
+              style={entry.kind}
+              value={entry.value}
+              disabled={locked}
+              placeholder={
+                isCallout(entry.kind)
+                  ? 'Введите текст врезки…'
+                  : entry.kind !== 'text'
+                    ? styles[entry.kind]
+                    : i === 0
+                      ? 'Начните писать или добавьте изображение…'
+                      : 'Текст'
+              }
+              onInput={(next, at) => change(i, updateText(entry.value, next, at, pending))}
+              onSplit={() => split(i)}
+            />
+          ) : null;
           order = entry.kind === 'number' ? order + 1 : 0;
           return (
             <div
@@ -761,21 +873,10 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
                   •
                 </span>
               )}
-              {isText(entry) && (
-                <TextField
-                  style={entry.kind}
-                  value={entry.value}
-                  disabled={locked}
-                  placeholder={
-                    entry.kind !== 'text'
-                      ? styles[entry.kind]
-                      : i === 0
-                        ? 'Начните писать или добавьте изображение…'
-                        : 'Текст'
-                  }
-                  onInput={(next, at) => change(i, updateText(entry.value, next, at, pending))}
-                  onSplit={() => split(i)}
-                />
+              {isCallout(entry.kind) ? (
+                <StoryCallout kind={entry.kind}>{field}</StoryCallout>
+              ) : (
+                field
               )}
               {entry.kind === 'table' && (
                 <TableField value={entry.value} update={(next) => change(i, next)} />

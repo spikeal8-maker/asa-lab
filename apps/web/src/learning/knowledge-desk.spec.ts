@@ -206,7 +206,10 @@ it('loads bounded inline players without outbound navigation and retries a faile
   const first = frames[0]!;
   expect(first.title).toBe('YouTube · Дальномер');
   expect(first.getAttribute('referrerpolicy')).toBe('strict-origin');
-  expect(frames[1]!.getAttribute('referrerpolicy')).toBe('no-referrer');
+  expect(frames[1]!.getAttribute('referrerpolicy')).toBe('strict-origin');
+  await click('Перезагрузить плеер VK Видео');
+  expect(host.querySelectorAll('iframe')[1]).not.toBe(frames[1]);
+  expect(host.querySelectorAll('iframe')[1]?.src).toBe(frames[1]!.src);
   expect(first.getAttribute('loading')).toBe('lazy');
   expect(first.hasAttribute('allowfullscreen')).toBe(true);
   expect(first.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-presentation');
@@ -232,14 +235,21 @@ it('renders markup as text and accepts no arbitrary media or script links', asyn
   expect(host.textContent).toContain('<img src=x>');
 });
 it('reads a news page and submits a reason without an author identity', async () => {
-  const api = vi.spyOn(transport, 'call').mockResolvedValue({
-    ok: true,
-    status: 200,
-    data: { ...electronicsStory, kind: 'news', date: '2026-01-03', id: 'post' },
-  });
+  const api = vi
+    .spyOn(transport, 'call')
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { ...electronicsStory, kind: 'news', date: '2026-01-03', id: 'post' },
+    })
+    .mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [], canComment: true, commentCount: 0, likeCount: 0 },
+    });
   await act(async () => root.render(createElement(PostPage, { id: 'post', onBack: vi.fn() })));
   await click('Пожаловаться');
-  const area = host.querySelector('textarea')!;
+  const area = host.querySelector<HTMLTextAreaElement>('.kd-reading-end .kd-form textarea')!;
   const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
   await act(async () => {
     set.call(area, 'В схеме ошибка');

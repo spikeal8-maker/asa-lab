@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { electronicsStory } from './electronics-story';
 import { KnowledgeComposer } from './KnowledgeComposer';
+import { callouts, parseCallout, StoryCallout } from './knowledge-composer-callout';
 import { parseDocument, printDocument, updateText, visible } from './knowledge-composer-model';
 import {
   parseStoryMedia,
@@ -218,10 +219,134 @@ it('formats text without evaluating pasted HTML or exposing remote embed URLs', 
   expect(html).toContain('alt="&lt;b&gt;Фото&lt;/b&gt;"');
 });
 
+it('round trips the four illustrated callouts without reinterpreting legacy or unknown markers', () => {
+  const prose =
+    'Обычный текст\n> Цитата\n[[aside:other]] Старый тег\n[[aside:tip]]без пробела\n[[lamp]]';
+  expect(printDocument(parseDocument(prose))).toBe(prose);
+  for (const [kind, label] of Object.entries(callouts)) {
+    const body = '[[aside:' + kind + ']] **Текст** [ссылка](https://example.org) <script>';
+    expect(printDocument(parseDocument(body))).toBe(body);
+    const callout = parseCallout(body)!;
+    expect(callout.kind).toBe(kind);
+    const result = renderToStaticMarkup(
+      createElement(StoryCallout, {
+        kind: callout.kind,
+        children: createElement(StoryText, { text: callout.text }),
+      }),
+    );
+    expect(result).toContain('aria-label="' + label + '"');
+    expect(result).toContain('<svg');
+    expect(result).toContain('<strong>Текст</strong>');
+    expect(result).toContain('href="https://example.org"');
+    expect(result).toContain('&lt;script&gt;');
+  }
+  for (const line of prose.split('\n')) expect(parseCallout(line)).toBeNull();
+});
+
+it('wraps a selection, changes the callout style, undoes it and resumes normal text with Enter', async () => {
+  await mount('Первый. **Опыт**. Продолжение');
+  const field = host.querySelector<HTMLElement>('.kc-text')!;
+  const range = document.createRange();
+  range.selectNodeContents(field.querySelector('span')!);
+  const selection = document.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  await click('Врезка');
+  await click('Пример');
+  expect(current).toBe('Первый. \n[[aside:example]] **Опыт**\n. Продолжение');
+  expect(host.querySelector('.kd-callout .kc-text')?.textContent).toBe('Опыт');
+  expect(host.querySelector('.kd-callout svg')).toBeTruthy();
+  await click('Врезка');
+  await click('Важно');
+  expect(current).toContain('[[aside:important]] **Опыт**');
+  await click('Отменить действие');
+  expect(current).toContain('[[aside:example]] **Опыт**');
+  const tip = host.querySelector<HTMLElement>('.kd-callout .kc-text')!;
+  await act(async () => {
+    tip.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+  });
+  expect(host.querySelectorAll('.kd-callout')).toHaveLength(1);
+  expect(host.querySelector('.kc-block.is-active .kc-text')?.getAttribute('aria-label')).toBe(
+    'Текст',
+  );
+});
+
 it('keeps interactive HTML inert until the reader chooses to open it', async () => {
   await mount('[[html:' + id + ']] Электроника');
   expect(host.querySelector('iframe')).toBeNull();
   expect(host.textContent).toContain('Запустить упражнение');
+});
+
+it('packages a scripted HTML file and gives only the isolated runner the responsive document', async () => {
+  const source =
+    '<!doctype html><canvas width="640" height="240"></canvas><script>let n=0;function draw(){document.querySelector("canvas").getContext("2d").fillRect(n++,0,1,16);if(n<640) requestAnimationFrame(draw)}draw();</script>';
+  // jsdom's File currently lacks arrayBuffer/text. Exercise the file bytes
+  // via FileReader so that the test also checks the actual upload envelope.
+  const bytes = (blob: Blob) =>
+    new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsArrayBuffer(blob);
+    });
+  const file = new File([source], 'анимация.html', { type: 'text/html' });
+  Object.defineProperty(file, 'arrayBuffer', { value: () => bytes(file) });
+  const upload = vi.spyOn(desk, 'uploadKnowledgeMedia').mockResolvedValue(id);
+  await mount();
+  const picker = host.querySelector<HTMLInputElement>('input[accept*=".html"]')!;
+  Object.defineProperty(picker, 'files', { value: [file] });
+  await act(async () => {
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce());
+  });
+  const [kind, packed] = upload.mock.calls[0]!;
+  expect(kind).toBe('html');
+  expect(packed.type).toBe('text/plain');
+  expect(current).toBe('[[html:' + id + ']]');
+  const body = new TextDecoder().decode(await bytes(packed));
+  expect(JSON.parse(body)).toEqual({ format: 'asa-interactive-v1', source });
+  const load = vi
+    .fn()
+    .mockResolvedValue(new Response(body, { headers: { 'content-type': 'text/plain' } }));
+  vi.stubGlobal('fetch', load);
+  await click('Запустить упражнение');
+  expect(load).toHaveBeenCalledWith(
+    '/api/knowledge-desk/media/' + id,
+    expect.objectContaining({ credentials: 'same-origin', cache: 'no-store' }),
+  );
+  expect(host.querySelector('script,canvas')).toBeNull();
+  const frame = host.querySelector('iframe')!;
+  expect(frame.getAttribute('src')).toBe('/api/learning/activities/interactive-frame/runner');
+  expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+  expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
+  const target = frame.contentWindow!;
+  const deliver = vi.spyOn(target, 'postMessage').mockImplementation(() => {});
+  async function message(kind: string, value: unknown, origin = 'null', sender: Window = target) {
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', { source: sender, origin, data: { lesson: 1, kind, value } }),
+      );
+    });
+  }
+  await message('ready', null, 'https://outside.invalid');
+  await message('ready', null, 'null', window);
+  expect(deliver).not.toHaveBeenCalled();
+  await message('ready', null);
+  const doc = deliver.mock.calls[0]?.[0].exercise;
+  expect(doc).toContain(source);
+  expect(doc).toContain("connect-src 'none'");
+  expect(doc).toContain("frame-src 'none'");
+  expect(doc).toContain('ResizeObserver');
+  await message('height', 455);
+  expect(frame.style.height).toBe('455px');
+  await message('height', 616, 'null', window);
+  expect(frame.style.height).toBe('455px');
+  await message('height', 10000);
+  expect(frame.style.height).toBe('1400px');
+  await click('Закрыть');
+  expect(host.querySelector('iframe')).toBeNull();
 });
 
 it('moves, deletes and restores blocks, inserts a table and keeps changes in the form', async () => {
@@ -294,4 +419,27 @@ it('inserts a checked upload, edits the caption and keeps text when a later uplo
   expect(host.querySelector('[role=alert]')?.textContent).toBe('Ошибка загрузки');
   expect(current).toBe('Текст новости\n[[image:' + id + ']] Соединяем контакты');
   expect(busy).toHaveBeenLastCalledWith(false);
+});
+
+it('imports only the validated VK URL from the player sharing dialog', () => {
+  const url =
+    'https://vkvideo.ru/video_ext.php?oid=-13919&amp;id=456239042&amp;hash=abcde12345&amp;hd=2&amp;autoplay=1';
+  const frame =
+    '<iframe src="' +
+    url +
+    '" width="853" height="480" allow="autoplay; encrypted-media; fullscreen; picture-in-picture; screen-wake-lock;" frameborder="0" allowfullscreen></iframe>';
+  const canonical =
+    '[[embed:https://vkvideo.ru/video_ext.php?oid=-13919&id=456239042&hash=abcde12345]]';
+  expect(storyVideo(frame)).toBe(canonical);
+  expect(storyVideo(url)).toBe(canonical);
+  for (const invalid of [
+    frame + frame,
+    frame.replace('src=', 'srcdoc='),
+    frame.replace('src=', 'src="x" src='),
+    frame.replace('hd=2', 'id=1'),
+    frame.replace('vkvideo.ru', 'vkvideo.ru.example.org'),
+    frame.replace('width=', 'onload='),
+    frame.replace('src=', 'data-src='),
+  ])
+    expect(storyVideo(invalid)).toBeNull();
 });

@@ -1145,8 +1145,90 @@
 
 .lesson-block-editor {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lesson-block-icon {
+  flex: none;
+  color: #0c739f;
+  pointer-events: none;
+}
+
+.lesson-block-icon[data-icon='grip'] {
+  color: #73889a;
+}
+
+.lesson-block-icon:is([data-icon='activity'], [data-icon='interactive']) {
+  color: #077464;
+}
+
+.lesson-block-grip,
+.lesson-block-editor-head strong,
+.lesson-block-editor :is(.lesson-quick-add, .lesson-block-insert-picker, .lesson-block-add) button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.lesson-block-editor .lesson-quick-actions button .lesson-block-icon {
+  color: inherit;
+}
+
+.lesson-block-editor .lesson-quick-actions button {
+  justify-content: center;
+}
+
+.lesson-block-editor .lesson-quick-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  align-items: stretch;
+  padding: 9px;
+}
+
+.lesson-block-editor .lesson-quick-options small {
+  grid-column: 1 / -1;
+}
+
+.lesson-block-editor .lesson-quick-options button,
+.lesson-block-editor .lesson-block-add button {
+  text-align: left;
+  padding: 7px 10px;
+}
+
+.lesson-quick-add {
+  container: lesson-quick / inline-size;
+}
+
+@container lesson-quick (max-width: 28rem) {
+  .lesson-block-editor .lesson-quick-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    align-items: stretch;
+  }
+  .lesson-block-editor .lesson-quick-actions button {
+    flex-direction: column;
+    gap: 3px;
+    font-size: 13px;
+    padding: 7px 4px;
+  }
+}
+
+@container lesson-quick (max-width: 18rem) {
+  .lesson-block-editor .lesson-quick-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lesson-block-editor .lesson-quick-actions button:last-child {
+    grid-column: 1 / -1;
+    flex-direction: row;
+  }
 }
 
 .lesson-block-editor-head {
@@ -1162,14 +1244,15 @@
 }
 
 .lesson-block-editor-head strong {
-  font-size: 13px;
+  font-size: 15px;
 }
 
 .lesson-block-editor-head small,
 .lesson-block-editor-head > span,
 .lesson-block-url-hint {
   color: var(--ink-muted);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .lesson-block-list {
@@ -1284,7 +1367,8 @@
 }
 
 .lesson-block-insert-picker button {
-  min-height: 28px;
+  min-height: 36px;
+  max-width: 100%;
   padding: 4px 8px;
   border: 1px solid #cad5dd;
   border-radius: 6px;
@@ -1346,7 +1430,7 @@
 }
 
 .lesson-block-add button {
-  min-height: 30px;
+  min-height: 40px;
   padding: 5px 9px;
   border: 1px solid #cad5dd;
   border-radius: 7px;
@@ -1766,6 +1850,15 @@
 @media (max-width: 520px) {
   .lesson-block-add [role='menu'] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 6px;
+    gap: 5px;
+  }
+  .lesson-block-editor .lesson-block-add button {
+    flex-direction: column;
+    text-align: center;
+    padding: 6px 3px;
+    gap: 4px;
+    font-size: 13px;
   }
   .course-practice-options {
     padding: 8px;

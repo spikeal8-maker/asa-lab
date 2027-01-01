@@ -5,23 +5,14 @@
   container-name: knowledge;
   container-type: inline-size;
 }
-.knowledge-title,
-.kn-personal,
-.kn-tabs {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  flex-wrap: wrap;
-}
-.knowledge-title {
-  justify-content: space-between;
-  margin-bottom: 1rem;
-}
-.knowledge-page .knowledge-title h1 {
-  margin: 0;
-  line-height: 1.2;
-  font-size: clamp(1.65rem, 3vw, 2rem);
-  letter-spacing: -0.02em;
+
+.kn-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
 }
 .knowledge-page > a {
   display: inline-flex;
@@ -29,80 +20,219 @@
   min-height: 44px;
   color: #075e93;
   font-weight: 600;
+  text-decoration: none;
 }
-.knowledge-intro {
-  max-width: 76ch;
-  line-height: 1.55;
-  color: #39556b;
-}
-.kn-layout {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 1rem;
-}
-.kn-layout > * {
-  grid-column: 1/-1;
+.kn-layout,
+.kn-bar,
+.kn-tabs,
+.kn-personal {
   min-width: 0;
 }
-.kn-layout > .kn-tabs {
-  grid-column: 1;
-  grid-row: 1;
-  flex-wrap: nowrap;
+.kn-bar,
+.kn-tabs,
+.kn-personal,
+.kn-bar :is(button, a) {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
 }
-.kn-layout > .kn-create {
-  grid-column: 2;
-  grid-row: 1;
-  justify-self: end;
-  justify-content: flex-end;
+.kn-bar {
+  position: relative;
+  margin: 0 0 1.25rem;
+  padding-block: 0 0.7rem;
+  border-bottom: 1px solid #d5e0eb;
+}
+.kn-layout:has(.ke-editor) > .kn-bar {
+  display: none;
+}
+.kn-bar :is(button, a) {
+  box-sizing: border-box;
+  width: auto;
   margin: 0;
-}
-.kn-tabs button,
-.kn-personal :is(a, button) {
+  background: none;
+  color: #405d74;
+  justify-content: center;
+  min-height: 44px;
+  border: 0;
+  border-radius: 0.65rem;
   font: inherit;
   font-weight: 600;
-  color: #486178;
-  line-height: 1.25;
-  cursor: pointer;
-  background: transparent;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  border: 0;
+  font-size: 0.94rem;
   text-decoration: none;
-  min-height: 44px;
-  width: auto;
-  padding: 0.55rem 0.7rem;
-  border-radius: 0.65rem;
-  white-space: normal;
+  line-height: 1.2;
+  padding: 0.45rem 0.68rem;
+  cursor: pointer;
 }
-.kn-personal :is(a, button) {
-  font-size: 0.92rem;
-}
-.kn-personal svg {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
+.kn-bar svg {
+  flex: none;
+  width: 1.3rem;
+  height: 1.3rem;
 }
 .kn-tabs button {
   flex-direction: column;
-  justify-content: center;
-  min-width: 5.25rem;
-  font-size: 0.95rem;
-  gap: 0.34rem;
+  min-width: 4.7rem;
+  gap: 0.3rem;
 }
-.kn-tabs button:hover,
-.kn-personal :is(a, button):hover {
-  color: #065892;
-  background: #f1f7fc;
+.kn-bar :is(button, a):hover {
+  background: #e8f1fa;
+  color: #075990;
 }
-.kn-tabs [aria-pressed='true'],
-.kn-personal [aria-pressed='true'] {
-  color: #095b95;
-  background: #e4f1fb;
+.kn-bar [aria-pressed='true'],
+.kn-bar .kn-account[aria-expanded='true'] {
+  background: #e0eefb;
+  color: #075990;
 }
-.kn-tabs button[aria-pressed='true'] {
+.kn-tabs [aria-pressed='true'] {
   box-shadow: inset 0 -3px #126798;
+}
+.kn-maker {
+  position: relative;
+}
+.kn-bar .kn-add {
+  color: white;
+  background: #09699e;
+  padding-inline: 1rem;
+}
+.kn-bar .kn-add:hover,
+.kn-bar .kn-add[aria-expanded='true'] {
+  background: #064d79;
+  color: white;
+}
+.kn-personal {
+  margin-inline-start: auto;
+  gap: 0.15rem;
+}
+.kn-bar .kn-account {
+  display: none;
+}
+.kn-popup {
+  position: absolute;
+  background: white;
+  border-radius: 0.9rem;
+  box-shadow: 0 0.55rem 1.9rem #12365126;
+  z-index: 12;
+  top: calc(100% + 0.35rem);
+  right: 0;
+  padding: 0.35rem;
+  display: grid;
+  min-width: 13rem;
+  border: 1px solid #d6e3ec;
+}
+.kn-popup :is(button, a) {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 0.7rem;
+  white-space: nowrap;
+}
+@container knowledge (max-width:65rem) and (min-width:46.01rem) {
+  .kn-personal :is(button, a) {
+    min-width: 44px;
+  }
+  .kn-personal span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+}
+@container knowledge (max-width:46rem) {
+  .kn-tabs {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.15rem;
+  }
+  .kn-tabs button {
+    min-width: 0;
+    padding: 0.35rem 0.08rem;
+    font-size: clamp(0.74rem, 3.55cqi, 0.92rem);
+    letter-spacing: -0.015em;
+  }
+  .kn-bar {
+    gap: 0.3rem;
+    margin-bottom: 0.9rem;
+    padding-bottom: 0.5rem;
+  }
+  .kn-bar .kn-account {
+    display: inline-flex;
+  }
+  .kn-bar .kn-personal:not(.kn-popup) {
+    display: none;
+  }
+  .kn-bar :is(.kn-add, .kn-account) {
+    min-width: 44px;
+    padding: 0.4rem;
+  }
+  .kn-maker {
+    position: static;
+  }
+}
+@container knowledge (max-width:30rem) {
+  .kn-bar .kn-add span {
+    display: none;
+  }
+  .kn-tabs {
+    grid-template-columns: 0.73fr 0.96fr 1.04fr 1.24fr;
+  }
+  .kn-bar {
+    gap: 0.1rem;
+  }
+  .kn-tabs button {
+    font-size: clamp(0.69rem, 3.4cqi, 0.85rem);
+  }
+  .kn-bar :is(.kn-add, .kn-account) {
+    min-width: clamp(38px, 11cqi, 44px);
+  }
+}
+.kn-course-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(29%, 19rem);
+  gap: clamp(1rem, 3cqi, 2rem);
+  align-items: center;
+  margin: 1rem 0 1.45rem;
+}
+.kn-course-intro > div > span {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #08685e;
+  font-weight: 650;
+}
+.kn-course-intro h1 {
+  margin: 0.55rem 0;
+  font-size: clamp(1.7rem, 1rem + 2.2cqi, 2.7rem);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.kn-course-intro p {
+  font-size: clamp(1.05rem, 0.88rem + 0.55cqi, 1.22rem);
+  max-width: 65ch;
+  line-height: 1.5;
+  margin: 0;
+  color: #3b5366;
+}
+.kn-course-intro .kd-art {
+  border-radius: 1rem;
+}
+.kn-course-intro .kd-art img {
+  object-fit: contain;
+}
+.kn-course-end {
+  max-width: 48rem;
+  margin: 2.5rem auto;
+}
+@container knowledge (max-width:37rem) {
+  .kn-course-intro {
+    display: block;
+    margin-top: 0.5rem;
+  }
+  .kn-course-intro .kd-art {
+    margin-top: 1rem;
+    aspect-ratio: 2.45;
+    max-height: 12rem;
+  }
 }
 .knowledge-catalogue {
   list-style: none;
@@ -117,70 +247,4 @@
 }
 .knowledge-page .knowledge-pagination {
   justify-content: center;
-}
-@container knowledge (max-width: 46rem) {
-  .kn-layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.8rem;
-  }
-  .kn-layout > .kn-create {
-    grid-row: 2;
-    grid-column: 1;
-    justify-self: start;
-    justify-content: flex-start;
-  }
-  .kn-tabs {
-    justify-content: start;
-  }
-  .kn-personal {
-    justify-content: space-between;
-  }
-  .kn-personal :is(a, button) {
-    padding: 0.4rem;
-    gap: 0.25rem;
-    font-size: 0.86rem;
-  }
-}
-@container knowledge (max-width: 32rem) {
-  .knowledge-title {
-    margin-bottom: 0.55rem;
-  }
-  .kn-tabs,
-  .kn-personal {
-    width: 100%;
-    gap: 0.2rem;
-    display: grid;
-  }
-  .kn-tabs {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .kn-personal {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .kn-tabs button,
-  .kn-personal :is(a, button) {
-    min-width: 0;
-    font-size: clamp(0.76rem, 3.8cqw, 0.87rem);
-    padding: 0.5rem 0.1rem;
-    justify-content: center;
-    text-align: center;
-    align-self: stretch;
-  }
-  .kn-personal svg {
-    display: none;
-  }
-  .kn-tabs svg {
-    width: 20px;
-    height: 20px;
-  }
-  .kn-layout > .kn-create {
-    gap: 0.4rem;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.6rem), 1fr));
-    width: 100%;
-  }
-  .kn-create.kd-bar button {
-    font-size: 0.86rem;
-    padding: 0.4rem 0.3rem;
-  }
 }

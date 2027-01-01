@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { electronicsStory } from '../apps/web/src/learning/electronics-story';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 
@@ -51,6 +52,7 @@ async function catalogue(page: Page, canNews: boolean, admin = false) {
     rating: 20,
     canPublishArticle: true,
   };
+  const activity = new Map<string, { liked: boolean; body?: string; revision: number }>();
   let current: Record<string, unknown> | undefined;
   let html: Buffer | undefined;
   const editor = { id, name: 'Павел Власов', username: 'pavel' };
@@ -153,7 +155,99 @@ async function catalogue(page: Page, canNews: boolean, admin = false) {
         ],
         nextOffset: null,
       });
-    if (path === '/api/gallery/knowledge/course') return reply({ sections: [] });
+    if (path.startsWith('/api/knowledge-desk/community/')) {
+      const key = decodeURIComponent(path.split('/').at(-1)!);
+      const totals = (id: string) => ({
+        id,
+        liked: !!activity.get(id)?.liked,
+        likeCount: Number(!!activity.get(id)?.liked),
+        commentCount: Number(!!activity.get(id)?.body),
+      });
+      if (key === 'counts')
+        return reply({ items: url.searchParams.get('ids')!.split(',').map(totals) });
+      if (key === 'reports') return reply({ items: [], nextBefore: null });
+      const entry = activity.get(key) ?? { liked: false, revision: 0 };
+      if (request.method() === 'POST') {
+        const data = request.postDataJSON();
+        if (data.action === 'like') entry.liked = data.liked;
+        else {
+          if (data.action === 'add') expect(data.mutationId).toBeTruthy();
+          else expect(data.revision).toBe(entry.revision);
+          entry.body = data.body;
+          entry.revision++;
+        }
+        activity.set(key, entry);
+      }
+      const item = entry.body
+        ? {
+            ...byline,
+            id: 'reply',
+            body: entry.body,
+            mine: true,
+            canDelete: true,
+            canReport: false,
+            reported: false,
+            revision: entry.revision,
+            edited: entry.revision > 1,
+          }
+        : undefined;
+      if (request.method() === 'POST') return reply({ ...totals(key), canLike: key !== id, item });
+      return reply({
+        ...totals(key),
+        canComment: true,
+        canLike: key !== id,
+        items: item ? [item] : [],
+        nextBefore: null,
+        admin,
+      });
+    }
+    if (path === '/api/gallery/knowledge/course')
+      return reply({
+        title: 'Электроника с нуля',
+        summary: 'Соберите первую схему в симуляторе.',
+        cover: image,
+        versionId: 'v1',
+        versionNumber: 1,
+        publishedAt: '2026-12-04',
+        pinnedItems: {},
+        sections: [
+          {
+            id: 's',
+            title: 'Простая цепь',
+            position: 1,
+            summary: null,
+            lessons: [
+              {
+                id: 'theory',
+                title: 'Замкнутый контур',
+                kind: 'material',
+                estimatedMinutes: 5,
+                position: 1,
+                content:
+                  'Ток течёт только по замкнутой цепи. Найдите на схеме оба вывода источника и проследите путь тока через лампу.',
+                blocks: [],
+              },
+              {
+                id: 'practice',
+                title: 'Подключите лампу',
+                kind: 'assignment',
+                estimatedMinutes: 10,
+                position: 2,
+                blocks: [],
+              },
+            ],
+          },
+        ],
+        study: {
+          canEnroll: true,
+          enrolled: false,
+          latestId: 'v1',
+          latestNumber: 1,
+          readableIds: ['theory'],
+          readLessonIds: [],
+          lastLessonId: null,
+        },
+      });
     if (path === '/api/knowledge-desk/feed') {
       const filter = url.searchParams.get('filter');
       return reply({
@@ -166,6 +260,9 @@ async function catalogue(page: Page, canNews: boolean, admin = false) {
     if (path === '/api/knowledge-desk/mine')
       return reply({ ...access, items: current ? [current] : [] });
     if (path === '/api/knowledge-desk/messages') return reply({ items: [] });
+    if (path === '/api/knowledge-desk/item' && url.searchParams.get('id') === 'a') {
+      return reply({ ...article, ...electronicsStory });
+    }
     if (path === '/api/knowledge-desk/own' || path === '/api/knowledge-desk/item')
       return reply(current);
     if (path === '/api/knowledge-desk/media/video') {
@@ -229,7 +326,7 @@ async function fits(page: Page) {
 }
 const players = {
   vk: {
-    link: 'https://vk.com/video-128_1024',
+    link: '<iframe src="https://vkvideo.ru/video_ext.php?oid=-128&amp;id=1024&amp;hd=2" width="640" height="360" allowfullscreen></iframe>',
     src: 'https://vkvideo.ru/video_ext.php?oid=-128&id=1024',
     name: 'VK Видео',
   },
@@ -300,9 +397,12 @@ async function providerFrames(page: Page) {
 async function inlinePlayers(page: Page, scope: Locator, touch = false) {
   const url = page.url();
   const pages = page.context().pages().length;
-  const expected: Provider[] = touch ? ['youtube'] : providers;
+  const expected: Provider[] = touch ? ['vk'] : providers;
   await expect(scope.locator('.kd-story-video iframe')).toHaveCount(expected.length);
-  await expect(scope.locator('.kd-story-video a, .kd-story-video button')).toHaveCount(0);
+  await expect(scope.locator('.kd-story-video a')).toHaveCount(0);
+  await expect(scope.getByRole('button', { name: /Перезагрузить плеер/ })).toHaveCount(
+    expected.length,
+  );
   for (const provider of expected) {
     const frame = scope.locator(`.kd-story-video[data-provider="${provider}"] iframe`);
     await expect(frame).toHaveAttribute('src', players[provider].src);
@@ -348,19 +448,32 @@ test('personal author publishes illustrated article, opens interactive content a
     await fits(page);
     await page.screenshot({ path: info.outputPath('feed-' + width + '.png'), fullPage: true });
   }
+  await page.locator('.kn-account').click();
+  await expect(button('Мои публикации')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.kn-account')).toBeFocused();
+  await page.locator('.kn-add').click();
+  await expect(button('Добавить новость')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await button('Статьи').click();
   await expect(feed.locator('.kt-card')).toHaveCount(1);
+  await page.locator('.kn-add').click();
   await button('Написать статью').click();
   await expect(page.getByText('Вставить статью о схемах ASA Lab')).toHaveCount(0);
   await page.getByLabel('Заголовок', { exact: true }).fill('Что такое макетная плата');
   await page.getByLabel('Краткое описание').fill('Смотрим на дорожки и собираем схему.');
   await page.locator('.kc-text').first().fill('Найдите дорожки питания по краям платы.');
+  await page.locator('.kc-text').first().press('Control+a');
+  await button('Врезка').click();
+  await button('Совет').click();
   await page.getByLabel('Файл · Изображение').setInputFiles(photo);
   await page.getByLabel('Подпись к вложению').first().fill('Макетная плата');
   await page.getByLabel('Файл · HTML').setInputFiles({
     name: 'read.html',
     mimeType: 'text/html',
-    buffer: Buffer.from('<!doctype html><button onclick="this.textContent=42">Ответ</button>'),
+    buffer: Buffer.from(
+      '<!doctype html><meta charset="utf-8"><style>#lamp{background:#ffbf31;border-radius:50%;width:30px;height:30px}</style><div id="lamp"></div><button onclick="this.textContent=42">Ответ</button><script>let n=0;function step(){document.querySelector("#lamp").style.transform="translateX("+(n++%120)+"px)";requestAnimationFrame(step)}step()</script>',
+    ),
   });
   await expect(page.getByLabel('Подпись к вложению')).toHaveCount(2);
   for (const width of [320, 390, 1024, 1440]) {
@@ -384,7 +497,9 @@ test('personal author publishes illustrated article, opens interactive content a
   await button('Статья').click();
   await expect(page.locator('.ke-preview article img')).toHaveCount(1);
   await expect(page.locator('.ke-preview article img')).toHaveAttribute('alt', 'Макетная плата');
+  await expect(page.locator('.ke-preview .kd-callout')).toContainText('Найдите дорожки');
   await page.screenshot({ path: info.outputPath('preview.png'), fullPage: true });
+  await runExercise(page);
   await button('Сохранить черновик').click();
   await expect(page.locator('.ke-status')).toContainText('Сохранено в');
   await button('Опубликовать').click();
@@ -411,12 +526,8 @@ test('personal author publishes illustrated article, opens interactive content a
       page.locator('.kd-story').getByText(/нужен браузер с поддержкой MP4/),
     ).toBeVisible();
   }
-  await button('Запустить упражнение').click();
-  const frame = page
-    .frameLocator('iframe[title="Интерактивный HTML"]')
-    .frameLocator('iframe[title="Упражнение"]');
-  await frame.getByText('Ответ').click();
-  await expect(frame.getByText('42')).toBeVisible();
+  await expect(page.locator('.kd-callout')).toContainText('Найдите дорожки');
+  await runExercise(page);
   await page.getByRole('link', { name: /Все знания/ }).click();
   await expect(page.locator('.kd-list')).toBeVisible();
   await button('Все').first().click();
@@ -425,6 +536,8 @@ test('personal author publishes illustrated article, opens interactive content a
 test('appointed news editor has the same media tools', async ({ page }) => {
   await catalogue(page, true);
   await page.locator('.kn-tabs').getByText('Новости').click();
+  await page.locator('.kn-add').click();
+  await expect(page.getByRole('button', { name: 'Написать статью' })).toBeVisible();
   await page.getByRole('button', { name: 'Добавить новость' }).click();
   const editor = page.getByRole('region', { name: 'Редактор публикации' });
   await expect(editor).toContainText('Новость');
@@ -439,6 +552,9 @@ test('administrator sets the article threshold and appoints and revokes news edi
   await catalogue(page, true, true);
   const desk = page.getByRole('region', { name: 'Управление знаниями' });
   const button = (name: string) => desk.getByRole('button', { name, exact: true });
+  await button('Жалобы на комментарии').click();
+  await expect(desk.getByRole('region', { name: 'Модерация комментариев' })).toBeVisible();
+  await button('К публикациям').click();
   await button('Права публикации').click();
   const threshold = desk.getByLabel('Минимальный общий рейтинг');
   await expect(threshold).toHaveValue('10');
@@ -474,6 +590,7 @@ test('mobile draft provides article and card previews with three inline video pl
   await catalogue(page, true);
   const sources = await providerFrames(page);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.locator('.kn-add').click();
   await button('Написать статью').click();
   const writer = page.locator('.ke-editor');
   await expect(writer).toBeVisible();
@@ -558,6 +675,7 @@ test.describe('touchscreen editing', () => {
     await catalogue(page, true);
     await providerFrames(page);
     const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await page.locator('.kn-add').tap();
     await button('Добавить новость').tap();
     const writer = page.locator('.ke-editor');
     await writer.getByLabel('Заголовок', { exact: true }).fill('Новая мастерская');
@@ -571,7 +689,7 @@ test.describe('touchscreen editing', () => {
     await writer.getByLabel('Файл · Изображение').setInputFiles(photo);
     await writer.getByLabel('Подпись к вложению').first().fill('Макетная плата');
     await button('Видео').tap();
-    await writer.getByLabel('Ссылка на видео').fill(players.youtube.link);
+    await writer.getByLabel('Ссылка на видео').fill(players.vk.link);
     await button('Вставить видео').tap();
     await expect(writer.getByLabel('Подпись к вложению')).toHaveCount(2);
     await button('Предпросмотр').tap();
@@ -597,4 +715,76 @@ test.describe('touchscreen editing', () => {
     await inlinePlayers(page, page.locator('.kd-story'), true);
     await page.screenshot({ path: info.outputPath('news-player-360.png'), fullPage: true });
   });
+});
+
+async function runExercise(page: Page) {
+  await page.getByRole('button', { name: 'Запустить упражнение' }).click();
+  const frame = page
+    .frameLocator('iframe[title="Интерактивный HTML"]')
+    .frameLocator('iframe[title="Упражнение"]');
+  const lamp = frame.locator('#lamp');
+  await frame.getByText('Ответ').scrollIntoViewIfNeeded();
+  const position = () => lamp.evaluate((el) => el.getBoundingClientRect().x);
+  const x = await position();
+  await expect.poll(position).not.toBe(x);
+  await frame.getByText('Ответ').click();
+  await expect(frame.getByText('42')).toBeVisible();
+}
+
+test('published electronics reference and course have separate discussions and fit the reader', async ({
+  page,
+}, info) => {
+  await catalogue(page, false);
+  const community = page.getByRole('region', { name: 'Обсуждение публикации' });
+  const button = (name: string) => community.getByRole('button', { name, exact: true });
+  for (const [kind, title] of [
+    ['article', 'Как читать схемы'],
+    ['course', 'Электроника с нуля'],
+  ] as const) {
+    const open = () => page.locator('.kt-card').filter({ hasText: title }).click();
+    const back = () => page.getByRole('link', { name: /Все знания/ }).click();
+    await open();
+    await expect(button('Нравится')).toHaveAttribute('aria-pressed', 'false');
+    if (kind === 'article') {
+      await expect(page.locator('.kd-reference .kd-symbol')).toHaveCount(11);
+      await expect(page.locator('.kd-led-key img')).toBeVisible();
+      await expect(page.locator('.kd-led-key svg circle')).toHaveCount(1);
+      await page.getByRole('button', { name: 'Содержание', exact: true }).click();
+      await page
+        .locator('.kd-contents')
+        .getByText(/Шпаргалка/)
+        .click();
+      await expect(page.locator('.kd-story h2').filter({ hasText: 'Шпаргалка' })).toBeFocused();
+      await page.getByRole('button', { name: 'Скрыть содержание' }).click();
+    } else {
+      await expect(page.locator('.study-reader')).toContainText('Замкнутый контур');
+    }
+    for (const width of [1440, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await fits(page);
+      await page.screenshot({ path: info.outputPath(kind + '-reader-' + width + '.png') });
+    }
+    await button('Нравится').click();
+    await expect(button('Нравится')).toHaveAttribute('aria-pressed', 'true');
+    await community.getByLabel('Новый комментарий').fill('Как выбрать резистор?');
+    await button('Отправить комментарий').click();
+    await button('Изменить').click();
+    await community.getByLabel('Изменить комментарий').fill('Почему именно 330 Ом?');
+    await button('Сохранить').click();
+    await expect(community.locator('li')).toContainText('Почему именно 330 Ом?');
+    await fits(page);
+    await community.screenshot({ path: info.outputPath(kind + '-comments.png') });
+    await back();
+    await open();
+    await expect(button('Нравится')).toHaveAttribute('aria-pressed', 'true');
+    await expect(community.locator('li')).toContainText('Почему именно 330 Ом?');
+    await button('Удалить').click();
+    await expect(community).toContainText('Удалить комментарий?');
+    await button('Удалить').click();
+    await expect(community.locator('li')).toHaveCount(0);
+    await button('Нравится').click();
+    await expect(button('Нравится')).toHaveAttribute('aria-pressed', 'false');
+    await back();
+  }
 });

@@ -49,6 +49,10 @@ describe('public knowledge boundary', () => {
   it('checks public visibility in the same query as the immutable outline', async () => {
     const { value, query } = setup();
     await expect(value.knowledgeCourse(request, ID)).rejects.toMatchObject({ status: 404 });
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('knowledge_course_cover(entry.id,$2)'),
+      [ID, ID],
+    );
     expect(query).toHaveBeenCalledWith(expect.stringContaining('FROM knowledge_catalogue($2,$1)'), [
       ID,
       ID,

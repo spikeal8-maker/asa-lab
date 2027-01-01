@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { readKnowledgeMedia, uploadKnowledgeMedia } from './knowledge-media.js';
+import { communityRead, communityWrite } from './knowledge-community.js';
 import type pg from 'pg';
 import type { ActiveContextUseCase } from '@asa-lab/identity';
 import { TOKENS, SESSION_COOKIE } from './tokens.js';
@@ -44,7 +45,7 @@ export class KnowledgeDeskController {
     @Inject(TOKENS.activeContextUseCase) private readonly account: ActiveContextUseCase,
     @Inject(TOKENS.seatContextUseCase) private readonly seats: SeatContextUseCase,
   ) {}
-  private async actor(request: FastifyRequest, admin: boolean, mutation: boolean) {
+  private async identity(request: FastifyRequest, admin: boolean, mutation: boolean) {
     const seat = Object.prototype.hasOwnProperty.call(request.cookies, STUDENT_SESSION_COOKIE);
     if (seat && admin) forbidden();
     const token = request.cookies[seat ? STUDENT_SESSION_COOKIE : SESSION_COOKIE];
@@ -55,7 +56,29 @@ export class KnowledgeDeskController {
       throw publicationError('unauthorized', 'Войдите в аккаунт или класс.', 401);
     if (mutation)
       noteAuthoritativeMutationSession(request, seat ? 'seat-existing' : 'account', token);
-    return context.principalId;
+    return { id: context.principalId, token };
+  }
+  private async actor(request: FastifyRequest, admin: boolean, mutation: boolean) {
+    return (await this.identity(request, admin, mutation)).id;
+  }
+  @Get('community/:id')
+  @Header('Cache-Control', 'private, no-store')
+  async community(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Query() q: Record<string, unknown>,
+  ) {
+    return communityRead(this.pool, await this.identity(req, id === 'reports', false), id, q);
+  }
+  @Post('community/:id')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async changeCommunity(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() data: unknown,
+  ) {
+    return communityWrite(this.pool, await this.identity(req, false, true), id, req.query, data);
   }
   private async query(sql: string, params: unknown[], publicItem = false) {
     if (!this.pool) throw publicationError('database_unavailable', 'База данных недоступна.', 503);

@@ -64,8 +64,36 @@ export function storyVideoSource(value: string) {
     embed: 'https://www.youtube-nocookie.com/embed/' + id + '?playsinline=1',
   };
 }
+// Accept the copied VK player as text at the input boundary only. Never
+// parse it in a document (even an inert DOM can initiate network requests).
+function vkPlayerCode(input: string) {
+  const match = /^<iframe\b([^<>]+)>\s*<\/iframe>$/iu.exec(input);
+  if (!match) return null;
+  let attrs = match[1]!.trim(),
+    src = '';
+  const seen = new Set<string>();
+  while (attrs) {
+    const attr =
+      /^(src|width|height|title|frameborder|scrolling|allowfullscreen|allow|loading|playsinline|webkitallowfullscreen|mozallowfullscreen)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?(?=\s|$)/iu.exec(
+        attrs,
+      );
+    if (!attr) return null;
+    const name = attr[1]!.toLowerCase();
+    if (seen.has(name)) return null;
+    seen.add(name);
+    if (name === 'src') src = attr[2] ?? attr[3] ?? '';
+    attrs = attrs.slice(attr[0].length).trimStart();
+  }
+  if (!/^https:\/\/(?:www\.)?(?:vkvideo\.ru|vk\.com|vk\.ru)\/video_ext\.php\?/iu.test(src))
+    return null;
+  return lessonVideoSource(src.replaceAll('&amp;', '&'));
+}
 export function storyVideo(value: string) {
-  const source = storyVideoSource(value.trim());
+  if (value.length > 4096) return null;
+  const input = value.trim();
+  const source = input.startsWith('<')
+    ? vkPlayerCode(input)
+    : storyVideoSource(input.replaceAll('&amp;', '&'));
   return source ? '[[embed:' + source.embed + ']]' : null;
 }
 
