@@ -1,9 +1,12 @@
 #!/usr/bin/python3 -I
 """One terminal for the two ASA Lab operators. No network listener or Docker access."""
 import hashlib
+import http.client
+import json
 import stat
 import tempfile
 import datetime
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -12,6 +15,7 @@ import socket
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from typing import NamedTuple
 
@@ -30,6 +34,10 @@ TEST = Site("Тестовый", "test.asa-lab.ru", "asa-test", "asa101-panel-upd
             Path("/srv/asa-h03/updater/status.log"))
 SITES = {"asa-school-01": SCHOOL, "asa-school-test-01": TEST}
 BACKENDS = Path("/usr/local/libexec/asa-panel")
+CACHE = Path("/var/cache/asa-panel")
+REPO = "spikeal8-maker/asa-lab"
+REV = re.compile(r"[a-f0-9]{8,40}")
+FULL_REV = re.compile(r"[a-f0-9]{40}")
 PHASES = (
     ("Проверка выпуска", ("Проверяю состояние", "Выбираю опубликованный", "Проверяю допуск",
                          "Проверяю стабильный", "Проверяю сборку", "Повторяю проверку GitHub")),
@@ -56,18 +64,221 @@ def field(pattern, body):
     return match[1] if match else ""
 
 
-def describe(body):
-    """Render only known fields. Never replay arbitrary terminal bytes or log lines."""
+def revisions(body):
     current = field(r"^\s*Текущая сборка · ([a-f0-9]{8,40})\b", body)
     current = current or field(r"^Установлено +([a-f0-9]{12})\b", body)
     target = field(r"^\s*Сборка выпуска · ([a-f0-9]{8,40})\b", body)
     target = target or field(r"^Опубликовано +([a-f0-9]{12})\b", body)
     target = target or field(r"^UPDATED ([a-f0-9]{40})\b", body)
+    return current, target
+
+
+def describe(body):
+    """Render only known fields. Never replay arbitrary terminal bytes or log lines."""
+    current, target = revisions(body)
     old = field(r"^Установлено[^\n]*?(?:Версия базы|схема) (\d+)", body)
     new = field(r"^(?:Выпуск |Опубликовано |UPDATED )[^\n]*?(?:Версия базы |схема |schema=)(\d+)", body)
     def version(sha, schema):
         return sha[:8] + ("  ·  БД " + schema if schema else "")
     return version(current, old) if current else "", version(target, new) if target else ""
+
+
+class Changes(NamedTuple):
+    previous: str
+    target: str
+    titles: tuple = ()
+    # A missing first parent marks a partial range. Never label this list complete.
+    missing: str = ""
+    label: str = "Изменения"
+
+
+def title(message, revision):
+    subject, _, body = message.partition("\n")
+    merge = re.fullmatch(r"Merge pull request #([0-9]+) from .+", subject.strip())
+    if merge:
+        heading = next((part.strip() for part in body.splitlines() if part.strip()), "")
+        subject = f"{heading or 'Изменение'} (#{merge[1]})"
+    clean = " ".join("".join(ch for ch in subject if ch.isprintable()).split())
+    return clean or "Коммит " + revision[:12]
+
+
+def local_changes(changes):
+    # Only the managed checkout. No shell, fetch, user Git settings or signing helpers.
+    result = subprocess.run(
+        ["/usr/bin/git", "--no-replace-objects", "-C", "/srv/asa-lab", "log",
+         "--first-parent", "--no-show-signature", "--no-notes", "-z", "--format=%H%x00%P%x00%B",
+         f"{changes.previous}..{changes.target}", "--"],
+        env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+             "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "", "GIT_OPTIONAL_LOCKS": "0"},
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=2, check=True,
+    )
+    fields = result.stdout.decode("utf-8", "replace").split("\0")
+    cursor, titles = changes.target, []
+    for i in range(0, len(fields) - 1, 3):
+        sha, parents, message = fields[i:i + 3]
+        cursor_ok = FULL_REV.fullmatch(sha) and sha.startswith(cursor)
+        cursor = parents.partition(" ")[0]
+        if not cursor_ok or not FULL_REV.fullmatch(cursor):
+            raise ValueError("unexpected Git history")
+        titles.append(title(message, sha))
+    if not titles or not cursor.startswith(changes.previous):
+        raise ValueError("incomplete Git history")
+    return Changes(changes.previous, changes.target, tuple(reversed(titles)))
+
+
+def github_page(revision):
+    if not REV.fullmatch(revision):
+        raise ValueError("unexpected revision")
+    # Fixed public API. No credentials, proxies, redirects, file diffs or per-PR requests.
+    client = http.client.HTTPSConnection("api.github.com", timeout=2)
+    try:
+        client.request("GET", f"/repos/{REPO}/commits?sha={revision}&per_page=100",
+                       headers={"User-Agent": "asa-panel"})
+        response = client.getresponse()
+        if response.status != 200:
+            raise ValueError("commit history unavailable")
+        rows = json.loads(response.read(2_000_000))
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
+            raise ValueError("unexpected history")
+        return rows, int(response.getheader("X-RateLimit-Remaining", "0"))
+    finally:
+        client.close()
+
+
+def extend_changes(changes, rows):
+    """Follow parents[0], ignoring unrelated branch commits in the same API page."""
+    cursor = changes.missing
+    records = {row["sha"]: row for row in rows}
+    start = rows[0]["sha"]
+    if not FULL_REV.fullmatch(start) or not start.startswith(cursor):
+        raise ValueError("different release")
+    cursor, titles = start, []
+    while cursor in records and not cursor.startswith(changes.previous):
+        record = records.pop(cursor)
+        titles.append(title(record["commit"]["message"], cursor))
+        cursor = record["parents"][0]["sha"]
+        if not FULL_REV.fullmatch(cursor):
+            raise ValueError("invalid parent")
+    missing = "" if cursor.startswith(changes.previous) else cursor
+    return changes._replace(titles=tuple(reversed(titles)) + changes.titles, missing=missing)
+
+
+@lru_cache(maxsize=4)
+def lookup(site, changes):
+    if site == SCHOOL:
+        try:
+            return local_changes(changes)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    # A slow DNS resolver must not stall status, installer self-test or the observer.
+    deadline = time.monotonic() + 4
+    result = [changes]
+
+    def collect():
+        try:
+            for _ in range(3):
+                if time.monotonic() >= deadline:
+                    break
+                rows, remaining = github_page(result[-1].missing)
+                result.append(extend_changes(result[-1], rows))
+                if not result[-1].missing or remaining < 15:
+                    break
+        except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError,
+                IndexError, AttributeError, RecursionError):
+            pass
+
+    worker = threading.Thread(target=collect, daemon=True)
+    worker.start()
+    worker.join(4)
+    return result[-1]
+
+
+def cache_file(site, key):
+    trusted(CACHE.parent, True)
+    CACHE.mkdir(mode=0o700, exist_ok=True)
+    trusted(CACHE, True)
+    if CACHE.stat().st_mode & 0o077:
+        raise RuntimeError("public cache")
+    return CACHE / f"{site.command}-{key}.json"
+
+
+def cached(site, key):
+    try:
+        path = cache_file(site, key)
+        trusted(path)
+        meta = path.stat()
+        if meta.st_size <= 2_000_000 and not meta.st_mode & 0o077:
+            previous, target, titles, missing = json.loads(path.read_text(encoding="utf-8"))
+            if (REV.fullmatch(previous) and REV.fullmatch(target) and previous != target
+                    and (missing == "" or REV.fullmatch(missing)) and isinstance(titles, list)
+                    and (titles or missing) and all(t and t.isprintable() for t in titles)):
+                return Changes(previous, target, tuple(titles), missing), time.time() - meta.st_mtime
+    except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
+        pass
+    return None, None
+
+
+def remember(site, key, changes):
+    temporary = None
+    try:
+        path = cache_file(site, key)
+        data = json.dumps(changes[:4], ensure_ascii=False).encode("utf-8")
+        if len(data) <= 2_000_000:
+            with tempfile.NamedTemporaryFile(dir=CACHE, delete=False) as stream:
+                temporary = Path(stream.name)
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+    except (OSError, RuntimeError):
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass  # The cache is optional and never controls installation.
+
+
+def release_titles(site, body, state, *, preview=False):
+    previous, target = revisions(body)
+    latest = up_to_date(body) and state in ("done", "checked")
+    if not (latest or preview or (previous and target and previous != target)):
+        return None
+    applied, applied_age = cached(site, "applied")
+    if latest:
+        # A later no-op can overwrite the service log, but not the last successful range.
+        if applied and previous and applied.target == previous and not applied.missing:
+            return applied._replace(label="Последнее обновление")
+        _, log = snapshot(site)
+        start, end = revisions(log)
+        if start and end == previous and start != end and outcome(site, log, "idle") == "done":
+            previous, target = start, end
+        elif applied and previous and applied.target == previous:
+            previous, target = applied.previous, applied.target
+        else:
+            return None
+    if not previous or not target or previous == target:
+        if preview and state == "running":
+            pending, age = cached(site, "pending")
+            if (pending and 0 <= age < 1800 and (applied_age is None or age < applied_age)
+                    and (not previous or previous == pending.previous)
+                    and (not target or target == pending.target)):
+                return pending._replace(label=f"По последней проверке · {pending.target}")
+        return None
+    if applied and applied[:2] == (previous, target):
+        changes, age = applied, applied_age
+    else:
+        changes, age = cached(site, "pending")
+        if not changes or changes[:2] != (previous, target):
+            changes, age = Changes(previous, target, (), target), None
+    refresh = changes.missing and (age is None or age >= 900)
+    if refresh:
+        changes = lookup(site, changes)
+    if latest or state == "done":
+        if refresh or changes != applied:
+            remember(site, "applied", changes)
+    elif refresh or (state == "checked" and not changes.missing and age >= 1800):
+        remember(site, "pending", changes)
+    return changes._replace(label="Последнее обновление") if latest else changes
 
 
 def phase(body):
@@ -91,11 +302,11 @@ def up_to_date(body):
     ))
 
 
-def render(site, body, state, *, color=False, width=64, stamp=""):
+def render(site, body, state, *, color=False, width=64, stamp="", changes=None):
     width = max(28, min(width - 1, 68))
     lines = []
-    def line(text, style=""):
-        for part in textwrap.wrap(text, width) or [""]:
+    def line(text, style="", *, indent=""):
+        for part in textwrap.wrap(text, width, subsequent_indent=indent) or [""]:
             lines.append(f"\033[{style}m{part}\033[0m" if color and style else part)
 
     current, target = describe(body)
@@ -124,10 +335,22 @@ def render(site, body, state, *, color=False, width=64, stamp=""):
         line(("Было         " if state == "done" else "Установлено  ") + current)
     if target and state != "current":
         line(("Установлено  " if state == "done" else "Выпуск       ") + target, "1")
+    if changes:
+        titles = changes.titles
+        if changes.missing and not titles:
+            notes = field(r"^Изменения в этом обновлении\r?\n((?:  • [^\r\n]+(?:\r?\n|$))+)", body)
+            titles = tuple(title(note[4:], changes.target) for note in notes.split("\n") if note)
+        if titles:
+            count = f"  ·  {len(titles)}" if not changes.missing else "  ·  неполный список"
+            line(changes.label + count, "1")
+            for number, name in enumerate(titles, 1):
+                line(f"{number}. {name}", indent=" " * (len(str(number)) + 2))
+        if changes.missing:
+            line("Полный список названий пока недоступен. Сравнить версии на GitHub", "33")
+            lines.append(f"https://github.com/{REPO}/compare/{changes.previous}...{changes.target}")
+    elif state == "running" and not target:
+        line("Названия изменений появятся после выбора выпуска.", "2")
     if state == "available":
-        notes = re.findall(r"^  • ([^\r\n]+)$", body, re.M)
-        for note in notes[:4]:
-            line("• " + "".join(ch for ch in note if ch.isprintable())[:155])
         if "Полная облачная копия текущей версии подтверждена" in body:
             line("✓  Облачная копия проверена", "32")
         elif "Сначала обновлятор создаст" in body:
@@ -186,9 +409,9 @@ def snapshot(site):
         with site.log.open("rb") as stream:
             meta = os.fstat(stream.fileno())
             if meta.st_size > 65536:
-                head = stream.read(2048)
-                stream.seek(-63488, os.SEEK_END)
-                data = head + b"\n...\n" + stream.read(63488)
+                head = stream.read(32768)
+                stream.seek(-32768, os.SEEK_END)
+                data = head + b"\n...\n" + stream.read(32768)
             else:
                 data = stream.read(65536)
             body = data.decode("utf-8", "replace")
@@ -214,13 +437,19 @@ def outcome(site, body, service):
     return "done" if ("Обновление установлено." in body or "Обновлений нет." in body) else "unknown"
 
 
-def show(site, body, state, stamp=""):
+def show(site, body, state, stamp="", *, preview=False):
     color = sys.stdout.isatty() and os.getenv("TERM", "") not in ("", "dumb") and "NO_COLOR" not in os.environ
     size = shutil.get_terminal_size((64, 24)).columns
-    print(render(site, body, state, color=color, width=size, stamp=stamp), flush=True)
+    try:
+        changes = release_titles(site, body, state, preview=preview)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        previous, target = revisions(body)
+        changes = (Changes(previous, target, (), target)
+                   if previous and target and previous != target and not up_to_date(body) else None)
+    print(render(site, body, state, color=color, width=size, stamp=stamp, changes=changes), flush=True)
 
 
-def report(site, previous=None, job="", follow=False):
+def report(site, previous=None, job="", follow=False, *, preview=False):
     """Observe the independent service. Losing this terminal cannot stop it."""
     last = None
     start = time.monotonic()
@@ -233,22 +462,26 @@ def report(site, previous=None, job="", follow=False):
             body = ""
         state = outcome(site, body, service)
         if follow and not body and time.monotonic() - start < 8:
+            if preview and last is None:
+                show(site, "", "running", preview=True)
+                last = (phase(""), ("", ""))
             time.sleep(1)
             continue
         if follow and state == "empty":
             state = "unknown"
-        if state != "running" or last is None:
+        pair = revisions(body)
+        if state != "running" or last is None or (all(pair) and pair != last[1]):
             stamp = ""
             if mark and body:
                 msk = datetime.timezone(datetime.timedelta(hours=3))
                 stamp = datetime.datetime.fromtimestamp(mark[1] / 1e9, msk).strftime("Журнал  %d.%m.%Y  %H:%M МСК")
-            show(site, body, state, stamp)
-        elif last != phase(body):
+            show(site, body, state, stamp, preview=preview and last is None)
+        elif last[0] != phase(body):
             elapsed = int(time.monotonic() - start)
             print(f"  {elapsed // 60:02d}:{elapsed % 60:02d}  →  {phase(body)}", flush=True)
         if state != "running" or not follow:
             return int(state in ("failed", "unknown"))
-        last = phase(body)
+        last = (phase(body), pair)
         time.sleep(3)
 
 
@@ -265,7 +498,7 @@ def launch(site, args):
         print("Запуск не подтверждён. Проверьте sudo " + site.command + " status.")
         return 1
     print("Задание принято. Установку выполняет сервер.", flush=True)
-    return report(site, previous, job, follow=True)
+    return report(site, previous, job, follow=True, preview=args == ["update"])
 
 
 LAUNCHERS = {
