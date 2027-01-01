@@ -2925,6 +2925,7 @@ for (const delayMs of [null, 100, 50] as const) {
     const failures = collectBrowserFailures(page, { allowAnonymousSessionProbe: true });
     await page.setViewportSize({ width: 1600, height: 1000 });
     await observeRealWorkerAndUi(page, 3);
+    await isolateOptionalMaxSdk(page.context());
     await loginWithOrganization(page, teacher);
     const origin = new URL(page.url()).origin;
     const created = await page.context().request.post('/api/projects', {
@@ -3441,6 +3442,7 @@ for (const mode of ['no-delay realtime', 'independent ports'] as const) {
     await page.setViewportSize({ width: 1600, height: 1000 });
     const failures = collectBrowserFailures(page, { allowAnonymousSessionProbe: true });
     await observeRealWorkerAndUi(page, 3);
+    await isolateOptionalMaxSdk(page.context());
     await loginWithOrganization(page, teacher);
     const origin = new URL(page.url()).origin;
     const created = await page.context().request.post('/api/projects', {
@@ -3894,6 +3896,7 @@ async function openOwnerTemporalSketch(
   await page.setViewportSize({ width: 1600, height: 1000 });
   const failures = collectBrowserFailures(page, { allowAnonymousSessionProbe: true });
   await observeOwnerTemporal(page);
+  await isolateOptionalMaxSdk(page.context());
   await loginWithOrganization(page, teacher);
   const origin = new URL(page.url()).origin;
   const created = await page.context().request.post('/api/projects', {
@@ -5705,6 +5708,7 @@ async function d2OpenOwnerTemporalSketch(page: Page, source: string, name: strin
   const failures = collectBrowserFailures(page, { allowAnonymousSessionProbe: true });
   await observeOwnerTemporal(page);
   await d2ObserveL(page);
+  await isolateOptionalMaxSdk(page.context());
   await loginWithOrganization(page, teacher);
   const origin = new URL(page.url()).origin;
   const created = await page.context().request.post('/api/projects', {
@@ -7529,6 +7533,7 @@ test.describe('Classroom D2-D4 next visible slice', () => {
       let reopened: Page | undefined;
       let reopenedCutoff = false;
       try {
+        await isolateOptionalMaxSdk(context);
         await context.addCookies(await page.context().cookies());
         reopened = await context.newPage();
         reopenedVideo = reopened.video();
