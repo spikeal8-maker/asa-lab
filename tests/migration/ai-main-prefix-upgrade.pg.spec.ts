@@ -179,6 +179,7 @@ const expectedPending = [
   '0398', // 0398_personal_rating.sql
   '0399', // 0399_knowledge_media.sql
   '0400', // 0400_knowledge_editorial_rights.sql
+  '0402', // 0402_games_platform_standings.sql
 ];
 
 interface Identity {
