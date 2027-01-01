@@ -63,7 +63,7 @@ async function ready(page: Page, editor: string, count: number) {
 }
 
 async function picker(page: Page) {
-  const menu = page.locator('.portal-header .portal-quick-create:visible');
+  const menu = page.locator(':is(.portal-header, .project-hub) .portal-quick-create:visible');
   await menu.locator('> summary').click();
   await menu.getByRole('button', { name: /^3D модель/ }).click();
   const dialog = page.locator('dialog.lab-chooser:modal');

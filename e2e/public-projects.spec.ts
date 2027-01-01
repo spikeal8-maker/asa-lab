@@ -882,7 +882,7 @@ test('real 3D editor creates the Project and its raster, then UI publication sho
       new URL(response.url()).pathname === '/api/projects' &&
       response.request().method() === 'POST',
   );
-  const create = page.locator('.portal-header .portal-quick-create:visible');
+  const create = page.locator('.project-hub .portal-quick-create:visible');
   await create.locator('> summary').click();
   await create.getByRole('button', { name: /^3D модель/ }).click();
   const created = await createdResponse;

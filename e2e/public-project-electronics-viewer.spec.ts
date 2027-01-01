@@ -172,7 +172,7 @@ test('editor-created immutable Electronics publication auto-plays read-only for 
     const created = page.waitForResponse(
       (r) => new URL(r.url()).pathname === '/api/projects' && r.request().method() === 'POST',
     );
-    const create = page.locator('.portal-header .portal-quick-create:visible');
+    const create = page.locator('.project-hub .portal-quick-create:visible');
     await create.locator('> summary').click();
     await create.getByRole('button', { name: /^Электрическая цепь/ }).click();
     const response = await created;

@@ -3076,7 +3076,12 @@ for (const module of ['electronics', 'three-d'])
           0,
         );
       }
-      await expect(learningCard).toContainText('Приватный');
+      await learner.keyboard.press('Escape');
+      await learningCard.locator('.project-card-context').click();
+      const workInfo = learningCard.getByRole('dialog', { name: 'Сведения о работе' });
+      await expect(workInfo.getByText('Приватный учебный проект', { exact: true })).toBeVisible();
+      await workInfo.getByRole('button', { name: 'Закрыть', exact: true }).click();
+      await expect(workInfo).toBeHidden();
       await expect(ordinaryCard).toBeVisible();
       await expect(ordinaryCard.getByText('Учебная работа')).toHaveCount(0);
       await learner.getByRole('button', { name: 'Учебные', exact: true }).click();
