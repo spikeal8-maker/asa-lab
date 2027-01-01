@@ -721,6 +721,7 @@ describe('robotics UI integration with the common workbench port', () => {
     expect(port.stageMounts).toBe(1);
     expect(port.stageUnmounts).toBe(0);
     expect(port.options).toEqual({
+      adaptiveObservation: true,
       reportSimulationDiagnostics: false,
       // Closing fullscreen Code returns to Electronics.
       keyboardShortcutsEnabled: false,
@@ -1062,14 +1063,22 @@ describe('robotics UI integration with the common workbench port', () => {
   });
 
   it('opens the compact Studio field beneath the same simple editor and restores its disclosure across widths', async () => {
+    const initialProject = {
+      ...createDefaultRoboticsProject(),
+      studioDrive: {
+        active: false,
+        mode: 'python' as const,
+        source: 'motors.stop()',
+        pythonEdited: true,
+      },
+    };
+    act(() => root.render(createElement(RoboticsLab, { key: 'saved-python', initialProject })));
     await click('Код');
+    await click('Упрощённый');
     const mode = container.querySelector<HTMLSelectElement>(
       'select[aria-label="Режим программирования"]',
     )!;
-    await act(async () => {
-      mode.value = 'python';
-      mode.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    expect(mode.value).toBe('python');
     const field = container.querySelector<HTMLElement>('#robotics-panel-field')!;
     const text = container.querySelector<HTMLTextAreaElement>('.robotics-studio-source textarea')!;
     const value = text.value;

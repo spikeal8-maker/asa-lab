@@ -107,7 +107,7 @@ describe('native Electronics toolbar in Robotics', () => {
     ])
       press(name);
     expect(container.querySelector('[aria-label="Компоненты"]')).toBeNull();
-    expect(handlers.fitSceneScaled).toHaveBeenCalledExactlyOnceWith(0.5);
+    expect(handlers.fitSceneScaled).toHaveBeenCalledExactlyOnceWith(1);
     expect(handlers.copySelected).toHaveBeenCalledOnce();
     expect(handlers.duplicateSelected).toHaveBeenCalledOnce();
     expect(handlers.pasteCopied).toHaveBeenCalledOnce();

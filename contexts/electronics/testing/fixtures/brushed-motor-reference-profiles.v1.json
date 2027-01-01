@@ -1,6 +1,6 @@
 {
   "schema": "asa-lab.electronics-brushed-motor-reference-fixtures.v1",
-  "registryVersion": 2,
+  "registryVersion": 3,
   "profiles": [
     {
       "profileId": "adafruit-3777-tt-48to1",
@@ -89,6 +89,30 @@
           "noLoadSpeedRpm": 12000,
           "noLoadCurrentAmp": 0.075,
           "stallCurrentAmp": 0.085
+        }
+      ]
+    },
+    {
+      "profileId": "sparkfun-12125-n20-100to1",
+      "profileVersion": 1,
+      "componentTypeId": "gearmotor",
+      "fitReferenceVoltageVolt": 6,
+      "referencePoints": [
+        {
+          "sourceId": "sparkfun-12125-datasheet",
+          "voltageVolt": 6,
+          "noLoadSpeedRpm": 140,
+          "noLoadCurrentAmp": 0.04,
+          "stallCurrentAmp": 0.36,
+          "outputStallTorqueNewtonMeter": 0.08473862177071251
+        },
+        {
+          "sourceId": "sparkfun-12125-datasheet",
+          "voltageVolt": 12,
+          "noLoadSpeedRpm": 270,
+          "noLoadCurrentAmp": 0.08,
+          "stallCurrentAmp": 1.6,
+          "outputStallTorqueNewtonMeter": 0.17653879535565106
         }
       ]
     }

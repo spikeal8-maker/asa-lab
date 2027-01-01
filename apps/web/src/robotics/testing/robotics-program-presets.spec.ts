@@ -303,3 +303,39 @@ describe('Generated robot programs execute on the canonical electrical engine', 
     expectDrive(later, false, false);
   });
 });
+
+describe('Arduino chassis presets', () => {
+  it.each(ROBOTICS_PROGRAM_PRESETS)(
+    'sets L298N direction with editable native blocks in $id',
+    ({ id }) => {
+      const saved = createRoboticsProgramPreset(id, 'l298n');
+      expect(saved.mode).toBe('blocks');
+      withWorkspace(saved, (workspace) =>
+        expect(generateArduinoCode(workspace, saved.inputPins)).toBe(saved.source),
+      );
+      for (const [pin, level] of [
+        [4, 'HIGH'],
+        [7, 'LOW'],
+        [8, 'HIGH'],
+        [12, 'LOW'],
+      ]) {
+        const index = saved.source.indexOf(`digitalWrite(${pin}, ${level});`);
+        expect(index).toBeGreaterThan(saved.source.indexOf('digitalWrite(6, LOW);'));
+        expect(index).toBeLessThan(saved.source.indexOf('digitalWrite(6, HIGH);'));
+      }
+      expect(
+        analyseArduinoSourceSupport(saved.source).filter((e) => e.status === 'unsupported'),
+      ).toEqual([]);
+    },
+  );
+  it('switches the PING signal pin from trigger to echo before waiting', () => {
+    const ping = createRoboticsProgramPreset('safe-rover', 'l298n-ping');
+    expect(ping.mode).toBe('text');
+    expect(ping.source).toMatch(
+      /pinMode\(13, OUTPUT\);[\s\S]+pinMode\(13, INPUT\);\s+duration = pulseIn\(13, HIGH, 30000\);/,
+    );
+    expect(
+      analyseArduinoSourceSupport(ping.source).filter((e) => e.status === 'unsupported'),
+    ).toEqual([]);
+  });
+});

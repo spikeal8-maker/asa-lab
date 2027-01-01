@@ -68,6 +68,9 @@ type DisplaySample = readonly [SolveResult, ElectronicsLedTemporalObservation];
 
 export interface LiveSimulationWorkerCallbacks {
   readonly liveClock?: LiveHostClock;
+  /** Opt in to shorter requests when an interactive host has a costly circuit.
+   * The monotonic clock measures worker latency, never simulated time. */
+  readonly observationClockMs?: () => number;
   /** Optional host ceiling; the canonical engine retains its own input limit. */
   readonly inputEventLimit?: number;
   readonly onInputBudget?: (budget: LiveSimulationInputBudget) => void;
@@ -125,6 +128,55 @@ function boundedInputObservationHorizon(
   );
 }
 
+interface EchoClock {
+  readonly runtime?: {
+    readonly echoStartMicroseconds?: number;
+    readonly echoEndMicroseconds?: number;
+    readonly echoReleaseMicroseconds?: number;
+    readonly echoDecisionMicroseconds?: number;
+  };
+}
+
+// A timer can lend this request its remaining sleep, never the next one.
+// A pulse timeout is not a sleep guarantee: a pin edge can unblock it early.
+function waitingWindow(
+  snapshot: ArduinoWakeSnapshot & { hcSr04?: EchoClock[]; pingUltrasonic?: EchoClock[] },
+  committed: number,
+  activeWindow: number,
+  previousWait: number | undefined,
+): number | undefined {
+  if (!snapshot.boards?.length) return;
+  let window = COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
+  let pulse = false;
+  for (const { runtime } of snapshot.boards) {
+    if (!runtime) return;
+    const serial = runtime.serial as { wait?: unknown } | undefined;
+    const gap = Math.round((runtime.resumeAtMs ?? 0) * 1000) - committed;
+    if (!Number.isSafeInteger(gap) || gap <= 1 || serial?.wait) return;
+    window = Math.min(window, gap);
+    pulse ||= Boolean(runtime.pulseWait || runtime.ultrasonicAdapter);
+  }
+  if (!pulse) return window;
+  // During a scheduled echo, grow the probe separately from the cost of
+  // the active loop. Respect the earliest edge and never trust a sensor
+  // beyond one physics quantum: another GPIO may wake first.
+  let edge = Number.POSITIVE_INFINITY;
+  for (const { runtime } of [...(snapshot.hcSr04 ?? []), ...(snapshot.pingUltrasonic ?? [])]) {
+    for (const at of [
+      runtime?.echoStartMicroseconds,
+      runtime?.echoEndMicroseconds,
+      runtime?.echoReleaseMicroseconds,
+      runtime?.echoDecisionMicroseconds,
+    ])
+      if (at !== undefined && Number.isSafeInteger(at) && at > committed)
+        edge = Math.min(edge, at - committed);
+  }
+  const probe = Number.isFinite(edge)
+    ? Math.max(activeWindow, previousWait ?? 0) * 2
+    : activeWindow;
+  return Math.min(window, edge, 1_000, probe);
+}
+
 export class ElectronicsLiveSimulationWorkerController {
   private generationId: number | null = null;
   private projectSessionId: string | null = null;
@@ -162,6 +214,14 @@ export class ElectronicsLiveSimulationWorkerController {
   } | null = null;
   private wakeReservation: { readonly token: object; readonly cancel: () => void } | null = null;
   private observationWindowMicroseconds = COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
+  private adaptiveWindowMicroseconds = COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
+  private waitWindowMicroseconds: number | undefined;
+  private get dispatchWindowMicroseconds() {
+    return Math.min(
+      this.observationWindowMicroseconds,
+      this.waitWindowMicroseconds ?? this.adaptiveWindowMicroseconds,
+    );
+  }
   private firstPositiveObservation = false;
   private inFlight = false;
   private inFlightKind: 'preflight' | 'advance' | null = null;
@@ -542,6 +602,8 @@ export class ElectronicsLiveSimulationWorkerController {
     this.latestTarget = { requestedHorizonMicroseconds: canonicalHorizonMicroseconds };
     this.startupTarget = { requestedHorizonMicroseconds: 0 };
     this.observationWindowMicroseconds = COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
+    this.adaptiveWindowMicroseconds = COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
+    this.waitWindowMicroseconds = undefined;
     this.callbacks?.onSerialProjection?.([]);
     const generationId = this.executor.beginGeneration(projectSessionId);
     this.generationId = generationId;
@@ -628,8 +690,7 @@ export class ElectronicsLiveSimulationWorkerController {
     return (
       wake.coalesceIdlePolls &&
       (wake.dueMicroseconds === this.balancedWakeDeadline ||
-        wake.dueMicroseconds - this.committedHorizonMicroseconds >
-          this.observationWindowMicroseconds)
+        wake.dueMicroseconds - this.committedHorizonMicroseconds > this.dispatchWindowMicroseconds)
     );
   }
 
@@ -651,7 +712,7 @@ export class ElectronicsLiveSimulationWorkerController {
       wake.coalesceIdlePolls && this.callbacks?.allowIdlePollCoalescing?.() === true;
     if (!ownsIdlePoll()) return false;
     const committed = this.committedHorizonMicroseconds;
-    const window = this.observationWindowMicroseconds;
+    const window = this.dispatchWindowMicroseconds;
     const gap = wake.dueMicroseconds - committed;
     const balanced = coalesceIdlePolls && this.shouldBalanceSleep(wake);
     const plan = planArduinoWake({
@@ -879,8 +940,8 @@ export class ElectronicsLiveSimulationWorkerController {
                 (this.firstPositiveObservation &&
                 pendingTarget === this.latestTarget &&
                 this.pendingInputEvents.length === 0
-                  ? Math.min(1000, this.observationWindowMicroseconds)
-                  : this.observationWindowMicroseconds),
+                  ? Math.min(1000, this.dispatchWindowMicroseconds)
+                  : this.dispatchWindowMicroseconds),
             ),
           ),
         };
@@ -956,6 +1017,13 @@ export class ElectronicsLiveSimulationWorkerController {
     this.dispatchedDocument = document;
     const sent =
       clockEnd === undefined ? target : { ...target, clockRevision: this.hostDemandRevision };
+    // A long timer-only request says nothing about the cost of the busy loop
+    // it wakes up. Retain the previous estimate until that loop runs again.
+    const measure =
+      (this.waitWindowMicroseconds ?? 0) > this.adaptiveWindowMicroseconds
+        ? undefined
+        : this.callbacks?.observationClockMs;
+    const sentAt = measure?.();
     void this.executor
       .advance(
         generationId,
@@ -965,7 +1033,28 @@ export class ElectronicsLiveSimulationWorkerController {
         inputEvents,
         ...preparation,
       )
-      .then((advance) => this.completeAdvance(generationId, sent, advance, inputEvents.length))
+      .then((advance) => {
+        if (
+          measure &&
+          sentAt !== undefined &&
+          generationId === this.generationId &&
+          advance.executionStatus === 'ready' &&
+          advance.committedHorizonMicroseconds > committed
+        ) {
+          const elapsedMs = measure() - sentAt;
+          const progress = advance.committedHorizonMicroseconds - committed;
+          // A busy sketch can take seconds per model millisecond. Aim for 100 ms
+          // between chances to deliver Serial/sensor input. Recover gradually on
+          // cheap replies. Never advance the clock or drop outstanding demand.
+          if (elapsedMs > 0)
+            this.adaptiveWindowMicroseconds = Math.min(
+              COMPLETE_OBSERVATION_WINDOW_MICROSECONDS,
+              this.adaptiveWindowMicroseconds * 2,
+              Math.max(32, Math.floor((progress * 100) / elapsedMs)),
+            );
+        }
+        this.completeAdvance(generationId, sent, advance, inputEvents.length);
+      })
       .catch((error) => this.fail(generationId, error));
     this.publishInputBudget();
   }
@@ -1042,6 +1131,8 @@ export class ElectronicsLiveSimulationWorkerController {
     // cannot distinguish a reset with identical output from a retained stream.
     const fingerprints = new Map<string, string>();
     this.acknowledgedWake = null;
+    const previousWait = this.waitWindowMicroseconds;
+    this.waitWindowMicroseconds = undefined;
     try {
       const snapshot = JSON.parse(
         advance.state.continuation?.serializedState ?? '{}',
@@ -1049,6 +1140,13 @@ export class ElectronicsLiveSimulationWorkerController {
       for (const board of snapshot.boards ?? [])
         if (typeof board.runtime?.programFingerprint === 'string')
           fingerprints.set(board.componentId, board.runtime.programFingerprint);
+      if (this.callbacks?.observationClockMs && advance.executionStatus === 'ready')
+        this.waitWindowMicroseconds = waitingWindow(
+          snapshot,
+          advance.committedHorizonMicroseconds,
+          this.adaptiveWindowMicroseconds,
+          previousWait,
+        );
       this.acknowledgedWake = acknowledgedArduinoWake(advance, snapshot, this.balancedWakeDeadline);
     } catch {
       // An absent/invalid optional continuation supplies no program identity or wake.

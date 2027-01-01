@@ -1269,18 +1269,6 @@
     max-width: none;
     flex: 1;
   }
-  /* Keep Blockly's own SVG coordinate system. The entire host is wider and
-     offset, so its real flyout is outside the clipped editor while inspecting
-     the program. Palette mode restores the unchanged production layout. */
-  .robotics-program-panel[data-palette-open='false'] .arduino-scratch-host {
-    left: calc(-1 * var(--arduino-flyout-width));
-    right: auto;
-    width: calc(100% + var(--arduino-flyout-width));
-  }
-  .robotics-program-panel[data-palette-open='false']
-    :is(.arduino-block-categories, .arduino-palette-resize-handle, .arduino-palette-scale) {
-    display: none;
-  }
 }
 @media (max-width: 760px) {
   .robotics-program-start {
@@ -2562,54 +2550,8 @@
   overflow: hidden;
 }
 .robotics-lab .robotics-workbench.workbench-shell {
-  --wb-library-width: 216px;
-  --wb-inspector-width: 220px;
+  --wb-inspector-width: clamp(240px, 23vw, 320px);
   border-radius: 0;
-}
-.robotics-lab .robotics-schematic.editing .workbench-library:not(.collapsed) {
-  width: min(216px, calc(100vw - 20px)) !important;
-  max-width: min(216px, calc(100vw - 20px));
-  font-size: 11px;
-}
-.robotics-lab .robotics-workbench .workbench-library-heading {
-  min-height: 39px;
-  padding: 4px 6px;
-}
-.robotics-lab .robotics-workbench .workbench-library-heading span,
-.robotics-lab .robotics-workbench .workbench-catalog-name {
-  font-size: 10px;
-  line-height: 1.22;
-}
-.robotics-lab .robotics-workbench .workbench-library-search input {
-  min-height: 32px;
-  font-size: 12px;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-grid,
-.robotics-lab .robotics-workbench .workbench-catalog-grid.list-view {
-  gap: 5px;
-  padding: 4px 5px;
-  grid-auto-columns: 66px;
-  grid-template-rows: 79px;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-card,
-.robotics-lab .robotics-workbench .workbench-catalog-grid.list-view .workbench-catalog-card {
-  width: 66px;
-  height: 79px;
-  min-height: 79px;
-  border-radius: 5px;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-add,
-.robotics-lab .robotics-workbench .workbench-catalog-grid.list-view .workbench-catalog-add {
-  grid-template-rows: 52px 22px;
-  gap: 2px;
-  padding: 2px;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-art {
-  height: 51px;
-}
-.robotics-lab .robotics-workbench .workbench-component-preview {
-  max-width: 53px;
-  max-height: 49px;
 }
 .robotics-lab .robotics-program-panel[data-drawer-open='true'] {
   position: absolute;
@@ -2655,14 +2597,6 @@
   .robotics-lab[data-section='electronics'] .robotics-workspace {
     grid-template-columns: minmax(0, 1fr) 230px;
   }
-  .robotics-lab .robotics-workbench.workbench-shell {
-    --wb-library-width: 192px;
-    --wb-inspector-width: 200px;
-  }
-  .robotics-lab .robotics-schematic.editing .workbench-library:not(.collapsed) {
-    width: min(192px, calc(100vw - 20px)) !important;
-    max-width: min(192px, calc(100vw - 20px));
-  }
 }
 @media (max-width: 760px) {
   .robotics-lab,
@@ -2683,11 +2617,7 @@
     grid-template-rows: 39px minmax(0, 1fr) 125px;
     grid-template-areas: 'toolbar toolbar' 'main main' 'observation observation';
   }
-  .robotics-lab .robotics-workbench.workbench-shell {
-    --wb-library-width: 188px;
-    --wb-inspector-width: 198px;
-    --wb-library-open-height: 165px;
-  }
+
   .robotics-lab[data-section='program'] .robotics-workspace {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
@@ -2915,53 +2845,6 @@
   flex: 0 0 17px;
   width: 17px;
   height: 17px;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-grid:not(.list-view) {
-  grid-auto-columns: 66px;
-  grid-template-rows: 78px;
-  gap: 5px;
-  padding: 5px;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-card,
-.robotics-lab .robotics-workbench .workbench-catalog-grid.list-view .workbench-catalog-card {
-  height: 78px;
-  min-height: 78px;
-  overflow: hidden;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-add,
-.robotics-lab .robotics-workbench .workbench-catalog-grid.list-view .workbench-catalog-add {
-  grid-template-rows: 43px minmax(28px, auto);
-  gap: 2px;
-  padding: 3px 2px;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-art {
-  display: grid;
-  place-items: center;
-  height: 42px;
-  min-height: 0;
-  overflow: hidden;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-art .workbench-component-preview,
-.robotics-lab .robotics-workbench .workbench-catalog-art .workbench-component-vector-preview {
-  display: block;
-  width: auto;
-  height: auto;
-  max-width: 40px;
-  max-height: 38px;
-  object-fit: contain;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-name {
-  display: -webkit-box;
-  min-height: 0;
-  max-height: 28px;
-  margin: 0;
-  font-size: 10px;
-  line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 @media (max-width: 760px) {
   .robotics-lab,
@@ -3276,6 +3159,7 @@
 }
 .robotics-code-extras > summary {
   display: grid;
+  touch-action: manipulation;
   place-items: center;
   height: 32px;
   width: 34px;
@@ -3296,14 +3180,19 @@
   background: #e7f4f8;
   border-color: #8bc5d6;
 }
+.robotics-program-shell .arduino-code-toolbar.mode-text .robotics-program-reveal {
+  display: none;
+}
 .robotics-code-extras-menu {
   position: absolute;
   top: calc(100% + 3px);
-  right: -25px;
+  right: 0;
   display: grid;
   gap: 8px;
-  width: 295px;
-  max-width: calc(100vw - 14px);
+  box-sizing: border-box;
+  width: min(295px, calc(100cqw - 16px));
+  max-height: min(50dvh, 360px);
+  overflow: auto;
   padding: 10px;
   border: 1px solid #d4e1e9;
   border-radius: 9px;
@@ -3320,6 +3209,7 @@
 }
 .robotics-code-extras-menu > label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
 }
 .robotics-code-extras-menu select,
@@ -3398,9 +3288,6 @@
     width: 115px;
     min-width: 110px;
   }
-  .robotics-code-extras-menu {
-    right: -130px;
-  }
 }
 
 /* The profile menu is a global editor navigation surface. It must stack above
@@ -3419,20 +3306,6 @@
   .arduino-board-select {
   margin-left: 0;
   margin-right: 0;
-}
-
-@media (max-width: 760px) {
-  /* Optional teaching examples open as a readable viewport popup, not clipped
-     by the scrollable one-line Arduino toolbar. */
-  .robotics-lab .robotics-code-extras-menu {
-    position: fixed;
-    top: 87px;
-    left: 8px;
-    right: auto;
-    width: calc(100vw - 16px);
-    max-width: 380px;
-    z-index: 3500;
-  }
 }
 
 /* ROBOTICS-FIELD-PALETTE-007
@@ -3724,65 +3597,6 @@
   outline: 3px solid #0ca0c9;
   outline-offset: -4px;
   background: #eaf8fc;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-card,
-.robotics-lab .robotics-workbench .workbench-catalog-grid.list-view .workbench-catalog-card {
-  overflow: hidden;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-add,
-.robotics-lab .robotics-workbench .workbench-catalog-grid.list-view .workbench-catalog-add {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 42px minmax(25px, 1fr);
-  align-items: stretch;
-  justify-items: center;
-  gap: 2px;
-  width: 100%;
-  height: 100%;
-  padding: 3px 2px;
-  overflow: hidden;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-art {
-  display: grid;
-  place-items: center;
-  align-self: center;
-  width: 100%;
-  height: 42px;
-  min-height: 0;
-  overflow: hidden;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-art :is(svg, img),
-.robotics-lab .robotics-workbench .workbench-catalog-art .workbench-component-preview,
-.robotics-lab .robotics-workbench .workbench-catalog-art .workbench-component-vector-preview {
-  display: block;
-  width: auto;
-  height: auto;
-  max-width: 44px;
-  max-height: 39px;
-  object-fit: contain;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-copy {
-  display: block;
-  align-self: stretch;
-  min-width: 0;
-  width: 100%;
-  min-height: 0;
-  max-height: 27px;
-  padding: 0 1px;
-  overflow: hidden;
-  text-align: center;
-}
-.robotics-lab .robotics-workbench .workbench-catalog-name {
-  display: -webkit-box;
-  max-height: 25px;
-  width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  font-size: 9.5px;
-  line-height: 1.25;
 }
 @media (max-width: 760px) {
   .robotics-lab .robotics-field-toolbar,
@@ -4693,6 +4507,52 @@
 .robotics-lab .robotics-program-shell .arduino-code-toolbar-accessory {
   margin-left: auto;
 }
+/* This editor fills its own pane. The drawer grip belongs to the standalone
+   electronics workbench. Anchor menus to their triggers even in a short pane. */
+.robotics-lab .robotics-program-shell .arduino-code-toolbar > .arduino-mobile-panel-header {
+  display: none;
+}
+.robotics-lab .robotics-program-shell .arduino-code-panel {
+  padding-left: 0;
+}
+@media (max-height: 550px) {
+  /* Do not collapse the results to zero height between filters and Serial.
+     Small landscape devices can scroll through the entire reference. */
+  .robotics-program-shell .arduino-command-reference {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .robotics-program-shell .arduino-command-reference > header {
+    min-height: 34px;
+    padding-block: 0;
+  }
+  .robotics-program-shell .arduino-command-reference > header small {
+    display: none;
+  }
+  .robotics-program-shell .arduino-command-reference-filters {
+    padding-block: 4px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .robotics-program-shell .arduino-command-reference-list {
+    overflow: visible;
+    flex-shrink: 0;
+  }
+}
+.robotics-lab
+  .robotics-program-shell
+  .arduino-code-toolbar
+  > .arduino-mode-menu
+  .arduino-mode-popover {
+  position: absolute;
+  inset: calc(100% + 3px) auto auto 0;
+  max-height: min(50dvh, 360px);
+  overflow: auto;
+}
+@container code-panel (max-width: 400px) {
+  .robotics-lab .robotics-program-shell .arduino-code-toolbar > .arduino-mode-menu {
+    order: -3;
+  }
+}
 
 @media (max-width: 1400px) {
   .robotics-lab .robotics-unified-header {
@@ -4728,9 +4588,6 @@
   .robotics-unified-header .robotics-run-bar .robotics-run-buttons .robotics-button.primary {
     flex-basis: auto;
     min-width: 44px;
-  }
-  .robotics-lab .robotics-code-extras-menu {
-    top: 144px;
   }
   .robotics-lab .robotics-program-shell .arduino-code-toolbar .arduino-board-select {
     flex-basis: 115px;

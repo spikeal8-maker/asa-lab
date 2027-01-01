@@ -83,6 +83,11 @@ async function preset(id) {
   if (!(await menu.evaluate((e) => e.open))) await menu.locator('summary').click();
   await page.getByRole('combobox', { name: 'Пример программы', exact: true }).selectOption(id);
 }
+async function revealArduinoStart() {
+  const menu = page.locator('.robotics-code-extras');
+  if (!(await menu.evaluate((e) => e.open))) await menu.locator('summary').click();
+  await menu.getByRole('button', { name: 'К началу программы', exact: true }).click();
+}
 async function bindBlockly() {
   await page.evaluate(async () => {
     const url = performance
@@ -257,7 +262,7 @@ async function verifyProgramHistory() {
   assert.equal(afterField.scrollX, panned.scrollX);
   assert.equal(afterField.scrollY, panned.scrollY);
   assert.equal(await blockGraph(), original.workspace);
-  await page.getByRole('button', { name: 'К началу', exact: true }).click();
+  await revealArduinoStart();
   await page.setViewportSize({ width: 390, height: 844 });
   await delay(180);
   await editThreshold(3900);
@@ -497,9 +502,9 @@ async function viewport(width, height, section) {
     assert.equal(layout.stageHidden, true, 'Code keeps the same Circuit mounted but hidden');
   else
     assert.ok(layout.stage.width > 90 && layout.stage.height > 65, 'real stage has a visible size');
-  assert.ok(layout.active.width > 250);
+  assert.ok((section === 'Электроника' ? layout.stage : layout.active).width > 250);
   // The electronics tab owns the persistent scheme region via aria-owns;
-  // its toolbar and the actual Stage occupy adjacent rows of the same editor.
+  // its toolbar shares the section tools row above the persistent Stage.
   assert.ok(section === 'Электроника' ? layout.stage.height > 180 : layout.active.height > 180);
   assert.equal(layout.hiddenFocus, false);
   const file = { Поле: 'field', Робот: 'robot', Электроника: 'electronics', Программа: 'program' }[
@@ -522,12 +527,12 @@ async function viewport(width, height, section) {
   if (section === 'Электроника' && width === 320) {
     assert.equal(
       await page
-        .getByRole('button', { name: 'Компоненты', exact: true })
-        .getAttribute('aria-pressed'),
+        .getByRole('button', { name: 'Показать или скрыть компоненты', exact: true })
+        .getAttribute('aria-expanded'),
       'false',
     );
     const before = await save();
-    await page.getByRole('button', { name: 'Компоненты', exact: true }).click();
+    await page.getByRole('button', { name: 'Показать или скрыть компоненты', exact: true }).click();
     await page.getByRole('button', { name: 'Резистор', exact: true }).tap();
     await page.locator('.workbench-library.collapsed').waitFor();
     await page.locator('.workbench-placement').waitFor();
@@ -546,11 +551,11 @@ async function viewport(width, height, section) {
     await page.getByRole('button', { name: 'Добавить компонент', exact: true }).click();
     assert.equal(
       await page
-        .getByRole('button', { name: 'Компоненты', exact: true })
-        .getAttribute('aria-pressed'),
+        .getByRole('button', { name: 'Показать или скрыть компоненты', exact: true })
+        .getAttribute('aria-expanded'),
       'true',
     );
-    await page.getByRole('button', { name: 'Компоненты', exact: true }).click();
+    await page.getByRole('button', { name: 'Показать или скрыть компоненты', exact: true }).click();
     record(
       'mobile scheme opens collapsed, adds from real catalog, restores canvas, zooms and undoes',
     );
@@ -629,7 +634,9 @@ try {
   );
   await nav('Электроника');
   assert.equal(
-    await page.getByRole('button', { name: 'Компоненты', exact: true }).isDisabled(),
+    await page
+      .getByRole('button', { name: 'Показать или скрыть компоненты', exact: true })
+      .isDisabled(),
     true,
   );
   assert.equal(await page.locator('.workbench-library').evaluate((element) => element.inert), true);
@@ -1062,7 +1069,7 @@ try {
   const restoredPan = await programView();
   assert.equal(restoredPan.scrollX, panned.scrollX, 'ordinary navigation preserves horizontal pan');
   assert.equal(restoredPan.scrollY, panned.scrollY, 'ordinary navigation preserves vertical pan');
-  await page.getByRole('button', { name: 'К началу', exact: true }).click();
+  await revealArduinoStart();
   await visibleProgramStart('explicit start after user scroll');
   const projectHistory = {
     undo: await page.getByRole('button', { name: 'Отменить', exact: true }).isDisabled(),
@@ -1077,7 +1084,7 @@ try {
     await page.setViewportSize({ width, height });
     await delay(180);
     const automatic = await visibleProgramStart(`automatic resize at ${width}`);
-    await page.getByRole('button', { name: 'К началу', exact: true }).click();
+    await revealArduinoStart();
     await delay(100);
     const explicit = await visibleProgramStart(`explicit reveal at ${width}`);
     record('program start geometry', { width, automatic, explicit });
@@ -1088,7 +1095,7 @@ try {
       'layout and reveal do not create Blockly history',
     );
     if (width <= 390) {
-      await page.getByRole('button', { name: 'Палитра блоков', exact: true }).click();
+      await page.getByRole('button', { name: 'Палитра', exact: true }).click();
       await page.getByRole('tab', { name: 'Управление', exact: true }).click();
       await page.getByRole('button', { name: 'Скрыть палитру', exact: true }).click();
       await delay(180);

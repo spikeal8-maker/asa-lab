@@ -1,6 +1,6 @@
 import type { SchematicComponent } from '../document.js';
 
-export const BRUSHED_MOTOR_PROFILE_REGISTRY_VERSION = 2;
+export const BRUSHED_MOTOR_PROFILE_REGISTRY_VERSION = 3;
 export const MOTOR_ASSEMBLY_PROFILE_PROPERTY = 'motorAssemblyProfileId';
 
 export type MotorComponentTypeId = 'dc-motor' | 'gearmotor' | 'vibration-motor';
@@ -34,7 +34,7 @@ export interface MotorReferencePoint {
 
 export interface MotorTransmissionProfile {
   readonly gearRatio: MotorNumericParameter;
-  readonly material: 'none' | 'plastic' | 'bi-metal';
+  readonly material: 'none' | 'plastic' | 'bi-metal' | 'metal';
   readonly efficiencyLowerBound: MotorNumericParameter;
   readonly efficiencyUpperBound: MotorNumericParameter;
 }
@@ -104,6 +104,13 @@ export const BRUSHED_MOTOR_PROFILE_SOURCES: readonly MotorProfileSource[] = [
     url: 'https://www.adafruit.com/product/3801',
     accessedOn: '2026-08-30',
     kind: 'vendor_product_page',
+  },
+  {
+    id: 'sparkfun-12125-datasheet',
+    title: 'SparkFun ROB-12125 Micro Gearmotor · 270 RPM (6–12 V)',
+    url: 'https://media.digikey.com/pdf/Data%20Sheets/Sparkfun%20PDFs/ROB-12125_Web.pdf',
+    accessedOn: '2027-01-02',
+    kind: 'vendor_datasheet',
   },
   {
     id: 'precision-microdrives-310-101-datasheet',
@@ -445,6 +452,44 @@ export const BRUSHED_MOTOR_ASSEMBLY_PROFILES: readonly BrushedMotorAssemblyProfi
     rotorInertiaKgMeterSquared: 0.000_000_2,
     thermalCapacitanceJoulePerCelsius: 7,
     thermalResistanceCelsiusPerWatt: 10,
+  }),
+  profile({
+    profileId: 'sparkfun-12125-n20-100to1',
+    componentTypeId: 'gearmotor',
+    displayName: 'SparkFun ROB-12125 · N20 1:100 · 6–12 V',
+    selectionStatus: 'selectable_reference',
+    sourceId: 'sparkfun-12125-datasheet',
+    voltageMin: 6,
+    voltageMax: 12,
+    // The two published stall currents cannot be reproduced by one winding
+    // resistance. Fit the 6 V point closest to the stock 2S pack through L298N.
+    fitReferenceVoltageVolt: 6,
+    referencePoints: [
+      {
+        sourceId: 'sparkfun-12125-datasheet',
+        voltageVolt: 6,
+        noLoadSpeedRpm: 140,
+        noLoadCurrentAmp: 0.04,
+        stallCurrentAmp: 0.36,
+        outputStallTorqueNewtonMeter: 0.08473862177071251,
+      },
+      {
+        sourceId: 'sparkfun-12125-datasheet',
+        voltageVolt: 12,
+        noLoadSpeedRpm: 270,
+        noLoadCurrentAmp: 0.08,
+        stallCurrentAmp: 1.6,
+        outputStallTorqueNewtonMeter: 0.17653879535565106,
+      },
+    ],
+    gearRatio: 100,
+    material: 'metal',
+    efficiencyLowerBound: 0.45,
+    efficiencyUpperBound: 0.75,
+    armatureInductanceHenry: 0.000_35,
+    rotorInertiaKgMeterSquared: 0.000_000_01,
+    thermalCapacitanceJoulePerCelsius: 5,
+    thermalResistanceCelsiusPerWatt: 14,
   }),
   profile({
     profileId: 'precision-microdrives-310-101-3v',

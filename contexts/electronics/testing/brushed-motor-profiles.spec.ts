@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { ElectronicsDocument, SchematicComponent } from '../domain/document.js';
 import {
+  componentModelIdentityIsInstalled,
   electricalModelIdentityForComponent,
   resolveElectricalModelIdentity,
 } from '../domain/model-identity.js';
@@ -54,6 +55,7 @@ describe('MATH-5A brushed motor reference profiles', () => {
       'pololu-1117-130-6v',
       'adafruit-3777-tt-48to1',
       'adafruit-3801-tt-bimetal-90to1',
+      'sparkfun-12125-n20-100to1',
       'precision-microdrives-310-101-3v',
     ]);
     expect(BRUSHED_MOTOR_PROFILE_SOURCES.every((source) => source.url.length > 0)).toBe(true);
@@ -99,6 +101,7 @@ describe('MATH-5A brushed motor reference profiles', () => {
     expect(profiles.map((profile) => profile.profileId)).toEqual([
       'adafruit-3777-tt-48to1',
       'adafruit-3801-tt-bimetal-90to1',
+      'sparkfun-12125-n20-100to1',
     ]);
     const plastic = brushedMotorProfile('adafruit-3777-tt-48to1');
     const biMetal = brushedMotorProfile('adafruit-3801-tt-bimetal-90to1');
@@ -121,6 +124,29 @@ describe('MATH-5A brushed motor reference profiles', () => {
       (biMetal?.referencePoints.at(-1)?.noLoadSpeedRpm ?? Number.POSITIVE_INFINITY) <
         (plastic?.referencePoints.at(-1)?.noLoadSpeedRpm ?? 0),
     ).toBe(true);
+  });
+
+  it('identifies the N20 winding, fits its 6 V operating point and rejects mismatched TT data', () => {
+    const id = 'sparkfun-12125-n20-100to1';
+    const part = motor('gearmotor', id);
+    const selected = resolveBrushedMotorProfileSelection(part);
+    if (!selected.ok) throw Error(selected.error.message);
+    expect(selected.profile.transmission).toMatchObject({
+      gearRatio: { value: 100 },
+      material: 'metal',
+    });
+    expect(selected.profile.armatureResistanceOhm.value).toBeCloseTo(6 / 0.36, 10);
+    const identity = resolveElectricalModelIdentity(part);
+    expect(identity.modelProfileId).toBe(id);
+    expect(componentModelIdentityIsInstalled({ ...part, ...identity })).toBe(true);
+    expect(componentModelIdentityIsInstalled({ ...motor('gearmotor'), ...identity })).toBe(false);
+    expect(
+      componentModelIdentityIsInstalled({
+        ...part,
+        ...resolveElectricalModelIdentity(motor('gearmotor')),
+      }),
+    ).toBe(false);
+    expect(electricalModelFor(part).support).toBe('supported');
   });
 
   it('binds the owner coin ERM to its 3 V source-backed vibration profile', () => {

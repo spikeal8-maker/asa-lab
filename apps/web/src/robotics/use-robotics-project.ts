@@ -40,6 +40,8 @@ import {
 } from './robotics-project';
 import { resetLayout, type FieldChange } from './studio-field-reset';
 import { projectDrive, worldForDrivePack } from './studio-dynamics';
+import { changeArduinoAssembly, switchStudioMode } from './studio-arduino-mode';
+import { layoutStudioCircuit } from './studio-circuit-layout';
 import type { RoboticsWorldDocument, RoboticsWorldState } from './world';
 import { previewCircuitAt } from './robotics-preview-playback';
 import { isRoboticsWorldV3, parseRoboticsWorldDocument } from './world';
@@ -247,8 +249,10 @@ export function useRoboticsSource(
         projectDrive(project)?.rangeHeight,
         project.studioAssembly ? 'diagram' : 'arduino',
       );
+      const circuit = toRoboticsWebProject(result.project).circuit;
+      const model = project.studioAssembly?.selected;
       cached = {
-        circuit: toRoboticsWebProject(result.project).circuit,
+        circuit: model === 'user' || model === 'round' ? layoutStudioCircuit(circuit) : circuit,
         error: result.ok ? null : result.message,
       };
       preparedProjects.current.set(project, cached);
@@ -280,6 +284,14 @@ export function useRoboticsSource(
       if (runningRef.current || mechanicalLock.current) return false;
       try {
         const studioAssembly = parseStudioAssembly(value);
+        if (sourceRef.current.studioDrive?.active === false) {
+          flushProgram();
+          const next = changeArduinoAssembly(sourceRef.current, studioAssembly, bytes);
+          const parsed = parseRoboticsProject(next);
+          if (!parsed.ok) throw Error(parsed.message);
+          replaceProgram(() => publish(parsed.project));
+          return true;
+        }
         const project = sourceRef.current;
         // The Arduino inspector owns its calibrated dimensions. A colour,
         // fastener or component edit must not reset them to the CAD defaults.
@@ -318,14 +330,27 @@ export function useRoboticsSource(
             : null;
         if (checked && !checked.ok) throw new Error(checked.message);
         const world = checked?.world ?? project.world;
-        publish({ ...project, studioAssembly, world });
+        const next = { ...project, studioAssembly, world };
+        // Garage IDs can be reused immediately. Drop stale Uno selections and
+        // calibrations on a change of build, before the next save or copy.
+        if (
+          (project.arduinoSelection || project.arduinoCalibrations) &&
+          (project.studioAssembly?.selected !== studioAssembly.selected ||
+            project.studioAssembly?.garage?.active !== studioAssembly.garage?.active ||
+            project.studioAssembly?.garage?.entries.length !==
+              studioAssembly.garage?.entries.length)
+        ) {
+          const checkedBuild = parseRoboticsProject(next);
+          if (!checkedBuild.ok) throw Error(checkedBuild.message);
+          publish(checkedBuild.project);
+        } else publish(next);
         return true;
       } catch (reason) {
         setNotice(messageOf(reason));
         return false;
       }
     },
-    [publish],
+    [flushProgram, publish, replaceProgram],
   );
   const setStudioDrive = useCallback(
     (program: StudioDriveProgram): boolean => {
@@ -341,16 +366,14 @@ export function useRoboticsSource(
         const project = sourceRef.current;
         // Apply the same geometry migration as reopening a saved project. A
         // different footprint can make the current starting position invalid.
-        const world =
-          !program.active && project.arduinoRobot
-            ? { ...project.world, robot: project.arduinoRobot }
-            : project.world;
-        const parsed = parseRoboticsProject({ ...project, world, studioDrive: program });
-        if (!parsed.ok) {
-          setNotice(parsed.message);
+        try {
+          const parsed = switchStudioMode(project, program, bytes);
+          if (!parsed.ok) throw Error(parsed.message);
+          replaceProgram(() => publish(parsed.project));
+        } catch (reason) {
+          setNotice(messageOf(reason));
           return false;
         }
-        replaceProgram(() => publish(parsed.project));
       } else {
         replaceProgram(() => publish({ ...sourceRef.current, studioDrive: { ...program } }));
       }
