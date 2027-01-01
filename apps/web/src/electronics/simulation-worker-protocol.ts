@@ -25,10 +25,12 @@ export interface SimulationPreflightRequest extends SimulationWorkerRequestBase 
 
 export interface SimulationAdvanceRequest extends SimulationWorkerRequestBase {
   readonly preparedRequestId?: string;
-  /** A bounded second interval already covered by this host poll. Never a publication grant. */
+  /** Elapsed private work beyond this delivery. Never a publication grant. */
   readonly prepareThroughMicroseconds?: number;
   /** A second elapsed observation granted by the live host, in this same delivery. */
   readonly clockThroughMicroseconds?: number;
+  /** Only the immutable editor transport may request early replies. */
+  readonly streamThroughMicroseconds?: number;
   readonly kind: 'advance';
   readonly document: SchematicDocument;
   readonly state: ElectronicsTimedState;
@@ -43,6 +45,7 @@ export interface SimulationPrepareRequest extends Omit<
   | 'inputEvents'
   | 'prepareThroughMicroseconds'
   | 'clockThroughMicroseconds'
+  | 'streamThroughMicroseconds'
 > {
   readonly kind: 'prepare-advance';
 }
@@ -134,6 +137,7 @@ export type SimulationWorkerSuccessResponse =
       readonly ok: true;
       readonly kind: 'advance';
       readonly advance: SimulationClockDelivery;
+      readonly nextWindow?: true;
       readonly metrics: SimulationWorkerMetrics;
     });
 
@@ -242,4 +246,30 @@ export function liveDocumentReceiver() {
     }
     return { ...tick, document: previous.document };
   };
+}
+
+// A slow editor can grant up to two more elapsed pairs. Do not combine this
+// with an imported wake or with the single-step preparation protocol.
+export function elapsedPairs(request: SimulationAdvanceRequest): number {
+  const end = request.clockThroughMicroseconds;
+  const limit = request.streamThroughMicroseconds;
+  if (
+    end === undefined ||
+    limit === undefined ||
+    !Number.isSafeInteger(limit) ||
+    end !== request.requestedHorizonMicroseconds + 25_000 ||
+    request.preparedRequestId !== undefined ||
+    request.prepareThroughMicroseconds !== undefined ||
+    request.state?.continuation?.clockProfileId !== 'electrothermal-v1' ||
+    request.state.continuation.committedHorizonMicroseconds !== end - 50_000 ||
+    (request.inputEvents !== undefined &&
+      (!Array.isArray(request.inputEvents) ||
+        request.inputEvents.some((event) => event?.operation !== 'wiperPosition')))
+  )
+    return 0;
+  return limit === end + 50_000 ? 1 : limit === end + 100_000 ? 2 : 0;
+}
+
+export function nextWindowId(id: string) {
+  return id + '/next';
 }
