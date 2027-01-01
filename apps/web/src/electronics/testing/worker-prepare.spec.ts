@@ -1,9 +1,15 @@
 /* @vitest-environment jsdom */
 import { readFileSync } from 'node:fs';
 import { beforeAll, expect, it, vi } from 'vitest';
-import { resetElectronicsTimedState } from '@asa-lab/electronics/engine';
+import {
+  createElectronicsAdvanceSession,
+  resetElectronicsTimedState,
+} from '@asa-lab/electronics/engine';
 import { buildAssembly } from '../assemblies';
+import { ElectronicsSimulationWorkerClient } from '../simulation-worker-client';
+import { elapsedPairs, type DocumentMessage } from '../simulation-worker-protocol';
 import { rover } from '../robot-assembly';
+import { fourDigitAssembly } from '../four-digit-assembly';
 import {
   configureProductionLibrary,
   type OwnerCatalogManifest,
@@ -25,7 +31,7 @@ beforeAll(() =>
   ),
 );
 
-function fixture() {
+function fixture(recipe = rover) {
   const built = buildAssembly(
     {
       schemaVersion: 4,
@@ -34,7 +40,7 @@ function fixture() {
       simulation: { running: false, maxIterations: 24 },
       viewport: { x: 0, y: 0, zoom: 1 },
     },
-    rover,
+    recipe,
   );
   // Jumpers can share a vertices array, as in the connected breadboard fixture.
   built.connections[0]!.vertices = [];
@@ -199,3 +205,176 @@ it('joins one elapsed rover interval only after an exact grant, without publishi
     vi.unstubAllGlobals();
   }
 }, 15000);
+
+// Exercise the actual transport on both sides. A sleeping host cannot accept
+// results just because they have already arrived from the background thread.
+it('streams only elapsed pairs and revokes them on a changed input, state or generation', async () => {
+  vi.resetModules();
+  const doc = fixture();
+  const sent: DocumentMessage[] = [];
+  const replies: ElectronicsSimulationWorkerResponse[] = [];
+  let corrupt = false;
+  let deliver: ((e: MessageEvent<ElectronicsSimulationWorkerResponse>) => void) | undefined;
+  const scope = {
+    location: window.location,
+    onmessage: null as ((event: MessageEvent<DocumentMessage>) => void) | null,
+    postMessage(data: ElectronicsSimulationWorkerResponse) {
+      if (
+        corrupt &&
+        data.ok &&
+        data.kind === 'advance' &&
+        data.requestId.endsWith('/next') &&
+        data.advance.following
+      ) {
+        corrupt = false;
+        data = { ...data, advance: data.advance.following };
+      }
+      replies.push(data);
+      deliver?.({
+        data: structuredClone(data),
+      } as MessageEvent<ElectronicsSimulationWorkerResponse>);
+    },
+  };
+  class LocalWorker {
+    onmessage: ((event: MessageEvent<ElectronicsSimulationWorkerResponse>) => void) | null = null;
+    constructor() {
+      deliver = (e) => this.onmessage?.(e);
+    }
+    postMessage(data: DocumentMessage) {
+      sent.push(data);
+      scope.onmessage!({ data: structuredClone(data) } as MessageEvent<DocumentMessage>);
+    }
+    terminate() {
+      deliver = undefined;
+    }
+  }
+  vi.stubGlobal('self', scope);
+  vi.stubGlobal('Worker', LocalWorker);
+  const client = ElectronicsSimulationWorkerClient.forLiveController();
+  try {
+    await import('../simulation.worker');
+    let gen = client.beginGeneration('rover');
+    const base = await client.advance(gen, doc, resetElectronicsTimedState(), 25000);
+    const run = (state: typeof base.state, at: number) =>
+      client.advance(gen, doc, state, at, [], undefined, at + 125000, at + 25000);
+    const first = await run(base.state, 50000);
+    await vi.waitFor(() => expect(replies).toHaveLength(4), { timeout: 5000 });
+    expect(sent).toHaveLength(2);
+    const grant = sent[1] as SimulationAdvanceRequest;
+    expect(elapsedPairs(grant)).toBe(2);
+    for (const limit of [100000, 125001, 200000, Infinity, Number.NaN])
+      expect(elapsedPairs({ ...grant, streamThroughMicroseconds: limit })).toBe(0);
+    expect(elapsedPairs({ ...grant, streamThroughMicroseconds: 125000 })).toBe(1);
+    expect(elapsedPairs({ ...grant, prepareThroughMicroseconds: 100000 })).toBe(0);
+    expect(
+      elapsedPairs({ ...grant, inputEvents: [null] } as unknown as SimulationAdvanceRequest),
+    ).toBe(0);
+    // A malformed grant must return an explicit failure, never leave the
+    // consumer waiting for a private window that cannot be computed.
+    const rejected = { ...grant, requestId: 'malformed', inputEvents: [null] };
+    scope.onmessage!({ data: rejected } as unknown as MessageEvent<DocumentMessage>);
+    await vi.waitFor(() =>
+      expect(replies.find((r) => r.requestId === 'malformed')).toMatchObject({ ok: false }),
+    );
+    expect(first.following?.committedHorizonMicroseconds).toBe(75000);
+    const second = await run(first.following!.state, 100000);
+    const third = await run(second.following!.state, 150000);
+    expect(sent).toHaveLength(2);
+    // Compare every continuation, including peripherals, TX and the solver.
+    const expected = (state: typeof base.state, at: number) => {
+      const session = createElectronicsAdvanceSession(
+        doc,
+        { state, requestedHorizonMicroseconds: at },
+        { observeLedTemporal: true, observeSevenSegmentTemporal: true },
+      );
+      try {
+        let result;
+        do result = session.step();
+        while (!result);
+        return result.state;
+      } finally {
+        session.dispose();
+      }
+    };
+    let state = base.state;
+    for (const point of [
+      first,
+      first.following!,
+      second,
+      second.following!,
+      third,
+      third.following!,
+    ]) {
+      state = expected(state, point.committedHorizonMicroseconds);
+      expect(point.state).toEqual(state);
+    }
+    const before = await run(third.following!.state, 200000);
+    const changed = await client.advance(gen, doc, before.following!.state, 250000, [
+      { targetId: 'front', operation: 'distanceMeters', payload: 0.14, atMicroseconds: 225001 },
+    ]);
+    expect(sent).toHaveLength(4);
+    expect(changed.committedHorizonMicroseconds).toBe(250000);
+    const again = await run(changed.state, 275000);
+    const copy = await run(structuredClone(again.following!.state), 325000);
+    expect(sent).toHaveLength(6);
+    gen = client.beginGeneration('new');
+    const restarted = await run(copy.following!.state, 375000);
+    expect(restarted.committedHorizonMicroseconds).toBe(375000);
+    expect(sent.filter((m) => m.kind === 'advance')).toHaveLength(7);
+    const later = await run(restarted.following!.state, 425000);
+    expect(later.following?.committedHorizonMicroseconds).toBe(450000);
+    const last = await run(later.following!.state, 475000);
+    expect(last.following?.committedHorizonMicroseconds).toBe(500000);
+    expect(sent.filter((m) => m.kind === 'advance')).toHaveLength(7);
+    corrupt = true;
+    const valid = await run(last.following!.state, 525000);
+    await expect(run(valid.following!.state, 575000)).rejects.toMatchObject({
+      code: 'invalid-response',
+    });
+
+    const display = fixture(fourDigitAssembly());
+    gen = client.beginGeneration('digits');
+    const start = await client.advance(gen, display, resetElectronicsTimedState(), 25000);
+    const turn = async (state: typeof start.state, at: number, payload: number) => {
+      const input = {
+        targetId: 'pot',
+        operation: 'wiperPosition' as const,
+        payload,
+        atMicroseconds: at - 24_999,
+      };
+      const result = await client.advance(
+        gen,
+        display,
+        state,
+        at,
+        [input],
+        undefined,
+        at + 125_000,
+        at + 25_000,
+      );
+      const message = sent.at(-1) as SimulationAdvanceRequest;
+      expect(message.inputEvents).toEqual([input]);
+      expect(elapsedPairs(message)).toBe(1);
+      expect(result.committedHorizonMicroseconds).toBe(at);
+      expect(result.following?.committedHorizonMicroseconds).toBe(at + 25_000);
+      return result.following!.state;
+    };
+    const high = await turn(start.state, 50_000, 1);
+    const low = await turn(high, 100_000, 0);
+    const pause = await client.advance(
+      gen,
+      display,
+      structuredClone(low),
+      150_000,
+      [],
+      undefined,
+      275_000,
+      175_000,
+    );
+    expect(elapsedPairs(sent.at(-1) as SimulationAdvanceRequest)).toBe(2);
+    expect(pause.following?.committedHorizonMicroseconds).toBe(175_000);
+  } finally {
+    client.dispose();
+    vi.unstubAllGlobals();
+  }
+}, 20000);

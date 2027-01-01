@@ -1,5 +1,7 @@
 import type {
   ElectronicsArduinoIndicatorSample,
+  ElectronicsArduinoIndicatorTemporal,
+  ElectronicsLedTemporalComponent,
   ElectronicsLedTemporalSample,
 } from '@asa-lab/electronics/engine';
 
@@ -15,6 +17,92 @@ export const LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS = 25_000;
 // Two complete cycles plus the current phase, including near the cadence limit.
 export const HISTORY_MICROSECONDS = 5 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS;
 export const MAX_HISTORY_SAMPLES = 513;
+
+export function validArduinoIndicator(
+  indicator: ElectronicsArduinoIndicatorTemporal,
+  from: number,
+  to: number,
+): boolean {
+  return (
+    typeof indicator?.componentId === 'string' &&
+    typeof indicator.truncated === 'boolean' &&
+    Array.isArray(indicator.samples) &&
+    indicator.samples.length > 0 &&
+    indicator.samples.length <= MAX_HISTORY_SAMPLES &&
+    (indicator.truncated || indicator.samples[0]?.atMicroseconds === from) &&
+    indicator.samples.at(-1)?.atMicroseconds === to &&
+    indicator.samples.every(
+      (sample, index) =>
+        sample !== null &&
+        sample !== undefined &&
+        Number.isSafeInteger(sample.atMicroseconds) &&
+        sample.atMicroseconds >= from &&
+        sample.atMicroseconds <= to &&
+        Number.isFinite(sample.voltage) &&
+        (index === 0 || sample.atMicroseconds > indicator.samples[index - 1]!.atMicroseconds),
+    )
+  );
+}
+
+export function validComponent(
+  component: ElectronicsLedTemporalComponent,
+  from: number,
+  to: number,
+): boolean {
+  const duration = to - from;
+  if (
+    typeof component?.componentId !== 'string' ||
+    typeof component.truncated !== 'boolean' ||
+    !Number.isFinite(component.brightnessIntegral) ||
+    component.brightnessIntegral < 0 ||
+    component.brightnessIntegral > 100 * duration + 1e-6 ||
+    !Number.isSafeInteger(component.litDurationMicroseconds) ||
+    component.litDurationMicroseconds < 0 ||
+    component.litDurationMicroseconds > duration ||
+    !Number.isSafeInteger(component.transitionCount) ||
+    component.transitionCount < 0 ||
+    !Array.isArray(component.samples) ||
+    component.samples.length < 1 ||
+    component.samples.length > MAX_HISTORY_SAMPLES
+  )
+    return false;
+  let integral = 0;
+  let litDuration = 0;
+  let transitions = 0;
+  for (let index = 0; index < component.samples.length; index++) {
+    const sample = component.samples[index]!;
+    if (
+      !sample ||
+      !Number.isSafeInteger(sample.atMicroseconds) ||
+      sample.atMicroseconds < from ||
+      sample.atMicroseconds > to ||
+      !Number.isFinite(sample.brightness) ||
+      sample.brightness < 0 ||
+      sample.brightness > 100 ||
+      !Number.isFinite(sample.current) ||
+      (sample.brightness > 0 && sample.current <= 0)
+    )
+      return false;
+    const previous = component.samples[index - 1];
+    if (previous) {
+      const elapsed = sample.atMicroseconds - previous.atMicroseconds;
+      if (elapsed <= 0) return false;
+      integral += previous.brightness * elapsed;
+      if (previous.brightness > 0) litDuration += elapsed;
+      if (previous.brightness !== sample.brightness) transitions++;
+    }
+  }
+  if (component.samples.at(-1)!.atMicroseconds !== to) return false;
+  const tolerance = Math.max(1, component.brightnessIntegral) * 1e-9;
+  return component.truncated
+    ? integral <= component.brightnessIntegral + tolerance &&
+        litDuration <= component.litDurationMicroseconds &&
+        transitions <= component.transitionCount
+    : component.samples[0]!.atMicroseconds === from &&
+        Math.abs(integral - component.brightnessIntegral) <= tolerance &&
+        litDuration === component.litDurationMicroseconds &&
+        transitions === component.transitionCount;
+}
 
 export type HeldPresentationSample =
   ElectronicsLedTemporalSample | ElectronicsArduinoIndicatorSample;
@@ -221,7 +309,7 @@ export interface OpticalPulse {
   coveredAtRefresh?: boolean;
 }
 
-function changesPolarityAt(
+export function changesPolarityAt(
   current: OpticalPulse,
   indicator: HeldHistory<ElectronicsArduinoIndicatorSample>,
   to: number,
@@ -433,6 +521,21 @@ export function shouldHoldPulse({
     last.visible < 2 * frame &&
     next.visible + cost < frame &&
     (betweenFrames || phaseDeficit > frame);
+  // A missed solve can give one level an extra refresh and shorten
+  // its opposite. Recover only a measured deficit, inside both the
+  // current phase and the period, without borrowing the next deadline.
+  const missedExposure =
+    closeToTwoFrames &&
+    !betweenFrames &&
+    last.coveredAtRefresh === false &&
+    (last.missedRefreshGap ?? 0) > frame &&
+    last.visible > last.duration &&
+    next.visible >= frame &&
+    skew < -frame &&
+    phaseDeficit > frame / 2 &&
+    phaseDeficit < frame &&
+    cycleDeficit >= 0 &&
+    cycleDeficit < frame;
   // Declining an offer leaves the upcoming refresh available. On that
   // refresh, use the witnessed tail of the reserved slot and the next
   // mount estimate. Ordinary pulses keep their half-frame safety margin.
@@ -454,6 +557,6 @@ export function shouldHoldPulse({
     next.visible + cost < next.duration &&
     next.visible + last.visible <= next.duration + last.duration &&
     lateness + (early || (clipped && betweenFrames) ? 0 : reserve) < frame + recovery &&
-    (skew < -threshold || balanceCycle)
+    (skew < -threshold || balanceCycle || missedExposure)
   );
 }

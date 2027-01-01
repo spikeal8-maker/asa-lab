@@ -183,3 +183,35 @@ it('retains the electrical fault if a bridge enable wire is removed', () => {
   expect(result.executionStatus).toBe('fault');
   expect(result.diagnostics[0]?.code).toBe('physical_advance_failed');
 });
+
+it.each([false, true])(
+  'preserves the full controller state across Serial and echo edges (DO=%s)',
+  (digital) => {
+    const step = compare(fixture(digital));
+    expect(step(0).executionStatus).toBe('ready');
+    for (const [i, duration] of [
+      25000, 24999, 1, 25000, 25001, 25000, 25000, 25000, 25000, 25000,
+    ].entries()) {
+      const changes: Input[] =
+        i === 1
+          ? [['uno', 'serialRx', 'UCF']]
+          : i === 3
+            ? [
+                ['lineL', 'wiperPosition', 0.9],
+                ['front', 'distanceMeters', 0.12],
+              ]
+            : i === 5
+              ? [['rear', 'distanceMeters', 0.1]]
+              : i === 6
+                ? [['uno', 'serialRx', 'DOS']]
+                : i === 8
+                  ? [
+                      ['lineL', 'wiperPosition', 0.1],
+                      ['front', 'distanceMeters', 1.2],
+                    ]
+                  : [];
+      expect(step(duration, ...changes).executionStatus).toBe('ready');
+    }
+  },
+  30000,
+);

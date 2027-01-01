@@ -1285,10 +1285,6 @@ function* iterateArduinoCircuitClock(
   const operatingPointReuse = ownedPreparation?.operatingPoint;
   const passiveReader =
     scanQuality && profile === 'electrothermal-v1' ? createPassiveScanReader() : undefined;
-  const stepInstruction =
-    passiveReader && ownedPreparation?.bank && boards.length === 1
-      ? createScanInstructionStepper()
-      : advanceClockedArduinoRuntime;
   const verifyScan = ownedPreparation?.bank?.verifyCurrents ?? verifyPassiveScanCurrents;
   const passiveSample = (time: number) => {
     if (!passiveReader || !scanQuality || !physicalState || solveDocument !== activeDocument)
@@ -1493,6 +1489,17 @@ function* iterateArduinoCircuitClock(
     originalOwnedProducers()
       ? sleepingDriveProbe
       : undefined;
+  // Keep the validated instruction cursor only inside this private batch.
+  // Serial, servo edges and program changes replace its state or source.
+  const stepInstruction =
+    boards.length === 1 &&
+    ((passiveReader && ownedPreparation?.bank) ||
+      (driveProbe &&
+        ownedPreparation?.layout &&
+        !ownedPreparation.bank &&
+        profile === 'electrothermal-v1'))
+      ? createScanInstructionStepper()
+      : advanceClockedArduinoRuntime;
   let driveAdvance: ReturnType<typeof takeDriveAdvance>;
   function* observeSensorsWithQuery(
     frame: NonNullable<ArduinoCircuitClockAdvance['result']>,
