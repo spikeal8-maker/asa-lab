@@ -1,3 +1,4 @@
+import { platformRead } from './platform-standings.js';
 import { GameTimer, type GameObservation, type GameOperation } from './game-observation.js';
 import { busy, networkCapacity, type GameSlot } from './network-capacity.js';
 import type pg from 'pg';
@@ -109,6 +110,41 @@ export class PgChessNetworkRepository {
   ranking<T>(source: ChessNetworkSource, operation: (tx: ChessNetworkTransaction) => Promise<T>) {
     return this.run(source, operation, 'standings', true);
   }
+  async platformStandings<T>(
+    source: ChessNetworkSource,
+    game: string,
+    size: number,
+    days: number,
+    consume: (actor: string) => void,
+  ): Promise<T> {
+    const data = await platformRead(
+      this.pool,
+      this.capacity,
+      source,
+      { game, size, days },
+      consume,
+      (timer, slot, batch) =>
+        this.execute(
+          source,
+          batch
+            ? { batch }
+            : async (tx) => {
+                consume(tx.actorId);
+                return tx.query('SELECT games.champions($1,$2,$3,$4) data', [
+                  game,
+                  'platform',
+                  size,
+                  days,
+                ]);
+              },
+          true,
+          timer,
+          slot,
+        ),
+      checkedNetworkResult,
+    );
+    return data as T;
+  }
   transaction<T>(
     source: ChessNetworkSource,
     operation: (tx: ChessNetworkTransaction) => Promise<T>,
@@ -195,7 +231,9 @@ export class PgChessNetworkRepository {
   }
   private async execute<T>(
     source: ChessNetworkSource,
-    operation: (tx: ChessNetworkTransaction) => Promise<T>,
+    operation:
+      | ((tx: ChessNetworkTransaction) => Promise<T>)
+      | { batch: (client: pg.PoolClient) => Promise<T> },
     ranking: boolean,
     timer: GameTimer,
     slot: GameSlot,
@@ -223,41 +261,47 @@ export class PgChessNetworkRepository {
       closePair?.();
       timer.enter('auth');
       timer.queries++;
-      const authenticated = await client.query<{
-        data: { playerId: string; sourceId: string } | null;
-      }>('SELECT games.authenticate($1,$2) data', [source.kind, source.sessionHash]);
-      const actor = authenticated.rows[0]?.data;
-      if (!actor) throw new ChessNetworkError('UNAUTHORIZED', 'Войдите в ASA заново.', 401);
-      timer.enter('sql');
-      const result = await operation({
-        actorId: actor.playerId,
-        owner: source.kind + ':' + actor.sourceId,
-        query: async <TResult>(sql: string, values: unknown[] = []) => {
-          timer.queries++;
-          if (closePair) {
-            // Only readInboxes uses this path. Its single, fixed SELECT has no
-            // parameters. Both application budgets and live authentication
-            // have completed. A PostgreSQL error stops the batch before COMMIT.
-            if (inboxCommitted || values.length) throw Error('Invalid inbox batch');
-            timer.enter('sqlCommit');
-            const batch: unknown = await client.query(sql + '; COMMIT');
-            if (
-              !Array.isArray(batch) ||
-              batch.length !== 2 ||
-              batch[0]?.command !== 'SELECT' ||
-              batch[1]?.command !== 'COMMIT' ||
-              !Array.isArray(batch[0]?.rows?.[0]?.data)
-            ) {
-              discard = true;
-              throw Error('Incomplete inbox transaction');
+      let result: T;
+      if (typeof operation !== 'function') {
+        result = await operation.batch(client);
+      } else {
+        const authenticated = await client.query<{
+          data: { playerId: string; sourceId: string } | null;
+        }>('SELECT games.authenticate($1,$2) data', [source.kind, source.sessionHash]);
+        const actor = authenticated.rows[0]?.data;
+        if (!actor) throw new ChessNetworkError('UNAUTHORIZED', 'Войдите в ASA заново.', 401);
+        timer.enter('sql');
+        result = await operation({
+          actorId: actor.playerId,
+          owner: source.kind + ':' + actor.sourceId,
+          query: async <TResult>(sql: string, values: unknown[] = []) => {
+            timer.queries++;
+            if (timer.operation === 'standings') timer.calculations++;
+            if (closePair) {
+              // Only readInboxes uses this path. Its single, fixed SELECT has no
+              // parameters. Both application budgets and live authentication
+              // have completed. A PostgreSQL error stops the batch before COMMIT.
+              if (inboxCommitted || values.length) throw Error('Invalid inbox batch');
+              timer.enter('sqlCommit');
+              const batch: unknown = await client.query(sql + '; COMMIT');
+              if (
+                !Array.isArray(batch) ||
+                batch.length !== 2 ||
+                batch[0]?.command !== 'SELECT' ||
+                batch[1]?.command !== 'COMMIT' ||
+                !Array.isArray(batch[0]?.rows?.[0]?.data)
+              ) {
+                discard = true;
+                throw Error('Incomplete inbox transaction');
+              }
+              inboxCommitted = true;
+              return batch[0].rows[0].data as TResult;
             }
-            inboxCommitted = true;
-            return batch[0].rows[0].data as TResult;
-          }
-          const response = await client.query<{ data: TResult }>(sql, values);
-          return checkedNetworkResult(response.rows[0]?.data as TResult);
-        },
-      });
+            const response = await client.query<{ data: TResult }>(sql, values);
+            return checkedNetworkResult(response.rows[0]?.data as TResult);
+          },
+        });
+      }
       // A fully rate-limited pair has no SELECT. Commands and other reads
       // retain their explicit commit after the application operation.
       if (!inboxCommitted) {

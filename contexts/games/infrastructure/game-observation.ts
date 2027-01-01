@@ -37,6 +37,7 @@ export type GameObservation = {
   elapsedMs: number;
   times: Partial<Record<GamePhase, number>>;
   shared?: boolean;
+  calculations?: number;
   reusedCheckout?: boolean;
   queries: number;
   poolWaiting: number;
@@ -67,16 +68,20 @@ export class GameTimer {
   private since = this.start;
   private times: GameObservation['times'] = {};
   queries = 0;
+  calculations = 0;
+  shared = false;
+  followers?: GameTimer[];
   reusedCheckout = false;
   phase: GamePhase;
   failedAt?: GamePhase;
   constructor(
-    private operation: GameOperation,
+    readonly operation: GameOperation,
     ranking: boolean,
   ) {
     this.phase = ranking ? 'ranking' : 'slot';
   }
   enter(phase: GamePhase) {
+    for (const other of this.followers ?? []) other.enter(phase);
     const now = performance.now();
     this.times[this.phase] = Math.round((this.times[this.phase] ?? 0) + now - this.since);
     this.phase = phase;
@@ -94,6 +99,8 @@ export class GameTimer {
         elapsedMs: Math.round(performance.now() - this.start),
         times: this.times,
         queries: this.queries,
+        ...(this.operation === 'standings' ? { calculations: this.calculations } : {}),
+        ...(this.shared ? { shared: true } : {}),
         ...(this.reusedCheckout ? { reusedCheckout: true } : {}),
         poolWaiting: pool.waitingCount ?? 0,
       });
