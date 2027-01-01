@@ -20,7 +20,8 @@ const blockUiSource = ['arduino-block-ui.ts', 'arduino-block-appearance.ts']
   .join('\n');
 const panelShell = readFileSync(resolve(electronicsRoot, 'ArduinoCodePanel.tsx'), 'utf8');
 const blockEditor = readFileSync(resolve(electronicsRoot, 'ArduinoBlocksEditor.tsx'), 'utf8');
-const panelSource = [panelShell, blockEditor].join('\n');
+const blockCopy = readFileSync(resolve(electronicsRoot, 'arduino-block-copy.ts'), 'utf8');
+const panelSource = [panelShell, blockEditor, blockCopy].join('\n');
 const serialMonitorSource = readFileSync(
   resolve(electronicsRoot, 'ArduinoSerialMonitor.tsx'),
   'utf8',
@@ -44,7 +45,9 @@ const editorSource = readFileSync(
   resolve(process.cwd(), 'apps/web/src/pages/SchematicEditor.tsx'),
   'utf8',
 );
-const css = readFileSync(resolve(electronicsRoot, 'workbench.css'), 'utf8');
+const css = ['workbench.css', 'workbench-responsive.css']
+  .map((file) => readFileSync(resolve(electronicsRoot, file), 'utf8'))
+  .join('\n');
 
 describe('Arduino programming room contract', () => {
   it('warms blocks only for block programs and shares the import across both block modes', async () => {
@@ -150,7 +153,10 @@ describe('Arduino programming room contract', () => {
     expect(panelSource).toContain("text: 'Текст'");
     expect(panelSource).toContain('Закрыть редактор блоков?');
     expect(css).toContain('.arduino-block-editor .blocklyFlyoutBackground');
-    expect(css).toContain('font-weight: 500 !important');
+    expect(css).toMatch(
+      /\.arduino-block-editor \.blocklyText,[^{]+\{[^}]*font-weight: 600 !important/,
+    );
+    expect(blockUiSource).toContain("weight: '600'");
     expect(css).toContain('.arduino-block-editor .blocklyLabelField > .blocklyText');
     expect(css).not.toContain('text-shadow: 0 1px 1px rgba(48, 51, 39, 0.42)');
     expect(css).toContain('grid-template-columns: minmax(500px, 2fr) minmax(330px, 1fr)');
@@ -211,7 +217,9 @@ describe('Arduino programming room contract', () => {
     expect(css).toContain('.arduino-scratch-host');
     expect(css).toContain('inset: 0;');
     expect(css).toContain('grid-template-columns: minmax(72px, 1fr) repeat(4, 40px)');
-    expect(css).toContain('width: min(88vw, 340px)');
+    expect(css).toMatch(
+      /\.arduino-code-body\.mode-text\.commands-open \.arduino-command-reference\s*\{[^}]*width: min\(94%, 340px\)/,
+    );
     expect(css).toContain('grid-template-rows: minmax(0, 3fr) minmax(0, 2fr)');
     expect(blocksSource).toContain('ARDUINO_FLYOUT_HEADER_GAP = 98');
     expect(blocksSource).toContain("kind: 'sep'");

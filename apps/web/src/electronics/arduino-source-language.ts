@@ -25,6 +25,7 @@ export type ArduinoCompletion = {
   readonly label: string;
   readonly detail: string;
   readonly insertText: string;
+  readonly expressionText?: string;
   readonly example: string;
   readonly lineComplete: boolean;
   readonly support: ArduinoSupportStatus;
@@ -137,6 +138,11 @@ const BUILTINS = new Set([
 
 type ArduinoCompletionDefinition = Omit<ArduinoCompletion, 'support'>;
 
+// Keep the standalone example and the call used inside an expression in sync.
+function valueSnippet(binding: string, expressionText: string) {
+  return { insertText: `${binding} = ${expressionText};`, expressionText };
+}
+
 const COMPLETION_DEFINITIONS = {
   'Serial.end': {
     label: 'Serial.end',
@@ -148,7 +154,7 @@ const COMPLETION_DEFINITIONS = {
   'Serial.peek': {
     label: 'Serial.peek',
     detail: 'Показывает первый байт без удаления или −1 для пустого буфера.',
-    insertText: 'int nextByte = Serial.peek();',
+    ...valueSnippet('int nextByte', 'Serial.peek()'),
     example: 'int nextByte = Serial.peek();',
     lineComplete: true,
   },
@@ -156,6 +162,7 @@ const COMPLETION_DEFINITIONS = {
     label: 'Serial.write',
     detail: 'Передаёт один байт или строку и возвращает число байтов.',
     insertText: 'Serial.write(65);',
+    expressionText: 'Serial.write(65)',
     example: 'Serial.write(65);',
     lineComplete: true,
   },
@@ -166,38 +173,45 @@ const COMPLETION_DEFINITIONS = {
     example: 'Serial.setTimeout(100);',
     lineComplete: true,
   },
+  'Serial.read': {
+    label: 'Serial.read',
+    detail: 'Прочитать входящие данные',
+    ...valueSnippet('int incoming', 'Serial.read()'),
+    example: 'Serial.read()',
+    lineComplete: true,
+  },
   'Serial.readString': {
     label: 'Serial.readString',
     detail: 'Читает до таймаута. Строка вмещает до 1024 байт.',
-    insertText: 'String line = Serial.readString();',
+    ...valueSnippet('String line', 'Serial.readString()'),
     example: 'String line = Serial.readString();',
     lineComplete: true,
   },
   'Serial.readStringUntil': {
     label: 'Serial.readStringUntil',
     detail: 'Читает до байта-разделителя или таймаута. Удаляет разделитель из очереди.',
-    insertText: "String line = Serial.readStringUntil('\\n');",
+    ...valueSnippet('String line', "Serial.readStringUntil('\\n')"),
     example: "String line = Serial.readStringUntil('\\n');",
     lineComplete: true,
   },
   'Serial.parseInt': {
     label: 'Serial.parseInt',
     detail: 'Читает целое до первого разделителя. Доступен вызов без аргументов.',
-    insertText: 'long value = Serial.parseInt();',
+    ...valueSnippet('long value', 'Serial.parseInt()'),
     example: 'long value = Serial.parseInt();',
     lineComplete: true,
   },
   'Serial.parseFloat': {
     label: 'Serial.parseFloat',
     detail: 'Читает число с десятичной точкой. Доступен вызов без аргументов.',
-    insertText: 'float value = Serial.parseFloat();',
+    ...valueSnippet('float value', 'Serial.parseFloat()'),
     example: 'float value = Serial.parseFloat();',
     lineComplete: true,
   },
   digitalPinToInterrupt: {
     label: 'digitalPinToInterrupt',
     detail: 'На Uno D2 даёт 0, D3 даёт 1, другие выводы дают −1.',
-    insertText: 'int irq = digitalPinToInterrupt(2);',
+    ...valueSnippet('int irq', 'digitalPinToInterrupt(2)'),
     example: 'int irq = digitalPinToInterrupt(2);',
     lineComplete: true,
   },
@@ -317,7 +331,7 @@ const COMPLETION_DEFINITIONS = {
   'Servo.read': {
     label: 'Servo.read',
     detail: 'Прочитать заданный угол объекта servo',
-    insertText: 'int angle = servo.read();',
+    ...valueSnippet('int angle', 'servo.read()'),
     example: 'servo.read()',
     lineComplete: true,
   },
@@ -331,7 +345,7 @@ const COMPLETION_DEFINITIONS = {
   readUltrasonicCm: {
     label: 'readUltrasonicCm',
     detail: 'Измерить расстояние через trigger/echo',
-    insertText: 'int distance = readUltrasonicCm(7, 8);',
+    ...valueSnippet('int distance', 'readUltrasonicCm(7, 8)'),
     example: 'readUltrasonicCm(7, 8)',
     lineComplete: true,
   },
@@ -366,14 +380,14 @@ const COMPLETION_DEFINITIONS = {
   digitalRead: {
     label: 'digitalRead',
     detail: 'Считать цифровой вход',
-    insertText: 'int state = digitalRead(2);',
+    ...valueSnippet('int state', 'digitalRead(2)'),
     example: 'int state = digitalRead(2);',
     lineComplete: true,
   },
   analogRead: {
     label: 'analogRead',
     detail: 'Считать аналоговый вход',
-    insertText: 'int value = analogRead(A0);',
+    ...valueSnippet('int value', 'analogRead(A0)'),
     example: 'int value = analogRead(A0);',
     lineComplete: true,
   },
@@ -415,63 +429,63 @@ const COMPLETION_DEFINITIONS = {
   map: {
     label: 'map',
     detail: 'Перенести число в диапазон',
-    insertText: 'int pwm = map(value, 0, 1023, 0, 255);',
+    ...valueSnippet('int pwm', 'map(value, 0, 1023, 0, 255)'),
     example: 'map(value, 0, 1023, 0, 255)',
     lineComplete: true,
   },
   constrain: {
     label: 'constrain',
     detail: 'Ограничить число границами',
-    insertText: 'value = constrain(value, 0, 255);',
+    ...valueSnippet('value', 'constrain(value, 0, 255)'),
     example: 'constrain(value, 0, 255)',
     lineComplete: true,
   },
   abs: {
     label: 'abs',
     detail: 'Получить модуль числа',
-    insertText: 'int magnitude = abs(value);',
+    ...valueSnippet('int magnitude', 'abs(value)'),
     example: 'abs(value)',
     lineComplete: true,
   },
   min: {
     label: 'min',
     detail: 'Выбрать меньшее число',
-    insertText: 'int lower = min(left, right);',
+    ...valueSnippet('int lower', 'min(left, right)'),
     example: 'min(left, right)',
     lineComplete: true,
   },
   max: {
     label: 'max',
     detail: 'Выбрать большее число',
-    insertText: 'int upper = max(left, right);',
+    ...valueSnippet('int upper', 'max(left, right)'),
     example: 'max(left, right)',
     lineComplete: true,
   },
   millis: {
     label: 'millis',
     detail: 'Прочитать время симуляции',
-    insertText: 'unsigned long now = millis();',
+    ...valueSnippet('unsigned long now', 'millis()'),
     example: 'unsigned long now = millis();',
     lineComplete: true,
   },
   micros: {
     label: 'micros',
     detail: 'Прочитать микросекундное время',
-    insertText: 'unsigned long now = micros();',
+    ...valueSnippet('unsigned long now', 'micros()'),
     example: 'unsigned long now = micros();',
     lineComplete: true,
   },
   pulseIn: {
     label: 'pulseIn',
     detail: 'Измерить длительность импульса',
-    insertText: 'long width = pulseIn(7, HIGH);',
+    ...valueSnippet('long width', 'pulseIn(7, HIGH)'),
     example: 'long width = pulseIn(7, HIGH);',
     lineComplete: true,
   },
   random: {
     label: 'random',
     detail: 'Получить случайное число',
-    insertText: 'long value = random(0, 100);',
+    ...valueSnippet('long value', 'random(0, 100)'),
     example: 'random(0, 100)',
     lineComplete: true,
   },
@@ -506,15 +520,8 @@ const COMPLETION_DEFINITIONS = {
   'Serial.available': {
     label: 'Serial.available',
     detail: 'Проверить входящие данные',
-    insertText: 'int available = Serial.available();',
+    ...valueSnippet('int available', 'Serial.available()'),
     example: 'Serial.available()',
-    lineComplete: true,
-  },
-  'Serial.read': {
-    label: 'Serial.read',
-    detail: 'Прочитать входящие данные',
-    insertText: 'int incoming = Serial.read();',
-    example: 'Serial.read()',
     lineComplete: true,
   },
   HIGH: {
@@ -681,6 +688,29 @@ export function tokenizeArduinoSource(source: string): readonly (readonly Arduin
   });
 }
 
+function expectsValue(source: string, from: number): boolean {
+  let before = source.slice(0, from).trimEnd();
+  // An expression can continue across lines and comments. Only tokenize when
+  // the last visible text could be a comment, keeping ordinary typing cheap.
+  if (before.endsWith('*/') || before.slice(before.lastIndexOf('\n') + 1).includes('//')) {
+    before = tokenizeArduinoSource(before)
+      .flat()
+      .filter((token) => token.kind !== 'comment')
+      .map((token) => token.text)
+      .join(' ')
+      .trimEnd();
+  }
+  return /(?:\breturn|[=([,?+*/%!~&|^<>-]|=\s*\{|\?[^?;{}]*:)$/.test(before);
+}
+
+function expressionCompletion(item: ArduinoCompletion, after: string): ArduinoCompletion {
+  const call = item.expressionText;
+  if (!call) return item;
+  // Keep the pupil's arguments when completing the name of an existing call.
+  const insertText = /^[\t ]*\(/.test(after) ? call.slice(0, call.indexOf('(')) : call;
+  return { ...item, insertText, example: call, lineComplete: false };
+}
+
 export function arduinoCompletionsAt(
   source: string,
   cursor: number,
@@ -693,7 +723,13 @@ export function arduinoCompletionsAt(
   const items = SOURCE_COMPLETIONS.filter((item) =>
     item.label.toLowerCase().startsWith(prefix),
   ).slice(0, limit);
-  return items.length > 0 ? { from: cursor - match[0].length, items } : null;
+  if (!items.length) return null;
+  const from = cursor - match[0].length;
+  if (items.some((item) => item.expressionText) && expectsValue(source, from)) {
+    const after = source.slice(cursor);
+    return { from, items: items.map((item) => expressionCompletion(item, after)) };
+  }
+  return { from, items };
 }
 
 export function insertArduinoCompletion(
@@ -705,6 +741,9 @@ export function insertArduinoCompletion(
 ): { readonly source: string; readonly cursor: number } {
   const safeFrom = Math.max(0, Math.min(source.length, Math.trunc(from)));
   const safeCursor = Math.max(safeFrom, Math.min(source.length, Math.trunc(cursor)));
+  // Callers can also pass an unfiltered registry entry directly.
+  if (completion.lineComplete && completion.expressionText && expectsValue(source, safeFrom))
+    completion = expressionCompletion(completion, source.slice(safeCursor));
   const lineStart = source.lastIndexOf('\n', safeFrom - 1) + 1;
   const indentation = /^[\t ]*/.exec(source.slice(lineStart, safeFrom))?.[0] ?? '';
   const lineEnd = source.indexOf('\n', safeCursor);

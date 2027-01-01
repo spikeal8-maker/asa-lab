@@ -211,6 +211,151 @@
   container-type: inline-size;
   container-name: code-panel;
 }
+.arduino-block-hint {
+  position: absolute;
+  z-index: 66;
+  inset: auto auto 0 0;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: var(--arduino-flyout-width);
+  max-height: 45%;
+  overflow: auto;
+  border: 0;
+  border-top: 1px solid #a6c6d9;
+  padding: 8px 10px;
+  background: #eaf5fb;
+  color: #174263;
+  text-align: left;
+  font:
+    500 13px/1.35 'Segoe UI',
+    Arial,
+    sans-serif;
+  cursor: pointer;
+}
+.arduino-block-hint > span {
+  margin-left: auto;
+  font-size: 19px;
+}
+@container code-panel (max-width: 624px) {
+  .workbench-shell .arduino-code-body.mode-text.commands-open {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workbench-shell .arduino-code-body.mode-text.commands-open .arduino-command-reference {
+    position: absolute;
+    z-index: 70;
+    inset: 0 auto 0 0;
+    width: min(94%, 340px);
+    box-shadow: 5px 0 16px rgb(19 48 69 / 14%);
+  }
+}
+.arduino-block-editor[data-palette='closed'] :is(.blocklyFlyout, .blocklyFlyoutScrollbar) {
+  /* Scratch sets a visible inline display on first inject, before the drawer is measured. */
+  display: none !important;
+}
+.arduino-source-editor {
+  container: arduino-source / inline-size;
+}
+@container arduino-source (max-width: 315px) {
+  .workbench-shell .arduino-code-check-count:not(.active) {
+    display: none;
+  }
+  .workbench-shell .arduino-code-check-title strong {
+    white-space: nowrap;
+    font-size: 12px;
+  }
+}
+.arduino-block-editor .blocklySvg g:has(> .blocklyZoomReset) {
+  transform: translate(calc(100% - 152px), 6px);
+}
+.arduino-block-editor .blocklySvg .blocklyZoom {
+  translate: none;
+  transform: none;
+}
+.arduino-block-editor .blocklySvg .blocklyZoomReset {
+  transform: translateX(40px);
+}
+.arduino-block-editor .blocklySvg .blocklyZoomIn {
+  transform: translateX(80px);
+}
+.arduino-block-editor .blocklySvg .blocklyZoom image {
+  opacity: 0.94;
+}
+.arduino-block-editor {
+  container: arduino-blocks / inline-size;
+}
+@container arduino-blocks (max-width: 450px) {
+  .arduino-block-editor[data-palette='open'] .blocklySvg g:has(> .blocklyZoomReset) {
+    transform: translate(calc(100% - 64px), 6px);
+  }
+  .arduino-block-editor[data-palette='open'] .blocklySvg .blocklyZoomReset {
+    transform: translateY(40px);
+  }
+  .arduino-block-editor[data-palette='open'] .blocklySvg .blocklyZoomIn {
+    transform: translateY(80px);
+  }
+}
+.arduino-block-editor :is(.asa_setup, .asa_loop) > .blocklyPath {
+  stroke: #ce7612;
+  stroke-width: 1.5px;
+}
+.arduino-block-editor :is(.asa_setup, .asa_loop) > .blocklyLabelField > .blocklyText {
+  fill: #54330f !important;
+  font-weight: 700 !important;
+}
+.arduino-block-editor
+  :is(.asa_if, .asa_if_else, .asa_wait, .asa_repeat, .asa_forever, .asa_for, .asa_while)
+  > .blocklyLabelField
+  > .blocklyText {
+  fill: #513208 !important;
+}
+
+/* Size the split view to the actual editor, including a narrow desktop drawer. */
+@container code-panel (max-width: 1020px) {
+  .workbench-shell .arduino-code-body.mode-blocks-text.commands-open {
+    position: relative;
+  }
+  .workbench-shell .arduino-code-body.mode-blocks-text.commands-open .arduino-command-reference {
+    position: absolute;
+    z-index: 70;
+    inset: 0 auto 0 0;
+    width: min(94%, 340px);
+    box-shadow: 5px 0 16px rgb(19 48 69 / 14%);
+  }
+}
+@container code-panel (min-width: 625px) and (max-width: 1020px) {
+  .workbench-shell .arduino-code-body.mode-blocks-text {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+@container code-panel (max-width: 624px) {
+  .workbench-shell .arduino-code-body.mode-blocks-text {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}
+@container code-panel (max-width: 600px) {
+  .arduino-source-editor .arduino-code-suggestions {
+    max-width: calc(100% - 12px);
+    max-height: min(45%, 208px);
+    border-radius: 8px;
+  }
+  .arduino-code-suggestions > button {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    min-height: 46px;
+  }
+  .arduino-code-suggestions .arduino-code-suggestion-copy {
+    display: grid;
+    gap: 2px;
+  }
+  .arduino-code-suggestion-copy > span {
+    white-space: normal;
+    font-size: 12px;
+  }
+}
 /* Keep the mode selector outside the 12px desktop resize handle. */
 @media (min-width: 981px) {
   .workbench-shell
@@ -1575,5 +1720,107 @@
   }
   .workbench-shell .assembly-list summary {
     padding: 4px 0;
+  }
+}
+
+/* Electronics only. The board picker and grip share the available space. */
+.arduino-mode-popover > .arduino-mode-download {
+  display: none;
+}
+@media (max-width: 980px) {
+  .workbench-shell .arduino-code-panel .arduino-code-toolbar[data-compact-blocks] {
+    flex-wrap: nowrap;
+    overflow: visible;
+    box-sizing: border-box;
+    gap: 4px;
+    min-height: 40px;
+    padding: 3px 4px;
+  }
+  .workbench-shell .arduino-code-toolbar[data-compact-blocks] > .arduino-download-button {
+    display: none;
+  }
+  .workbench-shell .arduino-code-panel [data-compact-blocks] .arduino-mode-popover {
+    inset: 42px auto auto 4px;
+    max-height: calc(100% - 48px);
+    border-radius: 6px;
+  }
+  .workbench-shell .arduino-mode-popover > .arduino-mode-download {
+    display: block;
+    border-top: 1px solid #d5dde3;
+  }
+  .workbench-shell .arduino-code-toolbar[data-compact-blocks] .arduino-mode-menu {
+    flex: 1 0 72px;
+    max-width: 126px;
+  }
+  .workbench-shell .arduino-code-toolbar.mode-blocks .arduino-palette-toggle {
+    padding-inline: 6px;
+  }
+  .workbench-shell .arduino-code-toolbar[data-compact-blocks] .arduino-board-select {
+    flex: 2 1 64px;
+    min-width: 48px;
+    padding-inline: 3px;
+    text-overflow: ellipsis;
+    max-width: 172px;
+  }
+  .workbench-shell .arduino-code-toolbar .arduino-mobile-panel-header {
+    flex: 2 0 108px;
+    min-width: 0;
+    height: 34px;
+    max-height: none;
+    border: 0;
+    background: transparent;
+  }
+  .workbench-shell .arduino-code-toolbar .arduino-mobile-panel-grip {
+    height: 100%;
+  }
+  .workbench-shell .arduino-code-toolbar .arduino-mobile-panel-grip span {
+    max-width: 65%;
+    height: 4px;
+    background: #8193a1;
+  }
+  .workbench-shell .arduino-code-panel .arduino-code-toolbar .arduino-mobile-panel-header > button {
+    flex: 0 0 36px;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    color: #274c66;
+    font-size: 21px;
+    background: transparent;
+  }
+  .workbench-shell
+    .arduino-code-panel
+    .arduino-code-toolbar
+    .arduino-mobile-panel-header
+    > button:active {
+    background: #dcecf8;
+  }
+}
+@media (max-width: 980px) and (orientation: landscape) and (max-height: 550px) {
+  .workbench-shell .arduino-code-panel [data-compact-blocks] .arduino-mode-popover {
+    left: 20px;
+  }
+  .workbench-shell .arduino-code-toolbar[data-compact-blocks] {
+    position: static;
+  }
+  .workbench-shell .arduino-code-toolbar .arduino-mobile-panel-header {
+    position: static;
+    flex: 0 0 72px;
+    flex-direction: row;
+    margin-left: auto;
+  }
+  .workbench-shell .arduino-code-toolbar .arduino-mobile-panel-grip {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 16px;
+    background: white;
+    border-right: 1px solid #ccd4da;
+  }
+  .workbench-shell .arduino-code-toolbar .arduino-mobile-panel-grip span {
+    width: 4px;
+    height: 52px;
   }
 }

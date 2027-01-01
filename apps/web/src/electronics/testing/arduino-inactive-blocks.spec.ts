@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as S from 'scratch-blocks';
 import {
   registerArduinoBlocks,
+  migrateLegacyArduinoWorkspaceState,
   generateArduinoCode,
   applyArduinoBlockDefaults,
 } from '../arduino-blocks';
@@ -36,6 +37,47 @@ function code() {
 }
 
 describe('connected Arduino program', () => {
+  it.each(['asa_setup', 'asa_loop'])('keeps only the body executable for %s', (type) => {
+    const saved = {
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type,
+            id: 'root',
+            x: 30,
+            y: 80,
+            inputs: { DO: { block: { type: 'asa_builtin_led', id: 'inside' } } },
+            next: {
+              block: {
+                type: 'asa_servo_write',
+                id: 'outside',
+                next: { block: { type: 'asa_builtin_led', id: 'last' } },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const migrated = migrateLegacyArduinoWorkspaceState(saved);
+    const once = JSON.stringify(migrated);
+    expect(JSON.stringify(migrateLegacyArduinoWorkspaceState(migrated))).toBe(once);
+    S.serialization.workspaces.load(migrated, w);
+    const root = w.getBlockById('root')!;
+    expect(root.previousConnection).toBeNull();
+    expect(root.nextConnection).toBeNull();
+    expect(root.getInputTargetBlock('DO')?.id).toBe('inside');
+    expect(code()).toContain('digitalWrite');
+    expect(code()).not.toContain('Servo');
+    const roundtrip = S.serialization.workspaces.save(w);
+    w.clear();
+    S.serialization.workspaces.load(roundtrip, w);
+    const outside = w.getBlockById('outside')!;
+    expect(outside.getParent()).toBeNull();
+    expect(outside.getNextBlock()?.id).toBe('last');
+    expect(activeArduinoGraph(w).active.has(outside)).toBe(false);
+  });
+
   it.each([['asa_setup'], ['asa_loop'], ['asa_setup', 'asa_loop']])(
     'ignores detached globals with roots %s',
     (...roots) => {
@@ -94,7 +136,8 @@ describe('connected Arduino program', () => {
     expect(code()).toContain('Serial.begin(9600)');
   });
 
-  it('falls back to complete top-level statement chains, leaving standalone reporters unused', () => {
+  it('keeps loose chains and reporters on the canvas without an implicit loop', () => {
+    const empty = code();
     const a = w.newBlock('asa_comment');
     a.setFieldValue('first', 'TEXT');
     const b = w.newBlock('asa_comment');
@@ -104,11 +147,27 @@ describe('connected Arduino program', () => {
     input(print, 'TEXT', named('active'));
     const orphan = w.newBlock('asa_ultrasonic');
     named('lcd');
-    const source = code();
-    expect(source).toContain('void loop()\n{\n  // first\n  // second\n  Serial.println(active);');
-    expect(source).toContain('float active = 0;');
-    expect(source).not.toContain('readUltrasonicCm');
-    expect(activeArduinoGraph(w).active.has(orphan)).toBe(false);
+    expect(code()).toBe(empty);
+    expect(activeArduinoGraph(w).blocks).toHaveLength(0);
+    const saved = S.serialization.workspaces.save(w);
+    w.clear();
+    S.serialization.workspaces.load(saved, w);
+    expect(code()).toBe(empty);
+    expect(S.serialization.workspaces.save(w)).toEqual(saved);
+    const first = w.getBlockById(a.id)!;
+    expect(first.getNextBlock()?.id).toBe(b.id);
+    expect(w.getBlockById(orphan.id)).toBeTruthy();
+    const loop = w.newBlock('asa_loop');
+    body(loop, first);
+    expect(code()).toContain('void loop()\n{\n  // first\n  // second');
+    expect(code()).not.toContain('Serial');
+    first.getNextBlock()!.nextConnection!.connect(w.getBlockById(print.id)!.previousConnection!);
+    expect(code()).toContain('Serial.println(active);');
+    expect(code()).toContain('float active = 0;');
+    first.unplug(false);
+    loop.dispose(false);
+    expect(code()).toBe(empty);
+    expect(w.getBlockById(print.id)).toBeTruthy();
   });
 
   it('follows nested statements, next and numeric/Boolean inputs and restores code after reconnect', () => {

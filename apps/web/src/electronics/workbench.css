@@ -4201,7 +4201,7 @@ html.arduino-palette-resizing * {
 }
 .arduino-block-categories {
   position: absolute;
-  z-index: 20;
+  z-index: 35;
   top: 0;
   left: 0;
   box-sizing: border-box;
@@ -4210,7 +4210,8 @@ html.arduino-palette-resizing * {
   height: 98px;
   grid-template-columns: 1fr 1fr;
   grid-template-rows: repeat(3, 1fr);
-  padding: 5px 7px;
+  padding: 4px 5px;
+  gap: 1px 3px;
   border-right: 1px solid #d6dce1;
   border-bottom: 1px solid #d6dce1;
   background: #f7f8fa;
@@ -4219,25 +4220,30 @@ html.arduino-palette-resizing * {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   padding: 0 4px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 7px;
   background: transparent;
   color: #526477;
-  font-size: 13px;
+  font:
+    500 12px/1.2 'Segoe UI',
+    Arial,
+    sans-serif;
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
 }
 .arduino-block-categories > button.active {
-  background: #e8edf1;
+  background: #dcecf8;
+  color: #093e65;
+  font-weight: 600;
 }
 .arduino-block-categories > button > span {
-  width: 15px;
-  height: 15px;
-  flex: 0 0 15px;
+  width: 10px;
+  height: 10px;
+  flex: 0 0 10px;
   border: 1px solid rgba(0, 0, 0, 0.12);
   border-radius: 50%;
 }
@@ -4252,8 +4258,8 @@ html.arduino-palette-resizing * {
 }
 .arduino-block-editor .blocklyText,
 .arduino-block-editor .blocklyHtmlInput {
-  font-family: Arial, sans-serif !important;
-  font-weight: 500 !important;
+  font-family: 'Segoe UI', Arial, sans-serif !important;
+  font-weight: 600 !important;
 }
 .arduino-block-editor .blocklyLabelField > .blocklyText,
 .arduino-block-editor .blocklyDropdownField > .blocklyText {
@@ -4268,9 +4274,23 @@ html.arduino-palette-resizing * {
   margin: 0;
   padding: 0;
   transform: none;
-  font-family: Arial, sans-serif !important;
+  font-family: 'Segoe UI', Arial, sans-serif !important;
   line-height: normal;
   text-align: center;
+}
+/* Keep selection outlines and white inputs clear of the stripes. */
+.arduino-block-striped > .blocklyPath:not(.blocklyPathSelected) {
+  fill: var(--arduino-block-hatch);
+  stroke-opacity: 0.6;
+}
+.arduino-block-striped
+  > .blocklyShadow:has(> .blocklyDropdownField)
+  > .blocklyPath:not(.blocklyPathSelected) {
+  fill: color-mix(in srgb, var(--arduino-block-tint) 48%, white);
+  stroke: var(--arduino-block-tint);
+}
+.arduino-block-striped :is(.blocklyLabelField, .blocklyDropdownField) > .blocklyText {
+  fill: #213952 !important;
 }
 .arduino-block-editor .blocklyScrollbarHandle {
   fill: #b9c1c7;
@@ -4283,16 +4303,17 @@ html.arduino-palette-resizing * {
 .arduino-palette-scale {
   position: absolute;
   z-index: 65;
-  bottom: 14px;
-  left: 12px;
+  bottom: 0;
+  left: 0;
+  width: var(--arduino-flyout-width);
+  justify-content: center;
   display: grid;
   grid-template-columns: 32px minmax(48px, auto) 32px;
   align-items: center;
   overflow: hidden;
-  border: 1px solid #cbd3d9;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 2px 7px rgba(30, 49, 62, 0.14);
+  border-block-start: 1px solid #d5dee7;
+  border-inline-end: 1px solid #d5dee7;
+  background: #f7f8fa;
 }
 .arduino-palette-scale button {
   height: 32px;
@@ -4555,6 +4576,7 @@ html.arduino-palette-resizing * {
   color: #7952a8;
 }
 .arduino-code-suggestions {
+  box-sizing: border-box;
   position: absolute;
   z-index: 5;
   display: grid;
@@ -5561,25 +5583,6 @@ html.arduino-palette-resizing * {
     height: 34px;
     padding: 0 2px;
     font-size: 14px;
-  }
-  .arduino-code-body {
-    position: relative;
-  }
-  .arduino-code-body.mode-blocks-text,
-  .arduino-code-body.mode-blocks-text.commands-open {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
-  }
-  .arduino-code-body.mode-blocks.commands-open,
-  .arduino-code-body.mode-text.commands-open {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .arduino-code-body.commands-open .arduino-command-reference {
-    position: absolute;
-    z-index: 20;
-    inset: 0 auto 0 0;
-    width: min(88vw, 340px);
-    box-shadow: 8px 0 22px rgb(30 47 58 / 18%);
   }
   .arduino-code-check-summary {
     display: none;

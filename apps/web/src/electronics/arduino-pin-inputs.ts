@@ -39,15 +39,10 @@ export function activeArduinoGraph(workspace: ScratchBlocks.Workspace) {
   const blocks = workspace.getAllBlocks(false);
   const setup = blocks.find((block) => block.type === 'asa_setup');
   const loop = blocks.find((block) => block.type === 'asa_loop');
-  const fallback =
-    setup || loop
-      ? []
-      : blocks.filter(
-          (block) => !block.getParent() && block.previousConnection && !block.outputConnection,
-        );
+  // Loose stacks are saved on the canvas, never an implicit loop. This
+  // holds even when the last program root is removed.
   const active = new Set<ScratchBlocks.Block>();
-  const pending =
-    setup || loop ? [setup, loop].filter((block) => block !== undefined) : [...fallback];
+  const pending = [setup, loop].filter((block) => block !== undefined);
   while (pending.length > 0) {
     const block = pending.pop()!;
     if (active.has(block)) continue;
@@ -57,9 +52,9 @@ export function activeArduinoGraph(workspace: ScratchBlocks.Workspace) {
       if (child) pending.push(child);
     }
     const next = block.getNextBlock();
-    if (next) pending.push(next);
+    if (next && block !== setup && block !== loop) pending.push(next);
   }
-  return { setup, loop, fallback, blocks: blocks.filter((block) => active.has(block)), active };
+  return { setup, loop, blocks: blocks.filter((block) => active.has(block)), active };
 }
 
 export function fixedArduinoServoPins(workspace: ScratchBlocks.Workspace): string[] {
