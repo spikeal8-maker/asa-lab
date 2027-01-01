@@ -355,6 +355,37 @@ describe('one early elapsed optical phase', () => {
     return presenter;
   }
 
+  it('skips native demand only for an acknowledged endpoint of the same history', () => {
+    const presenter = new LedTemporalPresentation();
+    const initial = accepted(0, 0, [point(0, 0)]);
+    const lit = accepted(0, 1000, [point(0, 0), point(2, 70), point(1000, 70)]);
+    presenter.accept(solved(initial), initial, 0);
+    const dark = presenter.prepareInitialFrame()!;
+    expect(presenter.nextNativeAssetFrameAt(100)?.brightness.get('led')).toBe(0);
+    expect(presenter.acknowledgeFrame(dark, 200, true)).toBe(true);
+    expect(presenter.nextNativeAssetFrameAt(300)).toBeNull();
+    presenter.accept(solved(lit), lit, 1000);
+    expect(presenter.nextNativeAssetFrameAt(1000)?.brightness.get('led')).toBe(70);
+    const high = presenter.prepareFrame(1200)!;
+    expect(presenter.acknowledgeFrame(high, 1300, true)).toBe(true);
+    expect(presenter.nextNativeAssetFrameAt(1400)).toBeNull();
+    expect(presenter.presentedMicroseconds).toBe(1000);
+    presenter.reset();
+    presenter.accept(solved(initial), initial, 2000);
+    expect(presenter.nextNativeAssetFrameAt(2200)?.brightness.get('led')).toBe(0);
+  });
+
+  it('does not suppress the next native request when a new window arrives before ACK', () => {
+    const presenter = new LedTemporalPresentation();
+    const initial = accepted(0, 0, [point(0, 0)]);
+    presenter.accept(solved(initial), initial, 0);
+    const pending = presenter.prepareInitialFrame()!;
+    const lit = accepted(0, 1000, [point(0, 0), point(2, 70), point(1000, 70)]);
+    presenter.accept(solved(lit), lit, 1100);
+    expect(presenter.acknowledgeFrame(pending, 1200, true)).toBe(true);
+    expect(presenter.nextNativeAssetFrameAt(1300)?.brightness.get('led')).toBe(70);
+  });
+
   it('keeps two shortened 30 ms phases from compressing a full cycle', () => {
     const presenter = withDarkFrame();
     const push = (from: number, to: number, level: number) => {
@@ -428,6 +459,126 @@ describe('one early elapsed optical phase', () => {
   );
 
   it.each([
+    { paintTail: 6000, idle: 200026, defer: true },
+    { paintTail: 12000, idle: 200026, defer: false },
+    { paintTail: 6000, idle: undefined, defer: false },
+  ])(
+    'preserves a reserved 50 ms blink under load ($paintTail, $idle)',
+    ({ paintTail, idle, defer }) => {
+      const presenter = withDarkFrame();
+      const push = (
+        from: number,
+        to: number,
+        wall: number,
+        samples: ElectronicsLedTemporalSample[],
+      ) => {
+        const observation = accepted(from, to, samples);
+        presenter.accept(solved(observation), observation, wall);
+      };
+      const raf = (at: number, until?: number) => {
+        const frame = presenter.prepareFrame(at, until);
+        if (frame) expect(presenter.acknowledgeFrame(frame, at)).toBe(true);
+        return frame;
+      };
+      // Replay the 400–450 ms interval under 3x CPU throttling, relative to 300 ms.
+      push(0, 26000, 27000, [point(0, 0), point(17, 70), point(26000, 70)]);
+      raf(28000);
+      raf(44000);
+      raf(55500);
+      push(26000, 51000, 59800, [point(26000, 70), point(50019, 0), point(51000, 0)]);
+      expect(raf(61000)?.brightness.get('led')).toBe(0);
+      raf(72000);
+      push(51000, 76000, 80200, [point(51000, 0), point(76000, 0)]);
+      raf(90000);
+      raf(106600);
+      push(76000, 101000, 110900, [point(76000, 0), point(100022, 70), point(101000, 70)]);
+      const high = presenter.prepareElapsedFrame(111700)!;
+      expect(presenter.acknowledgeFrame(high, 113800)).toBe(true);
+      expect(raf(121900)).toBeNull();
+      presenter.confirmVisiblePulse(high, 121900 + paintTail);
+      push(101000, 126000, 129300, [point(101000, 70), point(126000, 70)]);
+      raf(139400);
+      push(126000, 151000, 154900, [point(126000, 70), point(150024, 0), point(151000, 0)]);
+      expect(presenter.prepareElapsedFrame(155600)).toBeNull();
+      const low = raf(156400, idle);
+      if (defer) {
+        expect(low).toBeNull();
+        expect(presenter.arduinoLStates().get('uno')).toBe(true);
+        expect(raf(171700, idle)?.brightness.get('led')).toBe(0);
+      } else {
+        expect(low?.brightness.get('led')).toBe(0);
+      }
+      expect(presenter.arduinoLStates().get('uno')).toBe(false);
+    },
+  );
+
+  function threeLedBlink() {
+    const presenter = new LedTemporalPresentation();
+    const push = (from: number, to: number, wall: number, edge?: number, level = 0) => {
+      const signals = [0, 1, 2].map((index) => {
+        const samples = [point(from, edge === undefined ? level : 70 - level)];
+        if (edge !== undefined) samples.push(point(edge + index, level));
+        if (to > from) samples.push(point(to, level));
+        return channel('led' + index, samples);
+      });
+      const observation = {
+        ...accepted(from, to, [...signals[0]!.samples]),
+        components: signals,
+      };
+      presenter.accept(solved(observation), observation, wall);
+    };
+    return { presenter, push };
+  }
+
+  it.each([
+    { lowAck: 85_200, highPaint: 21_000, lowPaint: 96_200, hold: true },
+    { lowAck: 83_100, highPaint: 21_000, lowPaint: 87_000, hold: true },
+    { lowAck: 83_100, highPaint: 21_000, lowPaint: 96_200, hold: true },
+    { lowAck: 85_200, highPaint: 29_000, lowPaint: 96_200, hold: false },
+    { lowAck: 85_200, highPaint: 29_000, lowPaint: 87_000, hold: false },
+  ])(
+    'prices the next visible three-LED edge independently of the outgoing paint ($lowAck, $highPaint, $lowPaint)',
+    ({ lowAck, highPaint, lowPaint, hold }) => {
+      const { presenter, push } = threeLedBlink();
+      const refresh = (at: number, committed = at, paint?: number, idle?: number) => {
+        const frame = presenter.prepareFrame(at, idle, true);
+        if (frame) expect(presenter.acknowledgeFrame(frame, committed)).toBe(true);
+        presenter.finishOpticalFrame(committed);
+        if (paint !== undefined) presenter.confirmVisiblePulse(frame!, paint);
+        return frame;
+      };
+      // Worker, RAF and DOM timings relative to 300 ms in the recorded 50 ms blink.
+      // Vary the LOW ACK and paint callbacks independently of these observations.
+      push(0, 0, 0);
+      refresh(0);
+      push(0, 500, 3300, 31, 70);
+      expect(refresh(18_000, 19_100, highPaint)?.brightness.get('led0')).toBe(70);
+      push(500, 25_500, 30_400, undefined, 70);
+      refresh(42_800);
+      push(25_500, 50_200, 54_400, 50_035);
+      push(50_200, 75_200, 77_500);
+      expect(refresh(82_700, lowAck, lowPaint)?.brightness.get('led0')).toBe(0);
+      push(75_200, 75_500, 96_200);
+      refresh(97_700);
+      push(75_500, 100_500, 103_400, 100_040, 70);
+      expect(presenter.prepareElapsedFrame(103_400)).toBeNull();
+      // Earliest visible LOW at 97.7 ms. Committing now would expose it for
+      // just 24.5 ms at 122.2 ms. A costly HIGH cannot afford to defer.
+      const next = refresh(112_100, 113_200, undefined, 150_044);
+      if (hold) {
+        expect(next).toBeNull();
+        expect(presenter.arduinoLStates().get('uno')).toBe(false);
+        expect(refresh(122_200, 123_200, undefined, 150_044)).not.toBeNull();
+      } else {
+        expect(next).not.toBeNull();
+      }
+      expect([...presenter.sample().values()]).toEqual([70, 70, 70]);
+      expect(presenter.arduinoLStates().get('uno')).toBe(true);
+      expect(presenter.reanchorCount).toBe(0);
+    },
+  );
+
+  it.each([
     { idleUntil: 150044, hold: true },
     { idleUntil: 120000, hold: false },
     { idleUntil: undefined, hold: false },
@@ -436,20 +587,7 @@ describe('one early elapsed optical phase', () => {
     ({ idleUntil, hold }) => {
       // Measured times from the 50 ms blink, relative to 300 ms. The output
       // writes to D13, D12 and D11 are separate instructions, one us apart.
-      const presenter = new LedTemporalPresentation();
-      const push = (from: number, to: number, wall: number, edge?: number, level = 0) => {
-        const signals = [0, 1, 2].map((index) => {
-          const samples = [point(from, edge === undefined ? level : 70 - level)];
-          if (edge !== undefined) samples.push(point(edge + index, level));
-          if (to > from) samples.push(point(to, level));
-          return channel('led' + index, samples);
-        });
-        const observation = {
-          ...accepted(from, to, [...signals[0]!.samples]),
-          components: signals,
-        };
-        presenter.accept(solved(observation), observation, wall);
-      };
+      const { presenter, push } = threeLedBlink();
       const refresh = (at: number, committed = at, idleUntil?: number) => {
         const frame = presenter.prepareFrame(at, idleUntil);
         if (frame) expect(presenter.acknowledgeFrame(frame, committed)).toBe(true);

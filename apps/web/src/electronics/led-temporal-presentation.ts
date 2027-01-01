@@ -192,6 +192,7 @@ export class LedTemporalPresentation {
   private i = -3;
   private j: LedPresentationFrame | null = null;
   private k: LedPresentationFrame | null = null;
+  private nativeEndpoint: LedPresentationFrame | null = null;
   private l: Omit<LedPresentationFrame, 'token'> | null = null;
   private m = 0;
   private displays = new Map<string, Map<string, HeldHistory<ElectronicsLedTemporalSample>>>();
@@ -214,6 +215,11 @@ export class LedTemporalPresentation {
   private opticalTransitions: 0 | 1 | 2 = 0;
   private firstPulse: OpticalPulse | null = null;
   private pulse: OpticalPulse | null = null;
+
+  private stage(frame: LedPresentationFrame) {
+    this.k = frame;
+    this.nativeEndpoint = !this.l && frame.atMicroseconds === this.a ? frame : null;
+  }
 
   /** Reanchor only this host adapter; pending frames retain their original ACK. */
   setPlaybackRate(rate: number, wallMicroseconds: number): void {
@@ -254,6 +260,9 @@ export class LedTemporalPresentation {
   /** Resource demand can follow wall time without preparing or acknowledging a frame. */
   nextNativeAssetFrameAt(wallMicroseconds?: number): LedNativeAssetFrame | null {
     if (this.d === null || this.a === null) return null;
+    // Only the exact acknowledged endpoint can exhaust an accepted window.
+    // A newer receipt invalidates the hint even if it precedes the old ACK.
+    if (this.j && this.nativeEndpoint === this.j) return null;
     // Multiplexed digits draw their own segments. Without a discrete LED
     // there is no image to prefetch between the actual joint display frames.
     if (!this.l && !this.b.size && this.displays.size) return null;
@@ -321,6 +330,7 @@ export class LedTemporalPresentation {
     this.measuringLayout = false;
     this.k = null;
     this.j = null;
+    this.nativeEndpoint = null;
     this.l = null;
     this.h = 0;
     this.i = -3;
@@ -567,6 +577,7 @@ export class LedTemporalPresentation {
       );
     }
     this.c = nextIndicators;
+    this.nativeEndpoint = null;
     this.a = observation.toMicroseconds;
     this.b = next;
     this.displays = nextDisplays;
@@ -595,6 +606,7 @@ export class LedTemporalPresentation {
       return;
     }
     if (this.b.size || this.c.size || this.displays.size) this.reset();
+    this.nativeEndpoint = null;
     this.l = {
       atMicroseconds,
       brightness: new Map(
@@ -628,7 +640,7 @@ export class LedTemporalPresentation {
     )
       return null;
     const frame = { ...values, token: `${this.g}:${++this.f}` };
-    this.k = frame;
+    this.stage(frame);
     return frame;
   }
 
@@ -706,7 +718,7 @@ export class LedTemporalPresentation {
         return null;
       }
     }
-    this.k = frame;
+    this.stage(frame);
     return frame;
   }
 
@@ -769,7 +781,7 @@ export class LedTemporalPresentation {
     const lastUnaveraged = this.o(this.d, false);
     if (!lastUnaveraged || !sameOpticalFrame(this.j, { ...lastUnaveraged, token: '' })) return null;
     const frame = { ...previous, token: `${this.g}:${++this.f}` };
-    this.k = frame;
+    this.stage(frame);
     this.elapsedFrame = { proposal: frame, slot: this.h + 1 };
     return frame;
   }
@@ -946,12 +958,17 @@ export class LedTemporalPresentation {
       wall - this.firstRafAfterCommit < FAST_PHASE_MICROSECONDS &&
       to - from >= 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
       sinceCommit < 2 * FAST_PHASE_MICROSECONDS &&
-      this.distinctCommitWallMicroseconds - (this.e.w + from - this.e.m) >
-        2 * FAST_PHASE_MICROSECONDS &&
-      lateBy >= 0 &&
-      lateBy + slotCost < FAST_PHASE_MICROSECONDS
-    )
-      return true;
+      this.firstRafAfterCommit - (this.e.w + from - this.e.m) > 2 * FAST_PHASE_MICROSECONDS &&
+      lateBy >= 0
+    ) {
+      // The outgoing paint may include a delayed callback. Use the measured
+      // incoming polarity when available, including staggered writes to several LEDs.
+      const hold =
+        this.pulse?.paintTail !== undefined
+          ? this.layout.holdLongPhase(this.pulse, this.c.values().next().value!, to, wall, lateBy)
+          : undefined;
+      if (hold ?? lateBy + slotCost < FAST_PHASE_MICROSECONDS) return true;
+    }
     // When the first visible edge missed a refresh, recovering the entire
     // delay at once can clip both the next phase and its period. Spend at
     // most one slot and only when the successor is known to outlast it.
@@ -986,7 +1003,10 @@ export class LedTemporalPresentation {
       to - from <= HISTORY_MICROSECONDS &&
       elapsed + FAST_PHASE_MICROSECONDS / 2 < to - from &&
       elapsed + 2 * FAST_PHASE_MICROSECONDS >= to - from &&
-      lateBy + slotCost < FAST_PHASE_MICROSECONDS / 2
+      // Round by visible time. Charge the witnessed work against the full
+      // refresh budget, not against the midpoint between two refreshes.
+      lateBy < FAST_PHASE_MICROSECONDS / 2 &&
+      lateBy + slotCost < FAST_PHASE_MICROSECONDS
     )
       return true;
     if (
