@@ -62,7 +62,8 @@ class TerminalTests(unittest.TestCase):
                                                (True, "xterm", True, False)):
             stream = io.StringIO()
             stream.isatty = lambda: tty
-            with patch.dict(os.environ, {"TERM": term}), contextlib.redirect_stdout(stream):
+            with (patch.dict(os.environ, {"TERM": term}), contextlib.redirect_stdout(stream),
+                  patch.object(panel, "release_titles", return_value=None)):
                 os.environ.pop("NO_COLOR", None)
                 if no_color:
                     os.environ["NO_COLOR"] = "1"
@@ -95,6 +96,180 @@ class TerminalTests(unittest.TestCase):
                               (panel.TEST, "Обновлений нет. Установлена актуальная версия ASA Lab.")):
             for body in (message, "Unexpected output"):
                 self.assertNotIn("Установить обновление", panel.render(site, body, "checked"))
+
+
+class ReleaseTitleTests(unittest.TestCase):
+    def setUp(self):
+        self.store = {}
+        self.enterContext(patch.object(panel, "cached", side_effect=lambda site, key:
+                                       self.store.get((site, key), (None, None))))
+        self.enterContext(patch.object(panel, "remember", side_effect=lambda site, key, record:
+                                       self.store.update({(site, key): (record, 1)})))
+        self.snapshot = self.enterContext(patch.object(panel, "snapshot", return_value=(None, "")))
+        self.git = self.enterContext(patch.object(panel.subprocess, "run", side_effect=OSError))
+        self.api = self.enterContext(patch.object(panel, "github_page", side_effect=OSError))
+        panel.lookup.cache_clear()
+        self.addCleanup(panel.lookup.cache_clear)
+
+    @staticmethod
+    def history(body, count=6):
+        previous, target = panel.revisions(body)
+        shas = [target.ljust(40, "a")] + [f"{i:040x}" for i in range(1, count)] + [previous.ljust(40, "f")]
+        return [{"sha": shas[i], "parents": [{"sha": shas[i+1]}],
+                 "commit": {"message": f"Правка {count-i}"}} for i in range(count)]
+
+    def test_local_and_github_titles_include_direct_commits_and_merge_titles_only(self):
+        for site, body in ((panel.SCHOOL, SCHOOL_BODY), (panel.TEST, TEST_BODY)):
+            records = self.history(body)
+            records[0]["commit"]["message"] = "Merge pull request #59 from topic\n\nШкола\x1b\u202e\nНЕ ВЫВОДИТЬ"
+            records[1]["commit"]["message"] = "Шахматы (#51)\n\nНЕ ВЫВОДИТЬ"
+            records[2]["commit"]["message"] = records[3]["commit"]["message"] = "Ещё правка"
+            records[0]["parents"].append({"sha": "d" * 40})
+            hidden = {"sha": "d" * 40, "parents": [], "commit": {"message": "НЕ ВЫВОДИТЬ"}}
+            if site == panel.SCHOOL:
+                data = "".join(r["sha"] + "\0" + " ".join(p["sha"] for p in r["parents"]) + "\0"
+                               + r["commit"]["message"] + "\0" for r in records)
+                self.git.side_effect = None
+                self.git.return_value = SimpleNamespace(stdout=data.encode())
+            else:
+                self.api.side_effect = [([records[0], hidden, *records[1:]], 39)]
+            for state in ("checked", "running", "done", "done"):
+                panel.lookup.cache_clear()  # A fresh 1Panel command uses only the persistent cache.
+                changes = panel.release_titles(site, body, state)
+                self.assertEqual(changes.titles, ("Правка 1", "Правка 2", "Ещё правка", "Ещё правка",
+                                                 "Шахматы (#51)", "Школа (#59)"))
+                self.assertFalse(changes.missing)
+                rendered = panel.render(site, body, state, changes=changes)
+                self.assertIn("6. Школа (#59)", rendered)
+                for hidden_text in ("НЕ ВЫВОДИТЬ", "\x1b", "\u202e"):
+                    self.assertNotIn(hidden_text, rendered)
+        self.git.assert_called_once()
+        self.assertIn("--first-parent", self.git.call_args.args[0])
+        self.assertIn("ccbe002f..1df73e99", self.git.call_args.args[0])
+        self.api.assert_called_once_with("1df73e99f0d5")
+
+    def test_first_parent_range_longer_than_one_page(self):
+        records = self.history(TEST_BODY, 150)
+        self.api.side_effect = [(records[:100], 38), (records[100:], 37)]
+        changes = panel.release_titles(panel.TEST, TEST_BODY, "checked")
+        self.assertEqual(changes.titles, tuple(f"Правка {n}" for n in range(1, 151)))
+        self.assertEqual(self.api.call_count, 2)
+        self.assertEqual(self.api.call_args.args, (records[100]["sha"],))
+
+    def test_github_down_and_no_server_titles_show_compare_without_changing_result(self):
+        changes = panel.release_titles(panel.TEST, TEST_BODY, "done")
+        rendered = " ".join(panel.render(panel.TEST, TEST_BODY, "done", changes=changes).split())
+        self.assertIn("Обновление завершено", rendered)
+        self.assertIn("Полный список названий пока недоступен", rendered)
+        self.assertIn("/compare/e3a063c67d3c...1df73e99f0d5", rendered)
+        self.assertNotIn("Установить обновление", rendered)
+
+    def test_unavailable_or_partial_history_is_explained_and_not_polled(self):
+        body = SCHOOL_BODY + "Изменения в этом обновлении\n  • Резервный заголовок\nSECRET\n"
+        for state in ("checked", "running", "done"):
+            panel.lookup.cache_clear()
+            changes = panel.release_titles(panel.SCHOOL, body, state)
+            result = panel.render(panel.SCHOOL, body, state, changes=changes)
+            self.assertIn("Резервный заголовок", result)
+            self.assertNotIn("SECRET", result)
+            self.assertIn("неполный список", result)
+            self.assertIn("/compare/ccbe002f...1df73e99", result)
+        self.api.assert_called_once()
+        records = self.history(TEST_BODY)
+        self.api.side_effect = [(records[:2], 8)]
+        changes = panel.release_titles(panel.TEST, TEST_BODY, "checked")
+        self.assertIn("неполный список", panel.render(panel.TEST, TEST_BODY, "checked", changes=changes))
+        self.assertEqual(changes.missing, records[2]["sha"])
+        self.assertEqual(self.api.call_count, 2)
+        self.store[panel.TEST, "pending"] = changes, 901
+        self.api.side_effect = [(records[2:], 40)]
+        full = panel.release_titles(panel.TEST, TEST_BODY, "checked")
+        self.assertFalse(full.missing)
+        self.assertEqual(len(full.titles), 6)
+        self.assertEqual(self.api.call_args.args[0], changes.missing)
+
+    def test_unrelated_or_unsafe_revision_never_becomes_a_title(self):
+        self.api.side_effect = [(self.history(TEST_BODY.replace("1df73e99", "deadbeef")), 44)]
+        changes = panel.release_titles(panel.TEST, TEST_BODY, "checked")
+        self.assertTrue(changes.missing)
+        self.assertFalse(changes.titles)
+        invalid = TEST_BODY.replace("1df73e99f0d5", "--unsafe")
+        self.assertIsNone(panel.release_titles(panel.TEST, invalid, "running"))
+        self.api.assert_called_once()
+
+    def test_noop_preserves_the_last_success_only_for_that_site_and_release(self):
+        self.api.side_effect = [(self.history(TEST_BODY), 31)]
+        original = panel.release_titles(panel.TEST, TEST_BODY, "done")
+        current = TEST_BODY.replace("e3a063c67d3c", "1df73e99f0d5") + "Обновлений нет. Установлена актуальная версия ASA Lab."
+        for state in ("checked", "done"):
+            result = panel.release_titles(panel.TEST, current, state)
+            self.assertEqual(original.titles, result.titles)
+            self.assertIn("Последнее обновление", panel.render(panel.TEST, current, state, changes=result))
+        self.assertIsNone(panel.release_titles(panel.SCHOOL, current, "done"))
+        self.assertIsNone(panel.release_titles(panel.TEST, current.replace("1df73e99", "eeeeeeee"), "done"))
+        self.api.assert_called_once()
+
+    def test_noop_recovers_detached_success_without_overwriting_it_on_failure(self):
+        self.api.side_effect = [(self.history(SCHOOL_BODY), 28), OSError()]
+        self.snapshot.return_value = MARK, START + SCHOOL_BODY + END
+        current = "  Текущая сборка · 1df73e99\nУстановлен актуальный выпуск. Сайт отвечает."
+        recovered = panel.release_titles(panel.SCHOOL, current, "checked")
+        self.assertEqual(len(recovered.titles), 6)
+        panel.release_titles(panel.SCHOOL, SCHOOL_BODY.replace("1df73e99", "eeeeeeee"), "failed")
+        self.snapshot.return_value = None, ""
+        self.assertEqual(panel.release_titles(panel.SCHOOL, current, "checked"), recovered)
+
+    def test_late_journal_refreshes_names_even_without_a_phase_change(self):
+        self.api.side_effect = [(self.history(TEST_BODY), 32), (self.history(TEST_BODY.replace("1df73e99", "aaaaaaaa")), 30)]
+        panel.release_titles(panel.TEST, TEST_BODY, "checked")
+        actual = TEST_BODY.replace("1df73e99", "aaaaaaaa")
+        self.snapshot.side_effect = [(None, ""), (MARK, "Подготовка"), (MARK, actual),
+                                     (MARK, actual + "Обновление установлено. Проверка готовности пройдена.")]
+        with (patch.object(panel, "unit", side_effect=["running"] * 3 + ["idle"]),
+              patch.object(panel.time, "sleep"), contextlib.redirect_stdout(io.StringIO()) as stream):
+            self.assertEqual(panel.report(panel.TEST, follow=True, preview=True), 0)
+        text = stream.getvalue()
+        self.assertIn("По последней проверке · 1df73e99f0d5", text)
+        self.assertRegex(text, r"Журнал  \d{2}\.\d{2}\.\d{4}  \d{2}:\d{2} МСК")
+        self.assertIn("aaaaaaaa", text)
+        self.assertEqual(text.count("6. Правка 6"), 3)
+        self.assertEqual(self.api.call_count, 2)
+        self.assertIsNone(panel.release_titles(panel.TEST, "", "running", preview=False))
+
+
+class CacheTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "private cache requires Unix permissions")
+    def test_private_cache_is_atomic_and_refuses_terminal_bytes(self):
+        with (tempfile.TemporaryDirectory() as root,
+              patch.object(panel, "CACHE", Path(root) / "cache"),
+              patch.object(panel, "trusted")):
+            changes = panel.Changes("a" * 8, "b" * 8, ("Обновление",))
+            panel.remember(panel.TEST, "applied", changes)
+            path = panel.cache_file(panel.TEST, "applied")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(panel.cached(panel.TEST, "applied")[0], changes)
+            with patch.object(os, "replace", side_effect=OSError):
+                panel.remember(panel.TEST, "applied", changes._replace(titles=("Другая запись",)))
+            self.assertEqual(list(path.parent.iterdir()), [path])
+            self.assertEqual(panel.cached(panel.TEST, "applied")[0], changes)
+            panel.remember(panel.TEST, "applied", changes._replace(titles=("\x1b[2J",)))
+            self.assertIsNone(panel.cached(panel.TEST, "applied")[0])
+            path.write_bytes(b"not-json")
+            self.assertIsNone(panel.cached(panel.TEST, "applied")[0])
+
+    def test_fixed_github_endpoint_rejects_redirects_without_reading_response_body(self):
+        with patch.object(panel.http.client, "HTTPSConnection") as constructor:
+            client = constructor.return_value
+            response = client.getresponse.return_value
+            response.status = 302
+            with self.assertRaises(ValueError):
+                panel.github_page("1df73e99")
+            constructor.assert_called_once_with("api.github.com", timeout=2)
+            self.assertEqual(client.request.call_args.args, (
+                "GET", "/repos/spikeal8-maker/asa-lab/commits?sha=1df73e99&per_page=100"))
+            response.read.assert_not_called()
+            client.close.assert_called_once()
 
 
 class JobTests(unittest.TestCase):
@@ -142,9 +317,10 @@ class JobTests(unittest.TestCase):
     def test_long_technical_log_keeps_both_job_markers(self):
         with tempfile.TemporaryDirectory() as root:
             site = panel.SCHOOL._replace(log=Path(root) / "current.log")
-            site.log.write_bytes((START + "docker pull\n" * 20000 + END).encode())
+            site.log.write_bytes((START + "docker pull\n" * 500 + SCHOOL_BODY + "docker pull\n" * 20000 + END).encode())
             _, body = panel.snapshot(site)
             self.assertLess(len(body), 70000)
+            self.assertEqual(panel.revisions(body), ("ccbe002f", "1df73e99"))
             self.assertEqual(panel.outcome(panel.SCHOOL, body, "idle"), "done")
 
     def test_active_service_hides_previous_result(self):
@@ -179,7 +355,8 @@ class JobTests(unittest.TestCase):
                     self.assertIn(site.unit, command)
                 else:
                     self.assertEqual(command, [str(panel.BACKENDS / site.command), "update"])
-                observe.assert_called_once_with(site, MARK, JOB if site == panel.SCHOOL else "", follow=True)
+                observe.assert_called_once_with(site, MARK, JOB if site == panel.SCHOOL else "",
+                                                follow=True, preview=True)
 
 
 class EntryTests(unittest.TestCase):
