@@ -9,6 +9,9 @@ import {
   ELECTRONICS_SIMULATION_ENGINE_REVISION,
   ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
   liveDocumentReceiver,
+  elapsedPairs,
+  nextWindowId,
+  type SimulationAdvanceRequest,
   type DocumentMessage,
   type ElectronicsSimulationWorkerResponse,
 } from './simulation-worker-protocol';
@@ -128,19 +131,54 @@ scope.onmessage = (event): void => {
     if (!resumed) wake?.dispose();
     const evaluated =
       resumed ?? evaluateDedicatedSimulationWorkerRequest(request, isCurrent, owner?.reuse);
-    void evaluated.then((response) => {
-      if (owner && templateOwner === owner) {
-        if (
-          !response?.ok ||
-          response.kind !== 'advance' ||
-          response.advance.executionStatus !== 'ready'
-        )
-          disposeTemplateOwner();
-        else owner.pending = false;
-      }
-      if (response && request.generationId >= activeGeneration && token === activeRequest)
-        scope.postMessage(response);
-    });
+    let current: SimulationAdvanceRequest = request;
+    void evaluated
+      .then(async (response) => {
+        // Return the first complete pair immediately. Extra replies are private
+        // until the host asks for the very same checkpoint with no new inputs.
+        for (
+          let left =
+            response?.ok && response.kind === 'advance' && response.advance.following
+              ? elapsedPairs(request)
+              : 0;
+          left > 0 && isCurrent();
+          left--
+        ) {
+          if (!response?.ok || response.kind !== 'advance' || !response.advance.following) break;
+          const last = response.advance.following;
+          scope.postMessage({ ...response, nextWindow: true });
+          current = nextWindow(current, last.state, last.committedHorizonMicroseconds);
+          response = await evaluateDedicatedSimulationWorkerRequest(
+            current,
+            isCurrent,
+            owner?.reuse,
+          );
+        }
+        if (owner && templateOwner === owner && isCurrent()) {
+          if (
+            !response?.ok ||
+            response.kind !== 'advance' ||
+            response.advance.executionStatus !== 'ready'
+          )
+            disposeTemplateOwner();
+          else owner.pending = false;
+        }
+        if (response && request.generationId >= activeGeneration && token === activeRequest)
+          scope.postMessage(response);
+      })
+      .catch(() => {
+        if (!isCurrent()) return;
+        if (owner && templateOwner === owner) disposeTemplateOwner();
+        scope.postMessage({
+          protocolVersion: ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
+          requestId: current.requestId,
+          generationId: current.generationId,
+          projectSessionId: current.projectSessionId,
+          ok: false,
+          code: 'internal',
+          message: 'Electronics clock window failed.',
+        });
+      });
   } catch (error) {
     const request = event.data;
     releasePreparedWake();
@@ -158,3 +196,22 @@ scope.onmessage = (event): void => {
     });
   }
 };
+
+function nextWindow(
+  request: SimulationAdvanceRequest,
+  state: SimulationAdvanceRequest['state'],
+  from: number,
+): SimulationAdvanceRequest {
+  return {
+    protocolVersion: request.protocolVersion,
+    engineRevision: request.engineRevision,
+    generationId: request.generationId,
+    projectSessionId: request.projectSessionId,
+    requestId: nextWindowId(request.requestId),
+    kind: 'advance',
+    document: request.document,
+    state,
+    requestedHorizonMicroseconds: from + 25_000,
+    clockThroughMicroseconds: from + 50_000,
+  };
+}

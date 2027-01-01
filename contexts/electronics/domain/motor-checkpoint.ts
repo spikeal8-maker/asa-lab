@@ -155,7 +155,9 @@ export function createMotorCheckpoint(seed: MotorCheckpointSeed): MotorCheckpoin
 
   const rows = coupledRows(seed.matrix, terminals);
   const matrix = seed.matrix.map((row) => row.slice());
-  for (const row of matrix) Object.freeze(row);
+  // The four winding rows are always copied by stampWinding before a
+  // frame escapes. Keep those private templates as packed numeric arrays.
+  for (let i = 0; i < matrix.length; i++) if (!terminals.has(i)) Object.freeze(matrix[i]!);
   const rhs = seed.rhs.slice();
   const solution = seed.solution.slice();
   const block = rows.map((i) => rows.map((j) => matrix[i]![j]!));
