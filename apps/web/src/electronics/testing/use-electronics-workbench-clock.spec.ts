@@ -3484,6 +3484,38 @@ describe('mounted workbench LED temporal display', () => {
     },
   );
 
+  it.each([false, true])(
+    'uses an SVG loaded before the next refresh without reviving a stopped run (stop=%s)',
+    async (stop) => {
+      await prepareResidentLowBoundary();
+      await tick(10);
+      const next = observed([
+        { atMicroseconds: 93_750, brightness: 80, current: 0.01 },
+        { atMicroseconds: 100_000, brightness: 60, current: 0.008 },
+      ]);
+      await receive(next);
+      assertCommitted(80, 'lit');
+      const before = frameSequence;
+      const port = workbench.nativeOpticalPresentation;
+      const waiting = port.getSnapshot().preparation?.token;
+      await tick(2);
+      await loadMountedImages(stop ? () => workbench.toggleSimulation() : undefined);
+      expect(frameSequence).toBe(before);
+      if (stop) {
+        expect(workbench.simulationRunning).toBe(false);
+        expect(port.getSnapshot().committed).toBeNull();
+        return;
+      }
+      assertCommitted(60, 'lit');
+      const live = workbench.committedComponentLedAsset(led);
+      expect(waiting).toBeDefined();
+      expect(live?.token).not.toBe(waiting);
+      await frame(16);
+      expect(workbench.committedComponentLedAsset(led)).toBe(live);
+      expect(workbench.result).toBe(next.result);
+    },
+  );
+
   it('returns an early proposal with an unready asset to the ordinary RAF', async () => {
     const { high } = await prepareResidentLowBoundary();
     await tick(10);

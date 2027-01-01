@@ -1,11 +1,13 @@
 import {
   ARDUINO_INDICATOR_ON_VOLTS,
   FAST_PHASE_MICROSECONDS,
-  confirmPulse,
+  HISTORY_MICROSECONDS,
+  LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS,
+  MAX_HISTORY_SAMPLES,
   earliestHeldChange,
   fastCycleBrightness,
   filledOpticalPhase,
-  sameHeldState,
+  retainHistory,
   sharedHeldInterval,
   holdsVisibleValue,
   needsExposureSlot,
@@ -31,12 +33,7 @@ import type {
 } from '@asa-lab/electronics/engine';
 import type { SolveResult } from '../api';
 
-// A complete observation can be 25 ms apart. Two distinct phases must each fit
-// the available cadence; the monitor's frame rate cannot restore omitted states.
-export const LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS = 25_000;
-// Two complete cycles plus the current phase, including near the cadence limit.
-const HISTORY_MICROSECONDS = 5 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS;
-const MAX_HISTORY_SAMPLES = 513;
+export { LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS };
 const DISPLAY_SEGMENTS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
 // One wall microsecond advances one physical microsecond; instruction time is unchanged.
 export const ELECTRONICS_CLASSROOM_PACE = 1;
@@ -180,38 +177,6 @@ function validComponent(
         Math.abs(integral - component.brightnessIntegral) <= tolerance &&
         litDuration === component.litDurationMicroseconds &&
         transitions === component.transitionCount;
-}
-
-function retainHistory<T extends HeldPresentationSample>(
-  previous: HeldHistory<T> | undefined,
-  component: { readonly samples: readonly T[]; readonly truncated: boolean },
-  from: number,
-  to: number,
-  cursor = to,
-): HeldHistory<T> {
-  const first = component.samples[0]!;
-  const previousEnd = previous?.samples.at(-1);
-  const continuous =
-    !component.truncated &&
-    previousEnd?.atMicroseconds === first.atMicroseconds &&
-    sameHeldState(previousEnd, first);
-  const combined = continuous
-    ? [...previous!.samples.slice(0, -1), ...component.samples]
-    : [...component.samples];
-  const samples: T[] = [];
-  for (let index = 0; index < combined.length; index++) {
-    const sample = combined[index]!;
-    const last = samples.at(-1);
-    if (last && sameHeldState(last, sample) && index !== combined.length - 1) continue;
-    samples.push(sample);
-  }
-  const firstRecent = samples.findIndex(
-    (sample) => sample.atMicroseconds >= cursor - HISTORY_MICROSECONDS,
-  );
-  return {
-    samples: samples.slice(Math.max(0, firstRecent - 1, samples.length - MAX_HISTORY_SAMPLES)),
-    completeSince: component.truncated ? to : continuous ? previous!.completeSince : from,
-  };
 }
 
 /** Only accepted optical observations are retained; electrical results stay untouched. */
@@ -845,7 +810,12 @@ export class LedTemporalPresentation {
 
   confirmVisiblePulse(frame: LedPresentationFrame, wall: number): void {
     if (this.pulse && frame === this.j && this.h === this.i) {
-      confirmPulse(this.pulse, wall);
+      if (this.pulse.paintTail !== undefined) return;
+      this.layout.confirmPaint(
+        this.pulse,
+        wall,
+        this.i === this.elapsedAckSlot ? null : this.rafStarted,
+      );
       if (this.opticalTransitions === 1) this.firstPulse = this.pulse;
     }
   }
@@ -947,6 +917,25 @@ export class LedTemporalPresentation {
       this.i !== this.elapsedAckSlot &&
       this.pulse?.paintTail !== undefined;
     const lateBy = wall - transitionWall;
+    if (
+      path === 'raf' &&
+      idleNextFrame &&
+      !first &&
+      this.firstPulse === null &&
+      to - from > HISTORY_MICROSECONDS &&
+      this.pulse?.edge === from &&
+      this.pulse.paintTail !== undefined &&
+      lateBy >= 0
+    ) {
+      const hold = this.layout.holdLongPhase(
+        this.pulse,
+        this.c.values().next().value!,
+        to,
+        wall,
+        lateBy,
+      );
+      if (hold !== undefined) return hold;
+    }
     // Two closely spaced refreshes can follow a late mount. Counting the
     // unobserved part of that mount as visible clips a full held phase. Allow
     // just one more refresh, only with a known idle successor and spare time.

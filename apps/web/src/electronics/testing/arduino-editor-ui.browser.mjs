@@ -19,6 +19,8 @@ const result = await build({
     import {ArduinoCodePanel} from './src/electronics/ArduinoCodePanel';
     import {ScratchWorkspace} from './src/electronics/ArduinoBlocksEditor';
     import {fourDigitAssembly} from './src/electronics/four-digit-assembly';
+    import {roverSketch} from './src/electronics/robot-sketch';
+    window.roverSketch = roverSketch;
     const initial = JSON.stringify({variables:Array.from({length:12},(_,i)=>({id:'v'+i,name:'переменная '+i,type:S.SCALAR_VARIABLE_TYPE})),blocks:{blocks:[{type:'asa_loop',id:'loop'}]}});
     window.fixture={S,A,workspace:initial,mountPanel:(mode='text',drawerWidth=700,digits=false)=>{const board={id:'uno',kind:'visual',componentTypeId:'arduino-uno',stateProperties:digits?{...fourDigitAssembly().parts[0][4].stateProperties,arduinoCodeMode:mode}:{arduinoCodeMode:mode,arduinoWorkspace:initial,arduinoSource:['void setup(){}','void loop(){','  // iii WWW 123','}'].join(String.fromCharCode(10))}};const c={document:{components:[board]},selection:null,simulationRunning:false,arduinoSerialByBoard:{},updateArduinoProgram:(id,properties)=>{window.saved=properties},setNotice:()=>{},sendArduinoSerialRx:()=>{}};createRoot(document.getElementById('app')).render(<ArduinoCodePanel controller={c} open collapsiblePalette drawerWidth={drawerWidth} onDrawerWidthChange={()=>{}} mobileHeightPercent={80} onMobileHeightChange={()=>{}} onClose={()=>{}}/>);},mount:(scale,width)=>{
       const root=createRoot(document.getElementById('app'));
@@ -1431,6 +1433,7 @@ try {
           font: s.font,
           lineHeight: s.lineHeight,
           paddingTop: s.paddingTop,
+          paddingBottom: s.paddingBottom,
           height: r.height,
           left: r.left,
           width: r.width,
@@ -1452,6 +1455,10 @@ try {
     );
     assert.equal(typography.styles[0].font, typography.styles[1].font);
     assert.equal(typography.styles[0].font, typography.styles[2].font);
+    for (const layer of typography.styles.slice(1)) {
+      assert.equal(layer.paddingTop, typography.styles[0].paddingTop);
+      assert.equal(layer.paddingBottom, typography.styles[0].paddingBottom);
+    }
     assert.equal(typography.styles[0].left, typography.styles[1].left);
     assert.equal(typography.styles[0].width, typography.styles[1].width);
     assert.ok(Math.max(...typography.monoWidths) - Math.min(...typography.monoWidths) < 0.01);
@@ -1465,6 +1472,33 @@ try {
       [5, 10],
     );
     await panel.screenshot({ path: resolve(output, 'code-' + width + '-' + zoom + '.png') });
+    const text = panel.locator('textarea');
+    const rover = await panel.evaluate(() => window.roverSketch);
+    await text.fill(rover);
+    const numbers = rover
+      .split('\n')
+      .map((_, index) => index + 1)
+      .join('\n');
+    for (const bottom of [false, true, false]) {
+      await text.evaluate((area, end) => {
+        area.scrollTop = end ? area.scrollHeight : 0;
+      }, bottom);
+      await panel.waitForFunction((end) => {
+        const area = document.querySelector('textarea');
+        const highlight = document.querySelector('.arduino-code-highlight');
+        const gutter = document.querySelector('.arduino-code-gutter');
+        const first = highlight.querySelector('.arduino-code-line:first-child .token-preprocessor');
+        const last = highlight.querySelector('.arduino-code-line:nth-last-child(2) .token-builtin');
+        return (
+          Math.abs(area.scrollTop - highlight.scrollTop) <= 1 &&
+          Math.abs(area.scrollTop - gutter.scrollTop) <= 1 &&
+          (end ? !first && last?.textContent === 'delay' : first && !last)
+        );
+      }, bottom);
+      assert.equal(await panel.locator('.arduino-code-highlight').textContent(), rover + '\n');
+      assert.equal(await panel.locator('.arduino-code-gutter').textContent(), numbers);
+      assert.equal(await text.inputValue(), rover);
+    }
     receipts.push({ width, zoom, mobile, typography });
     await panel.close();
     await context.close();
