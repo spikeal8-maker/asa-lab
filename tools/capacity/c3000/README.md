@@ -1,5 +1,7 @@
 # ASA Lab · C3000 · Испытания учебных мероприятий
 
+**[Цель, план оптимизации и критерии приёмки](GOAL.md)**
+
 Рабочая ветка [perf/optimization-c3000-classroom-events](https://github.com/spikeal8-maker/asa-lab/tree/perf/optimization-c3000-classroom-events) для задачи [#477](https://github.com/spikeal8-maker/asa-lab/issues/477). Стартовая версия [06ddf769](https://github.com/spikeal8-maker/asa-lab/commit/06ddf769db62765c1c5b1be028274189d8b09a14). Здесь меняются только инструменты проверки. Возможности каждого модуля измеряем отдельно. Успех смешанного урока не доказывает готовность общего турнира.
 
 **[Результаты первого запуска и расчёт турнира на 3 000](RESULTS.md)** · [Автоматическая проверка](../../../.github/workflows/c3000-events.yml) · [Профили](plan.mjs)
