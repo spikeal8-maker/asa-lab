@@ -50,8 +50,9 @@ const forwardCm = (result: ReturnType<typeof run>) =>
   100 * (result.state.pose.yMeters - start.yMeters);
 
 describe('One program clock and motor model per Studio run', () => {
-  // Each case runs three editors, both in frames and in one continuous run.
-  // Keep the worker's wall-clock budget separate from the 5 s simulated trace.
+  // Both 50 cm cases run three editors on a shared CI worker. Its timeout
+  // is independent of the 5 s timed trace and the 12 s encoder deadline.
+  const threeEditorTimeoutMs = 20_000;
   describe.each(['spatial', 'dynamic'] as const)('50 cm in %s', (physics) => {
     it.each(models)(
       'uses the original timed example to travel 50 cm on %s',
@@ -87,31 +88,35 @@ describe('One program clock and motor model per Studio run', () => {
         expect(traces[1]).toEqual(traces[0]);
         expect(traces[2]).toEqual(traces[0]);
       },
-      20000,
+      threeEditorTimeoutMs,
     );
   });
-  it.each(models)('uses encoders for a hand-written 50 cm move on %s', (selected) => {
-    const source = 'power(35)\ngo(50)\nstop()';
-    const workspace = parseStudioText(source, false);
-    const results = modes.map((mode) =>
-      createMechanicalSession(
-        project(selected, {
-          mode,
-          active: true,
-          workspace,
-          source,
-          cppSource: 'power(35); go(50); stop();',
-        }),
-      )(12_000_000),
-    );
-    for (const result of results) {
-      expect(result.finished).toBe(true);
-      expect(result.state.haltReason).toBeFalsy();
-      expect(Math.abs(forwardCm(result) - 50)).toBeLessThan(0.25);
-    }
-    expect(results[0].state.pose).toEqual(results[1].state.pose);
-    expect(results[0].state.pose).toEqual(results[2].state.pose);
-  });
+  it.each(models)(
+    'uses encoders for a hand-written 50 cm move on %s',
+    (selected) => {
+      const source = 'power(35)\ngo(50)\nstop()';
+      const workspace = parseStudioText(source, false);
+      const results = modes.map((mode) =>
+        createMechanicalSession(
+          project(selected, {
+            mode,
+            active: true,
+            workspace,
+            source,
+            cppSource: 'power(35); go(50); stop();',
+          }),
+        )(12_000_000),
+      );
+      for (const result of results) {
+        expect(result.finished).toBe(true);
+        expect(result.state.haltReason).toBeFalsy();
+        expect(Math.abs(forwardCm(result) - 50)).toBeLessThan(0.25);
+      }
+      expect(results[0].state.pose).toEqual(results[1].state.pose);
+      expect(results[0].state.pose).toEqual(results[2].state.pose);
+    },
+    threeEditorTimeoutMs,
+  );
   it('keeps unplugged and disabled blocks inert, even in the forever stack', () => {
     const workspace = exampleWorkspace(forward, 'user');
     const p = project('user', { active: true, mode: 'blocks', source: 'drive(-35)', workspace });
