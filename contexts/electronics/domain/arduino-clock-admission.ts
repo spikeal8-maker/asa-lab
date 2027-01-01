@@ -28,7 +28,7 @@ import {
   BRUSHED_MOTOR_ASSEMBLY_PROFILES,
   BRUSHED_MOTOR_PROFILE_SOURCES,
   DEFAULT_BRUSHED_MOTOR_PROFILE_IDS,
-} from './models/brushed-motor-profiles.js';
+} from './models/motor-assembly-registry.js';
 import { captureDeviceModelDefinition } from './models/device-model.js';
 import { piezoProfilesAreOriginal } from './models/piezo-audio-model.js';
 import {

@@ -159,11 +159,6 @@
   .studio-v29 .studio-control-mode {
     padding: 1px;
   }
-
-  .studio-v29.robotics-lab[data-studio='false'][data-section='robot']
-    .robotics-unified-header.workbench-header {
-    grid-template-rows: 32px 30px 34px;
-  }
 }
 
 /* Narrow editors share the same tools row with observation. */
@@ -354,5 +349,34 @@
     .studio-control-mode
     button {
     padding-inline: 3px;
+  }
+}
+
+@media (max-width: 440px) {
+  /* Leave room for the language picker with wider fallback fonts. */
+  .studio-v29.robotics-lab[data-studio='true'][data-section='program']
+    .studio-context-toolbar:has(.studio-language-select) {
+    column-gap: 1px;
+  }
+  .studio-v29.robotics-lab[data-studio='true'][data-section='program']
+    .studio-context-toolbar
+    .studio-control-mode
+    button {
+    padding-inline: 2px;
+  }
+}
+
+/* The touch clock and transport buttons are taller than Studio's compact
+   toolbar. Reserve their full row on every Arduino tab, including Robot. */
+@media (max-width: 760px) {
+  .studio-v29.robotics-lab[data-studio='false'] .robotics-unified-header.workbench-header {
+    grid-template-rows: 46px 30px 42px;
+  }
+  .studio-v29.robotics-lab[data-studio='false'][data-section='field']
+    .robotics-unified-header.workbench-header {
+    grid-template-rows: 46px 30px var(--studio-camera-rows, 66px);
+  }
+  .studio-v29.robotics-lab[data-studio='false'] .robotics-unified-header::before {
+    inset-block-start: 76px;
   }
 }

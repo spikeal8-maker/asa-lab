@@ -87,7 +87,7 @@ import {
   type ArduinoThermalEpoch,
 } from './solver.js';
 import { takeDriveAdvance } from './drive-advance.js';
-import { resolveBrushedMotorProfileSelection } from './models/brushed-motor-profiles.js';
+import { resolveBrushedMotorProfileSelection } from './models/motor-assembly-registry.js';
 import {
   createBrushedMotorExternalShaftState,
   type BrushedMotorExternalShaftResult,

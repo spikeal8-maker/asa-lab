@@ -2830,7 +2830,25 @@ export function RoboticsWorkspace({
               >
                 Подключения
               </button>
-              <span className="studio-scheme-note">Упрощённый режим · схема фиксирована</span>
+              <span className="studio-scheme-note">
+                {fieldAssembly &&
+                (fieldAssembly.selected === 'user' || fieldAssembly.selected === 'round') &&
+                fieldAssembly.rovers?.[fieldAssembly.selected]?.parts?.sensor !== null &&
+                distance ? (
+                  <output aria-label="Показание дальномера на поле">
+                    Дальномер ·{' '}
+                    {distance.status === 'ok'
+                      ? (distance.distanceMeters * 100).toLocaleString('ru-RU', {
+                          maximumFractionDigits: 1,
+                        }) + ' см'
+                      : distance.status === 'no-echo'
+                        ? 'Нет эха'
+                        : 'Вне диапазона'}
+                  </output>
+                ) : (
+                  'Упрощённый режим · схема фиксирована'
+                )}
+              </span>
             </>
           )}
           {simple && showHardware && fieldAssembly ? (

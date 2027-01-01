@@ -19,6 +19,13 @@ export async function checkArduinoLab(page) {
   await press(on);
   await expect(model).toBeHidden();
   await expect(button('TT')).toHaveAttribute('aria-pressed', 'true');
+  for (const control of await page
+    .locator(
+      '.robotics-run-bar :is(.workbench-simulation-clock-button, .robotics-run-buttons button)',
+    )
+    .all()) {
+    await expect(control).toBeInViewport({ ratio: 1 });
+  }
   await press(button('N20'));
   await expect(button('N20')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.robotics-assembly-settings:visible')).toContainText('N20 1:100');
@@ -100,6 +107,7 @@ export async function checkArduinoLab(page) {
   await tab('Код');
   await expect(page.getByTestId('arduino-block-workspace')).toBeVisible();
   await press(off);
+  await expect(page.locator('.studio-language-select')).toBeInViewport({ ratio: 1 });
   await tab('Робот');
   await expect(model).toHaveValue('ev3');
   await press(on);

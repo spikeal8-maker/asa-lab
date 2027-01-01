@@ -18,7 +18,7 @@ import {
   canonicalBrushedMotorReferenceFixtures,
   resolveBrushedMotorProfileSelection,
   validateBrushedMotorProfileRegistry,
-} from '../domain/models/brushed-motor-profiles.js';
+} from '../domain/models/motor-assembly-registry.js';
 import { simulationInputDigest } from '../domain/simulation-input-digest.js';
 
 function motor(
@@ -55,8 +55,8 @@ describe('MATH-5A brushed motor reference profiles', () => {
       'pololu-1117-130-6v',
       'adafruit-3777-tt-48to1',
       'adafruit-3801-tt-bimetal-90to1',
-      'sparkfun-12125-n20-100to1',
       'precision-microdrives-310-101-3v',
+      'sparkfun-12125-n20-100to1',
     ]);
     expect(BRUSHED_MOTOR_PROFILE_SOURCES.every((source) => source.url.length > 0)).toBe(true);
     const canonical = canonicalBrushedMotorProfileRegistry();

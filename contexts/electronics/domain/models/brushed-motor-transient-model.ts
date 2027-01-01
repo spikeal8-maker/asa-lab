@@ -3,7 +3,7 @@ import {
   resolveBrushedMotorProfileSelection,
   type BrushedMotorAssemblyProfile,
   type MotorProfileSelectionError,
-} from './brushed-motor-profiles.js';
+} from './motor-assembly-registry.js';
 
 export const BRUSHED_MOTOR_TRANSIENT_MODEL_VERSION = 1;
 export const BRUSHED_MOTOR_AMBIENT_TEMPERATURE_CELSIUS = 25;
