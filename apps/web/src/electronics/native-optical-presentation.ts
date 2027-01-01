@@ -92,6 +92,59 @@ export function opticalAssetLeasesReady(
   });
 }
 
+/**
+ * Per-session readiness of a joint optical frame. A cold SVG can load between
+ * an elapsed offer and its next refresh. Retain the signal, never the right
+ * to display that rejected frame. Its replacement needs a new sample and leases.
+ */
+export function createOpticalReadinessQueue(host: {
+  active: () => boolean;
+  pending: () => PendingOpticalObservation | null;
+  publish: (candidate: PendingOpticalObservation) => void;
+  clear: () => void;
+  resample: () => void;
+}) {
+  let queued: PendingOpticalObservation | null = null;
+  let waiting: PendingOpticalObservation | null = null;
+  function cancel() {
+    if (!waiting) return;
+    waiting = null;
+    host.clear();
+  }
+
+  return {
+    cancel,
+    get waiting() {
+      return waiting !== null;
+    },
+    waitForAssets(candidate: PendingOpticalObservation) {
+      if (opticalAssetLeasesReady(candidate)) return false;
+      waiting = candidate;
+      return true;
+    },
+    accept(event: LedAssetReadiness) {
+      if (!host.active()) return;
+      const candidate = host.pending() ?? waiting;
+      if (!candidate || !recordOpticalAssetReadiness(candidate, event) || queued === candidate)
+        return;
+      queued = candidate;
+      // Notifications from child layout must leave that stack before the
+      // parent verifies all mounted images and commits or rolls back the frame.
+      queueMicrotask(() => {
+        if (queued !== candidate) return;
+        queued = null;
+        if (!host.active()) return;
+        if (host.pending() === candidate) host.publish(candidate);
+        else if (waiting === candidate && opticalAssetLeasesReady(candidate)) {
+          const current = candidate.canAcknowledge?.();
+          cancel();
+          if (current) host.resample();
+        }
+      });
+    },
+  };
+}
+
 export function restorableOpticalObservation(
   previous: NativeOpticalObservation | null,
 ): NativeOpticalObservation | null {

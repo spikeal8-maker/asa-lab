@@ -190,8 +190,9 @@ export function SchematicEditor({
   useLayoutEffect(() => {
     fitSplitView.current = controller.fitScene;
   }, [controller.fitScene]);
-  // The SVG uses a sliced viewBox. Fit the new bounds before the first paint
-  // on open/close, then debounce subsequent divider movement only.
+  // The SVG uses a sliced viewBox. Let the browser lay out the newly mounted
+  // editor before measuring it. The first resize notification arrives before
+  // paint, so only subsequent divider movement needs a debounce.
   useLayoutEffect(() => {
     const closing = wasSplit.current && !codeOpen;
     wasSplit.current = codeOpen;
@@ -200,23 +201,29 @@ export function SchematicEditor({
     if (!stage) return;
     const refit = () => {
       if (
-        stage.clientWidth &&
-        stage.clientHeight &&
+        controller.stageRef.current === stage &&
         shellRef.current?.dataset['keyboardOpen'] !== 'true' &&
         getComputedStyle(stage).visibility !== 'hidden'
       )
         fitSplitView.current();
     };
-    refit();
-    if (closing || typeof ResizeObserver === 'undefined') return;
-    let width = stage.clientWidth;
-    let height = stage.clientHeight;
+    if (typeof ResizeObserver === 'undefined') {
+      const frame = window.requestAnimationFrame(() => {
+        if (stage.clientWidth && stage.clientHeight) refit();
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+    let initial = true;
     let timer: number | undefined;
-    const observer = new ResizeObserver(() => {
-      if (stage.clientWidth === width && stage.clientHeight === height) return;
-      width = stage.clientWidth;
-      height = stage.clientHeight;
+    const observer = new ResizeObserver(([entry]) => {
       window.clearTimeout(timer);
+      if (!entry || !entry.contentRect.width || !entry.contentRect.height) return;
+      if (initial) {
+        initial = false;
+        if (closing) observer.disconnect();
+        refit();
+        return;
+      }
       timer = window.setTimeout(refit, 85);
     });
     observer.observe(stage);
@@ -280,7 +287,7 @@ export function SchematicEditor({
         // Hold the resolved module, not a second lazy import. Frequent
         // simulation updates can otherwise starve a suspended first render.
         setCodePanel(() => Panel);
-        return warm(firstBoard.stateProperties);
+        return warm(firstBoard.stateProperties, () => active && !controller.simulationRunning);
       })
       .catch(() => {
         // A speculative import must not prevent a fresh attempt on open.
@@ -288,7 +295,7 @@ export function SchematicEditor({
     return () => {
       active = false;
     };
-  }, [firstBoard, codePanelMounted]);
+  }, [firstBoard, codePanelMounted, controller.simulationRunning]);
 
   useEffect(() => {
     if (!codeOpen || ArduinoCodePanel) return;

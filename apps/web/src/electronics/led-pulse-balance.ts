@@ -9,6 +9,13 @@ import type {
 export const FAST_PHASE_MICROSECONDS = 16_667;
 export const ARDUINO_INDICATOR_ON_VOLTS = 2.5;
 
+// A complete observation can be 25 ms apart. Two distinct phases must each fit
+// the available cadence; the monitor's frame rate cannot restore omitted states.
+export const LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS = 25_000;
+// Two complete cycles plus the current phase, including near the cadence limit.
+export const HISTORY_MICROSECONDS = 5 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS;
+export const MAX_HISTORY_SAMPLES = 513;
+
 export type HeldPresentationSample =
   ElectronicsLedTemporalSample | ElectronicsArduinoIndicatorSample;
 
@@ -27,6 +34,38 @@ export function sameHeldState(left: HeldPresentationSample, right: HeldPresentat
     ('current' in left ? left.current : undefined) ===
       ('current' in right ? right.current : undefined)
   );
+}
+
+export function retainHistory<T extends HeldPresentationSample>(
+  previous: HeldHistory<T> | undefined,
+  component: { readonly samples: readonly T[]; readonly truncated: boolean },
+  from: number,
+  to: number,
+  cursor = to,
+): HeldHistory<T> {
+  const first = component.samples[0]!;
+  const previousEnd = previous?.samples.at(-1);
+  const continuous =
+    !component.truncated &&
+    previousEnd?.atMicroseconds === first.atMicroseconds &&
+    sameHeldState(previousEnd, first);
+  const combined = continuous
+    ? [...previous!.samples.slice(0, -1), ...component.samples]
+    : [...component.samples];
+  const samples: T[] = [];
+  for (let index = 0; index < combined.length; index++) {
+    const sample = combined[index]!;
+    const last = samples.at(-1);
+    if (last && sameHeldState(last, sample) && index !== combined.length - 1) continue;
+    samples.push(sample);
+  }
+  const firstRecent = samples.findIndex(
+    (sample) => sample.atMicroseconds >= cursor - HISTORY_MICROSECONDS,
+  );
+  return {
+    samples: samples.slice(Math.max(0, firstRecent - 1, samples.length - MAX_HISTORY_SAMPLES)),
+    completeSince: component.truncated ? to : continuous ? previous!.completeSince : from,
+  };
 }
 
 // Intersect the actual held intervals for the complete LED and Uno vector.
@@ -182,6 +221,17 @@ export interface OpticalPulse {
   coveredAtRefresh?: boolean;
 }
 
+function changesPolarityAt(
+  current: OpticalPulse,
+  indicator: HeldHistory<ElectronicsArduinoIndicatorSample>,
+  to: number,
+): boolean {
+  return indicator.samples.some(
+    (sample) =>
+      sample.atMicroseconds === to && sample.voltage >= ARDUINO_INDICATOR_ON_VOLTS !== current.high,
+  );
+}
+
 /** Correct only the first witnessed D13 phase and its first complete period.
  * Other outputs and later pulses must not inherit that startup latency. */
 export function needsExposureSlot(
@@ -199,10 +249,7 @@ export function needsExposureSlot(
     start.wall - start.edge - (paint - to) <= FAST_PHASE_MICROSECONDS
   )
     return false;
-  return indicator.samples.some(
-    (sample) =>
-      sample.atMicroseconds === to && sample.voltage >= ARDUINO_INDICATOR_ON_VOLTS !== current.high,
-  );
+  return changesPolarityAt(current, indicator, to);
 }
 
 // For pulses just above one refresh, a delayed receipt can repeatedly
@@ -275,6 +322,36 @@ export class PulseLayout {
   last = 0;
   private high: number | null = null;
   private low: number | null = null;
+
+  // Only a witnessed direct mount can price the next refresh of this polarity.
+  private readonly paintCosts = new Map<boolean, number>();
+
+  confirmPaint(pulse: OpticalPulse, wall: number, directRefresh: number | null): void {
+    confirmPulse(pulse, wall);
+    if (pulse.paintTail === undefined || directRefresh === null) return;
+    const cost = wall - directRefresh;
+    if (cost >= 0 && cost < FAST_PHASE_MICROSECONDS) this.paintCosts.set(pulse.high, cost);
+    else this.paintCosts.delete(pulse.high);
+  }
+
+  // A commit can precede its visible SVG by most of a refresh. Price the
+  // incoming level against the previous phase's witnessed exposure. Without
+  // a matching edge and a measured paint, leave the regular slot rules intact.
+  holdLongPhase(
+    pulse: OpticalPulse,
+    indicator: HeldHistory<ElectronicsArduinoIndicatorSample>,
+    to: number,
+    wall: number,
+    lateBy: number,
+  ): boolean | undefined {
+    if (!changesPolarityAt(pulse, indicator, to)) return undefined;
+    const cost = this.paintCosts.get(!pulse.high);
+    if (cost === undefined) return undefined;
+    const visible = wall + cost - pulse.wall;
+    return (
+      visible + FAST_PHASE_MICROSECONDS < to - pulse.edge && lateBy + cost < FAST_PHASE_MICROSECONDS
+    );
+  }
 
   estimate(high: boolean) {
     return (high ? this.high : this.low) ?? this.last;

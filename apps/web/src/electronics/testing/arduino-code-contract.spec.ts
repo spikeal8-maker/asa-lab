@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { ARDUINO_BLOCK_SUPPORT, ARDUINO_TEXT_COMMAND_SUPPORT } from '@asa-lab/electronics';
+import * as electronics from '@asa-lab/electronics';
 import { ARDUINO_COMPLETIONS } from '../arduino-source-language';
 import webViteConfig from '../../../vite.config';
 
@@ -69,6 +69,33 @@ describe('Arduino programming room contract', () => {
     } finally {
       vi.doUnmock('../ArduinoBlocksEditor');
       vi.doUnmock('scratch-blocks');
+    }
+  });
+
+  it('primes only the current idle text sketch and leaves the visible editor in charge of diagnostics', async () => {
+    const analyse = vi.spyOn(electronics, 'analyseArduinoSourceSupport');
+    const { warmArduinoBlocks } = await import('../ArduinoCodePanel');
+    const idle: (() => void)[] = [];
+    vi.stubGlobal('window', { requestIdleCallback: (callback: () => void) => idle.push(callback) });
+    try {
+      const previous = { arduinoSource: 'void setup(){}\nvoid loop(){ Serial.begin(9600); }' };
+      const current = { arduinoSource: 'void setup(){}\nvoid loop(){ delay(10); }' };
+      let active = true;
+      const aborted = warmArduinoBlocks(previous, () => active);
+      active = false;
+      await warmArduinoBlocks(previous, () => false);
+      const pending = warmArduinoBlocks(current, () => true);
+      expect(idle).toHaveLength(2);
+      expect(analyse).not.toHaveBeenCalled();
+      idle.forEach((wake) => wake());
+      await Promise.all([aborted, pending]);
+      expect(analyse).toHaveBeenCalledTimes(1);
+      expect(analyse).toHaveBeenCalledWith(current.arduinoSource);
+      expect(panelShell).not.toContain('arduinoSourceHasUnsupportedFeatures');
+      expect(panelShell).toContain('requestedDiagnosticsOpen ?? unsupportedCount > 0');
+    } finally {
+      vi.unstubAllGlobals();
+      analyse.mockRestore();
     }
   });
 
@@ -266,10 +293,12 @@ describe('Arduino programming room contract', () => {
       (match) => match[1],
     );
     expect(offeredBlocks.length).toBeGreaterThan(50);
-    expect(offeredBlocks.filter((block) => !(block in ARDUINO_BLOCK_SUPPORT))).toEqual([]);
+    expect(offeredBlocks.filter((block) => !(block in electronics.ARDUINO_BLOCK_SUPPORT))).toEqual(
+      [],
+    );
     expect(
       ARDUINO_COMPLETIONS.filter(
-        (completion) => !(completion.label in ARDUINO_TEXT_COMMAND_SUPPORT),
+        (completion) => !(completion.label in electronics.ARDUINO_TEXT_COMMAND_SUPPORT),
       ),
     ).toEqual([]);
     expect(blocksSource).toContain("const UNSUPPORTED_BLOCK = '#59636b'");
