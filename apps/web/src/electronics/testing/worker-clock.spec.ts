@@ -45,6 +45,12 @@ it.each([
   [false, 101999, undefined, undefined],
   [false, 102000, 75000, 100000],
   [true, 102000, 75000, undefined],
+  [true, 126999, 75000, undefined],
+  [true, 127000, 75000, 125000],
+  [false, 127000, 75000, 125000],
+  [true, 176999, 75000, 125000],
+  [false, 177000, 75000, 175000],
+  [true, 3000000, 75000, 175000],
   [true, 62100, 60100, undefined],
   [true, 51000, undefined, undefined],
 ] as const)(
