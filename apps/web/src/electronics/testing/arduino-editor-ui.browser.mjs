@@ -18,10 +18,11 @@ const result = await build({
     import * as S from 'scratch-blocks'; import * as A from './src/electronics/arduino-blocks';
     import {ArduinoCodePanel} from './src/electronics/ArduinoCodePanel';
     import {ScratchWorkspace} from './src/electronics/ArduinoBlocksEditor';
+    import {fourDigitAssembly} from './src/electronics/four-digit-assembly';
     const initial = JSON.stringify({variables:Array.from({length:12},(_,i)=>({id:'v'+i,name:'переменная '+i,type:S.SCALAR_VARIABLE_TYPE})),blocks:{blocks:[{type:'asa_loop',id:'loop'}]}});
-    window.fixture={S,A,workspace:initial,mountPanel:(mode='text',drawerWidth=700)=>{const board={id:'uno',kind:'visual',componentTypeId:'arduino-uno',stateProperties:{arduinoCodeMode:mode,arduinoWorkspace:initial,arduinoSource:['void setup(){}','void loop(){','  // iii WWW 123','}'].join(String.fromCharCode(10))}};const c={document:{components:[board]},selection:null,simulationRunning:false,arduinoSerialByBoard:{},updateArduinoProgram:(id,properties)=>{window.saved=properties},setNotice:()=>{},sendArduinoSerialRx:()=>{}};createRoot(document.getElementById('app')).render(<ArduinoCodePanel controller={c} open collapsiblePalette drawerWidth={drawerWidth} onDrawerWidthChange={()=>{}} mobileHeightPercent={80} onMobileHeightChange={()=>{}} onClose={()=>{}}/>);},mount:(scale,width)=>{
+    window.fixture={S,A,workspace:initial,mountPanel:(mode='text',drawerWidth=700,digits=false)=>{const board={id:'uno',kind:'visual',componentTypeId:'arduino-uno',stateProperties:digits?{...fourDigitAssembly().parts[0][4].stateProperties,arduinoCodeMode:mode}:{arduinoCodeMode:mode,arduinoWorkspace:initial,arduinoSource:['void setup(){}','void loop(){','  // iii WWW 123','}'].join(String.fromCharCode(10))}};const c={document:{components:[board]},selection:null,simulationRunning:false,arduinoSerialByBoard:{},updateArduinoProgram:(id,properties)=>{window.saved=properties},setNotice:()=>{},sendArduinoSerialRx:()=>{}};createRoot(document.getElementById('app')).render(<ArduinoCodePanel controller={c} open collapsiblePalette drawerWidth={drawerWidth} onDrawerWidthChange={()=>{}} mobileHeightPercent={80} onMobileHeightChange={()=>{}} onClose={()=>{}}/>);},mount:(scale,width)=>{
       const root=createRoot(document.getElementById('app'));
-      function Demo(){const programWorkspaceRef=React.useRef(null);const [category,setCategory]=React.useState('data');return <div className="arduino-block-editor" style={{height:600,'--arduino-flyout-width':width+'px'}}>
+      function Demo(){const programWorkspaceRef=React.useRef(null);window.fixture.handle=programWorkspaceRef;const [category,setCategory]=React.useState('data');return <div className="arduino-block-editor" style={{height:600,'--arduino-flyout-width':width+'px'}}>
         <ScratchWorkspace initialWorkspace={initial} inputPins={[]} programWorkspaceRef={programWorkspaceRef} category={category} flyoutWidth={width} paletteScale={scale} onChange={(state,source)=>{window.latest={state,source}}}/>
         <div className="arduino-block-categories" role="tablist">{['input','output','control','data','variables','comment'].map(name=><button key={name} role="tab" aria-selected={category===name} className={category===name?'active':''} onClick={()=>setCategory(name)}>{name}</button>)}</div>
         <div className="arduino-palette-scale">100%</div>
@@ -78,6 +79,275 @@ await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ headless: true });
 const receipts = [];
 let activePage;
+
+async function checkBlockCopy(page) {
+  // Start with two connected commands and their editable shadow inputs.
+  await page.evaluate(() => {
+    const { S, A } = window.fixture;
+    const w = S.common.getMainWorkspace();
+    const loop = w.getBlockById('loop');
+    const first = w.newBlock('asa_wait', 'copy-first');
+    const last = w.newBlock('asa_wait', 'copy-last');
+    for (const b of [first, last]) {
+      b.initSvg();
+      b.setFieldValue('MILLISECONDS', 'UNIT');
+    }
+    loop.getInput('DO').connection.connect(first.previousConnection);
+    first.nextConnection.connect(last.previousConnection);
+    A.applyArduinoBlockDefaults(w);
+    first.getInputTargetBlock('TIME').setFieldValue('37', 'VALUE');
+    last.getInputTargetBlock('TIME').setFieldValue('81', 'VALUE');
+    loop.render();
+    const p = loop.getRelativeToSurfaceXY();
+    w.scroll(520 - p.x * w.scale, 70 - p.y * w.scale);
+  });
+  // Blockly dispatches edits in a task after its animation frame.
+  const settle = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          window.requestAnimationFrame(() =>
+            window.setTimeout(() => window.requestAnimationFrame(resolve), 0),
+          ),
+        ),
+    );
+  await settle();
+  const before = await page.evaluate(() => {
+    const { S } = window.fixture;
+    const w = S.common.getMainWorkspace();
+    w.clearUndo();
+    window.fixture.beforeCopy = window.latest;
+    return window.latest;
+  });
+  assert.match(before.source, /delay\(37\);\s+delay\(81\);/);
+  const begin = async (id = 'copy-first') => {
+    const start = await page.evaluate((id) => {
+      const w = window.fixture.S.common.getMainWorkspace();
+      window.fixture.originalRoots = w.getTopBlocks(false).map((b) => b.id);
+      const m = w.getBlockById(id).getSvgRoot().getScreenCTM();
+      return { x: m.e + 10, y: m.f + 14 };
+    }, id);
+    await page.mouse.click(start.x, start.y, { button: 'right' });
+    await page.getByRole('menuitem', { name: /^Копировать 2 блок(?:а|ов)$/ }).click();
+    await page.waitForFunction(() => window.fixture.S.common.getMainWorkspace().isDragging());
+  };
+  const move = async (x, y) => {
+    await page.mouse.move(x, y, { steps: 6 });
+    const preview = await page.evaluate(() => {
+      const w = window.fixture.S.common.getMainWorkspace();
+      const b = w
+        .getTopBlocks(false)
+        .find(
+          (b) =>
+            b.type === 'asa_wait' &&
+            !b.isInsertionMarker() &&
+            !window.fixture.originalRoots.includes(b.id),
+        );
+      const matrix = b.getSvgRoot().getScreenCTM();
+      return {
+        x: matrix.e,
+        y: matrix.f,
+        id: b.id,
+        next: b.getNextBlock()?.id,
+        input: b.getInputTargetBlock('TIME')?.id,
+        originalInput: w.getBlockById('copy-first').getInputTargetBlock('TIME').id,
+        published: window.latest !== window.fixture.beforeCopy,
+      };
+    });
+    assert.ok(Math.hypot(preview.x - x, preview.y - y) < 30, JSON.stringify(preview));
+    assert.notEqual(preview.id, 'copy-first');
+    assert.ok(preview.next && preview.next !== 'copy-last');
+    assert.ok(preview.input && preview.input !== preview.originalInput);
+    assert.equal(preview.published, false);
+    return preview;
+  };
+  await begin();
+  const carried = await move(980, 160);
+  assert.equal((await move(850, 330)).id, carried.id);
+  await page.keyboard.press('Escape');
+  await settle();
+  const state = () =>
+    page.evaluate(() => {
+      const { S } = window.fixture;
+      const w = S.common.getMainWorkspace();
+      return {
+        saved: window.latest,
+        unchanged: window.latest === window.fixture.beforeCopy,
+        actual: S.serialization.workspaces.save(w),
+        roots: w.getTopBlocks(false).map((b) => b.id),
+        code: window.fixture.A.generateArduinoCode(w),
+        delays: w.getTopBlocks(false).flatMap((root) => {
+          const values = [];
+          for (let b = root; b; b = b.getNextBlock()) {
+            if (b.type === 'asa_wait')
+              values.push(Number(b.getInputTargetBlock('TIME').getFieldValue('VALUE')));
+          }
+          return values;
+        }),
+        undo: w.getUndoStack().length,
+        dragging: w.isDragging(),
+        connected: w.getBlockById('copy-last').getNextBlock()?.id,
+      };
+    });
+  const cancelled = await state();
+  assert.equal(cancelled.dragging, false);
+  assert.equal(cancelled.unchanged, true);
+  assert.equal(cancelled.undo, 0);
+  assert.deepEqual(cancelled.actual, JSON.parse(before.state));
+
+  await begin();
+  const stack = await move(880, 270);
+  // Use the real rendered connector positions, including viewport zoom and scroll.
+  const snapPoint = (id, where) =>
+    page.evaluate(
+      ({ id, where }) => {
+        const w = window.fixture.S.common.getMainWorkspace();
+        const connector = (block, connection) => {
+          const point = w.getParentSvg().createSVGPoint();
+          Object.assign(point, {
+            x: connection.getOffsetInBlock().x,
+            y: connection.getOffsetInBlock().y,
+          });
+          return point.matrixTransform(block.getSvgRoot().getScreenCTM());
+        };
+        const before = where === 'before';
+        const tail = w.getBlockById(where === 'after' ? 'copy-last' : 'copy-first');
+        const copy = before ? w.getBlockById(id).getNextBlock() : w.getBlockById(id);
+        const target = connector(tail, before ? tail.previousConnection : tail.nextConnection);
+        const origin = connector(copy, before ? copy.nextConnection : copy.previousConnection);
+        return { x: 880 + target.x - origin.x, y: 270 + target.y - origin.y };
+      },
+      { id, where },
+    );
+  const drop = await snapPoint(stack.id, 'after');
+  await page.mouse.move(drop.x, drop.y, { steps: 10 });
+  await page.mouse.click(drop.x, drop.y);
+  await settle();
+  const placed = await state();
+  assert.equal(placed.dragging, false);
+  assert.equal(placed.connected, stack.id);
+  assert.deepEqual(placed.actual, JSON.parse(placed.saved.state));
+  assert.deepEqual(placed.saved.source.match(/delay\(\d+\);/g), [
+    'delay(37);',
+    'delay(81);',
+    'delay(37);',
+    'delay(81);',
+  ]);
+  await page.keyboard.press('Control+z');
+  await settle();
+  const undone = await state();
+  assert.deepEqual(undone.actual, JSON.parse(before.state));
+  assert.equal(undone.saved.source, before.source);
+  assert.deepEqual(JSON.parse(undone.saved.state), JSON.parse(before.state));
+  assert.equal(undone.undo, 0);
+
+  // Cancelling while the snap preview is active must preserve the redo stack.
+  await page.evaluate(() => {
+    window.fixture.beforeCopy = window.latest;
+  });
+  await begin();
+  await move(880, 270);
+  await page.mouse.move(drop.x, drop.y, { steps: 6 });
+  await page.keyboard.press('Escape');
+  await settle();
+  const afterCancel = await state();
+  assert.equal(afterCancel.unchanged, true);
+  assert.deepEqual(afterCancel.actual, undone.actual);
+  assert.equal(afterCancel.undo, 0);
+  await page.keyboard.press('Control+Shift+z');
+  await settle();
+  const redone = await state();
+  assert.deepEqual(redone.actual, placed.actual);
+  assert.equal(redone.saved.source, placed.saved.source);
+
+  // Two independent stacks without setup/loop. Previewing a connection above
+  // A must not move A behind B or silently change the generated program.
+  await page.evaluate((id) => {
+    const w = window.fixture.S.common.getMainWorkspace();
+    const a = w.getBlockById('copy-first');
+    const b = w.getBlockById(id);
+    a.unplug(false);
+    b.unplug(false);
+    w.getBlockById('loop').dispose(false);
+    a.moveTo(new window.fixture.S.utils.Coordinate(550, 285));
+    b.moveTo(new window.fixture.S.utils.Coordinate(930, 100));
+    b.getInputTargetBlock('TIME').setFieldValue('46', 'VALUE');
+    w.scroll(60, 40);
+  }, stack.id);
+  await settle();
+  await page.evaluate(() => {
+    window.fixture.handle.current.flushPendingPublication();
+    window.fixture.S.common.getMainWorkspace().clearUndo();
+  });
+  const loose = await state();
+  assert.deepEqual(loose.roots, ['copy-first', stack.id]);
+  assert.deepEqual(loose.delays, [37, 81, 46, 81]);
+  assert.doesNotMatch(loose.code, /delay\(/);
+  assert.equal(loose.saved.source, loose.code);
+  const flush = async () => {
+    await settle();
+    await page.evaluate(() => window.fixture.handle.current.flushPendingPublication());
+    return state();
+  };
+  for (const action of ['cancel', 'free', 'before', 'between']) {
+    await page.evaluate(() => {
+      window.fixture.beforeCopy = window.latest;
+    });
+    await begin(stack.id);
+    const carried = await move(880, 270);
+    const point = await snapPoint(carried.id, action === 'between' ? 'between' : 'before');
+    await page.mouse.move(point.x, point.y, { steps: 10 });
+    await page.waitForFunction((between) => {
+      const a = window.fixture.S.common.getMainWorkspace().getBlockById('copy-first');
+      return (between ? a.getNextBlock() : a.getPreviousBlock())?.isInsertionMarker();
+    }, action === 'between');
+    if (action === 'cancel') {
+      await page.keyboard.press('Escape');
+    } else {
+      if (action === 'free') await page.mouse.click(840, 445);
+      else await page.mouse.click(point.x, point.y);
+      const confirmed = await flush();
+      assert.deepEqual(
+        confirmed.roots,
+        action === 'free'
+          ? [...loose.roots, carried.id]
+          : action === 'before'
+            ? [carried.id, stack.id]
+            : loose.roots,
+      );
+      assert.equal(confirmed.saved.source, confirmed.code);
+      assert.equal(confirmed.code, loose.code);
+      assert.deepEqual(JSON.parse(confirmed.saved.state), confirmed.actual);
+      assert.deepEqual(
+        confirmed.delays,
+        {
+          free: [37, 81, 46, 81, 46, 81],
+          before: [46, 81, 37, 81, 46, 81],
+          between: [37, 46, 81, 81, 46, 81],
+        }[action],
+      );
+      await page.keyboard.press('Control+z');
+      const original = await flush();
+      assert.deepEqual(original.actual, loose.actual);
+      await page.keyboard.press('Control+Shift+z');
+      const replayed = await flush();
+      assert.deepEqual(replayed.actual, confirmed.actual);
+      assert.equal(replayed.code, confirmed.code);
+      await page.keyboard.press('Control+z');
+    }
+    const restored = await flush();
+    if (action === 'cancel') assert.equal(restored.unchanged, true);
+    assert.deepEqual(restored.roots, loose.roots);
+    assert.deepEqual(restored.actual, loose.actual);
+    assert.deepEqual(restored.saved, loose.saved);
+    assert.equal(restored.code, loose.code);
+    assert.equal(restored.undo, 0);
+  }
+  console.log(
+    'PASS Scratch stack copy follows pointer, Escape preserves draft and redo, click snaps, Ctrl+Z restores both commands',
+  );
+}
+
 try {
   if (!process.argv.includes('--commands-before')) {
     const phone = await browser.newPage({
@@ -140,7 +410,243 @@ try {
     assert.equal(await control.getAttribute('aria-selected'), 'true');
     assert.deepEqual(await program(), before);
     console.log('PASS saved blocks: loading frame and palette preserve category and program');
+    await phone.getByRole('tab', { name: 'Выход' }).tap();
+    await usable('asa_analog_write');
+    const pwm = await phone.evaluate(() => {
+      const w = window.fixture.S.common.getMainWorkspace();
+      const f = w.getFlyout().getWorkspace();
+      const b = f.getTopBlocks(true).find((block) => block.type === 'asa_analog_write');
+      const r = b.getSvgRoot().getBoundingClientRect();
+      return {
+        x: r.left + 19,
+        y: r.top + 16,
+        scale: w.scale,
+        outer: !!w.getBlockById('loop').nextConnection,
+      };
+    });
+    assert.ok(pwm.scale >= 0.75);
+    assert.equal(pwm.outer, false);
+    await phone.touchscreen.tap(pwm.x, pwm.y);
+    assert.match(await phone.locator('.arduino-block-hint').innerText(), /ШИМ.*D3.*D11/);
+    assert.deepEqual(await program(), before);
+    const touch = await phone.context().newCDPSession(phone);
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: pwm.x, y: pwm.y }],
+    });
+    for (let i = 1; i <= 9; i++) {
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: pwm.x + i * 16, y: pwm.y + i * 5 }],
+      });
+    }
+    await show.waitFor();
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await touch.detach();
+    await phone.waitForFunction(() => {
+      const w = window.fixture.S.common.getMainWorkspace();
+      return !w.isDragging() && w.getBlocksByType('asa_analog_write', false).length === 1;
+    });
+    assert.equal(await show.getAttribute('aria-expanded'), 'false');
+    console.log('PASS touch: inspect PWM, drag onto program, palette closes');
     await phone.close();
+
+    for (const [width, height, mode] of [
+      [320, 700, 'blocks'],
+      [390, 844, 'blocks'],
+      [844, 390, 'blocks-text'],
+      [844, 390, 'blocks'],
+      [1024, 900, 'blocks'],
+      [1440, 900, 'blocks'],
+    ]) {
+      const view = await browser.newPage({
+        viewport: { width, height },
+        isMobile: width <= 980,
+        hasTouch: true,
+      });
+      activePage = view;
+      await view.route('**/*', (route) =>
+        route.fulfill(
+          assets.get(route.request().url()) ?? { contentType: 'text/html', body: panelMarkup },
+        ),
+      );
+      await view.goto('https://asa-fixture.invalid/');
+      await view.addStyleTag({ content: panelCss });
+      await view.addScriptTag({ content: result.outputFiles[0].text });
+      await view.evaluate((mode) => window.fixture.mountPanel(mode, 700, true), mode);
+      await view.waitForFunction(
+        () =>
+          window.fixture.S.common.getMainWorkspace()?.getBlocksByType('asa_scan_digits', false)
+            .length === 1,
+      );
+      const geometry = () =>
+        view.evaluate(async () => {
+          const { S, A } = window.fixture;
+          await S.renderManagement.finishQueuedRenders();
+          await new Promise((resolve) =>
+            window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)),
+          );
+          const w = S.common.getMainWorkspace();
+          const host = document.querySelector('.arduino-scratch-host').getBoundingClientRect();
+          const stack = w
+            .getBlocksByType('asa_loop', false)[0]
+            .getSvgRoot()
+            .getBoundingClientRect();
+          const map = w.getBlocksByType('asa_map', false)[0];
+          const args = ['VALUE', 'FROM_LOW', 'FROM_HIGH', 'TO_LOW', 'TO_HIGH'].map((name) => {
+            const rect = map.getInputTargetBlock(name).getSvgRoot().getBoundingClientRect();
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+          });
+          const zoom = [...document.querySelectorAll('.arduino-block-editor .blocklyZoom')].map(
+            (e) => e.getBoundingClientRect(),
+          );
+          const palette = w
+            .getFlyout()
+            .getWorkspace()
+            .getCanvas()
+            .closest('svg')
+            .getBoundingClientRect();
+          return {
+            scale: w.scale,
+            left: stack.left - host.left,
+            right: host.right - stack.right,
+            argumentsInOrder: args.every(
+              (rect, i) => i === 0 || (rect.x > args[i - 1].x && Math.abs(rect.y - args[0].y) < 4),
+            ),
+            paletteWidth: palette.width,
+            visibleZoom:
+              zoom.length === 3 &&
+              zoom.every(
+                (z) =>
+                  z.width > 0 &&
+                  z.left >= Math.max(host.left, palette.right) - 1 &&
+                  z.right <= host.right + 1,
+              ),
+            code: A.generateArduinoCode(w, ['0', '1', 'A1', 'A2', 'A3', 'A4', 'A5']),
+          };
+        });
+      const closed = await geometry();
+      assert.equal(closed.paletteWidth, 0);
+      assert.ok(
+        closed.left >= -1 && closed.argumentsInOrder && closed.scale >= 0.75 && closed.visibleZoom,
+        JSON.stringify(closed),
+      );
+      assert.match(closed.code, /map\(analogRead\(A0\), 0, 1023, 0, 1024\)/);
+      if (mode === 'blocks' && width <= 980) {
+        const bar = view.locator('.arduino-code-toolbar');
+        const panel = await view.locator('.arduino-code-panel').boundingBox();
+        const body = await view.locator('.arduino-code-body').boundingBox();
+        assert.ok(body.y - panel.y <= 44, 'one row above the workspace');
+        assert.equal(await bar.locator('.arduino-download-button').isVisible(), false);
+        for (const selector of [
+          'summary',
+          '.arduino-palette-toggle',
+          '.arduino-mobile-panel-grip',
+          '.arduino-mobile-panel-header button:first-of-type',
+          '.arduino-mobile-panel-header button:last-of-type',
+        ]) {
+          const owned = await bar.locator(selector).evaluate((el) => {
+            const rect = el.getBoundingClientRect();
+            const top = document.elementFromPoint(
+              rect.x + rect.width / 2,
+              rect.y + rect.height / 2,
+            );
+            return rect.width > 0 && rect.height > 0 && el.contains(top);
+          });
+          assert.equal(owned, true, selector);
+        }
+        await bar.locator('summary').tap();
+        const menu = await bar.locator('.arduino-mode-popover').boundingBox();
+        assert.ok(Math.abs(menu.y - body.y) < 6 && menu.y + menu.height <= panel.y + panel.height);
+        const [download] = await Promise.all([
+          view.waitForEvent('download', { timeout: 5000 }),
+          bar.getByRole('button', { name: 'Скачать .ino', exact: true }).tap(),
+        ]);
+        assert.match(download.suggestedFilename(), /\.ino$/);
+        assert.equal(await bar.locator('.arduino-mode-popover').isVisible(), false);
+        assert.equal(await view.evaluate(() => window.saved), undefined);
+      }
+      const background = view.locator('.arduino-block-editor .blocklyMainBackground');
+      const box = await background.boundingBox();
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await background.click({
+          button: 'right',
+          position: { x: box.width - 25, y: 35 },
+          timeout: 3500,
+        });
+        await view.locator('.blocklyContextMenu').waitFor({ state: 'visible', timeout: 3500 });
+        await view.keyboard.press('Escape');
+        await view.locator('.blocklyContextMenu').waitFor({ state: 'hidden', timeout: 3500 });
+      }
+      const toggle = view.locator('.arduino-palette-toggle');
+      await toggle.tap();
+      const opened = await geometry();
+      assert.ok(opened.paletteWidth > 0 && opened.visibleZoom, JSON.stringify(opened));
+      await toggle.tap();
+      assert.deepEqual(await geometry(), closed);
+      // A single row can be wider than a phone. Keep type legible until the user zooms out.
+      await view.locator('.arduino-block-editor .blocklyZoomReset').tap();
+      await view.waitForFunction(
+        () => {
+          const w = window.fixture.S.common.getMainWorkspace();
+          const host = document.querySelector('.arduino-scratch-host').getBoundingClientRect();
+          const b = w.getBlocksByType('asa_loop', false)[0].getSvgRoot().getBoundingClientRect();
+          return b.left >= host.left - 1 && b.right <= host.right + 1;
+        },
+        undefined,
+        { timeout: 3500 },
+      );
+      const overview = await geometry();
+      assert.ok(
+        overview.left >= -1 && overview.right >= -1 && overview.argumentsInOrder,
+        JSON.stringify(overview),
+      );
+      assert.equal(overview.code, closed.code);
+      if (width === 390 && mode === 'blocks') {
+        // A project opened directly in text mode has no cached Blockly host width.
+        await view.reload();
+        await view.addStyleTag({ content: panelCss });
+        await view.addScriptTag({ content: result.outputFiles[0].text });
+        await view.evaluate(() => window.fixture.mountPanel('text', 460, true));
+        const text = view.locator('textarea');
+        const source = await text.inputValue();
+        const panel = view.locator('.arduino-code-panel');
+        const before = await panel.getAttribute('style');
+        await view.setViewportSize({ width: 320, height });
+        // Cause a real render at the new width while Blockly is unmounted.
+        await view.locator('.arduino-commands-button').tap();
+        await view.getByRole('searchbox', { name: 'Поиск команды Arduino' }).waitFor();
+        assert.equal(
+          await panel.getAttribute('style'),
+          before,
+          'hidden palette must not resize text',
+        );
+        await view.locator('.arduino-commands-button').tap();
+        assert.equal(await text.inputValue(), source);
+        await view.locator('.arduino-mode-menu summary').tap();
+        await view
+          .locator('.arduino-mode-popover')
+          .getByRole('button', { name: 'Блоки', exact: true })
+          .tap();
+        await view.locator('.arduino-confirm-dialog .primary').tap();
+        await view.waitForFunction(
+          () =>
+            window.fixture.S.common.getMainWorkspace()?.getBlocksByType('asa_scan_digits', false)
+              .length === 1,
+        );
+        await view.locator('.arduino-palette-toggle').tap();
+        const restored = await geometry();
+        assert.ok(
+          restored.paletteWidth > 0 && restored.paletteWidth <= 252 && restored.visibleZoom,
+          JSON.stringify(restored),
+        );
+        assert.equal(restored.code, closed.code);
+      }
+      await view.close();
+    }
+    console.log(
+      'PASS four digits: inline map, one mobile row with menu download, zoom and workspace menu at 320/390/844/1024/1440',
+    );
   }
   if (process.argv.includes('--commands-before')) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -189,11 +695,27 @@ try {
       await page.evaluate(() => window.fixture.mountPanel());
       const editor = page.getByRole('textbox', { name: 'Код Arduino C++' });
       const original = await editor.inputValue();
+      await page.locator('.arduino-commands-button').click();
+      await page.getByRole('searchbox', { name: 'Поиск команды Arduino' }).fill('digitalWrite');
+      await page
+        .locator('.arduino-command-drag')
+        .filter({ hasText: 'digitalWrite(' })
+        .first()
+        .click();
+      assert.match(await editor.inputValue(), /void loop\(\)\{[^}]*digitalWrite\(13, HIGH\);\s*\}/);
+      assert.ok(await editor.evaluate((e) => document.activeElement === e));
+      await page.getByRole('searchbox', { name: 'Поиск команды Arduino' }).clear();
+      await page.getByRole('button', { name: 'Закрыть справочник команд' }).click();
       for (const attribute of ['autocorrect', 'autocapitalize', 'autocomplete'])
         assert.equal(await editor.getAttribute(attribute), 'off');
       await editor.fill('dela');
       await editor.press('End');
       await page.getByRole('listbox', { name: 'Подсказки Arduino' }).waitFor();
+      const suggestion = await page.locator('.arduino-code-suggestions').boundingBox();
+      const bounds = await page.locator('.arduino-source-editor').boundingBox();
+      assert.ok(
+        suggestion.x >= bounds.x && suggestion.x + suggestion.width <= bounds.x + bounds.width + 1,
+      );
       for (const ime of [
         { isComposing: true, keyCode: 13 },
         { isComposing: false, keyCode: 229 },
@@ -348,6 +870,10 @@ try {
       // receives the tap just below the categories before and after hiding.
       const workspace = mixed.getByTestId('arduino-block-workspace');
       await workspace.locator('.blocklySvg').first().waitFor({ state: 'attached' });
+      const paletteButton = mixed.locator('.arduino-palette-toggle');
+      if ((await paletteButton.getAttribute('aria-expanded')) === 'false')
+        await paletteButton.click();
+      await mixed.locator('.arduino-block-categories').waitFor({ state: 'visible' });
       const hitsPalette = () =>
         workspace.evaluate((host) => {
           const { left, top } = host.getBoundingClientRect();
@@ -537,6 +1063,7 @@ try {
       receipts.push({ width, zoom, mobile, category, scale, before, after, scrollbarTop });
     }
 
+    if (!mobile && width === 1440) await checkBlockCopy(page);
     const rgb = await page.evaluate(() => {
       const { S, A } = window.fixture,
         w = S.common.getMainWorkspace();

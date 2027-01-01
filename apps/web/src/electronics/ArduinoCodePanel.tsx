@@ -128,7 +128,7 @@ function initialArduinoAutocomplete(): boolean {
 }
 
 function responsiveFlyoutScale(flyoutWidth: number, userScale: number): number {
-  const fittedBase = Math.min(0.75, Math.max(0.45, (0.675 * flyoutWidth) / 330));
+  const fittedBase = Math.min(0.75, Math.max(0.45, (flyoutWidth - 20) / 455));
   return Math.min(1.18, Math.max(0.42, fittedBase * ARDUINO_PALETTE_VISUAL_BASELINE * userScale));
 }
 
@@ -275,6 +275,35 @@ function highlightedLine(tokens: readonly ArduinoSourceToken[], lineIndex: numbe
   );
 }
 
+// Before the first caret movement, a statement belongs inside the sketch.
+// Ignore braces in comments, literals and preprocessor lines.
+function firstExamplePosition(source: string, snippet: string): number {
+  if (/^\s*(?:#|void\s+\w+\s*\()/.test(snippet)) return 0;
+  const sketch = tokenizeArduinoSource(source)
+    .map((line) =>
+      line
+        .map((token) =>
+          ['string', 'comment', 'preprocessor'].includes(token.kind)
+            ? ' '.repeat(token.text.length)
+            : token.text,
+        )
+        .join(''),
+    )
+    .join('\n');
+  const setup = /^\s*(?:pinMode|Serial\.begin|servo\.attach|Timer1\.initialize)\s*\(/.test(snippet);
+  const target = setup
+    ? /\bvoid\s+setup\s*\(\s*(?:void)?\s*\)\s*\{/
+    : /\bvoid\s+loop\s*\(\s*(?:void)?\s*\)\s*\{/;
+  const start = target.exec(sketch);
+  if (!start) return source.length;
+  let depth = 1;
+  for (let i = start.index + start[0].length; i < sketch.length; i++) {
+    if (sketch[i] === '{') depth++;
+    if (sketch[i] === '}' && --depth === 0) return i;
+  }
+  return source.length;
+}
+
 function ArduinoSourceEditor({
   source,
   readOnly,
@@ -282,7 +311,7 @@ function ArduinoSourceEditor({
   completionEnabled,
   diagnosticsOpen,
   onChange,
-  onCursorChange,
+  insertExampleRef,
   onDiagnosticsOpenChange,
 }: {
   source: string;
@@ -291,7 +320,7 @@ function ArduinoSourceEditor({
   completionEnabled: boolean;
   diagnosticsOpen: boolean;
   onChange: (source: string) => void;
-  onCursorChange: (position: number) => void;
+  insertExampleRef: Ref<(snippet: string) => void>;
   onDiagnosticsOpenChange: (open: boolean) => void;
 }): JSX.Element {
   const editorRef = useRef<HTMLDivElement>(null);
@@ -339,10 +368,11 @@ function ArduinoSourceEditor({
   const cursorColumn = beforeCursor.length - (beforeCursor.lastIndexOf('\n') + 1);
   const editorWidth = editorRef.current?.clientWidth ?? 600;
   const editorHeight = editorRef.current?.clientHeight ?? 400;
-  const suggestionWidth = Math.min(680, Math.max(280, editorWidth - 64));
+  const inset = editorWidth < 480 ? 6 : 52;
+  const suggestionWidth = Math.min(680, Math.max(0, editorWidth - inset - 8));
   const suggestionPosition = {
     left: Math.max(
-      52,
+      inset,
       Math.min(
         editorWidth - suggestionWidth - 8,
         56 + cursorColumn * fontSize * 0.61 - scroll.left,
@@ -359,9 +389,10 @@ function ArduinoSourceEditor({
 
   useEffect(() => setCompletionDismissed(false), [completionEnabled]);
 
+  const positioned = useRef(false);
   function updateCursor(position: number): void {
     setCursor(position);
-    onCursorChange(position);
+    positioned.current = true;
   }
 
   function syncScroll(target: HTMLTextAreaElement): void {
@@ -400,6 +431,13 @@ function ArduinoSourceEditor({
   function applySnippet(snippet: string, position: number): void {
     applyInsertion(insertArduinoSnippet(source, snippet, position));
   }
+
+  useImperativeHandle(insertExampleRef, () => (snippet: string) => {
+    if (readOnly) return;
+    const at = positioned.current ? cursor : firstExamplePosition(source, snippet);
+    setCompletionDismissed(true);
+    applySnippet(snippet, at);
+  });
 
   function acceptsArduinoSnippet(event: DragEvent<HTMLTextAreaElement>): boolean {
     return !readOnly && Array.from(event.dataTransfer.types).includes(ARDUINO_SNIPPET_MIME);
@@ -675,17 +713,31 @@ export function ArduinoCodePanel({
   const [boardId, setBoardId] = useState(() => preferredBoard?.id ?? boards[0]?.id ?? '');
   const selectedBoard = boards.find((board) => board.id === boardId) ?? boards[0];
   const [preferredFlyoutWidth, setPreferredFlyoutWidth] = useState(initialArduinoFlyoutWidth);
-  const flyoutWidth = clampArduinoFlyoutWidth(preferredFlyoutWidth, drawerWidth);
+  // A bottom sheet and the combined view can be narrower than the saved drawer.
+  const [blockHost, setBlockHost] = useState<HTMLDivElement | null>(null);
+  const [blockWidth, setBlockWidth] = useState<number>();
+  useEffect(() => {
+    if (!blockHost) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width > 0) setBlockWidth(Math.round(entry.contentRect.width));
+    });
+    observer.observe(blockHost);
+    return () => observer.disconnect();
+  }, [blockHost]);
+  const available = blockWidth ?? Math.min(window.innerWidth, drawerWidth);
+  const flyoutWidth =
+    collapsiblePalette && available < 580
+      ? Math.max(ARDUINO_FLYOUT_MIN_WIDTH, Math.min(available - 68, 288, preferredFlyoutWidth))
+      : clampArduinoFlyoutWidth(preferredFlyoutWidth, available);
   const [paletteVisible, setPaletteVisible] = useState<boolean | null>(null);
-  const showPalette =
-    !collapsiblePalette ||
-    (paletteVisible ??
-      (drawerWidth >= 680 || !selectedBoard?.stateProperties?.['arduinoWorkspace']));
+
   const [paletteScale, setPaletteScale] = useState(initialArduinoPaletteScale);
   const effectivePaletteScale = responsiveFlyoutScale(flyoutWidth, paletteScale);
   const [program, setProgram] = useState<ArduinoProgramState>(() =>
     readArduinoProgramState(selectedBoard?.stateProperties),
   );
+  const showPalette =
+    !collapsiblePalette || (paletteVisible ?? (available >= 860 && program.mode === 'blocks'));
   const programRef = useRef(program);
   const initializeOnConvertRef = useRef<string | undefined>(undefined);
   const programWorkspaceRef = useRef<ArduinoWorkspaceHandle | null>(null);
@@ -708,7 +760,7 @@ export function ArduinoCodePanel({
     }),
     [revealProgramStart],
   );
-  const sourceCursorRef = useRef(program.source.length);
+  const insertExampleRef = useRef<((snippet: string) => void) | null>(null);
   const [category, setCategory] = useState<ArduinoBlockCategory>('output');
   const [fontSize, setFontSize] = useState(initialArduinoFontSize);
   const [autocompleteEnabled, setAutocompleteEnabled] = useState(initialArduinoAutocomplete);
@@ -767,7 +819,6 @@ export function ArduinoCodePanel({
     pendingReveal.current = null;
     const nextProgram = readArduinoProgramState(board.stateProperties);
     programRef.current = nextProgram;
-    sourceCursorRef.current = nextProgram.source.length;
     setProgram(nextProgram);
     setBoardId(board.id);
     setPendingMode(null);
@@ -858,7 +909,7 @@ export function ArduinoCodePanel({
   function updateProgram(patch: Partial<ArduinoProgramState>): void {
     // A pending block edit is its own Undo step; commit it before the atomic
     // input-settings/source change, so Undo does not leave stale live blocks.
-    if (patch.inputPins && programRef.current.mode !== 'text') {
+    if ((patch.inputPins || patch.mode) && programRef.current.mode !== 'text') {
       programWorkspaceRef.current?.flushPendingPublication();
     }
     let next = { ...programRef.current, ...patch };
@@ -938,7 +989,10 @@ export function ArduinoCodePanel({
 
   function downloadSource(): void {
     if (!allowDownload) return;
-    const url = URL.createObjectURL(new Blob([program.source], { type: 'text/x-c++src' }));
+    programWorkspaceRef.current?.flushPendingPublication();
+    const url = URL.createObjectURL(
+      new Blob([programRef.current.source], { type: 'text/x-c++src' }),
+    );
     const link = document.createElement('a');
     link.href = url;
     link.download = `${selectedBoard?.name?.trim() || 'arduino-uno'}.ino`;
@@ -947,7 +1001,8 @@ export function ArduinoCodePanel({
   }
 
   function checkProgram(): void {
-    const diagnostics = analyseArduinoSourceSupport(program.source);
+    programWorkspaceRef.current?.flushPendingPublication();
+    const diagnostics = analyseArduinoSourceSupport(programRef.current.source);
     const unsupported = diagnostics.filter((diagnostic) => diagnostic.status === 'unsupported');
     setDiagnosticsOpen(unsupported.length > 0);
     if (unsupported.length > 0) {
@@ -960,13 +1015,7 @@ export function ArduinoCodePanel({
   }
 
   function appendCommandSnippet(snippet: string): void {
-    const insertion = insertArduinoSnippet(
-      programRef.current.source,
-      snippet,
-      sourceCursorRef.current,
-    );
-    sourceCursorRef.current = insertion.cursor;
-    updateProgram({ source: insertion.source });
+    insertExampleRef.current?.(snippet);
   }
 
   const blockStatus = loadFailed ? (
@@ -977,6 +1026,14 @@ export function ArduinoCodePanel({
     <span role="status">Открываем блоки…</span>
   );
 
+  const compactBlocks = collapsiblePalette && program.mode === 'blocks';
+  const mobileControls = (
+    <MobileCodeHandle
+      height={mobileHeightPercent}
+      onHeightChange={onMobileHeightChange}
+      onClose={onClose}
+    />
+  );
   if (!selectedBoard) {
     return (
       <section
@@ -992,11 +1049,7 @@ export function ArduinoCodePanel({
           width={drawerWidth}
           onWidthChange={onDrawerWidthChange}
         />
-        <MobileCodeHandle
-          height={mobileHeightPercent}
-          onHeightChange={onMobileHeightChange}
-          onClose={onClose}
-        />
+        {mobileControls}
         <div className="arduino-code-empty-state">
           <strong>Добавьте Arduino Uno R3</strong>
           <p>После добавления платы здесь появятся Scratch-блоки, C++ и монитор порта.</p>
@@ -1010,7 +1063,6 @@ export function ArduinoCodePanel({
       className={`arduino-code-panel ${open ? 'open' : 'closed'}`}
       aria-label="Редактор кода Arduino"
       aria-hidden={!open}
-      style={{ '--arduino-flyout-width': `${flyoutWidth}px` } as CSSProperties}
       onPointerDownCapture={(event) => {
         const menu = modeMenuRef.current;
         if (menu?.open && !menu.contains(event.target as Node)) {
@@ -1026,12 +1078,11 @@ export function ArduinoCodePanel({
         width={drawerWidth}
         onWidthChange={onDrawerWidthChange}
       />
-      <MobileCodeHandle
-        height={mobileHeightPercent}
-        onHeightChange={onMobileHeightChange}
-        onClose={onClose}
-      />
-      <header className={`arduino-code-toolbar mode-${program.mode}`}>
+      {compactBlocks ? null : mobileControls}
+      <header
+        className={`arduino-code-toolbar mode-${program.mode}`}
+        data-compact-blocks={compactBlocks || undefined}
+      >
         {/* Keep this popover outside the scrolling tools so its menu is not clipped. */}
         <details className="arduino-mode-menu" ref={modeMenuRef}>
           <summary
@@ -1062,6 +1113,18 @@ export function ArduinoCodePanel({
                 onClick={openInputSettings}
               >
                 Настройки блоков
+              </button>
+            ) : null}
+            {compactBlocks && allowDownload ? (
+              <button
+                type="button"
+                className="arduino-mode-download"
+                onClick={() => {
+                  modeMenuRef.current?.removeAttribute('open');
+                  downloadSource();
+                }}
+              >
+                Скачать .ino
               </button>
             ) : null}
           </div>
@@ -1164,6 +1227,7 @@ export function ArduinoCodePanel({
             ))}
           </select>
         </ArduinoToolbarOverflow>
+        {compactBlocks ? mobileControls : null}
         {toolbarAccessory ? (
           <div className="arduino-code-toolbar-accessory">{toolbarAccessory}</div>
         ) : null}
@@ -1188,6 +1252,8 @@ export function ArduinoCodePanel({
         {program.mode !== 'text' && ScratchWorkspace && selectedBoard.id === boardId ? (
           <div
             className="arduino-block-editor"
+            ref={setBlockHost}
+            style={{ '--arduino-flyout-width': `${flyoutWidth}px` } as CSSProperties}
             data-palette={collapsiblePalette ? (showPalette ? 'open' : 'closed') : undefined}
           >
             <HorizontalResizeHandle
@@ -1216,6 +1282,9 @@ export function ArduinoCodePanel({
               onLayoutReady={() => {
                 if (pendingReveal.current === boardId) revealProgramStart();
               }}
+              onPaletteDrag={
+                collapsiblePalette && available < 580 ? () => setPaletteVisible(false) : undefined
+              }
               category={category}
               flyoutWidth={showPalette ? flyoutWidth : 0}
               paletteScale={effectivePaletteScale}
@@ -1282,9 +1351,7 @@ export function ArduinoCodePanel({
             completionEnabled={autocompleteEnabled}
             diagnosticsOpen={diagnosticsOpen}
             onChange={(source) => updateProgram({ source })}
-            onCursorChange={(position) => {
-              sourceCursorRef.current = position;
-            }}
+            insertExampleRef={insertExampleRef}
             onDiagnosticsOpenChange={setDiagnosticsOpen}
           />
         ) : null}

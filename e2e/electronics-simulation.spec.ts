@@ -5274,6 +5274,8 @@ for (const { mode, segment, widths } of compactControlSegments) {
         '.workbench-wire-commands > button',
         '.arduino-code-toolbar > details > summary',
         '.arduino-code-toolbar > button',
+        '.arduino-code-toolbar .arduino-mobile-panel-header > button',
+        '.arduino-code-toolbar .arduino-mobile-panel-grip',
         '.arduino-code-toolbar > select',
         '.arduino-code-toolbar .arduino-font-size-select > select',
         '.workbench-simulation-time',
@@ -5434,6 +5436,12 @@ for (const { mode, segment, widths } of compactControlSegments) {
                   ),
                   (block) => block.getAttribute('data-id'),
                 ).sort(),
+                blockPanelHandles: Array.from(
+                  codeToolbar.querySelectorAll(
+                    '.arduino-mobile-panel-header > button, .arduino-mobile-panel-grip',
+                  ),
+                  inspect,
+                ),
                 codeControls: Array.from(
                   codeToolbar.querySelectorAll(
                     ':scope > details > summary, :scope > button, :scope > select, .arduino-font-size-select > select',
@@ -5628,8 +5636,17 @@ for (const { mode, segment, widths } of compactControlSegments) {
       await expect(board.locator('option')).toHaveCount(1);
       await expect(board).toHaveValue('uno');
       await expect(board).toBeHidden();
+      const compactBlocks = mode === 'blocks' && observation.viewport.width <= 980;
+      if (compactBlocks) {
+        expect(observation.blockPanelHandles).toHaveLength(3);
+        for (const handle of observation.blockPanelHandles) assertFits(handle, true);
+        await expect(drawer.locator('.arduino-mode-download')).toHaveText('Скачать .ino');
+      }
       for (const control of observation.codeControls) {
-        if (control.ariaLabel === 'Программируемая плата') {
+        if (
+          control.ariaLabel === 'Программируемая плата' ||
+          (compactBlocks && control.selector.includes('arduino-download-button'))
+        ) {
           expect(control.rect.width).toBe(0);
           expect(control.rect.height).toBe(0);
         } else assertFits(control, true);

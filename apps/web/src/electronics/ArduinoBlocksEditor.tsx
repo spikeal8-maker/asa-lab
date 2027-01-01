@@ -1,3 +1,6 @@
+import { arduinoBlockSupport } from '@asa-lab/electronics/rendering';
+import { createArduinoBlockHatch } from './arduino-block-appearance';
+import { beginArduinoBlockCopy } from './arduino-block-copy';
 import { activeArduinoGraph } from './arduino-pin-inputs';
 import { ARDUINO_DIGITAL_PIN_OPTIONS } from './arduino-block-schema';
 import { arduinoPinSetup } from './arduino-output-pins';
@@ -94,20 +97,25 @@ function keepWorkspaceClearOfFlyout(
 function centerArduinoProgram(workspace: ScratchBlocks.WorkspaceSvg): void {
   workspace.markFocused();
   workspace.beginCanvasTransition();
-  workspace.setScale(workspace.options.zoomOptions.startScale);
-
+  const initialScale = workspace.options.zoomOptions.startScale;
   const blocks = workspace.getTopBlocks(false);
   if (blocks.length === 0) {
+    workspace.setScale(initialScale);
     workspace.scrollCenter();
   } else {
     const bounds = workspace.getBlocksBoundingBox();
-    const metrics = workspace.getMetrics();
     const flyoutWidth = workspace.getFlyout()?.getWidth() ?? 0;
+    // The explicit centre control can show an entire long expression on a phone.
+    // Automatic layout keeps the larger editing scale until the user asks.
+    const available = workspace.getInjectionDiv().clientWidth - flyoutWidth - 28;
+    const width = Math.max(1, bounds.right - bounds.left);
+    workspace.setScale(available >= 180 ? Math.min(initialScale, available / width) : initialScale);
+    const metrics = workspace.getMetrics();
     const centreX = ((bounds.left + bounds.right) / 2) * workspace.scale;
     const centreY = ((bounds.top + bounds.bottom) / 2) * workspace.scale;
     workspace.scroll(
       -(centreX - metrics.viewWidth / 2) + flyoutWidth / 2,
-      -(centreY - metrics.viewHeight / 2),
+      Math.max(8 - bounds.top * workspace.scale, metrics.viewHeight / 2 - centreY),
     );
   }
 
@@ -169,6 +177,7 @@ export function ScratchWorkspace({
   inputPins,
   programWorkspaceRef,
   onLayoutReady,
+  onPaletteDrag,
   category,
   flyoutWidth,
   paletteScale,
@@ -180,6 +189,7 @@ export function ScratchWorkspace({
   inputPins: readonly string[];
   programWorkspaceRef: MutableRefObject<ArduinoWorkspaceHandle | null>;
   onLayoutReady?: () => void;
+  onPaletteDrag?: (() => void) | undefined;
   category: ArduinoBlockCategory;
   flyoutWidth: number;
   paletteScale: number;
@@ -189,6 +199,11 @@ export function ScratchWorkspace({
   const hostRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<ScratchBlocks.WorkspaceSvg | null>(null);
   const changeRef = useRef(onChange);
+  const paletteDragRef = useRef(onPaletteDrag);
+  paletteDragRef.current = onPaletteDrag;
+  const fromPalette = useRef(false);
+  const [blockHint, setBlockHint] = useState('');
+  const pendingCopy = useRef<{ cancel: () => void } | null>(null);
   const flyoutWidthRef = useRef(flyoutWidth);
   const paletteScaleRef = useRef(paletteScale);
   const categoryRef = useRef(category);
@@ -228,7 +243,7 @@ export function ScratchWorkspace({
       zoom: {
         controls: true,
         wheel: true,
-        startScale: host.clientWidth <= 600 ? 0.62 : 0.86,
+        startScale: host.clientWidth <= 600 ? 0.84 : 0.92,
         maxScale: 1.5,
         minScale: 0.16,
         scaleSpeed: 1.1,
@@ -386,22 +401,18 @@ export function ScratchWorkspace({
     window.addEventListener('pointerdown', closeFloatingUi, true);
     window.addEventListener('keydown', closeWithEscape, true);
 
-    let fittedScale: number | undefined;
+    let initialViewPending = true;
     const fitSavedProgram = () => {
-      if (
-        !initialWorkspace ||
-        !workspace.rendered ||
-        (fittedScale !== undefined && workspace.scale !== fittedScale)
-      )
-        return;
+      if ((!initialWorkspace && !initialize) || !workspace.rendered || !initialViewPending) return;
       if (host.clientWidth > 0 && host.clientHeight > 0) {
         // Saved block positions are user data. Fit the view, never move the blocks.
         const bounds = workspace.getBlocksBoundingBox();
-        const width = host.clientWidth - flyoutWidthRef.current - 86;
+        const width = host.clientWidth - flyoutWidthRef.current - 56;
         const height = host.clientHeight - 24;
         if (width > 80 && height > 80 && bounds.right > bounds.left && bounds.bottom > bounds.top) {
+          // Large programs remain pannable. Do not shrink labels to a thumbnail.
           const fit = Math.max(
-            0.16,
+            0.75,
             Math.min(
               workspace.options.zoomOptions.startScale,
               width / (bounds.right - bounds.left),
@@ -409,7 +420,7 @@ export function ScratchWorkspace({
             ),
           );
           workspace.setScale(fit);
-          fittedScale = workspace.scale;
+          initialViewPending = false;
           workspace.scroll(flyoutWidthRef.current + 8 - bounds.left * fit, 8 - bounds.top * fit);
         }
       }
@@ -423,19 +434,48 @@ export function ScratchWorkspace({
       onLayoutReady?.();
     });
 
-    const originalBlockOpacity = new Map<SVGElement, string>();
     const draggedBlocks = new Set<string>();
+    const canvas = workspace.rendered ? workspace.getCanvas() : null;
+    const hatch = canvas && createArduinoBlockHatch(canvas);
+    const programs = new Set<Element>();
+    // Blockly brings a stack to the front even on a simple field click.
+    // Keep an active drag on top, otherwise lift only the program roots.
+    // Don't detach a focused field or mutate the serialized Blockly order.
+    const restoreLayers = () => {
+      if (!canvas || !programs.size || draggedBlocks.size || workspace.isDragging()) return;
+      const ordered: Element[] = [];
+      let covered = false;
+      for (const layer of Array.from(canvas.children)) {
+        if (programs.has(layer)) ordered.push(layer);
+        else if (ordered.length && layer.classList.contains('arduino-block-inactive'))
+          covered = true;
+      }
+      if (covered) canvas.append(...ordered);
+    };
+    const layers = canvas && new MutationObserver(restoreLayers);
+    if (canvas) layers?.observe(canvas, { childList: true });
     const updateBlockActivity = (): void => {
       const { active } = activeArduinoGraph(workspace);
+      programs.clear();
       for (const block of workspace.getAllBlocks(false)) {
         const svg = block.getSvgRoot();
         if (!svg) continue;
-        if (!originalBlockOpacity.has(svg)) originalBlockOpacity.set(svg, svg.style.opacity);
         const parent = block.getParent();
-        const inactiveRoot = !active.has(block) && (!parent || active.has(parent));
-        svg.style.opacity =
-          inactiveRoot && !draggedBlocks.has(block.id) ? '0.45' : originalBlockOpacity.get(svg)!;
+        if (!parent && active.has(block)) programs.add(svg);
+        const inactive =
+          !active.has(block) && !draggedBlocks.has(block.id) && !block.isInsertionMarker();
+        svg.classList.toggle('arduino-block-inactive', inactive && (!parent || active.has(parent)));
+        const striped = inactive && !block.isShadow();
+        svg.classList.toggle('arduino-block-striped', striped);
+        if (striped && hatch) {
+          svg.style.setProperty('--arduino-block-hatch', hatch.paint(block.getColour()));
+          svg.style.setProperty('--arduino-block-tint', block.getColour());
+        } else {
+          svg.style.removeProperty('--arduino-block-hatch');
+          svg.style.removeProperty('--arduino-block-tint');
+        }
       }
+      restoreLayers();
     };
     const serialize = (): string =>
       JSON.stringify(ScratchBlocks.serialization.workspaces.save(workspace));
@@ -443,6 +483,7 @@ export function ScratchWorkspace({
     // The host can flush an edit before Blockly dispatches its queued change event.
     let lastWorkspace = initialize ? '' : serialize();
     const publish = (): void => {
+      if (pendingCopy.current) return;
       updateBlockActivity();
       const nextWorkspace = serialize();
       if (nextWorkspace === lastWorkspace) return;
@@ -455,7 +496,10 @@ export function ScratchWorkspace({
       get workspace() {
         return usableWorkspace ? workspace : null;
       },
-      flushPendingPublication: publish,
+      flushPendingPublication: () => {
+        pendingCopy.current?.cancel();
+        publish();
+      },
       revealProgramStart: () => {
         if (!layoutReady || !workspace.rendered) return false;
         const host = workspace.getInjectionDiv();
@@ -478,7 +522,7 @@ export function ScratchWorkspace({
         const position = first.getRelativeToSurfaceXY();
         // An immediate ResizeObserver delivery must not undo the host's
         // explicit positioning by auto-fitting the whole diagram again.
-        fittedScale = undefined;
+        initialViewPending = false;
         workspace.scroll(
           Math.max(leftInset, flyoutWidth) + 16 - position.x * workspace.scale,
           topInset + 18 - position.y * workspace.scale,
@@ -493,6 +537,8 @@ export function ScratchWorkspace({
         const drag = event as ScratchBlocks.Events.BlockDrag;
         draggedBlocks.clear();
         if (drag.isStart) {
+          if (fromPalette.current) paletteDragRef.current?.();
+          fromPalette.current = false;
           for (const block of drag.blocks ?? []) draggedBlocks.add(block.id);
           if (drag.blockId) draggedBlocks.add(drag.blockId);
         }
@@ -512,11 +558,13 @@ export function ScratchWorkspace({
     workspace.addChangeListener(listener);
     const resizeObserver = new ResizeObserver(() => {
       resizeVisibleArduinoWorkspace(workspace, host);
-      if (fittedScale !== undefined) fitSavedProgram();
+      if (initialViewPending) fitSavedProgram();
       if (layoutReady) onLayoutReady?.();
     });
     resizeObserver.observe(host);
     return () => {
+      layers?.disconnect();
+      hatch?.dispose();
       window.cancelAnimationFrame(assetFrame);
       resizeObserver.disconnect();
       host.removeEventListener('pointerdown', handleZoomReset, true);
@@ -525,7 +573,7 @@ export function ScratchWorkspace({
       window.removeEventListener('pointerdown', closeFloatingUi, true);
       window.removeEventListener('keydown', closeWithEscape, true);
       workspace.removeChangeListener(listener);
-      for (const [svg, opacity] of originalBlockOpacity) svg.style.opacity = opacity;
+      pendingCopy.current?.cancel();
       workspace.dispose();
       workspaceRef.current = null;
       programWorkspaceRef.current = null;
@@ -543,6 +591,7 @@ export function ScratchWorkspace({
     const workspace = workspaceRef.current;
     const host = hostRef.current;
     if (!workspace || !host) return;
+    setBlockHint('');
     const previous = appliedPalette.current;
     appliedPalette.current = { category, flyoutWidth, paletteScale };
     if (previous.paletteScale !== paletteScale) {
@@ -567,20 +616,27 @@ export function ScratchWorkspace({
     callback?.(value.trim(), []);
   }
 
-  function duplicateBlockStack(): void {
+  function blockCountLabel(count: number): string {
+    if (count === 1) return 'блок';
+    const forms = { one: 'блок', few: 'блока', many: 'блоков' };
+    const form = new Intl.PluralRules('ru').select(count);
+    return `${count} ${form === 'one' || form === 'few' ? forms[form] : forms.many}`;
+  }
+
+  function duplicateBlockStack(pointer: { clientX: number; clientY: number }): void {
     const workspace = workspaceRef.current;
     const block = blockContextMenu && workspace?.getBlockById(blockContextMenu.blockId);
     setBlockContextMenu(null);
     if (!workspace || !block) return;
     workspace.cancelCurrentGesture();
-    const data = block.toCopyData(true);
-    if (!data) return;
-    ScratchBlocks.Events.setGroup(true);
-    try {
-      ScratchBlocks.clipboard.paste(data, workspace);
-    } finally {
-      ScratchBlocks.Events.setGroup(false);
-    }
+    programWorkspaceRef.current?.flushPendingPublication();
+    const placement = { cancel: (): void => undefined };
+    pendingCopy.current = placement;
+    placement.cancel = beginArduinoBlockCopy(workspace, block, pointer, (placed) => {
+      if (pendingCopy.current !== placement) return;
+      pendingCopy.current = null;
+      if (placed) programWorkspaceRef.current?.flushPendingPublication();
+    });
   }
 
   function deleteBlockStack(): void {
@@ -599,7 +655,45 @@ export function ScratchWorkspace({
 
   return (
     <>
-      <div className="arduino-scratch-host" ref={hostRef} data-testid="arduino-block-workspace" />
+      <div
+        className="arduino-scratch-host"
+        ref={hostRef}
+        data-testid="arduino-block-workspace"
+        onPointerDownCapture={(event) => {
+          fromPalette.current =
+            event.target instanceof Element &&
+            Boolean(event.target.closest('.blocklyFlyout .blocklyDraggable'));
+          setBlockHint('');
+        }}
+        onClickCapture={(event) => {
+          if (!fromPalette.current || !(event.target instanceof Element)) return;
+          const root = event.target.closest<SVGGElement>('.blocklyFlyout .blocklyBlock[data-id]');
+          if (!root || event.target.closest('.blocklyEditableText,.blocklyDropdownField')) return;
+          const block = workspaceRef.current
+            ?.getFlyout()
+            ?.getWorkspace()
+            .getBlockById(root.dataset['id'] ?? '');
+          if (!block) return;
+          const command = block.getRootBlock();
+          const tip = command.getTooltip();
+          const support = arduinoBlockSupport(command.type);
+          if (support.status === 'unsupported')
+            setBlockHint(`${tip} В симуляторе пока не выполняется.`);
+          else if (command.type === 'asa_analog_write') setBlockHint(support.summary);
+          else if (typeof tip === 'string') setBlockHint(tip);
+        }}
+      />
+      {blockHint && flyoutWidth > 0 ? (
+        <button
+          type="button"
+          className="arduino-block-hint"
+          onClick={() => setBlockHint('')}
+          title="Закрыть подсказку"
+        >
+          {blockHint}
+          <span aria-hidden="true">×</span>
+        </button>
+      ) : null}
       {blockContextMenu
         ? createPortal(
             <div
@@ -609,14 +703,10 @@ export function ScratchWorkspace({
               style={{ left: blockContextMenu.x, top: blockContextMenu.y }}
             >
               <button type="button" role="menuitem" onClick={duplicateBlockStack}>
-                {blockContextMenu.blockCount === 1
-                  ? 'Копировать блок'
-                  : `Копировать ${blockContextMenu.blockCount} блоков`}
+                Копировать {blockCountLabel(blockContextMenu.blockCount)}
               </button>
               <button type="button" role="menuitem" className="danger" onClick={deleteBlockStack}>
-                {blockContextMenu.blockCount === 1
-                  ? 'Удалить блок'
-                  : `Удалить ${blockContextMenu.blockCount} блоков`}
+                Удалить {blockCountLabel(blockContextMenu.blockCount)}
               </button>
             </div>,
             document.body,

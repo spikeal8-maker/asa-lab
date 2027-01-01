@@ -252,12 +252,18 @@ describe('generated Arduino setup pin roles', () => {
     expect(generated).toContain('tone(8, 440);');
   });
 
-  it('includes fallback input roles and ignores disconnected input reporters', () => {
-    const fallback = reading('asa_ir_read', '4');
+  it('changes pin roles only while the reading is inside a program root', () => {
+    const empty = source();
+    const loose = reading('asa_ir_read', '4');
+    expect(source()).toBe(empty);
+    const loop = w.newBlock('asa_loop');
+    expect(source()).toBe(empty);
+    body(loop, loose);
     expect(source()).toContain('pinMode(4, INPUT);');
-    w.newBlock('asa_loop');
-    expect(activeArduinoGraph(w).active.has(fallback)).toBe(false);
-    expect(source()).toContain('pinMode(4, OUTPUT);');
+    loose.unplug(false);
+    loop.dispose(false);
+    expect(activeArduinoGraph(w).active.has(loose)).toBe(false);
+    expect(source()).toBe(empty);
   });
 
   it('reports unresolved runtime inputs separately from provable constant expressions', () => {

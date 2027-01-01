@@ -244,6 +244,27 @@ export function migrateLegacyArduinoWorkspaceState(
     for (const child of Object.values(node)) visit(child);
   };
 
+  // Former hats exposed an outer connection. The generator only ran DO.
+  // Keep old tails as separate, editable stacks without changing execution.
+  const stacks = objectValue(root['blocks'])?.['blocks'];
+  if (Array.isArray(stacks)) {
+    let right = 0;
+    for (const raw of stacks) {
+      const x = objectValue(raw)?.['x'];
+      if (typeof x === 'number') right = Math.max(right, x);
+    }
+    const detached = [];
+    for (const raw of stacks) {
+      const block = objectValue(raw);
+      if (!block || (block['type'] !== 'asa_setup' && block['type'] !== 'asa_loop')) continue;
+      const tail = objectValue(objectValue(block['next'])?.['block']);
+      if (!tail) continue;
+      delete block['next'];
+      right += 420;
+      detached.push({ ...tail, x: right, y: block['y'] ?? 0 });
+    }
+    stacks.push(...detached);
+  }
   visit(root['blocks']);
   if (variables.length > 0) root['variables'] = variables;
   return root;

@@ -34,6 +34,10 @@ export function registerArduinoBlockDefinitions(): void {
   ScratchBlocks.ScratchMsgs.setLocale('ru');
   if (registered) return;
   registered = true;
+  // Scratch hats offer a next socket. Arduino executes only the DO body.
+  ScratchBlocks.Extensions.register('asa_program_root', function (this: ScratchBlocks.Block) {
+    this.setNextStatement(false);
+  });
   const definitions: Record<string, unknown>[] = [
     ...[
       ['asa_pin', DIGITAL_PINS],
@@ -48,20 +52,20 @@ export function registerArduinoBlockDefinitions(): void {
     })),
     {
       type: 'asa_setup',
-      message0: 'в начале',
+      message0: 'В начале',
       message1: '%1',
       args1: [{ type: 'input_statement', name: 'DO' }],
-      colour: CONTROL,
-      extensions: ['shape_hat'],
+      colour: '#ffb330',
+      extensions: ['shape_hat', 'asa_program_root'],
       tooltip: 'Команды, которые выполняются один раз при включении Arduino.',
     },
     {
       type: 'asa_loop',
-      message0: 'долгое время',
+      message0: 'Долгое время',
       message1: '%1',
       args1: [{ type: 'input_statement', name: 'DO' }],
-      colour: CONTROL,
-      extensions: ['shape_hat'],
+      colour: '#ffb330',
+      extensions: ['shape_hat', 'asa_program_root'],
       tooltip: 'Команды, которые Arduino повторяет непрерывно.',
     },
     {
@@ -137,7 +141,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_for',
-      message0: 'считать %1 по %2 для %3 с %4 до %5 делать',
+      message0: '%1, шаг %2 • %3 от %4 до %5',
       args0: [
         {
           type: 'field_dropdown',
@@ -160,7 +164,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_builtin_led',
-      message0: 'назначить встроенный светодиод на %1',
+      message0: 'Встроенный LED %1',
       args0: [{ type: 'input_value', name: 'LEVEL' }],
       previousStatement: null,
       nextStatement: null,
@@ -168,7 +172,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_digital_write',
-      message0: 'назначить вывод %1 на %2',
+      message0: 'Вывод %1 → %2',
       args0: [
         { type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS },
         { type: 'input_value', name: 'LEVEL' },
@@ -179,7 +183,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_analog_write',
-      message0: 'назначить ШИМ-вывод %1 на %2',
+      message0: 'ШИМ %1 → %2',
       args0: [
         { type: 'field_dropdown', name: 'PIN', options: PWM_PINS },
         { type: 'input_value', name: 'VALUE', check: 'Number' },
@@ -190,7 +194,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_servo_write',
-      message0: 'повернуть сервопривод на выводе %1 на %2°',
+      message0: 'Серво %1 на %2°',
       args0: [
         { type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS },
         { type: 'input_value', name: 'ANGLE', check: 'Number' },
@@ -201,7 +205,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_tone',
-      message0: 'воспроизвести %1 Гц на выводе %2',
+      message0: 'Тон %1 Гц на %2',
       args0: [
         { type: 'input_value', name: 'FREQUENCY', check: 'Number' },
         { type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS },
@@ -212,9 +216,9 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_play_note',
-      message0: 'воспроизвести запись на выводе %1',
+      message0: 'Звук на %1',
       args0: [{ type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS }],
-      message1: 'с тоном %1 Гц в течение %2 с',
+      message1: '%1 Гц, %2 с',
       args1: [
         { type: 'input_value', name: 'FREQUENCY', check: 'Number' },
         { type: 'input_value', name: 'DURATION', check: 'Number' },
@@ -225,7 +229,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_no_tone',
-      message0: 'выключить динамик на выводе %1',
+      message0: 'Выключить звук %1',
       args0: [{ type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS }],
       previousStatement: null,
       nextStatement: null,
@@ -233,7 +237,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_serial_print',
-      message0: 'вывести на монитор %1 %2',
+      message0: 'Serial %1 %2',
       args0: [
         { type: 'input_value', name: 'TEXT' },
         {
@@ -252,7 +256,7 @@ export function registerArduinoBlockDefinitions(): void {
     {
       type: 'asa_rgb_write',
       inputsInline: true,
-      message0: 'RGB: выводы R %1 G %2 B %3 %4',
+      message0: 'RGB: R %1 G %2 B %3 %4',
       args0: [
         { type: 'field_dropdown', name: 'R_PIN', options: PWM_PINS },
         { type: 'field_dropdown', name: 'G_PIN', options: PWM_PINS },
@@ -271,13 +275,16 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_lcd_setup',
-      message0: 'настроить ЖК-экран: RS %1 E %2 D4 %3',
-      args0: ['RS', 'E', 'D4'].map((name, index) => ({
-        type: 'field_dropdown',
-        name,
-        options: DIGITAL_PINS,
-        value: String([12, 11, 5, 4, 3, 2][index]),
-      })),
+      message0: 'ЖК: RS %1 E %2 D4 %3 %4',
+      args0: [
+        ...['RS', 'E', 'D4'].map((name, index) => ({
+          type: 'field_dropdown',
+          name,
+          options: DIGITAL_PINS,
+          value: String([12, 11, 5, 4, 3, 2][index]),
+        })),
+        { type: 'input_end_row' },
+      ],
       message1: 'D5 %1 D6 %2 D7 %3',
       args1: ['D5', 'D6', 'D7'].map((name, index) => ({
         type: 'field_dropdown',
@@ -299,7 +306,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_lcd_cursor',
-      message0: 'задать положение на ЖК-экране столбец %1 строка %2',
+      message0: 'ЖК: столбец %1 строка %2',
       args0: [
         { type: 'input_value', name: 'COLUMN', check: 'Number' },
         { type: 'input_value', name: 'ROW', check: 'Number' },
@@ -310,14 +317,14 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_lcd_clear',
-      message0: 'на ЖК-экране очистить экран',
+      message0: 'Очистить ЖК-экран',
       previousStatement: null,
       nextStatement: null,
       colour: OUTPUT,
     },
     {
       type: 'asa_lcd_i2c_setup',
-      message0: 'настроить тип ЖК-экрана %1',
+      message0: 'ЖК-экран I2C %1 %2',
       args0: [
         {
           type: 'field_dropdown',
@@ -327,8 +334,9 @@ export function registerArduinoBlockDefinitions(): void {
             ['20 × 4', '20X4'],
           ],
         },
+        { type: 'input_end_row' },
       ],
-      message1: 'для I2C с адресом %1',
+      message1: 'Адрес %1',
       args1: [
         {
           type: 'field_dropdown',
@@ -354,7 +362,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_7seg_setup',
-      message0: 'настроить тип светодиодного экрана %1',
+      message0: 'Индикатор часов %1 %2',
       args0: [
         {
           type: 'field_dropdown',
@@ -364,8 +372,9 @@ export function registerArduinoBlockDefinitions(): void {
             ['2', '2'],
           ],
         },
+        { type: 'input_end_row' },
       ],
-      message1: 'для 7-сегментных часов с адресом %1',
+      message1: 'Адрес I2C %1',
       args1: [
         {
           type: 'field_dropdown',
@@ -383,7 +392,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_7seg_print',
-      message0: 'печатать на светодиодный экран %1 значение %2',
+      message0: 'Индикатор %1 показать %2',
       args0: [
         {
           type: 'field_dropdown',
@@ -401,7 +410,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_7seg_clear',
-      message0: 'на светодиодном экране %1 очистить экран',
+      message0: 'Очистить индикатор %1',
       args0: [
         {
           type: 'field_dropdown',
@@ -418,7 +427,8 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_neopixel_setup',
-      message0: 'настроить светодиодную ленту',
+      message0: 'Лента NeoPixel %1',
+      args0: [{ type: 'input_end_row' }],
       message1: 'вывод %1 светодиодов %2',
       args1: [
         { type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS },
@@ -430,7 +440,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_neopixel_set',
-      message0: 'светодиод %1 установить R %2 G %3 B %4',
+      message0: 'LED %1 R %2 G %3 B %4',
       args0: [
         { type: 'input_value', name: 'INDEX', check: 'Number' },
         { type: 'input_value', name: 'R', check: 'Number' },
@@ -443,21 +453,21 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_digital_read',
-      message0: 'считать цифровой вывод %1',
+      message0: 'Цифровой вход %1',
       args0: [{ type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS }],
       output: 'Boolean',
       colour: INPUT,
     },
     {
       type: 'asa_analog_read',
-      message0: 'считать аналоговый вывод %1',
+      message0: 'Вход %1',
       args0: [{ type: 'field_dropdown', name: 'PIN', options: ANALOG_PINS }],
       output: 'Number',
       colour: INPUT,
     },
     {
       type: 'asa_ultrasonic',
-      message0: 'расстояние, см: триггер %1 эхо %2',
+      message0: 'см: Trig %1 Echo %2',
       args0: [
         { type: 'field_dropdown', name: 'TRIG', options: DIGITAL_PINS },
         { type: 'field_dropdown', name: 'ECHO', options: DIGITAL_PINS },
@@ -467,7 +477,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_pulse_in',
-      message0: 'длительность импульса на выводе %1 уровня %2',
+      message0: 'Импульс %1 %2',
       args0: [
         { type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS },
         { type: 'input_value', name: 'LEVEL' },
@@ -490,26 +500,26 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_servo_read',
-      message0: 'считать градусы поворота сервопривода на выводе %1',
+      message0: 'Угол серво %1',
       args0: [{ type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS }],
       output: 'Number',
       colour: INPUT,
     },
     {
       type: 'asa_serial_available',
-      message0: 'количество доступных последовательных символов',
+      message0: 'Байтов в Serial',
       output: 'Number',
       colour: INPUT,
     },
     {
       type: 'asa_serial_read',
-      message0: 'считать из последовательного интерфейса',
+      message0: 'Прочитать из Serial',
       output: 'Number',
       colour: INPUT,
     },
     {
       type: 'asa_ir_read',
-      message0: 'считать данные инфракрасного датчика на выводе %1',
+      message0: 'ИК-датчик %1',
       args0: [{ type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS }],
       output: 'Boolean',
       colour: INPUT,
@@ -601,7 +611,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_map',
-      message0: 'перевести %1 из %2…%3 в %4…%5',
+      message0: 'map( %1, %2, %3, %4, %5 )',
       args0: [
         { type: 'input_value', name: 'VALUE', check: 'Number' },
         { type: 'input_value', name: 'FROM_LOW', check: 'Number' },
@@ -614,7 +624,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_constrain',
-      message0: 'ограничить %1 диапазоном от %2 до %3',
+      message0: 'Ограничить %1 от %2 до %3',
       args0: [
         { type: 'input_value', name: 'VALUE', check: 'Number' },
         { type: 'input_value', name: 'MIN', check: 'Number' },
@@ -639,7 +649,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_var_get',
-      message0: 'значение %1',
+      message0: '%1',
       args0: [
         {
           type: 'field_variable',
@@ -653,7 +663,7 @@ export function registerArduinoBlockDefinitions(): void {
     },
     {
       type: 'asa_var_set',
-      message0: 'задать %1 равным %2',
+      message0: '%1 ← %2',
       args0: [
         {
           type: 'field_variable',
