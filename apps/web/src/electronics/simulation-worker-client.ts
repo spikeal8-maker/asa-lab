@@ -211,13 +211,17 @@ export class ElectronicsSimulationWorkerClient {
         clockThroughMicroseconds === next.from + 50_000
           ? next.id
           : undefined;
+      // A new wiper sample invalidates a prepared scan. Keep the granted
+      // pair intact but bound the unclaimed work during a drag to one pair.
       const limit =
         !claim &&
         this.streamEnabled &&
         clockThroughMicroseconds !== undefined &&
         (prepareThroughMicroseconds === clockThroughMicroseconds + 50_000 ||
           prepareThroughMicroseconds === clockThroughMicroseconds + 100_000)
-          ? prepareThroughMicroseconds
+          ? inputEvents.length
+            ? clockThroughMicroseconds + 50_000
+            : prepareThroughMicroseconds
           : undefined;
       const request: SimulationAdvanceRequest = {
         ...base,

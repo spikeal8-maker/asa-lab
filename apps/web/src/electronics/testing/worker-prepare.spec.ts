@@ -9,6 +9,7 @@ import { buildAssembly } from '../assemblies';
 import { ElectronicsSimulationWorkerClient } from '../simulation-worker-client';
 import { elapsedPairs, type DocumentMessage } from '../simulation-worker-protocol';
 import { rover } from '../robot-assembly';
+import { fourDigitAssembly } from '../four-digit-assembly';
 import {
   configureProductionLibrary,
   type OwnerCatalogManifest,
@@ -30,7 +31,7 @@ beforeAll(() =>
   ),
 );
 
-function fixture() {
+function fixture(recipe = rover) {
   const built = buildAssembly(
     {
       schemaVersion: 4,
@@ -39,7 +40,7 @@ function fixture() {
       simulation: { running: false, maxIterations: 24 },
       viewport: { x: 0, y: 0, zoom: 1 },
     },
-    rover,
+    recipe,
   );
   // Jumpers can share a vertices array, as in the connected breadboard fixture.
   built.connections[0]!.vertices = [];
@@ -330,6 +331,48 @@ it('streams only elapsed pairs and revokes them on a changed input, state or gen
     await expect(run(valid.following!.state, 575000)).rejects.toMatchObject({
       code: 'invalid-response',
     });
+
+    const display = fixture(fourDigitAssembly());
+    gen = client.beginGeneration('digits');
+    const start = await client.advance(gen, display, resetElectronicsTimedState(), 25000);
+    const turn = async (state: typeof start.state, at: number, payload: number) => {
+      const input = {
+        targetId: 'pot',
+        operation: 'wiperPosition' as const,
+        payload,
+        atMicroseconds: at - 24_999,
+      };
+      const result = await client.advance(
+        gen,
+        display,
+        state,
+        at,
+        [input],
+        undefined,
+        at + 125_000,
+        at + 25_000,
+      );
+      const message = sent.at(-1) as SimulationAdvanceRequest;
+      expect(message.inputEvents).toEqual([input]);
+      expect(elapsedPairs(message)).toBe(1);
+      expect(result.committedHorizonMicroseconds).toBe(at);
+      expect(result.following?.committedHorizonMicroseconds).toBe(at + 25_000);
+      return result.following!.state;
+    };
+    const high = await turn(start.state, 50_000, 1);
+    const low = await turn(high, 100_000, 0);
+    const pause = await client.advance(
+      gen,
+      display,
+      structuredClone(low),
+      150_000,
+      [],
+      undefined,
+      275_000,
+      175_000,
+    );
+    expect(elapsedPairs(sent.at(-1) as SimulationAdvanceRequest)).toBe(2);
+    expect(pause.following?.committedHorizonMicroseconds).toBe(175_000);
   } finally {
     client.dispose();
     vi.unstubAllGlobals();
