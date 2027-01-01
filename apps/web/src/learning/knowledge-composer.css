@@ -103,6 +103,10 @@
   background: #e9f4fc;
   margin-inline-end: 0.15rem;
 }
+.kc .kc-inserts button[aria-label='Врезка'] svg {
+  width: 1.2rem;
+  height: 1.2rem;
+}
 .kc .kc-inserts button[aria-expanded='true'] {
   background: #125780;
   color: white;
@@ -320,6 +324,16 @@
     display: none;
   }
 }
+@container knowledge-composer (min-width: 48rem) {
+  .kc .kc-inserts button[aria-label='Врезка'] > span {
+    display: inline;
+  }
+}
+@container knowledge-composer (min-width:43rem) and (max-width:51.5rem) {
+  .kc .kc-inserts > span:nth-child(3) button span {
+    display: none;
+  }
+}
 @container knowledge-composer (max-width: 43rem) {
   .kc .kc-bar {
     padding: 0.2rem 0.32rem;
@@ -385,15 +399,27 @@
     padding-inline: 0.38rem;
   }
 }
-@container knowledge-composer (max-width: 22rem) {
+@container knowledge-composer (max-width: 23rem) {
   .kc .kc-inserts > span:nth-child(3) button span,
   .kc .kc-video button svg {
     display: none;
   }
 }
-@container knowledge-composer (max-width: 17.4rem) {
+@container knowledge-composer (max-width: 19.8rem) {
   .kc .kc-inserts > span:first-child button span {
     display: none;
+  }
+}
+@container knowledge-composer (max-width: 17.8rem) {
+  .kc .kc-inserts > span:nth-child(2) button span {
+    display: none;
+  }
+}
+@container knowledge-composer (max-width: 17rem) {
+  .kc .kc-tools .kc-icon,
+  .kc .kc-inserts button {
+    min-width: 1.75rem;
+    padding-inline: 0.18rem;
   }
 }
 @media (max-height: 540px) {

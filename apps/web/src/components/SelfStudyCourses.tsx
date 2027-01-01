@@ -12,6 +12,51 @@ import { LessonBlocks } from './LessonBlocks';
 import { PortalLink } from './PortalLink';
 import './self-study-courses.css';
 
+const studyIcons = {
+  author: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21v-1a7 6 0 0 1 7-6h2a7 6 0 0 1 7 6v1',
+  version: 'M4 13V4h9l8 8-9 9-8-8Zm6-5a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
+  book: 'M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14',
+  group:
+    'M13 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0ZM3 20v-1a6.5 5 0 0 1 13 0v1M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5v1',
+  time: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',
+  open: 'M7 10V7a5 5 0 0 1 9.6-2M5 10h14v11H5zM12 14v3',
+  tools: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6m-3-3h6',
+  practice: 'M4 16 16 4q2-2 4 0t0 4L8 20l-5 1 1-5ZM14 6l4 4M4 16l4 4m5 0h8',
+  task: 'M9 5H5v16h14V5h-4M9 3h6v4H9zM8.5 14l2.5 2.5 5-6',
+  outline: 'M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11',
+  section: 'M3 19V5h7l2 3h9v11zM3 11h18',
+  video: 'M3 5h18v14H3zM10 9l5 3-5 3z',
+  done: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12l3 3 5-6',
+};
+
+function StudyIcon({ name }: { name: keyof typeof studyIcons }) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      className="study-icon"
+      data-icon={name}
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={studyIcons[name]} />
+    </svg>
+  );
+}
+
+function lessonIcon(lesson: ReadingLesson) {
+  if (lesson.kind === 'assignment') return 'task';
+  if (containsPractice(lesson)) return 'practice';
+  if (lesson.blocks.some((block) => block.type === 'video' && !block.hidden)) return 'video';
+  return 'book';
+}
+
 function ReadingProgress({ count, total }: { count: number; total: number }) {
   return total > 0 ? (
     <div className="study-progress">
@@ -42,7 +87,10 @@ export function SelfStudyCourses(): JSX.Element {
   return (
     <section aria-label="Самостоятельное обучение" className="study-shelf">
       <header>
-        <h2>Самостоятельно</h2>
+        <h2>
+          <StudyIcon name="book" />
+          Самостоятельно
+        </h2>
         <PortalLink href="/#/knowledge">Выбрать курс в «Знаниях» →</PortalLink>
       </header>
       {failed ? (
@@ -66,7 +114,12 @@ export function SelfStudyCourses(): JSX.Element {
                   {new Date(item.updatedAt).toLocaleDateString('ru-RU')}
                 </small>
                 <strong>{item.title}</strong>
-                {item.lastTitle ? <span>Последний урок · {item.lastTitle}</span> : null}
+                {item.lastTitle ? (
+                  <span>
+                    <StudyIcon name="book" />
+                    Последний урок · {item.lastTitle}
+                  </span>
+                ) : null}
                 <ReadingProgress count={item.readCount} total={item.materialCount} />
                 <b>Продолжить →</b>
               </PortalLink>
@@ -105,6 +158,7 @@ function ReadingPin({
   return (
     <section className={practice ? 'study-pin study-practice' : 'study-pin'}>
       <small>
+        <StudyIcon name={practice ? 'practice' : 'book'} />
         {practice ? 'Практика' : 'Материал'}
         {pin.moduleKey ? ' · ' + moduleLabel(pin.moduleKey) : ''}
       </small>
@@ -232,19 +286,51 @@ export function KnowledgeReader({
       <section className="study-heading" aria-label="О курсе">
         <div>
           <div className="study-facts">
-            {course.authorName ? <strong>{course.authorName}</strong> : null}
-            <span>Версия {course.versionNumber}</span>
-            <span>Уроков · {lessons.length}</span>
-            {age ? <span>{age}</span> : null}
+            {course.authorName ? (
+              <strong>
+                <StudyIcon name="author" />
+                {course.authorName}
+              </strong>
+            ) : null}
+            <span>
+              <StudyIcon name="version" />
+              Версия {course.versionNumber}
+            </span>
+            <span>
+              <StudyIcon name="book" />
+              Уроков · {lessons.length}
+            </span>
+            {age ? (
+              <span>
+                <StudyIcon name="group" />
+                {age}
+              </span>
+            ) : null}
             {minuteCount ? (
               <span>
+                <StudyIcon name="time" />
                 {lessons.every((l) => l.estimatedMinutes) ? 'Около' : 'От'} {minuteCount} мин
               </span>
             ) : null}
-            {study?.canEnroll && !study.enrolled ? <span>Бесплатно · в своём темпе</span> : null}
+            {study?.canEnroll && !study.enrolled ? (
+              <span>
+                <StudyIcon name="open" />
+                Бесплатно · в своём темпе
+              </span>
+            ) : null}
           </div>
-          {modules.length ? <p>Инструменты · {modules.join(', ')}</p> : null}
-          {practice && !study?.isAuthor && <p>Практика для самопроверки, без оценки.</p>}
+          {modules.length ? (
+            <p>
+              <StudyIcon name="tools" />
+              Инструменты · {modules.join(', ')}
+            </p>
+          ) : null}
+          {practice && !study?.isAuthor && (
+            <p>
+              <StudyIcon name="practice" />
+              Практика для самопроверки, без оценки.
+            </p>
+          )}
           {study?.isAuthor ? (
             <p>
               Ваш курс в «Знаниях».{' '}
@@ -268,6 +354,7 @@ export function KnowledgeReader({
             disabled={saving}
             onClick={() => void start()}
           >
+            <StudyIcon name="book" />
             Начать курс
           </button>
         ) : null}
@@ -320,13 +407,20 @@ export function KnowledgeReader({
           aria-controls="study-course-outline"
           onClick={() => setOutlineOpen(!outlineOpen)}
         >
+          <StudyIcon name="outline" />
           {outlineOpen ? 'Скрыть программу' : 'Программа курса'} · {index + 1} из {lessons.length}
         </button>
         <nav aria-label="Программа курса" id="study-course-outline">
-          <h2>Программа</h2>
+          <h2>
+            <StudyIcon name="outline" />
+            Программа
+          </h2>
           {course.sections.map((section) => (
             <section key={section.id}>
-              <h3>{section.title}</h3>
+              <h3>
+                <StudyIcon name="section" />
+                {section.title}
+              </h3>
               {section.summary ? <p>{section.summary}</p> : null}
               {section.lessons.map((entry) => (
                 <button
@@ -336,10 +430,11 @@ export function KnowledgeReader({
                   aria-current={lesson.id === entry.id ? 'step' : undefined}
                   onClick={() => void open(entry)}
                 >
+                  <StudyIcon name={read.has(entry.id) ? 'done' : lessonIcon(entry)} />
                   <strong>{entry.title}</strong>
                   <small>
                     {read.has(entry.id)
-                      ? '✓ Материал изучен'
+                      ? 'Материал изучен'
                       : entry.kind === 'assignment'
                         ? 'Задание'
                         : 'Материал'}
@@ -353,6 +448,7 @@ export function KnowledgeReader({
         </nav>
         <article aria-busy={saving}>
           <small>
+            <StudyIcon name={lessonIcon(lesson)} />
             {study?.enrolled ? 'Урок' : 'Просмотр'} {index + 1} из {lessons.length}
           </small>
           <h2 ref={title} tabIndex={-1}>
@@ -392,7 +488,10 @@ export function KnowledgeReader({
             ) : null}
             {study?.enrolled && study.readableIds.includes(lesson.id) && !missingMaterial ? (
               read.has(lesson.id) ? (
-                <strong role="status">✓ Материал изучен</strong>
+                <strong role="status">
+                  <StudyIcon name="done" />
+                  Материал изучен
+                </strong>
               ) : (
                 <button
                   type="button"
@@ -400,6 +499,7 @@ export function KnowledgeReader({
                   disabled={saving}
                   onClick={() => void open(lesson, true)}
                 >
+                  <StudyIcon name="done" />
                   Материал изучен
                 </button>
               )

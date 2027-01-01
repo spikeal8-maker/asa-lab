@@ -163,3 +163,30 @@
   border-top: 1px solid #c6d9e7;
   margin: 2rem auto;
 }
+
+.kd-story-video figcaption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  text-align: left;
+  gap: 0.25rem 0.75rem;
+}
+.kd-story-video .kd-reload {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.35rem;
+  min-height: 40px;
+  margin-left: auto;
+  font:
+    500 0.9rem/1.35 system-ui,
+    sans-serif;
+  color: #325e7b;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.kd-reload:hover {
+  text-decoration: underline;
+}

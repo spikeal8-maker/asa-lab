@@ -260,13 +260,64 @@ const ADD_OPTIONS: Array<{ type: LessonBlock['type']; label: string }> = [
 
 const VIDEO_LABEL = 'Видео · внешняя ссылка';
 
+const blockIcons = {
+  paragraph: 'M4 5h16M4 10h12M4 15h16M4 20h9',
+  heading: 'M5 5v14M19 5v14M5 12h14',
+  callout: 'M3 4h18v13H11l-5 4v-4H3zM12 8v.1M12 11v3',
+  code: 'M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16',
+  formula: 'M4 13h3l3 6 4-14h7M16 13l5 5m0-5-5 5',
+  table: 'M3 4h18v16H3zM3 9h18M3 15h18M10 9v11',
+  divider: 'M3 12h18M4 5h8M4 19h8',
+  image: 'M3 4h18v16H3zM3 16l5-5 5 5 3-3 5 5M17 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z',
+  video: 'M3 5h18v14H3zM10 9l5 3-5 3z',
+  audio: 'M4 10v4M8 5v14M12 8v8M16 3v18M20 9v6',
+  file: 'M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4',
+  activity: 'M9 5H5v16h14V5h-4M9 3h6v4H9zM8.5 14l2.5 2.5 5-6',
+  'manual-material': 'M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14',
+  library: 'M3 4h4v16H3zM11 4v16M15 5l4-1 3 15-4 1z',
+  upload: 'M4 15v5h16v-5M12 15V3m-5 5 5-5 5 5',
+  interactive: 'M12 20H3V4h18v9M3 9h18M7 6.5h.2M12 13l9 4-4 1-1 4z',
+  link: 'M10 14l4-4M9 9l4-4a4.25 4.25 0 0 1 6 6l-3 3m-1 1-4 4a4.25 4.25 0 0 1-6-6l3-3',
+  grip: 'M9 5h.1M15 5h.1M9 12h.1M15 12h.1M9 19h.1M15 19h.1',
+};
+
+function BlockIcon({ name }: { name: keyof typeof blockIcons }) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      className="lesson-block-icon"
+      data-icon={name}
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={name === 'grip' ? 3.4 : 1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={blockIcons[name]} />
+    </svg>
+  );
+}
+
 function isLinkedVideo(block: LessonBlock): boolean {
   return block.type === 'file' && (block.label === VIDEO_LABEL || !!lessonVideoSource(block.url));
 }
 
-function blockLabel(block: LessonBlock): string {
-  if (isLinkedVideo(block)) return 'Видео по ссылке';
-  return ADD_OPTIONS.find((entry) => entry.type === block.type)?.label ?? 'Блок';
+function BlockLabel({ block }: { block: LessonBlock }) {
+  const linked = isLinkedVideo(block);
+  return (
+    <>
+      <BlockIcon name={linked ? 'video' : block.type} />
+      <span>
+        {linked
+          ? 'Видео по ссылке'
+          : (ADD_OPTIONS.find((entry) => entry.type === block.type)?.label ?? 'Блок')}
+      </span>
+    </>
+  );
 }
 
 export function LessonBlockEditor({
@@ -459,7 +510,10 @@ export function LessonBlockEditor({
     >
       <div className="lesson-block-editor-head">
         <div>
-          <strong id="lesson-block-editor-title">Содержание урока</strong>
+          <strong id="lesson-block-editor-title">
+            <BlockIcon name="manual-material" />
+            Содержание урока
+          </strong>
           <small>Соберите страницу из коротких блоков</small>
         </div>
         <span>
@@ -524,8 +578,8 @@ export function LessonBlockEditor({
                 }}
                 onDragEnd={endDrag}
               >
-                <span aria-hidden="true">⠿ </span>
-                <span>{blockLabel(block)}</span>
+                <BlockIcon name="grip" />
+                <BlockLabel block={block} />
                 {block.hidden ? <small className="lesson-block-hidden-state">Скрыт</small> : null}
               </span>
               <Dropdown
@@ -623,7 +677,7 @@ export function LessonBlockEditor({
                         setInsertTarget(null);
                       }}
                     >
-                      + {option.label}
+                      <BlockIcon name={option.type} />+ {option.label}
                     </button>
                   ))}
                   <button type="button" onClick={() => setInsertTarget(null)}>
@@ -975,10 +1029,10 @@ export function LessonBlockEditor({
             aria-expanded={panel === 'material'}
             onClick={() => setPanel(panel === 'material' ? null : 'material')}
           >
-            + Материал
+            <BlockIcon name="manual-material" />+ Материал
           </button>
           <button type="button" disabled={limit} onClick={() => openPicker('activity', 'create')}>
-            + Задание
+            <BlockIcon name="activity" />+ Задание
           </button>
           <button
             type="button"
@@ -986,15 +1040,18 @@ export function LessonBlockEditor({
             aria-expanded={panel === 'library'}
             onClick={() => setPanel(panel === 'library' ? null : 'library')}
           >
+            <BlockIcon name="library" />
             Из библиотеки
           </button>
         </div>
         {panel === 'library' && !limit ? (
           <div className="lesson-quick-options" role="group" aria-label="Из библиотеки">
             <button type="button" onClick={() => openPicker('manual-material', 'select')}>
+              <BlockIcon name="manual-material" />
               Выбрать материалы
             </button>
             <button type="button" onClick={() => openPicker('activity', 'select')}>
+              <BlockIcon name="activity" />
               Выбрать задания
             </button>
           </div>
@@ -1002,24 +1059,31 @@ export function LessonBlockEditor({
         {panel === 'material' && !limit ? (
           <div className="lesson-quick-options" role="group" aria-label="Новый материал">
             <button type="button" onClick={() => add(createLessonBlock('paragraph'))}>
+              <BlockIcon name="paragraph" />
               Текст
             </button>
             <button type="button" onClick={() => interactive.current?.click()}>
+              <BlockIcon name="interactive" />
               Интерактивный HTML
             </button>
             <button type="button" onClick={() => attachment.current?.click()}>
+              <BlockIcon name="upload" />
               Загрузить вложение
             </button>
             <button type="button" onClick={() => video.current?.click()}>
+              <BlockIcon name="video" />
               Загрузить видео
             </button>
             <button type="button" onClick={addVideo}>
+              <BlockIcon name="video" />
               Видео по ссылке
             </button>
             <button type="button" onClick={() => add(createLessonBlock('file'))}>
+              <BlockIcon name="link" />
               Ссылка
             </button>
             <button type="button" onClick={() => openPicker('manual-material', 'create')}>
+              <BlockIcon name="library" />
               Создать материал в библиотеке
             </button>
             <small>
@@ -1086,7 +1150,7 @@ export function LessonBlockEditor({
                     close();
                   }}
                 >
-                  + {option.label}
+                  <BlockIcon name={option.type} />+ {option.label}
                 </button>
               ),
             )}
@@ -1099,7 +1163,7 @@ export function LessonBlockEditor({
                 close();
               }}
             >
-              + Видео по ссылке
+              <BlockIcon name="video" />+ Видео по ссылке
             </button>
           </div>
         )}
