@@ -422,6 +422,73 @@ describe('personal teacher projects', () => {
     expect(stored.rows[0]).toMatchObject({ status: 'active', project_id: projectId });
   });
 
+  it.each(['teacher', 'account'])(
+    'expires only the personal trash listing after 168 hours for a %s, before sorting and pagination',
+    async (actor) => {
+      const token =
+        actor === 'teacher'
+          ? await login(await seedTeacher(admin, 'trash-window'))
+          : await registerPersonalAccount('trash-window');
+      const cookies = { asa_session: token };
+      const create = async (title: string) => {
+        const result = await createProject(token, { scope: 'personal', title });
+        expect(result.status).toBe(201);
+        return result.body.project.id;
+      };
+      const move = async (id: string, status: 'active' | 'archived' | 'trashed') => {
+        const response = await inject(app, {
+          method: 'POST',
+          url: `/api/projects/${id}/status`,
+          cookies,
+          payload: { status },
+        });
+        expect(response.statusCode).toBe(201);
+      };
+      const ids = async (query: string) => {
+        const result = await inject(app, {
+          method: 'GET',
+          url: `/api/projects?${query}`,
+          cookies,
+        });
+        expect(result.statusCode).toBe(200);
+        return result.json().items.map((item: { id: string }) => item.id);
+      };
+      const expired = await create('TTL A');
+      const recent = await create('TTL B');
+      const archive = await create('TTL C');
+      const checkpoint = await inject(app, {
+        method: 'POST',
+        url: `/api/projects/${expired}/checkpoints`,
+        cookies,
+        payload: {},
+      });
+      expect(checkpoint.statusCode).toBe(201);
+      await move(expired, 'trashed');
+      await move(recent, 'trashed');
+      await move(archive, 'archived');
+      await admin.query(
+        `UPDATE project_drafts SET updated_at=now() -
+           CASE WHEN project_id=$1 THEN interval '167 hours' ELSE interval '168 hours' END
+         WHERE project_id IN ($1, $2, $3)`,
+        [recent, expired, archive],
+      );
+      const trash = 'scope=personal&status=trashed&search=TTL';
+      expect(await ids(trash + '&sort=oldest&limit=1')).toEqual([recent]);
+      expect(await ids('status=trashed&search=TTL')).toEqual([recent]);
+      expect(await ids('scope=personal&status=archived&search=TTL')).toEqual([archive]);
+
+      await move(expired, 'active');
+      expect(await ids('scope=personal&status=active&search=TTL')).toEqual([expired]);
+      const kept = await admin.query(
+        'SELECT id FROM project_versions WHERE project_id=$1 AND id=$2',
+        [expired, checkpoint.json().version.id],
+      );
+      expect(kept.rowCount).toBe(1);
+      await move(expired, 'trashed');
+      expect(await ids(trash + '&sort=title')).toEqual([expired, recent]);
+    },
+  );
+
   it('restores an archived Personal Workspace project through its owner principal', async () => {
     const token = await registerPersonalAccount('principal-lifecycle');
     const created = await createProject(token, { scope: 'personal', title: 'Личный архив' });
@@ -545,6 +612,31 @@ describe('classroom projects', () => {
     expect(personalList.json().items.map((item: { id: string }) => item.id)).not.toContain(
       created.body.project.id,
     );
+  });
+
+  it('keeps older classroom trash outside the personal trash window', async () => {
+    const token = await login(await seedTeacher(admin, 'class-trash'));
+    const classroomId = await createClassroom(token, 'Архив класса');
+    const created = await createProject(token, { scope: 'classroom', classroomId, title: 'Схема' });
+    const projectId = created.body.project.id;
+    const cookies = { asa_session: token };
+    const moved = await inject(app, {
+      method: 'POST',
+      url: `/api/projects/${projectId}/status`,
+      cookies,
+      payload: { status: 'trashed' },
+    });
+    expect(moved.statusCode).toBe(201);
+    await admin.query(
+      "UPDATE project_drafts SET updated_at=now() - interval '30 days' WHERE project_id=$1",
+      [projectId],
+    );
+    const list = await inject(app, {
+      method: 'GET',
+      url: `/api/projects?scope=classroom&classroomId=${classroomId}&status=trashed`,
+      cookies,
+    });
+    expect(list.json().items).toMatchObject([{ id: projectId }]);
   });
 
   it('refuses a classroom project in a foreign classroom', async () => {

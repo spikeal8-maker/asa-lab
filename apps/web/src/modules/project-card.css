@@ -1,18 +1,11 @@
-/* Project cards.
- *
- * Proportions follow one rule: the picture is the card. Roughly seven tenths of
- * the height is the work itself and the rest is the few facts a learner needs
- * to tell two projects apart — title, when it changed, whose it is. Everything
- * that acts on the project lives over the picture and appears on hover or
- * keyboard focus, so a resting page of cards reads as a page of work.
- */
-
+/* Shared geometry and controls for personal projects on the home shelves and in the library. */
 .project-card-grid {
   display: grid;
   /* Cards keep a readable size and the row count follows the window, so the
    * same markup works from a phone to a classroom projector. */
-  grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(auto-fill, minmax(min(224px, 100%), 1fr));
+  gap: 16px;
+  align-items: start;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -23,10 +16,8 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  /* Not clipped: the actions menu lives over the picture and has to be able to
-     open past the card's edge. The picture is clipped by its own frame. */
   border: 1px solid #dfe5ea;
-  border-radius: 8px;
+  border-radius: 14px;
   background: #fff;
   transition:
     border-color 0.16s ease,
@@ -49,26 +40,22 @@
    * like, and the grid does not reflow as pictures load. */
   aspect-ratio: 4 / 3;
   border-bottom: 1px solid #e8edf1;
+  border-radius: 13px 13px 0 0;
   background: #fff;
 }
 
 /* The picture goes edge to edge. A photograph carries its own ground and a
  * figure paints one, so any inset here would read as a frame around the work
  * rather than as breathing room. */
-/* The picture is clipped here rather than on the frame around it. The actions
-   menu also lives in that frame, and with six entries it is taller than the
-   picture — clipping the frame cut its top rows off inside the image, which is
-   exactly what a person sees as "the top of the menu has gone somewhere". */
 .project-card-surface {
-  /* Intrinsic portrait image height must never enlarge a grid row. Keep the
-     surface out of layout; the parent alone determines the 4:3 card frame. */
+  /* Keep the natural image size from changing the height of the card. */
   position: absolute;
   inset: 0;
   display: block;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  border-radius: 7px 7px 0 0;
+  border-radius: inherit;
   color: var(--module-accent, #0877b3);
   text-decoration: none;
 }
@@ -129,58 +116,55 @@ button.project-cover-button {
   font-weight: 700;
 }
 
-/* ── Actions over the picture ────────────────────────────────────────────── */
-
-.project-card-hover {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
+/* Actions stay outside the interactive preview, including on touch screens. */
+.project-card-caption,
+.project-card-summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px;
-  background: linear-gradient(to top, rgba(19, 38, 50, 0.5), rgba(19, 38, 50, 0));
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity 0.14s ease,
-    visibility 0.14s ease;
+  min-width: 0;
+  gap: 4px;
 }
-
-.project-card:hover .project-card-hover,
-.project-card:focus-within .project-card-hover,
-.project-card.is-learning .project-card-hover {
-  opacity: 1;
-  visibility: visible;
+.project-card-caption {
+  height: 40px;
 }
-
-.project-card-primary {
-  padding: 7px 14px;
+.project-card-summary {
+  height: 30px;
+  white-space: nowrap;
+}
+.project-card .project-card-summary .project-card-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 0 -4px 0 0;
+  padding: 0 4px;
+  min-height: 30px;
   border: 0;
-  border-radius: 999px;
-  background: #0e7bb8;
-  color: #fff;
+  border-radius: 6px;
+  background: transparent;
+  color: #086da8;
   font: inherit;
   font-size: 13px;
   font-weight: 600;
-  line-height: 1.2;
   text-decoration: none;
   cursor: pointer;
+  line-height: 1.35;
 }
-
-.project-card-primary:hover:not(:disabled) {
-  background: #0b6699;
+.project-card .project-card-summary .project-card-primary:hover:not(:disabled) {
+  background: #e9f5fc;
+  color: #055d93;
 }
-
-.project-card-primary:disabled {
-  opacity: 0.65;
+.project-card .project-card-summary .project-card-primary:disabled {
+  opacity: 0.6;
   cursor: default;
 }
 
 .project-card-tools {
-  position: relative;
+  align-self: flex-start;
+  margin-top: -5px;
+  flex: none;
+  margin-right: -5px;
 }
 
 .project-card-tools > summary {
@@ -188,9 +172,8 @@ button.project-cover-button {
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
-  color: #2b3e49;
+  border-radius: 8px;
+  color: #556b7a;
   cursor: pointer;
   list-style: none;
 }
@@ -199,13 +182,15 @@ button.project-cover-button {
   display: none;
 }
 
-.project-card-tools > summary:hover {
-  background: #fff;
+.project-card-tools > summary:hover,
+.project-card-tools[open] > summary {
+  color: #076798;
+  background: #e9f5fc;
 }
 
 .project-card-tools > summary svg {
-  width: 17px;
-  height: 17px;
+  width: 20px;
+  height: 20px;
 }
 
 .project-card-tools > div {
@@ -254,104 +239,133 @@ button.project-cover-button {
 /* ── The few facts under the picture ─────────────────────────────────────── */
 
 .project-card-body {
+  flex: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 3px;
-  padding: 10px 12px 11px;
+  gap: 1px;
+  padding: 6px 12px 8px;
+  min-width: 0;
 }
 
+.project-card-heading {
+  align-self: flex-start;
+  min-width: 0;
+  flex: 1;
+}
 .project-card-title {
   margin: 0;
   min-width: 0;
   overflow: hidden;
   color: #1c2b33;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
 }
 
 .project-card-title a {
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: inherit;
   text-decoration: none;
 }
 
+.project-card-title,
+.project-card-title a {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
 .project-card-title a:hover {
   text-decoration: underline;
 }
 
-.project-card-time,
-.project-card-footer {
-  margin: 0;
+.project-card-heading:has(.project-card-context) .project-card-title,
+.project-card-heading:has(.project-card-context) .project-card-title a {
+  -webkit-line-clamp: 1;
+}
+
+.project-card-time {
   color: var(--ink-muted);
   font-size: 12px;
-  line-height: 1.4;
 }
-
-.project-card-learning-badge {
-  justify-self: start;
-  margin: 3px 0 1px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: #e7f3fb;
-  color: #0d5c83;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.35;
-}
-
-.project-card-learning-detail,
-.project-card-learning-state {
-  margin: 2px 0;
-  color: var(--ink-muted);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
+.project-card-context,
 .project-card-learning-collection {
-  margin-top: 8px;
-  padding: 5px 0;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
   border: 0;
   background: transparent;
-  color: #0d5c83;
   font: inherit;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 12px;
+  line-height: 1.5;
   text-align: left;
-  text-decoration: underline;
+  color: #526878;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
-
+.project-card-context {
+  color: #426881;
+  text-decoration: underline dotted #8aa8bc;
+  text-underline-offset: 2px;
+}
+.project-card-context:hover,
+.project-card-learning-collection:hover {
+  text-decoration: underline;
+  color: #086da8;
+}
+.project-card-learning-collection {
+  color: #0d5c83;
+  height: 100%;
+}
+.project-card-learning-collection span:last-child {
+  display: none;
+}
 .project-card-learning-collection:disabled {
   opacity: 0.55;
   cursor: wait;
 }
 
-.project-card-learning-state {
-  color: #0d5c83;
-  font-weight: 700;
+.project-card-info {
+  box-sizing: border-box;
+  width: min(440px, calc(100vw - 32px));
+  max-height: min(80dvh, 640px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: none;
+  padding: 22px;
+  border-radius: 15px;
+  color: #193449;
+  text-align: start;
+  font-size: 14px;
+  line-height: 1.45;
+  box-shadow: 0 12px 48px #132f4630;
 }
-
-.project-card-footer {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 2px;
+.project-card-info::backdrop {
+  background: #0d263b66;
 }
-
-.project-card-footer > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.project-card-info h3 {
+  font-size: 18px;
+  margin: 0;
 }
-
-.project-card-subject {
-  flex: none;
-  max-width: 52%;
-  color: var(--module-accent, #0877b3);
-  font-weight: 600;
+.project-card-info dt {
+  color: #526878;
+  font-size: 12px;
+}
+.project-card-info dd {
+  margin: 0 0 10px;
+}
+.project-card-info button {
+  display: block;
+  margin-left: auto;
+}
+.project-card-info .project-card-origin {
+  color: #755020;
 }
 
 /* A teacher's verdict, as a mark rather than a sentence: read at a glance from
@@ -441,7 +455,8 @@ button.project-cover-button {
 
 .project-card-grid.list .project-card-frame {
   flex: none;
-  width: 168px;
+  width: 190px;
+  border-radius: 13px 0 0 13px;
   border-right: 1px solid #e8edf1;
   border-bottom: 0;
 }
@@ -500,17 +515,8 @@ button.project-cover-button {
   font-size: 12px;
 }
 
-/* On a touch screen there is no hover, so the actions are always visible. */
-@media (hover: none) {
-  .project-card-hover {
-    opacity: 1;
-    visibility: visible;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .project-card,
-  .project-card-hover {
+  .project-card {
     transition: none;
   }
 }
@@ -524,6 +530,7 @@ button.project-cover-button {
 
   .project-card-grid.list .project-card-frame {
     width: 100%;
+    border-radius: 13px 13px 0 0;
     border-right: 0;
     border-bottom: 1px solid #e8edf1;
   }
@@ -536,7 +543,7 @@ button.project-cover-button {
   }
 
   .project-card-body {
-    padding: 8px 10px 10px;
+    padding: 3px 8px 4px;
   }
 
   .project-card-title {
@@ -570,69 +577,125 @@ button.project-cover-button {
   font-size: 13px;
 }
 
-/* Откуда взята работа. Не украшение: без этой строки чужую модель можно сдать
-   как свою, поэтому она видна на карточке и снять её нельзя. */
-.project-card-origin {
-  margin: 4px 0 0;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: #fdf3e2;
-  color: #7a4c07;
-  font-size: 12px;
-  line-height: 1.35;
-}
-
-.project-card-module-icon {
+/* Match the labels on the teacher's classroom previews. The outline keeps
+   small text legible over a dark snapshot without covering the drawing. */
+.project-card-labels,
+.project-card-module-icon,
+.project-card .project-card-feedback {
   position: absolute;
   z-index: 2;
-  top: 6px;
-  pointer-events: none;
 }
-
-/* Compact rounded cards: module identity lives in the corner badge. */
-.project-card {
-  border-radius: 14px;
-}
-.project-card-surface {
-  border-radius: 13px 13px 0 0;
-}
+.project-card-labels,
 .project-card-module-icon {
   top: 5px;
-  right: 5px;
-  width: 24px;
-  height: 24px;
+  pointer-events: none;
 }
-.project-card-body {
-  padding: 6px 9px;
+.project-card-module-icon {
+  right: 7px;
+}
+.project-card-module-icon svg {
+  width: 22px;
+  height: 22px;
+}
+.project-card-labels {
+  left: 7px;
+  right: 36px;
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
   gap: 1px;
+  font-size: 10px;
+  line-height: 1.2;
+  font-weight: 600;
+  color: #31455a;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 2px #fff;
 }
-.project-card-footer {
+.project-card-kind.kind-public {
+  color: #106248;
+}
+.project-card-kind.kind-learning {
+  color: #11558b;
+}
+.project-card-learning-state {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.project-card .project-card-feedback {
+  left: 7px;
+  bottom: 4px;
+  max-width: calc(100% - 14px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 0;
+  padding: 4px 0;
   font-size: 11px;
-  margin-top: 0;
+  background: transparent;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 2px #fff;
 }
-.project-card-grid:not(.list) .project-card:not(.is-learning) {
+
+/* Title, context and actions share one fixed caption. Metadata must never
+   change the aspect ratio of a card or shrink a single preview in a row. */
+.project-card-grid:not(.list) .project-card,
+.creator-module-feed .home-shelf-track .project-card {
   aspect-ratio: 1;
-}
-.project-card-grid:not(.list) .project-card:not(.is-learning) .project-card-frame {
-  flex: 1 1 auto;
-  aspect-ratio: auto;
-}
-.home-shelf-track .project-card-body {
-  padding: 5px 8px;
-  gap: 1px;
-}
-.home-shelf-track .project-card-title a {
   min-height: 0;
 }
-.home-shelf-track .project-card-time {
-  margin: 0;
-  font-size: 11px;
+.project-card-grid:not(.list) .project-card-frame,
+.creator-module-feed .home-shelf-track .project-card-frame {
+  flex: 1 1 0;
+  aspect-ratio: auto;
 }
-.project-card-frame {
-  border-radius: 13px 13px 0 0;
+@media (max-width: 640px) {
+  .project-card-caption {
+    height: 34px;
+  }
+  .project-card-summary {
+    height: 28px;
+  }
+  .project-card-context,
+  .project-card-learning-collection {
+    font-size: 11px;
+  }
+  .project-card-grid.grid .project-card-learning-collection span:first-child {
+    display: none;
+  }
+  .project-card-grid.grid .project-card-learning-collection span:last-child {
+    display: inline;
+  }
+  .project-card-grid.grid .project-card-module-icon svg {
+    width: 19px;
+    height: 19px;
+  }
+  .project-card-grid.grid .project-card-labels {
+    font-size: 9.5px;
+    right: 30px;
+  }
+  .project-card-grid.grid .project-card-time {
+    font-size: 10.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .project-card-grid.grid .project-card-primary svg {
+    display: none;
+  }
+  .project-card-grid.grid .project-card-summary {
+    gap: 2px;
+  }
+  .project-card-grid.grid .project-card-primary {
+    font-size: 12px;
+    min-height: 28px;
+    padding: 0 2px;
+    margin-right: -2px;
+  }
 }
-.project-card-footer.is-redundant {
-  display: none;
+@media (max-width: 350px) {
+  .project-card-grid.grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Compact project actions, fixed to the viewport so shelf clipping cannot hide them. */
@@ -643,7 +706,7 @@ button.project-cover-button {
   right: auto;
   z-index: 300;
   width: max-content;
-  min-width: 184px;
+  min-width: 196px;
   max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 16px);
   overflow-y: auto;
@@ -654,7 +717,7 @@ button.project-cover-button {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 28px;
+  min-height: 34px;
   padding: 5px 8px;
   font-size: 12px;
   line-height: 1.25;
@@ -665,28 +728,8 @@ button.project-cover-button {
 .project-card:has(.project-card-tools[open]) {
   z-index: 30;
 }
-.project-card:has(.project-card-tools[open]) .project-card-hover {
-  opacity: 1;
-  visibility: visible;
-}
-.creator-home .home-shelf-track .project-card-hover {
-  display: flex;
-  justify-content: flex-end;
-  background: none;
-  padding: 6px;
-}
-.creator-home .home-shelf-track .project-card-primary {
-  display: none;
-}
-.creator-home .project-card-tools > summary {
-  width: 28px;
-  height: 28px;
-}
 @media (pointer: coarse) {
   .project-card-tools > .project-card-menu button {
-    min-height: 36px;
+    min-height: 42px;
   }
-}
-.project-card:has(.project-card-tools[open]) .project-card-hover {
-  transition: none;
 }

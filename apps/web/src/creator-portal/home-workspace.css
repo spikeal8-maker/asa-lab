@@ -151,36 +151,6 @@
   outline-offset: 3px;
   border-radius: 9px;
 }
-.home-shelf-track .project-card {
-  box-shadow: none;
-}
-.home-shelf-track .project-card-frame {
-  aspect-ratio: 16 / 10;
-}
-.home-shelf-track .project-card-body {
-  padding: 6px 8px;
-}
-.home-shelf-track .project-card-title {
-  font-size: 14px;
-  margin: 0;
-  line-height: 1.4;
-}
-.home-shelf-track .project-card-time {
-  font-size: 12px;
-  margin: 4px 0 0;
-}
-.home-shelf-track .project-card-footer {
-  display: none;
-}
-.home-shelf-track .project-card-hover {
-  display: none;
-}
-.home-shelf-track .project-card-title a {
-  display: block;
-  min-height: 28px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .home-empty-create {
   display: flex;
   flex-direction: column;
@@ -394,24 +364,12 @@
   .creator-home .home-community-shelf .home-shelf-track {
     grid-auto-columns: clamp(220px, 72%, 280px);
   }
-  .home-shelf-track .project-card-body {
-    padding: 7px 6px;
-  }
-  .home-shelf-track .project-card-title,
   .home-public-card a > strong {
     font-size: 12px;
     line-height: 1.3;
   }
-  .home-shelf-track .project-card-time,
   .home-public-card a > span:not(.home-knowledge-cover) {
     font-size: 11px;
-  }
-  .home-shelf-track .project-card-title a {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    white-space: normal;
-    min-height: 32px;
   }
   .home-module-all {
     min-height: 44px;
@@ -484,29 +442,7 @@
 /* Own project rails keep the full title and copy provenance readable. */
 .creator-home .creator-module-feed .home-shelf-track {
   grid-auto-columns: clamp(220px, 24%, 320px);
-  align-items: stretch;
-}
-.creator-home .creator-module-feed .project-card-body {
-  min-width: 0;
-  height: auto;
-  padding: 10px;
-}
-.creator-home .creator-module-feed .project-card-title,
-.creator-home .creator-module-feed .project-card-title a,
-.creator-home .creator-module-feed .project-card-origin {
-  display: block;
-  min-width: 0;
-  height: auto;
-  max-height: none;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  overflow: visible;
-  text-overflow: clip;
-  -webkit-line-clamp: unset;
-}
-.creator-home .creator-module-feed .project-card-title {
-  font-size: 14px;
-  line-height: 1.4;
+  align-items: start;
 }
 .creator-home .creator-module-feed .home-module-availability {
   margin: 0 0 4px;

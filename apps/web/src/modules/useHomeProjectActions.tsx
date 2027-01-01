@@ -113,6 +113,7 @@ export function useHomeProjectActions(onChanged: () => void, cadEnabled = false)
         <ProjectProperties
           project={properties}
           initialSection={section}
+          onPublicationChanged={onChanged}
           onClose={() => setProperties(null)}
           onSaved={() => {
             setProperties(null);

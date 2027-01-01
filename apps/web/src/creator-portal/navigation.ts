@@ -30,6 +30,7 @@ export type CreatorPortalSection =
 export type ProjectListView = {
   kind: 'my-projects';
   workKind?: 'personal' | 'learning';
+  publications?: true;
   collection?: 'active' | 'completed' | 'learning_archive';
   module?: string;
   search?: string;
@@ -64,6 +65,7 @@ function publicProjectListView(query: string | undefined): PublicProjectListView
 }
 
 function projectListQuery(view: ProjectListView): string {
+  if (view.publications) return 'kind=publications';
   const query = new URLSearchParams();
   if (view.workKind) query.set('kind', view.workKind);
   if (view.collection && view.collection !== 'active') query.set('collection', view.collection);
@@ -79,6 +81,7 @@ function projectListView(query: string | undefined): ProjectListView {
   const params = new URLSearchParams(query);
   const module = params.get('filter');
   const workKind = params.get('kind');
+  if (workKind === 'publications') return { kind: 'my-projects', publications: true };
   const collection = params.get('collection');
   const search = params.get('search')?.slice(0, 255);
   const sort = params.get('sort');

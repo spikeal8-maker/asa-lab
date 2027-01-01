@@ -580,6 +580,8 @@ for (const width of [1440, 1024, 390, 320]) {
       const mine = author.getByRole('dialog', { name: 'Мои публикации', exact: true });
       const entry = mine.getByRole('listitem').filter({ hasText: editedTitle });
       await expect(entry).toContainText('в корзине');
+      await expect(entry.getByTestId('public-project-card-preview')).toBeVisible();
+      await entry.locator('details > summary').click();
       await entry.getByRole('button', { name: 'Изменить карточку' }).click();
       const authorTitle = 'Автор ' + title;
       await saveCard(author, authorTitle);
@@ -588,6 +590,12 @@ for (const width of [1440, 1024, 390, 320]) {
       expect(updatedPublication.title).toBe(authorTitle);
       const updatedImage = updatedPublication.preview.url as string;
       expect(updatedImage).not.toBe(publicImage);
+      await expect(
+        mine
+          .getByTestId('my-publication-card')
+          .filter({ hasText: authorTitle })
+          .getByTestId('public-project-card-preview'),
+      ).toHaveAttribute('src', updatedImage);
 
       // Saving the card also refreshes the author's catalogue. Check the new
       // image before the moderator revokes access to that exact revision.

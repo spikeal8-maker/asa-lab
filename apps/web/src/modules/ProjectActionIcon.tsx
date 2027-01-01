@@ -1,5 +1,7 @@
 export function ProjectActionIcon({ label }: { readonly label: string }) {
   const paths: Record<string, string> = {
+    'Изменить карточку': 'M14 5l5 5M4 20l5-1L21 7l-4-4L5 15z',
+    'Снять с публикации': 'M3 3l18 18M10 5q7-2 12 7l-3 4M6 6l-4 6q6 10 16 6M10 10a3 3 0 0 0 4 4',
     Свойства: 'M5 4h14v16H5zM8 8h8M8 12h8M8 16h5',
     Публикация: 'M12 16V3m-4 4 4-4 4 4M5 13v7h14v-7',
     Дублировать: 'M8 8h12v12H8zM16 8V4H4v12h4',

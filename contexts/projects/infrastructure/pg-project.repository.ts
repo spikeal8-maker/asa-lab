@@ -781,10 +781,19 @@ export class PgProjectRepository implements ProjectRepositoryPort {
     const sortColumn =
       filter.sort === 'title' ? 'p.title COLLATE "C"' : "date_trunc('milliseconds', d.updated_at)";
     const ascending = filter.sort === 'title' || filter.sort === 'oldest';
+    // updateStatus timestamps the draft when it enters the trash. Draft edits
+    // are blocked there. Expire only its list entry, before pagination, so a
+    // frozen publication and the owner's ability to restore by ID survive.
+    const trashWindow =
+      status === 'trashed' && filter.scope !== 'classroom'
+        ? `AND (p.project_scope <> 'personal' OR d.updated_at > now() - interval '168 hours'
+                OR learning_personal_project_is_learning($2, p.id))`
+        : '';
     const tail = (index: number): string =>
       ` AND ($${index}::text IS NULL OR ${models ? "p.module_key IN ('three-d','cad')" : `p.module_key=$${index}`})
         AND ($${index + 2}::text IS NULL OR strpos(lower(p.title), lower($${index + 2})) > 0)
         AND (NOT $${index + 3}::boolean OR p.module_key NOT IN ('chess', 'checkers'))
+        ${trashWindow}
         AND ($${index + 4}::uuid IS NULL OR (${sortColumn}, p.id) ${ascending ? '>' : '<'}
           (${filter.sort === 'title' ? `$${index + 5}::text COLLATE "C"` : `$${index + 5}::timestamptz`}, $${index + 4}::uuid))
         ORDER BY ${sortColumn} ${ascending ? 'ASC' : 'DESC'}, p.id ${ascending ? 'ASC' : 'DESC'} LIMIT $${index + 1}`;

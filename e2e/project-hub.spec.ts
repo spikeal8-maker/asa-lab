@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Project } from '../apps/web/src/api';
 import { collectBrowserFailures } from './browser-failures';
 import { openPortalSection } from './portal-navigation';
 
@@ -115,4 +116,124 @@ test('project hub supports duplicate, archive, trash and restore journeys', asyn
   await page.screenshot({ path: `${EVIDENCE_DIR}/02-project-hub-mobile.png`, fullPage: true });
 
   failures.assertEmpty();
+
+  // The account and lifecycle above use the live API. Keep layout-only fixtures on a separate page.
+  await test.step('mixed cards keep the same preview and action alignment', async () => {
+    const library = await page.context().newPage();
+    try {
+      await checkMixedCards(library, (await response.json()).project);
+    } finally {
+      await library.close();
+    }
+  });
 });
+
+async function checkMixedCards(page: Page, original: Project) {
+  const failures = collectBrowserFailures(page);
+  const longTitle = 'Измерение напряжения ' + 'Сверхдлинноеназвание'.repeat(7);
+  const items: Project[] = [
+    original,
+    { ...original, id: 'published', title: longTitle, isPublished: true },
+    {
+      ...original,
+      id: 'copy',
+      title: 'Копия',
+      copiedFrom: {
+        projectId: original.id,
+        author: 'Александра Константинопольская',
+        title: longTitle,
+        at: original.createdAt,
+      },
+    },
+    {
+      ...original,
+      id: 'assignment',
+      title: 'Лабораторная работа',
+      isLearningWork: true,
+      learningWork: {
+        classroomTitle: '8 Б',
+        courseTitle: 'Электроника',
+        lessonTitle: 'Напряжение',
+        taskTitle: longTitle,
+        workflowState: 'completed',
+        collectionState: 'completed',
+        allowedActions: {
+          open: true,
+          continue: false,
+          submit: false,
+          changeGenericProjectStatus: false,
+          duplicate: false,
+          editProperties: false,
+          moveToLearningArchive: true,
+          restoreFromLearningArchive: false,
+          createPersonalCopy: false,
+          publishOriginal: false,
+        },
+      },
+    },
+  ];
+  await page.route('**/api/projects?*', (route) =>
+    route.fulfill({ json: { items, nextCursor: null } }),
+  );
+  const assignment = {
+    badge: 'excellent',
+    comment: 'Верное решение',
+    updatedAt: original.updatedAt,
+    author: 'Педагог',
+  };
+  await page.route('**/api/projects/feedback', (route) =>
+    route.fulfill({ json: { items: { assignment } } }),
+  );
+  await page.goto('/#/projects');
+  const cards = page.getByTestId('personal-project-grid').locator('.project-card');
+  await expect(cards.locator('.project-card-kind')).toHaveText([
+    'Личный',
+    'Опубликован',
+    'Личный',
+    'Учебная работа',
+  ]);
+  await expect(cards.getByRole('heading', { name: longTitle, exact: true })).toBeVisible();
+  await expect(cards.getByRole('button', { name: 'Отлично' })).toBeVisible();
+  await expect(cards.locator('.project-card-context')).toHaveText([
+    'Копия · Александра Константинопольская',
+    `Задание · ${longTitle}`,
+  ]);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const metrics = await cards.evaluateAll((elements) =>
+      elements.map((card) => {
+        const box = card.getBoundingClientRect();
+        const bounds = (selector: string) => card.querySelector(selector)!.getBoundingClientRect();
+        const frame = bounds('.project-card-frame');
+        const badge = card.querySelector('.project-card-kind')!;
+        return {
+          plain:
+            !badge.querySelector('svg') &&
+            getComputedStyle(badge).backgroundColor === 'rgba(0, 0, 0, 0)',
+          geometry: {
+            width: box.width,
+            height: box.height,
+            frameHeight: frame.height,
+            frameOffset: frame.top - box.top,
+            summaryOffset: bounds('.project-card-summary').top - box.top,
+            actionOffset: bounds('.project-card-primary').top - box.top,
+          },
+        };
+      }),
+    );
+    expect(metrics).toHaveLength(items.length);
+    for (const { plain, geometry } of metrics) {
+      expect(plain).toBe(true);
+      expect(geometry.frameHeight).toBeGreaterThan(32);
+      for (const key of Object.keys(geometry) as (keyof typeof geometry)[]) {
+        expect(
+          Math.abs(geometry[key] - metrics[0]!.geometry[key]),
+          `${key} at ${width}px`,
+        ).toBeLessThan(2);
+      }
+    }
+    await expectNoHorizontalOverflow(page);
+  }
+  failures.assertEmpty();
+}

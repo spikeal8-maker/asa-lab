@@ -256,13 +256,33 @@ export class ProjectsController {
     }
   }
 
-  private async privateClassroomCopies(principalId: string, projectIds: string[]) {
-    if (!this.pool || !projectIds.length) return new Set<string>();
-    const result = await this.pool.query<{ project_id: string }>(
-      'SELECT project_id FROM public.project_private_classroom_copies($1,$2::uuid[])',
-      [principalId, projectIds],
+  private async personalProjectFlags(
+    principalId: string,
+    projectIds: string[],
+    publicationCandidates: string[] = [],
+  ) {
+    const privateCopies = new Set<string>();
+    const published = new Set<string>();
+    if (!this.pool || !projectIds.length) return { privateCopies, published };
+    // gallery_state checks ownership and project_publication_readable, the same
+    // predicate as publicPath, without computing publishing permissions per card.
+    const result = await this.pool.query<{ project_id: string; published: boolean }>(
+      `SELECT project_id, false AS published
+         FROM public.project_private_classroom_copies($1,$2::uuid[])
+       UNION ALL
+       SELECT requested.project_id, true AS published
+         FROM unnest($3::uuid[]) AS requested(project_id)
+        WHERE EXISTS (
+          SELECT 1 FROM public.gallery_state($1,requested.project_id) visible
+           WHERE visible.published
+        )`,
+      [principalId, projectIds, publicationCandidates],
     );
-    return new Set(result.rows.map((row) => row.project_id));
+    for (const row of result.rows) {
+      if (row.published) published.add(row.project_id);
+      else privateCopies.add(row.project_id);
+    }
+    return { privateCopies, published };
   }
 
   private async withPrivateClassroomCopy<T extends { id: string; scope: string }>(
@@ -270,8 +290,8 @@ export class ProjectsController {
     project: T,
   ) {
     if (project.scope !== 'personal') return project;
-    const flagged = await this.privateClassroomCopies(principalId, [project.id]);
-    return flagged.has(project.id) ? { ...project, privateClassroomCopy: true } : project;
+    const { privateCopies } = await this.personalProjectFlags(principalId, [project.id]);
+    return privateCopies.has(project.id) ? { ...project, privateClassroomCopy: true } : project;
   }
 
   @Get()
@@ -423,16 +443,22 @@ export class ProjectsController {
         );
       }
     }
-    const privateCopies = await this.privateClassroomCopies(
+    const personal = result.value.filter((project) => project.scope === 'personal');
+    const { privateCopies, published } = await this.personalProjectFlags(
       context.principalId,
-      result.value.filter((project) => project.scope === 'personal').map((project) => project.id),
+      personal.map((project) => project.id),
+      // The public version can outlive a move to trash. Archiving hides it.
+      personal
+        .filter((project) => !project.isLearningWork && project.status !== 'archived')
+        .map((project) => project.id),
     );
     return {
-      items: items.map((item, index) =>
-        privateCopies.has(result.value[index]!.id)
-          ? Object.assign({}, item, { privateClassroomCopy: true })
-          : item,
-      ),
+      items: items.map((item, index) => {
+        const id = result.value[index]!.id;
+        if (privateCopies.has(id)) return Object.assign({}, item, { privateClassroomCopy: true });
+        if (published.has(id)) return Object.assign({}, item, { isPublished: true });
+        return item;
+      }),
       ...(limit === undefined
         ? {}
         : {

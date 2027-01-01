@@ -9,7 +9,10 @@ import { creatorViewToHref, type ProjectListView } from '../creator-portal/navig
 import { call } from '../api-call';
 import { newClientId } from '../client-id';
 import { ProjectCard } from '../modules/ProjectCard';
-import { MyPublications } from '../projects-public/MyPublications';
+import { ProjectModuleIcon } from '../modules/ProjectModuleIcon';
+import { ProjectLibraryIcon } from '../modules/ProjectLibraryIcon';
+import { ProjectListEnd } from '../modules/ProjectListEnd';
+import { MyPublicationList } from '../projects-public/MyPublications';
 import { ProjectProperties } from '../components/ProjectProperties';
 import { ProjectHistoryDialog } from '../components/ProjectHistoryDialog';
 import { CollectPicker } from '../components/CollectPicker';
@@ -76,58 +79,148 @@ function FeedbackNote({
   );
 }
 
-function formatDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('ru-RU', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  }).format(date);
-}
-
-/** Where a project can be instead of in the workshop. */
-const STATUS_PLACES: ReadonlyArray<{ value: ProjectStatus; label: string }> = [
-  { value: 'archived', label: 'Архив' },
-  { value: 'trashed', label: 'Корзина' },
-];
-
-const LEARNING_STATES: Readonly<
-  Record<NonNullable<Project['learningWork']>['workflowState'], string>
-> = {
-  not_applicable: 'Состояние недоступно',
-  not_started: 'В работе',
-  in_progress: 'В работе',
-  submitted: 'Сдано, ждёт проверки',
-  waiting_review: 'Сдано, ждёт проверки',
-  changes_requested: 'Требуется доработка',
-  completed: 'Выполнено',
-  invalidated: 'Участие завершено',
-  unavailable: 'Состояние недоступно',
-};
-
-export function MyProjectsPage({
-  onOpenProject,
-  view,
-  onView,
-}: {
+type LibraryProps = {
   onOpenProject: (projectId: string, moduleKey: string) => void;
   view: ProjectListView;
   onView: (view: ProjectListView) => void;
+};
+
+const pageSize = 40;
+const sorts: Record<SortMode, string> = {
+  recent: 'Сначала новые',
+  oldest: 'Сначала старые',
+  title: 'По названию',
+};
+
+const categories = [
+  ['all', 'Все'],
+  ['personal', 'Личные'],
+  ['learning', 'Учебные'],
+  ['publications', 'Мои публикации'],
+] as const;
+
+export function MyProjectsPage(props: LibraryProps): JSX.Element {
+  const { view, onView } = props;
+  const { contextKey } = useQuickProjectCreation();
+  const [query, setQuery] = useState(view.search ?? '');
+  const current = view.publications ? 'publications' : (view.workKind ?? 'all');
+  const layoutKey = 'asa-project-scroll:layout:' + contextKey;
+  const [layout, setLayout] = useState<LayoutMode>(() => {
+    try {
+      return sessionStorage.getItem(layoutKey) === 'list' ? 'list' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
+  function chooseLayout(mode: LayoutMode) {
+    setLayout(mode);
+    try {
+      sessionStorage.setItem(layoutKey, mode);
+    } catch {
+      // The current view still works when storage is disabled.
+    }
+  }
+  useEffect(() => setQuery(view.search ?? ''), [view.search, contextKey]);
+
+  function selectCategory(value: (typeof categories)[number][0]) {
+    if (value === 'publications') {
+      onView({ kind: 'my-projects', publications: true });
+      return;
+    }
+    const { module, search, sort } = view;
+    onView({
+      kind: 'my-projects',
+      ...(module ? { module } : {}),
+      ...(search ? { search } : {}),
+      ...(sort ? { sort } : {}),
+      ...(value === 'all' ? {} : { workKind: value }),
+    });
+  }
+
+  function search(text: string) {
+    const { search: _search, cursor: _cursor, ...rest } = view;
+    void _search;
+    void _cursor;
+    setQuery(text.trim());
+    onView({ ...rest, ...(text.trim() ? { search: text.trim() } : {}) });
+  }
+
+  return (
+    <main className="portal-content project-hub" id="main-content" tabIndex={-1}>
+      <header className="project-hub-heading">
+        <h1>Мои проекты</h1>
+        <div className="project-work-kind-tabs" role="group" aria-label="Тип работы">
+          {categories.map(([value, label]) => (
+            <button
+              type="button"
+              key={value}
+              aria-pressed={value === current}
+              onClick={() => selectCategory(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="project-hub-heading-tools">
+          {!view.publications && (
+            <form
+              className="project-search-form"
+              role="search"
+              onSubmit={(event) => {
+                event.preventDefault();
+                search(query);
+              }}
+            >
+              <button type="submit" aria-label="Найти" title="Найти">
+                <ProjectLibraryIcon name="search" />
+              </button>
+              <input
+                type="search"
+                maxLength={255}
+                aria-label="Поиск проектов"
+                placeholder="Поиск проектов"
+                value={query}
+                onChange={(event) => {
+                  const text = event.target.value;
+                  if (!text && view.search) search('');
+                  else setQuery(text);
+                }}
+              />
+              {query && (
+                <button type="button" aria-label="Очистить поиск" onClick={() => search('')}>
+                  <ProjectLibraryIcon name="clear" size={16} />
+                </button>
+              )}
+            </form>
+          )}
+          <QuickCreateMenu />
+        </div>
+      </header>
+
+      {view.publications ? (
+        <MyPublicationList key={contextKey} />
+      ) : (
+        <ProjectLibrary key={contextKey} {...props} layout={layout} setLayout={chooseLayout} />
+      )}
+    </main>
+  );
+}
+
+function ProjectLibrary({
+  view,
+  onView,
+  onOpenProject,
+  layout,
+  setLayout,
+}: LibraryProps & {
+  layout: LayoutMode;
+  setLayout: (layout: LayoutMode) => void;
 }): JSX.Element {
   const [items, setItems] = useState<Project[] | null>(null);
   const { modules, cadEnabled } = useQuickProjectCreation();
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [query, setQuery] = useState(view.search ?? '');
   const { module: selectedModule, search, sort, status, cursor, workKind, collection } = view;
-  const setWorkKind = (value: 'all' | 'personal' | 'learning'): void => {
-    const { workKind: _workKind, status: _status, collection: _collection, ...rest } = firstPage;
-    void _workKind;
-    void _status;
-    void _collection;
-    onView({ ...rest, ...(value === 'all' ? {} : { workKind: value }) });
-  };
   const moduleFilter = selectedModule ?? 'all';
   const [originals, showOriginals] = useState(false);
   useEffect(() => {
@@ -167,7 +260,6 @@ export function MyProjectsPage({
   const sequence = useRef(0);
   const mounted = useRef(true);
   const duplicateKeys = useRef(new Map<string, string>());
-  const [layout, setLayout] = useState<LayoutMode>('grid');
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   // What a teacher said, keyed by project. Empty for anyone with no teacher.
   const [feedback, setFeedback] = useState<Readonly<Record<string, ProjectFeedback>>>({});
@@ -180,46 +272,121 @@ export function MyProjectsPage({
   const [history, setHistory] = useState<Project | null>(null);
   const [collecting, setCollecting] = useState<Project | null>(null);
 
-  const load = useCallback(async () => {
-    const current = ++sequence.current;
-    setError(null);
-    void api.myProjectFeedback().then((result) => {
-      if (current === sequence.current && mounted.current && result.ok)
-        setFeedback(result.data.items);
-    });
-    const projectsResult = await api.listProjects({
-      scope: 'personal',
-      kind: workKind ?? 'all',
-      ...(workKind === 'learning' ? { collection: collection ?? 'active' } : {}),
-      status: status ?? 'active',
-      limit: 40,
-      ...(listModule ? { module: listModule } : {}),
-      ...(search ? { search } : {}),
-      ...(sort ? { sort } : {}),
-      ...(cursor ? { cursor } : {}),
-    });
-    if (current !== sequence.current || !mounted.current) return;
-    if (!projectsResult.ok) {
-      setError(
-        projectsResult.status === 0 ? 'Сервер недоступен.' : 'Не удалось загрузить проекты.',
-      );
-      return;
-    }
-    setItems(projectsResult.data.items);
-    setNextCursor(projectsResult.data.nextCursor ?? null);
-  }, [listModule, search, sort, status, cursor, workKind, collection]);
+  const [moreError, setMoreError] = useState('');
+  const [appending, setAppending] = useState(false);
+  const pending = useRef(false);
+  const seen = useRef(new Set<string>());
+  const moved = useRef(new Set<string>());
+
+  const load = useCallback(
+    async (after?: string, keep = 0) => {
+      if (after && (pending.current || seen.current.has(after))) return;
+      const current = after ? sequence.current : ++sequence.current;
+      pending.current = true;
+      setMoreError('');
+      setAppending(!!after);
+      if (!after) {
+        seen.current.clear();
+        moved.current.clear();
+        if (cursor) seen.current.add(cursor);
+        setError(null);
+        setNextCursor(null);
+        void api.myProjectFeedback().then((result) => {
+          if (current === sequence.current && mounted.current && result.ok)
+            setFeedback(result.data.items);
+        });
+      }
+      let pageCursor = after ?? cursor;
+      try {
+        // Refresh edits in place, keeping the already visible part of a long list.
+        const rows = new Map<string, Project>();
+        let next: string | null = null;
+        let pagesRead = 0;
+        do {
+          const result = await api.listProjects({
+            scope: 'personal',
+            kind: workKind ?? 'all',
+            ...(workKind === 'learning' ? { collection: collection ?? 'active' } : {}),
+            status: status ?? 'active',
+            limit: pageSize,
+            ...(listModule ? { module: listModule } : {}),
+            ...(search ? { search } : {}),
+            ...(sort ? { sort } : {}),
+            ...(pageCursor ? { cursor: pageCursor } : {}),
+          });
+          if (current !== sequence.current || !mounted.current) return;
+          if (!result.ok) {
+            if (result.status === 401 || result.status === 403) {
+              setItems(null);
+              setNextCursor(null);
+              setError('Нет доступа к проектам.');
+            } else if (after) setMoreError('Не удалось загрузить ещё проекты.');
+            else
+              setError(
+                result.status === 0 ? 'Сервер недоступен.' : 'Не удалось загрузить проекты.',
+              );
+            return;
+          }
+          if (pageCursor) seen.current.add(pageCursor);
+          for (const item of result.data.items) {
+            if (!moved.current.has(item.id)) rows.set(item.id, item);
+          }
+          const candidate = result.data.nextCursor;
+          next =
+            candidate && result.data.items.length && !seen.current.has(candidate)
+              ? candidate
+              : null;
+          pageCursor = next ?? undefined;
+          pagesRead += 1;
+        } while (next && pagesRead * pageSize < keep);
+        setItems((previous) => {
+          if (!after) return [...rows.values()];
+          const byId = new Map((previous ?? []).map((item) => [item.id, item]));
+          for (const item of rows.values()) byId.set(item.id, item);
+          return [...byId.values()];
+        });
+        setNextCursor(next);
+      } catch {
+        if (current === sequence.current && mounted.current) {
+          if (after) setMoreError('Не удалось загрузить ещё проекты.');
+          else setError('Сервер недоступен.');
+        }
+      } finally {
+        if (current === sequence.current && mounted.current) {
+          pending.current = false;
+          setAppending(false);
+        }
+      }
+    },
+    [listModule, search, sort, status, cursor, workKind, collection],
+  );
+  const loadMore = useCallback(() => {
+    if (nextCursor) void load(nextCursor);
+  }, [nextCursor, load]);
 
   useEffect(() => {
     mounted.current = true;
     setItems(null);
-    setNextCursor(null);
+    setFeedback({});
+    setShareNotice(null);
+    setActionError(null);
     void load();
     return () => {
       sequence.current++;
       mounted.current = false;
     };
   }, [load]);
-  useEffect(() => setQuery(search ?? ''), [search]);
+
+  // A mutation can finish after the user has switched filters.
+  const refresh = useRef(() => load());
+  useEffect(() => {
+    refresh.current = () => load(undefined, items?.length ?? 0);
+  }, [load, items]);
+
+  function removeMovedProject(id: string) {
+    moved.current.add(id);
+    setItems((previous) => previous?.filter((item) => item.id !== id) ?? null);
+  }
 
   const modulesByKey = useMemo(
     () => new Map((modules ?? []).map((module) => [module.moduleKey, module])),
@@ -243,16 +410,24 @@ export function MyProjectsPage({
   );
 
   const visibleItems = items ?? [];
-  const rememberScroll = useProjectScroll(items !== null);
+  const rememberScroll = useProjectScroll(
+    items !== null && !appending,
+    nextCursor && !moreError ? loadMore : undefined,
+  );
 
   async function changeStatus(project: Project, status: ProjectStatus): Promise<void> {
     setActionBusy(project.id);
     setActionError(null);
+    const started = sequence.current;
     const result = await api.changeProjectStatus(project.id, status);
     if (!mounted.current) return;
     setActionBusy(null);
     if (!result.ok) {
       setActionError(result.error.message || 'Не удалось изменить состояние проекта.');
+      return;
+    }
+    if (started !== sequence.current) {
+      await refresh.current();
       return;
     }
     if (
@@ -262,10 +437,12 @@ export function MyProjectsPage({
       !project.privateClassroomCopy
     ) {
       setShareNotice(
-        'Личный проект в корзине. Если работа была опубликована, она осталась в каталоге. Снять её можно в разделе «Мои публикации».',
+        project.isPublished
+          ? 'Проект перенесён в корзину на 7 дней. Публикация осталась в каталоге. Управлять ею можно в разделе «Мои публикации».'
+          : 'Проект перенесён в корзину на 7 дней.',
       );
     }
-    await load();
+    removeMovedProject(project.id);
   }
 
   async function changeLearningCollection(
@@ -274,6 +451,7 @@ export function MyProjectsPage({
   ): Promise<void> {
     setActionBusy(project.id);
     setActionError(null);
+    const started = sequence.current;
     const result = await api.changeLearningCollection(project.id, state);
     if (!mounted.current) return;
     setActionBusy(null);
@@ -281,7 +459,8 @@ export function MyProjectsPage({
       setActionError(result.error.message || 'Не удалось изменить учебный архив.');
       return;
     }
-    await load();
+    if (started !== sequence.current) await refresh.current();
+    else removeMovedProject(project.id);
   }
 
   async function duplicate(project: Project): Promise<void> {
@@ -298,179 +477,132 @@ export function MyProjectsPage({
       return;
     }
     duplicateKeys.current.delete(project.id);
-    await load();
+    await refresh.current();
   }
 
   return (
-    <main className="portal-content project-hub" id="main-content" tabIndex={-1}>
-      <section className="portal-hero project-hub-heading">
-        <div>
-          <h1>Мои проекты</h1>
-          {workKind !== 'learning' ? <MyPublications onUpdated={() => void load()} /> : null}
-        </div>
-        <div className="project-hub-heading-tools">
-          <form
-            className="project-search-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const { search: _search, ...rest } = firstPage;
-              void _search;
-              onView({ ...rest, ...(query.trim() ? { search: query.trim() } : {}) });
-            }}
-          >
-            <label className="project-search">
-              <span className="sr-only">Поиск проектов</span>
-              <input
-                type="search"
-                maxLength={255}
-                placeholder="Поиск"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </label>
-            <button type="submit" className="btn-secondary">
-              Найти
-            </button>
-          </form>
-          <QuickCreateMenu />
-        </div>
-      </section>
-
-      <div className="project-work-kind-tabs asa-system-tabs" role="group" aria-label="Тип работы">
-        {(
-          [
-            ['all', 'Все'],
-            ['personal', 'Личные'],
-            ['learning', 'Учебные'],
-          ] as const
-        ).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={(workKind ?? 'all') === value}
-            className={(workKind ?? 'all') === value ? 'active' : undefined}
-            onClick={() => setWorkKind(value)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {workKind === 'learning' ? (
-        <div
-          className="project-learning-collection-tabs asa-system-tabs"
-          role="group"
-          aria-label="Учебные работы"
-        >
-          {(
-            [
-              ['active', 'Активные'],
-              ['completed', 'Выполненные'],
-              ['learning_archive', 'Архив'],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={learningCollection === value}
-              className={learningCollection === value ? 'active' : undefined}
-              onClick={() => setLearningCollection(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-
-      {/*
-        The first choice a person makes here is which kind of work they are
-        looking for, so the environments lead. Archive and trash are places a
-        project ends up rather than kinds of project, and they sit apart on the
-        right with the controls that change how the same set is displayed.
-      */}
+    <>
       <section className="project-toolbar" aria-label="Фильтры проектов">
-        <div
-          className="project-kind-tabs asa-system-tabs"
-          role="tablist"
-          aria-label="Среда проекта"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={moduleFilter === 'all'}
-            className={moduleFilter === 'all' ? 'active' : undefined}
-            onClick={() => setModuleFilter('all')}
-          >
-            Все
-          </button>
-          {filterModules.map((module) => (
+        <div className="project-kind-tabs" role="tablist" aria-label="Среда проекта">
+          {[
+            { moduleKey: 'all', displayName: 'Все' },
+            ...filterModules,
+            ...(cadEnabled && (originals || moduleFilter === 'model-originals')
+              ? [{ moduleKey: 'model-originals', displayName: 'Исходные 3D-модели' }]
+              : []),
+          ].map(({ moduleKey, displayName }) => (
             <button
               type="button"
               role="tab"
-              key={module.moduleKey}
-              aria-selected={moduleFilter === module.moduleKey}
-              className={moduleFilter === module.moduleKey ? 'active' : undefined}
-              onClick={() => setModuleFilter(module.moduleKey)}
+              key={moduleKey}
+              aria-selected={moduleFilter === moduleKey}
+              aria-label={displayName}
+              onClick={() => setModuleFilter(moduleKey)}
             >
-              {module.displayName}
+              <ProjectModuleIcon
+                moduleKey={moduleKey === 'model-originals' ? 'three-d' : moduleKey}
+                size={22}
+              />
+              <span className="project-module-name">{displayName}</span>
+              <span className="project-module-short" aria-hidden="true">
+                {moduleKey === 'three-d'
+                  ? '3D'
+                  : moduleKey === 'robotics'
+                    ? 'Роботы'
+                    : moduleKey === 'model-originals'
+                      ? 'Исходники'
+                      : displayName}
+              </span>
             </button>
           ))}
-          {cadEnabled && (originals || moduleFilter === 'model-originals') && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={moduleFilter === 'model-originals'}
-              className={moduleFilter === 'model-originals' ? 'active' : undefined}
-              onClick={() => setModuleFilter('model-originals')}
-            >
-              Исходные 3D-модели
-            </button>
-          )}
         </div>
 
         <div className="project-toolbar-tools">
-          {(workKind === 'learning' ? [] : STATUS_PLACES).map((place) => (
-            <button
-              type="button"
-              key={place.value}
-              className={`project-place${statusFilter === place.value ? ' active' : ''}`}
-              aria-pressed={statusFilter === place.value}
-              onClick={() => setStatusFilter(statusFilter === place.value ? 'active' : place.value)}
-            >
-              {place.label}
-            </button>
-          ))}
-          <label>
-            <span className="sr-only">Сортировка проектов</span>
-            <select
-              value={sortMode}
-              onChange={(event) => setSortMode(event.target.value as SortMode)}
-            >
-              <option value="recent">Отредактировано</option>
-              <option value="oldest">Сначала старые</option>
-              <option value="title">По названию</option>
-            </select>
-          </label>
-          <div className="project-layout-toggle" aria-label="Вид проектов">
-            <button
-              type="button"
-              className={layout === 'grid' ? 'active' : undefined}
-              aria-label="Сетка"
-              onClick={() => setLayout('grid')}
-            >
-              ▦
-            </button>
-            <button
-              type="button"
-              className={layout === 'list' ? 'active' : undefined}
-              aria-label="Список"
-              onClick={() => setLayout('list')}
-            >
-              ☷
-            </button>
+          {workKind === 'learning' ? (
+            <div className="project-places" role="group" aria-label="Учебные работы">
+              {(
+                [
+                  ['active', 'Активные', 'folder'],
+                  ['completed', 'Выполненные', 'completed'],
+                  ['learning_archive', 'Архив', 'archive'],
+                ] as const
+              ).map(([value, label, icon]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={learningCollection === value}
+                  onClick={() => setLearningCollection(value)}
+                >
+                  <ProjectLibraryIcon name={icon} size={16} />
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="project-places" role="group" aria-label="Расположение проектов">
+              {(
+                [
+                  ['active', 'Активные', 'folder'],
+                  ['archived', 'Архив', 'archive'],
+                  ['trashed', 'Корзина', 'trash'],
+                ] as const
+              ).map(([value, label, icon]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={statusFilter === value}
+                  onClick={() => setStatusFilter(statusFilter === value ? 'active' : value)}
+                >
+                  <ProjectLibraryIcon name={icon} size={16} />
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="project-display-tools">
+            <label className="project-sort">
+              <ProjectLibraryIcon name="sort" />
+              <select
+                aria-label="Сортировка проектов"
+                data-sort={sortMode}
+                title={sorts[sortMode]}
+                value={sortMode}
+                onChange={(event) => setSortMode(event.target.value as SortMode)}
+              >
+                {Object.entries(sorts).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="project-layout-toggle" role="group" aria-label="Вид проектов">
+              {(
+                [
+                  ['grid', 'Сетка'],
+                  ['list', 'Список'],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  type="button"
+                  key={mode}
+                  aria-pressed={layout === mode}
+                  aria-label={label}
+                  title={label}
+                  onClick={() => setLayout(mode)}
+                >
+                  <ProjectLibraryIcon name={mode} />
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </section>
+      {statusFilter === 'trashed' && (
+        <p className="project-trash-notice">
+          Проекты остаются в корзине 7 дней. Публикации сохраняются в каталоге.
+        </p>
+      )}
 
       {shareNotice ? (
         <p className="notice-success" role="status">
@@ -499,13 +631,13 @@ export function MyProjectsPage({
         </div>
       ) : null}
 
-      {items?.length === 0 ? (
+      {items?.length === 0 && !error ? (
         <section className="portal-empty project-empty">
           <span className="portal-empty-icon" aria-hidden="true">
             +
           </span>
           <h2>
-            {search || cursor
+            {search || cursor || selectedModule
               ? 'Ничего не найдено'
               : workKind === 'learning'
                 ? learningCollection === 'learning_archive'
@@ -520,24 +652,32 @@ export function MyProjectsPage({
                     : 'Корзина пуста'}
           </h2>
           <p>
-            {search || cursor
-              ? 'Измените поиск или вернитесь к началу списка.'
+            {search || cursor || selectedModule
+              ? 'Попробуйте другой запрос или выберите другую среду.'
               : workKind === 'learning'
                 ? learningCollection === 'learning_archive'
                   ? 'Завершённые работы можно убрать сюда из активного списка.'
                   : 'Здесь появятся задания из вашего обучения.'
                 : statusFilter === 'active'
                   ? 'Выберите учебную среду. Класс для личной работы не требуется.'
-                  : 'Здесь появятся проекты после соответствующего действия.'}
+                  : statusFilter === 'archived'
+                    ? 'Сюда можно перенести проекты, с которыми вы пока не работаете.'
+                    : 'Здесь можно восстановить недавно удалённые проекты.'}
           </p>
-          {statusFilter === 'active' && workKind !== 'learning' ? <QuickCreateMenu /> : null}
-        </section>
-      ) : null}
-
-      {items && items.length > 0 && visibleItems.length === 0 ? (
-        <section className="portal-empty project-empty">
-          <h2>Ничего не найдено</h2>
-          <p>Измените поисковый запрос или фильтр среды.</p>
+          {search || selectedModule || cursor ? (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                const { module: _module, search: _search, ...rest } = firstPage;
+                void _module;
+                void _search;
+                onView(rest);
+              }}
+            >
+              Сбросить фильтры
+            </button>
+          ) : null}
         </section>
       ) : null}
 
@@ -555,15 +695,6 @@ export function MyProjectsPage({
             const active = statusFilter === 'active';
             const learning = project.isLearningWork === true;
             const actions = project.learningWork?.allowedActions;
-            const canContinue = !learning || actions?.continue === true;
-            const learningDetail = project.learningWork
-              ? [
-                  project.learningWork.courseTitle ?? project.learningWork.classroomTitle,
-                  project.learningWork.lessonTitle,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-              : undefined;
             // A teacher's verdict belongs on the learner's own card. Until now
             // it lived only on the teacher's copy: a mark nobody reads.
             const response = feedback[project.id];
@@ -571,20 +702,8 @@ export function MyProjectsPage({
             return (
               <ProjectCard
                 key={project.id}
-                {...(learning ? { className: 'is-learning' } : {})}
                 project={project}
                 module={module}
-                timeLabel={`Изменён ${formatDate(project.updatedAt)}`}
-                showLearningBadge={project.isLearningWork === true}
-                {...(learningDetail ? { learningDetail } : {})}
-                {...(learning && project.learningWork
-                  ? {
-                      learningStateLabel:
-                        project.learningWork.collectionState === 'learning_archive'
-                          ? 'В учебном архиве'
-                          : LEARNING_STATES[project.learningWork.workflowState],
-                    }
-                  : {})}
                 {...(learning && actions?.moveToLearningArchive
                   ? {
                       learningCollectionAction: {
@@ -603,11 +722,7 @@ export function MyProjectsPage({
                       }
                     : {})}
                 footerLabel={
-                  response
-                    ? (FEEDBACK_LABELS[response.badge ?? ''] ?? 'Есть отклик педагога')
-                    : learning
-                      ? 'Приватный'
-                      : 'Личный проект'
+                  response ? (FEEDBACK_LABELS[response.badge ?? ''] ?? 'Есть отклик педагога') : ''
                 }
                 {...(tone ? { footerTone: tone } : {})}
                 {...(response
@@ -618,11 +733,9 @@ export function MyProjectsPage({
                       },
                     }
                   : {})}
-                {...(active
+                {...(active || learning
                   ? {
-                      ...(learning
-                        ? { primaryLabel: canContinue ? 'Продолжить' : 'Посмотреть' }
-                        : {}),
+                      ...(!active ? { primaryLabel: 'Посмотреть' } : {}),
                       open: {
                         href: editorHref,
                         onNavigate: () => {
@@ -631,24 +744,13 @@ export function MyProjectsPage({
                         },
                       },
                     }
-                  : learning
-                    ? {
-                        primaryLabel: 'Посмотреть',
-                        open: {
-                          href: editorHref,
-                          onNavigate: () => {
-                            rememberScroll();
-                            onOpenProject(project.id, project.moduleKey);
-                          },
-                        },
-                      }
-                    : {
-                        primaryAction: {
-                          label: 'Восстановить',
-                          disabled: busy,
-                          onSelect: () => void changeStatus(project, 'active'),
-                        },
-                      })}
+                  : {
+                      primaryAction: {
+                        label: 'Восстановить',
+                        disabled: busy,
+                        onSelect: () => void changeStatus(project, 'active'),
+                      },
+                    })}
                 menuItems={
                   active
                     ? [
@@ -743,34 +845,38 @@ export function MyProjectsPage({
         </ul>
       ) : null}
 
-      {cursor || nextCursor ? (
+      {nextCursor && (
+        <ProjectListEnd key={nextCursor} loading={appending} error={moreError} onNext={loadMore} />
+      )}
+      {cursor && (
         <nav className="project-pagination" aria-label="Страницы проектов">
-          {cursor ? (
-            <button type="button" className="btn-secondary" onClick={() => onView(firstPage)}>
-              В начало списка
-            </button>
-          ) : null}
-          {nextCursor ? (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => onView({ ...view, cursor: nextCursor })}
-            >
-              Следующие проекты
-            </button>
-          ) : null}
+          <button type="button" className="btn-secondary" onClick={() => onView(firstPage)}>
+            В начало списка
+          </button>
         </nav>
-      ) : null}
+      )}
 
       {properties ? (
         <ProjectProperties
           project={properties}
           initialSection={propertiesSection}
+          onPublicationChanged={(published) => {
+            setItems(
+              (current) =>
+                current?.map((row) => {
+                  if (row.id !== properties.id) return row;
+                  const next = { ...row };
+                  if (published) next.isPublished = true;
+                  else delete next.isPublished;
+                  return next;
+                }) ?? null,
+            );
+          }}
           onClose={() => setProperties(null)}
           onSaved={async () => {
             setProperties(null);
             setShareNotice('Свойства сохранены.');
-            await load();
+            await refresh.current();
           }}
         />
       ) : null}
@@ -779,7 +885,7 @@ export function MyProjectsPage({
           projectId={history.id}
           title={history.title}
           canSaveVersion={history.moduleKey === 'cad' && !history.isLearningWork}
-          onRestored={() => void load()}
+          onRestored={() => void refresh.current()}
           onClose={() => setHistory(null)}
         />
       ) : null}
@@ -797,6 +903,6 @@ export function MyProjectsPage({
           onClose={() => setReading(null)}
         />
       ) : null}
-    </main>
+    </>
   );
 }
