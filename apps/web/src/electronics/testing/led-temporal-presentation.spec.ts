@@ -355,6 +355,37 @@ describe('one early elapsed optical phase', () => {
     return presenter;
   }
 
+  it('skips native demand only for an acknowledged endpoint of the same history', () => {
+    const presenter = new LedTemporalPresentation();
+    const initial = accepted(0, 0, [point(0, 0)]);
+    const lit = accepted(0, 1000, [point(0, 0), point(2, 70), point(1000, 70)]);
+    presenter.accept(solved(initial), initial, 0);
+    const dark = presenter.prepareInitialFrame()!;
+    expect(presenter.nextNativeAssetFrameAt(100)?.brightness.get('led')).toBe(0);
+    expect(presenter.acknowledgeFrame(dark, 200, true)).toBe(true);
+    expect(presenter.nextNativeAssetFrameAt(300)).toBeNull();
+    presenter.accept(solved(lit), lit, 1000);
+    expect(presenter.nextNativeAssetFrameAt(1000)?.brightness.get('led')).toBe(70);
+    const high = presenter.prepareFrame(1200)!;
+    expect(presenter.acknowledgeFrame(high, 1300, true)).toBe(true);
+    expect(presenter.nextNativeAssetFrameAt(1400)).toBeNull();
+    expect(presenter.presentedMicroseconds).toBe(1000);
+    presenter.reset();
+    presenter.accept(solved(initial), initial, 2000);
+    expect(presenter.nextNativeAssetFrameAt(2200)?.brightness.get('led')).toBe(0);
+  });
+
+  it('does not suppress the next native request when a new window arrives before ACK', () => {
+    const presenter = new LedTemporalPresentation();
+    const initial = accepted(0, 0, [point(0, 0)]);
+    presenter.accept(solved(initial), initial, 0);
+    const pending = presenter.prepareInitialFrame()!;
+    const lit = accepted(0, 1000, [point(0, 0), point(2, 70), point(1000, 70)]);
+    presenter.accept(solved(lit), lit, 1100);
+    expect(presenter.acknowledgeFrame(pending, 1200, true)).toBe(true);
+    expect(presenter.nextNativeAssetFrameAt(1300)?.brightness.get('led')).toBe(70);
+  });
+
   it('keeps two shortened 30 ms phases from compressing a full cycle', () => {
     const presenter = withDarkFrame();
     const push = (from: number, to: number, level: number) => {
