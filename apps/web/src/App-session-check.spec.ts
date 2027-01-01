@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, Fragment, type ReactNode } from 'react';
+import { act, createElement, Fragment, StrictMode, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -108,6 +108,41 @@ afterEach(async () => {
 });
 
 describe('App checking transitions retain their replacement identity request', () => {
+  it('does not race a MAX launch with /me or a second exchange under StrictMode', async () => {
+    window.history.replaceState(null, '', '/max-login#WebAppData=legacy');
+    const next = deferred<Response>();
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async (path) =>
+        path === '/api/auth/max/session' ? next.promise : new Response(null, { status: 503 }),
+      );
+    vi.stubGlobal('fetch', transport);
+    await act(async () => root.render(createElement(StrictMode, null, createElement(App))));
+    await flush();
+    expect(transport).not.toHaveBeenCalled();
+    const scripts = document.querySelectorAll('script[src="https://st.max.ru/js/max-web-app.js"]');
+    expect(scripts).toHaveLength(1);
+    vi.stubGlobal('WebApp', { initData: 'bridge' });
+    await act(async () => {
+      scripts[0]!.dispatchEvent(new Event('load'));
+    });
+    await flush();
+    expect(transport.mock.calls.map(([path]) => path)).toEqual(['/api/auth/max/session']);
+    expect(transport.mock.calls[0]![1]?.body).toBe(JSON.stringify({ initData: 'bridge' }));
+    expect(container.querySelector('.app-boot-shell')).not.toBeNull();
+    next.resolve(
+      Response.json(
+        { error: { code: 'max_init_data_expired', message: 'expired' } },
+        { status: 401 },
+      ),
+    );
+    await flush();
+    expect(transport.mock.calls.map(([path]) => path)).toEqual([
+      '/api/auth/max/session',
+      '/api/auth/me',
+    ]);
+  });
+
   it('lets the error-screen retry leave checking after a fresh deferred /me', async () => {
     const next = deferred<Response>();
     const signals: AbortSignal[] = [];
@@ -249,6 +284,11 @@ describe('auth destinations load on navigation with a usable delivery boundary',
     const transport = anonymousTransport();
     window.history.replaceState(null, '', '/max-login');
     await act(async () => root.render(createElement(App)));
+    await act(async () => {
+      document
+        .querySelector('script[src="https://st.max.ru/js/max-web-app.js"]')!
+        .dispatchEvent(new Event('error'));
+    });
     await flush();
     await act(async () => authChunks.login.reject(new Error('Fixture login chunk unavailable')));
     await flush();

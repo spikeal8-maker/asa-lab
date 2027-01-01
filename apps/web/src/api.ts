@@ -2249,9 +2249,10 @@ export const api = {
   dismissMaxPrompt: () =>
     call<{ dismissedUntil: string | null }>('/api/auth/max/prompt/dismiss', { method: 'POST' }),
   unlinkMax: () => call<{ unlinked: boolean }>('/api/auth/max/unlink', { method: 'POST' }),
-  maxSession: (initData: string) =>
+  maxSession: (initData: string, signal?: AbortSignal) =>
     call<SessionPayload>('/api/auth/max/session', {
       method: 'POST',
+      ...(signal ? { signal } : {}),
       body: JSON.stringify({ initData }),
     }),
   startMaxPairing: (purpose: 'login' | 'link' = 'login') =>
