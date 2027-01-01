@@ -76,11 +76,11 @@ function blink(delay: number) {
       session.dispose();
     }
   }
-  function frame(start: number, end: number, idleUntil?: number) {
+  function frame(start: number, end: number, idleUntil?: number, visible = end) {
     const next = presenter.prepareFrame(start, idleUntil, true);
     if (next) expect(presenter.acknowledgeFrame(next, start)).toBe(true);
     presenter.finishOpticalFrame(end);
-    presenter.confirmVisiblePulse(presenter.displayedFrame!, end);
+    presenter.confirmVisiblePulse(presenter.displayedFrame!, visible);
     const lit = presenter.sample().get('led')! > 0;
     expect(presenter.arduinoLStates().get('uno')).toBe(lit);
     return lit;
@@ -174,6 +174,129 @@ it.each([28, 30])(
     expect(frame(next + 19_900, next + 21_000)).toBe(true);
     expect(presenter.presentedMicroseconds).toBe(next + 7);
     expect(presenter.reanchorCount).toBe(0);
+  },
+);
+
+it.each(['retry', 'next-frame', 'cancel', 'no-idle'] as const)(
+  'uses the witnessed start of a long phase for the post-paint retry (%s)',
+  (mode) => {
+    const idle = mode !== 'no-idle';
+    const { presenter, accept, frame } = blink(150);
+    accept(2, 2500);
+    expect(frame(14_200, 15_400)).toBe(true);
+    function hold(from: number, until: number) {
+      for (let t = from; t < until; t += 20_000) {
+        accept(t - 1200, t - 500);
+        frame(t, t + 300);
+      }
+    }
+    hold(30_000, 150_000);
+    accept(150_004, 152_500);
+    expect(frame(174_000, 179_600)).toBe(false);
+    // The following refresh is later than the confirmed paint of LOW.
+    hold(187_900, 300_000);
+    const edge = 300_007;
+    accept(edge, edge + 2500);
+    let attempts = 0;
+    const early = presenter.prepareFrame(edge + 3600, idle ? 450_009 : undefined, true, () => {
+      attempts++;
+    });
+    if (!idle) {
+      expect(attempts).toBe(0);
+      if (early) expect(presenter.acknowledgeFrame(early, edge + 4000)).toBe(true);
+      presenter.finishOpticalFrame(edge + 6100);
+      expect(presenter.prepareElapsedFrame(edge + 13_100)).toBeNull();
+      expect(frame(edge + 20_100, edge + 24_000)).toBe(true);
+      return;
+    }
+    expect(early).toBeNull();
+    presenter.finishOpticalFrame(edge + 6100);
+    expect(attempts).toBe(1);
+    let retry = 0;
+    expect(presenter.prepareElapsedFrame(edge + 6200, (delay) => (retry = delay))).toBeNull();
+    expect(retry).toBe(179_600 + (edge - 150_004) - 16_667 - (edge + 6200));
+    if (mode === 'next-frame') {
+      expect(frame(edge + 20_100, edge + 24_000)).toBe(true);
+      expect(presenter.prepareElapsedFrame(edge + 25_000)).toBeNull();
+      return;
+    }
+    const ready = presenter.prepareElapsedFrame(edge + 13_100);
+    expect(ready?.atMicroseconds).toBe(edge);
+    if (mode === 'cancel') {
+      presenter.cancelElapsedFrame(ready!);
+      expect(presenter.acknowledgeFrame(ready!, edge + 13_500, true)).toBe(false);
+      expect(frame(edge + 20_100, edge + 24_000)).toBe(true);
+      return;
+    }
+    expect(presenter.acknowledgeFrame(ready!, edge + 13_500, true)).toBe(true);
+    expect(presenter.prepareElapsedFrame(edge + 15_000)).toBeNull();
+    expect(frame(edge + 20_100, edge + 24_000)).toBe(true);
+    expect(presenter.reanchorCount).toBe(0);
+  },
+);
+
+it('recovers the exposure lost to a late 30 ms LED observation on the next available frame', () => {
+  const { accept, reserve, frame, presenter } = blink(30);
+  reserve(2, 5700);
+  expect(frame(19_400, 19_800)).toBe(true);
+  expect(frame(23_500, 24_000)).toBe(true);
+  reserve(30_004, 34_700);
+  expect(frame(45_500, 46_400)).toBe(false);
+  expect(frame(59_400, 60_800)).toBe(false);
+  reserve(60_007, 63_200);
+  expect(frame(77_800, 78_700)).toBe(true);
+  accept(90_009, 92_600);
+  expect(presenter.prepareElapsedFrame(92_600)).toBeNull();
+  expect(frame(94_800, 95_250, undefined, 105_800)).toBe(false);
+  expect(frame(108_300, 109_300)).toBe(false);
+  expect(frame(122_300, 123_300)).toBe(false);
+  reserve(120_012, 125_500);
+  expect(frame(146_000, 146_300)).toBe(true);
+  accept(150_014, 153_100);
+  expect(presenter.prepareElapsedFrame(153_100)).toBeNull();
+  expect(frame(165_200, 165_400)).toBe(true);
+  expect(frame(171_000, 171_400)).toBe(false);
+  expect(presenter.presentedMicroseconds).toBe(150_014);
+  expect(presenter.reanchorCount).toBe(0);
+});
+
+it.each([true, false])(
+  'balances a missed and shortened two-refresh pulse inside its measured deadline (HIGH=%s)',
+  (high) => {
+    const proposal = {
+      last: {
+        edge: 120_012,
+        wall: 146_300,
+        high,
+        visible: 40_500,
+        duration: 30_003,
+        skew: high ? -19_100 : 19_100,
+        paintTail: 300,
+        missedRefreshGap: 21_000,
+        coveredAtRefresh: false,
+      },
+      next: {
+        edge: 150_014,
+        wall: 165_200,
+        high: !high,
+        visible: 18_900,
+        duration: 30_002,
+        skew: high ? -30_200 : 30_200,
+      },
+      betweenFrames: false,
+      elapsedAck: true,
+      previousCost: 500,
+      cost: 450,
+      lateness: 15_186,
+      frame: 16_667,
+    };
+    expect(shouldHoldPulse(proposal)).toBe(true);
+    expect(shouldHoldPulse({ ...proposal, lateness: 16_400 })).toBe(false);
+    expect(shouldHoldPulse({ ...proposal, cost: 1800 })).toBe(false);
+    expect(
+      shouldHoldPulse({ ...proposal, last: { ...proposal.last, coveredAtRefresh: true } }),
+    ).toBe(false);
+    expect(shouldHoldPulse({ ...proposal, next: { ...proposal.next, skew: 0 } })).toBe(false);
   },
 );
 

@@ -145,9 +145,16 @@ function clockWindow(clock: ClockSource, scan: boolean, offset: number, mid: num
   const elapsed = clock.enabled() ? clock.elapsed() : null;
   const wall = elapsed !== null && Number.isSafeInteger(elapsed) ? elapsed - offset : 0;
   const next = mid + step;
-  // A cold drive delivers one observation and prepares one. A warm
-  // poll can also claim its exact previously prepared observation.
-  const warmThrough = !scan && wall >= next + step ? next + step : undefined;
+  // Cover a stalled UI with up to two private pairs of elapsed observations.
+  // A shorter backlog can only fund a single private motor step.
+  const warmThrough =
+    wall >= next + 4 * step
+      ? next + 4 * step
+      : wall >= next + 2 * step
+        ? next + 2 * step
+        : !scan && wall >= next + step
+          ? next + step
+          : undefined;
   const clockEnd =
     warmThrough !== undefined
       ? next
