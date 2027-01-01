@@ -156,6 +156,122 @@
 .publication-list p {
   margin-top: 6px;
 }
+.publication-list .publication-restore-source {
+  padding: 5px 0;
+  background: transparent;
+  border: 0;
+  color: #075f96;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.project-publications {
+  margin-top: 18px;
+  container-type: inline-size;
+  min-width: 0;
+  color: var(--text, #152c42);
+  overflow-wrap: anywhere;
+}
+.project-publications .publication-list {
+  display: grid;
+  gap: 10px;
+}
+.project-publications .publication-list > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border, #d9e2ec);
+  border-radius: 14px;
+  background: #fff;
+}
+.project-publications .publication-list-status {
+  color: var(--ink-muted, #4a6276);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.project-publications .publication-list-status strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #88501a;
+}
+.project-publications .publication-list-status strong::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.project-publications .publication-list-status .is-visible {
+  color: #13724f;
+}
+.project-publications .publication-list-summary h2 {
+  font-size: 16px;
+  line-height: 1.35;
+  margin: 0;
+}
+.project-publications .publication-list-summary p,
+.publication-empty p {
+  color: var(--ink-muted, #4a6276);
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.project-publications .publication-dialog-actions {
+  margin: 0;
+  gap: 6px;
+}
+.project-publications .publication-dialog-actions > .btn-secondary {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1.3;
+  text-decoration: none;
+}
+.project-publications .publication-dialog-actions > a {
+  background: #eaf5ff;
+  color: #105e92;
+  border-color: transparent;
+}
+.project-publications .publication-dialog-actions > button:last-child {
+  background: transparent;
+  color: #9c3d31;
+  border-color: transparent;
+}
+.project-publications .publication-dialog-actions > :is(button, a):hover:not(:disabled) {
+  border-color: currentColor;
+}
+.publication-empty {
+  display: grid;
+  justify-items: center;
+  padding: 28px 12px;
+  text-align: center;
+}
+.publication-empty svg {
+  color: #3873a2;
+  margin-bottom: 10px;
+}
+.project-publications .publication-form-error {
+  color: var(--danger, #a52b23);
+}
+@container (max-width: 800px) {
+  .project-publications .publication-list > li {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 12px;
+    gap: 10px;
+  }
+  .project-publications .publication-dialog-actions {
+    grid-column: 1 / -1;
+  }
+  .project-publications .publication-dialog-actions > .btn-secondary {
+    min-height: 44px;
+    flex: 1 1 auto;
+  }
+}
 @media (max-width: 520px) {
   .publication-dialog {
     width: calc(100vw - 16px);

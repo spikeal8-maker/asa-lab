@@ -2,7 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { MyPublications } from './MyPublications';
+import { MyPublicationList, MyPublications } from './MyPublications';
 import { PublicationCardEditor } from './PublicationCardEditor';
 import { PublicationOwnerActions } from './PublicationOwnerActions';
 import { publicProjectsApi, type PublicProject, type MyPublication } from './api';
@@ -345,4 +345,91 @@ it('lists moderated entries and confirms withdrawal independently of private pro
   expect(list).toHaveBeenCalledTimes(2);
   expect(onUpdated).toHaveBeenCalledOnce();
   expect(document.querySelectorAll('.publication-list li')).toHaveLength(1);
+});
+
+it('keeps inline publications on a failed append, retries the same page and merges by publication id', async () => {
+  const first = Array.from({ length: 25 }, (_, index) => ({
+    ...mine,
+    title: 'Работа ' + index,
+    publicationId: 'pub-' + index,
+    sourceStatus: 'active',
+  }));
+  const list = vi
+    .spyOn(publicProjectsApi, 'mine')
+    .mockResolvedValueOnce({ ok: true, status: 200, data: { items: first, hasMore: true } })
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      error: { code: 'unavailable', message: 'Unavailable' },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { items: [first[24]!, { ...mine, canEdit: false }], hasMore: false },
+    });
+  // With no IntersectionObserver jsdom takes the short-viewport fallback.
+  await act(async () => root.render(createElement(MyPublicationList)));
+  expect(document.querySelector('dialog')).toBeNull();
+  expect(host.querySelectorAll('.publication-list li')).toHaveLength(25);
+  expect(host.querySelector('[role=alert]')).not.toBeNull();
+  expect(list.mock.calls.map(([offset]) => offset)).toEqual([0, 25]);
+  await click(findButton('Повторить'));
+  expect(list.mock.calls.map(([offset]) => offset)).toEqual([0, 25, 25]);
+  expect(host.querySelector('[role=alert]')).toBeNull();
+  expect(host.querySelectorAll('.publication-list li')).toHaveLength(26);
+  const last = host.querySelector('.publication-list li:last-child')!;
+  expect(last.textContent).toContain(mine.title);
+  expect(last.textContent).toContain('в корзине');
+  expect(findButton('Изменить карточку', last)).toBeUndefined();
+  expect(findButton('Снять с публикации', last)).toBeDefined();
+  expect(host.textContent).not.toContain('Страница');
+});
+
+it('clears private rows when access is lost while scrolling and retries from the start', async () => {
+  const list = vi
+    .spyOn(publicProjectsApi, 'mine')
+    .mockResolvedValueOnce({ ok: true, status: 200, data: { items: [mine], hasMore: true } })
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      error: { code: 'forbidden', message: 'Forbidden' },
+    })
+    .mockResolvedValueOnce({ ok: true, status: 200, data: { items: [], hasMore: false } });
+  await act(async () => root.render(createElement(MyPublicationList)));
+  expect(host.textContent).not.toContain(mine.title);
+  expect(host.querySelector('.publication-list li')).toBeNull();
+  expect(host.querySelector('[role=alert]')).not.toBeNull();
+  await click(findButton('Повторить'));
+  expect(list.mock.calls.map(([offset]) => offset)).toEqual([0, 1, 0]);
+  expect(host.textContent).toContain('Публикаций пока нет');
+});
+
+it('restores a trashed source from its publication without changing the public version', async () => {
+  vi.spyOn(publicProjectsApi, 'mine').mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { items: [mine], hasMore: false },
+  });
+  const restore = vi
+    .spyOn(api, 'changeProjectStatus')
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      error: { code: 'forbidden', message: 'Forbidden' },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { project: { id: mine.projectId, status: 'active' } as Project },
+    });
+  const revoke = vi.spyOn(publicProjectsApi, 'revoke');
+  await act(async () => root.render(createElement(MyPublicationList)));
+  await click(findButton('Восстановить проект'));
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Не удалось восстановить');
+  await click(findButton('Восстановить проект'));
+  expect(restore).toHaveBeenLastCalledWith(mine.projectId, 'active');
+  expect(host.textContent).not.toContain('в корзине');
+  expect(host.textContent).toContain('Личный проект восстановлен');
+  expect(host.textContent).toContain('В каталоге');
+  expect(revoke).not.toHaveBeenCalled();
 });

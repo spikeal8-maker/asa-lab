@@ -4,23 +4,16 @@ import { PortalLink } from '../components/PortalLink';
 import { ProjectCardMenu } from './ProjectCardMenu';
 import { ModuleGlyph, moduleAccent } from './ModuleGlyph';
 import { ProjectPreview } from './ProjectPreviewFigure';
+import { ProjectLibraryIcon } from './ProjectLibraryIcon';
 import { ProjectModuleIcon } from './ProjectModuleIcon';
 import { ProjectCover } from './OwnProjectPreview';
 import './project-card.css';
 
-/**
- * One project card, used wherever projects are listed.
- *
- * The card exists once rather than per page because a learner meets the same
- * object on the home page, in their workshop and inside a class, and a project
- * that looks like three different things is three things to learn. Pages pass
- * what differs — which actions apply to an archived project, what the date line
- * says — and nothing else.
- *
- * The picture is given most of the card. Everything that is not the work itself
- * — the actions, the menu — sits over the picture. Learning work keeps its
- * Continue/View action visible; other cards reveal actions on hover or focus.
- */
+const shortDate = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
 
 export interface ProjectCardMenuItem {
   readonly action?: 'publication';
@@ -39,7 +32,7 @@ export function ProjectCard({
   className,
   project,
   module,
-  timeLabel,
+  timeLabel: customTimeLabel,
   showLearningBadge = false,
   learningDetail,
   learningStateLabel,
@@ -48,7 +41,7 @@ export function ProjectCard({
   footerTone,
   footerAction,
   open,
-  primaryLabel = 'Изменить',
+  primaryLabel,
   primaryAction,
   menuItems = [],
   editing,
@@ -56,7 +49,7 @@ export function ProjectCard({
   readonly className?: string;
   readonly project: Project;
   readonly module?: ModuleSummary | undefined;
-  readonly timeLabel: string;
+  readonly timeLabel?: string;
   readonly showLearningBadge?: boolean;
   readonly learningDetail?: string | undefined;
   readonly learningStateLabel?: string | undefined;
@@ -79,6 +72,23 @@ export function ProjectCard({
   readonly editing?: ReactNode;
 }): JSX.Element {
   const subject = module?.displayName ?? project.moduleKey;
+  const learning = showLearningBadge || project.isLearningWork === true;
+  const updated = new Date(project.updatedAt);
+  const timeLabel =
+    customTimeLabel ??
+    (Number.isNaN(updated.getTime()) ? '' : shortDate.format(updated).replace(/ г\.$/, ''));
+  const badge = project.isPublished ? 'public' : learning ? 'learning' : 'personal';
+  const label = project.isPublished ? 'Опубликован' : learning ? 'Учебная работа' : 'Личный';
+  const actionLabel =
+    primaryLabel ??
+    (learning
+      ? project.learningWork?.allowedActions?.continue === true
+        ? 'Продолжить'
+        : 'Посмотреть'
+      : project.moduleKey === 'three-d'
+        ? 'Открыть'
+        : 'Изменить');
+
   const preview = (
     <ProjectPreview
       project={project}
@@ -104,6 +114,10 @@ export function ProjectCard({
       data-testid="project-card"
     >
       <div className="project-card-frame">
+        <span className={'project-card-kind kind-' + badge}>
+          <ProjectLibraryIcon name={badge} size={13} />
+          {label}
+        </span>
         {[
           'three-d',
           'electronics',
@@ -125,6 +139,7 @@ export function ProjectCard({
             className="project-card-surface"
             editor={open}
             publication={menuItems.find((item) => item.action === 'publication')}
+            hideViewIcon
             redundantEditorLink
           >
             {preview}
@@ -132,51 +147,53 @@ export function ProjectCard({
         ) : (
           <div className="project-card-surface">{preview}</div>
         )}
-
-        <div className="project-card-hover">
-          {open ? (
-            <PortalLink
-              className="project-card-primary"
-              href={open.href}
-              onNavigate={open.onNavigate}
-            >
-              {project.moduleKey === 'three-d' && primaryLabel === 'Изменить'
-                ? 'Открыть'
-                : primaryLabel}
-            </PortalLink>
-          ) : null}
-          {primaryAction ? (
-            <button
-              type="button"
-              className="project-card-primary"
-              disabled={primaryAction.disabled === true}
-              onClick={primaryAction.onSelect}
-            >
-              {primaryAction.label}
-            </button>
-          ) : null}
-          {menuItems.length > 0 ? (
-            <ProjectCardMenu title={project.title} items={menuItems} />
-          ) : null}
-        </div>
       </div>
-
       <div className="project-card-body">
         {editing ?? (
           <>
-            <h2 className="project-card-title">
+            <div className="project-card-caption">
+              <h2 className="project-card-title" title={project.title}>
+                {open ? (
+                  <PortalLink href={open.href} onNavigate={open.onNavigate}>
+                    {project.title}
+                  </PortalLink>
+                ) : (
+                  project.title
+                )}
+              </h2>
+              {menuItems.length > 0 && <ProjectCardMenu title={project.title} items={menuItems} />}
+            </div>
+            <div className="project-card-summary">
+              <time
+                className="project-card-time"
+                dateTime={project.updatedAt}
+                title={'Изменён ' + timeLabel}
+              >
+                {timeLabel}
+              </time>
               {open ? (
-                <PortalLink href={open.href} onNavigate={open.onNavigate}>
-                  {project.title}
+                <PortalLink
+                  className="project-card-primary"
+                  href={open.href}
+                  onNavigate={open.onNavigate}
+                >
+                  {actionLabel === 'Изменить' && <ProjectLibraryIcon name="edit" size={14} />}
+                  {actionLabel}
                 </PortalLink>
-              ) : (
-                project.title
-              )}
-            </h2>
-            <p className="project-card-time">{timeLabel}</p>
+              ) : null}
+              {primaryAction ? (
+                <button
+                  type="button"
+                  className="project-card-primary"
+                  disabled={primaryAction.disabled === true}
+                  onClick={primaryAction.onSelect}
+                >
+                  {primaryAction.label}
+                </button>
+              ) : null}
+            </div>
             {showLearningBadge ? (
               <div className="project-card-learning">
-                <p className="project-card-learning-badge">Учебная работа</p>
                 {learningDetail ? (
                   <p className="project-card-learning-detail">{learningDetail}</p>
                 ) : null}

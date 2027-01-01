@@ -28,6 +28,7 @@ export function PublicationPanel({
   metadata,
   disabled,
   onBusyChange,
+  onPublicationChanged,
 }: {
   readonly projectId: string;
   readonly cover?: string | null;
@@ -38,6 +39,7 @@ export function PublicationPanel({
   readonly metadata: PublicationMetadata;
   readonly disabled: boolean;
   readonly onBusyChange: (busy: boolean) => void;
+  readonly onPublicationChanged?: ((published: boolean) => void) | undefined;
 }): JSX.Element {
   const [status, setStatus] = useState<ProjectPublicationStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -96,6 +98,7 @@ export function PublicationPanel({
       return;
     }
     setStatus(result.data);
+    return result.data;
   }, [projectId, editingRevisionId]);
   useEffect(() => {
     void reload();
@@ -204,6 +207,7 @@ export function PublicationPanel({
         return;
       }
       applyMutationStatus(result.data);
+      onPublicationChanged?.(!!result.data.publication?.publicPath);
       setConfirmation(null);
       setNotice(
         operation === 'publish'
@@ -473,7 +477,10 @@ export function PublicationPanel({
                     moduleKey === 'blocks'
                   }
                   disabled={blocked}
-                  onPublished={reload}
+                  onPublished={async () => {
+                    const next = await reload();
+                    if (next) onPublicationChanged?.(!!next.publication?.publicPath);
+                  }}
                   onBusyChange={onBusyChange}
                 />
               </Suspense>

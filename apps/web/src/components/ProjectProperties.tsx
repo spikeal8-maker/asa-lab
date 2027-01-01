@@ -13,12 +13,14 @@ export function ProjectProperties({
   published,
   onClose,
   onSaved,
+  onPublicationChanged,
   initialSection = 'properties',
 }: {
   readonly project: Project;
   readonly published?: PublicProject | undefined;
   readonly onClose: () => void;
   readonly onSaved: () => void;
+  readonly onPublicationChanged?: ((published: boolean) => void) | undefined;
   readonly initialSection?: 'properties' | 'publication';
 }): JSX.Element {
   const initial = initialSection === 'publication' && published ? published : project;
@@ -245,6 +247,7 @@ export function ProjectProperties({
                 }}
                 disabled={saving}
                 onBusyChange={setPublicationBusy}
+                onPublicationChanged={onPublicationChanged}
               />
             </div>
           ) : null}

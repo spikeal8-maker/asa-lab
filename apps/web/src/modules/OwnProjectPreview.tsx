@@ -22,6 +22,7 @@ interface CoverProps {
   publication?: ProjectCardMenuItem | undefined;
   children: ReactNode;
   redundantEditorLink?: boolean;
+  hideViewIcon?: boolean;
 }
 
 export function ProjectCover({
@@ -31,6 +32,7 @@ export function ProjectCover({
   publication,
   children,
   redundantEditorLink,
+  hideViewIcon,
 }: CoverProps) {
   const [open, setOpen] = useState(false);
   if (
@@ -58,7 +60,7 @@ export function ProjectCover({
         onClick={() => setOpen(true)}
       >
         {children}
-        {project.moduleKey !== 'cad' && project.moduleKey !== 'three-d' && (
+        {!hideViewIcon && project.moduleKey !== 'cad' && project.moduleKey !== 'three-d' && (
           <span aria-hidden="true" className="project-cover-view">
             <ViewIcon />
           </span>

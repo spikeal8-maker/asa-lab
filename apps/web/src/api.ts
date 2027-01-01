@@ -1541,6 +1541,8 @@ export interface Project {
   status: ProjectStatus;
   /** A personal teaching copy with platform distribution disabled. */
   privateClassroomCopy?: true;
+  /** A public version of this personal project is currently readable. */
+  isPublished?: true;
   /** Present on personal list rows; derived from protected Learning provenance. */
   isLearningWork?: boolean;
   learningWork?: {

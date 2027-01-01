@@ -1,232 +1,473 @@
 .project-hub {
+  --library-blue: #086fa9;
+  --library-ink: #193449;
+  --library-muted: #526979;
+  --library-line: #d7e1e9;
   display: grid;
-  /* An auto grid track is sized by its widest child's max-content, so a row of
-   * environment tabs that is meant to scroll inside itself would otherwise
-   * stretch the whole page instead. */
   grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 0;
 }
 
-.project-hub-heading {
-  align-items: center;
-  margin-bottom: 18px;
-}
-
-.project-hub-heading h1 {
-  font-size: clamp(26px, 3vw, 32px);
-}
-
-/* The shared system tabs take precedence even when this route loads last. */
-:where(.project-work-kind-tabs) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0 0 16px;
-}
-
-:where(.project-work-kind-tabs) button {
-  min-height: 38px;
-  padding: 0 15px;
-  border: 1px solid #cbd6df;
-  border-radius: 999px;
-  background: #fff;
-  color: var(--ink-muted);
-  font-size: 14px;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-:where(.project-work-kind-tabs) button.active {
-  border-color: #1296cb;
-  background: #e7f3fb;
-  color: #0d5c83;
-}
-
-:where(.project-learning-collection-tabs) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: -4px 0 16px;
-}
-
-:where(.project-learning-collection-tabs) button {
-  min-height: 36px;
-  padding: 0 13px;
-  border: 1px solid #cbd6df;
-  border-radius: 8px;
-  background: #fff;
-  color: var(--ink-muted);
-  font-weight: 650;
-  cursor: pointer;
-}
-
-:where(.project-learning-collection-tabs) button.active {
-  border-color: #1296cb;
-  background: #e7f3fb;
-  color: #0d5c83;
-}
-
-.project-hub-heading-tools {
+.project-hub-heading,
+.project-work-kind-tabs,
+.project-hub-heading-tools,
+.project-hub .project-search-form,
+.project-hub .portal-header-create,
+.project-toolbar-tools,
+.project-kind-tabs,
+.project-display-tools,
+.project-places,
+.project-layout-toggle,
+.project-sort {
   display: flex;
   align-items: center;
-  gap: 12px;
-}
-
-/* Search belongs with the title: it narrows the whole page, not one filter. */
-.project-search input {
-  min-width: 200px;
-  min-height: 40px;
-  padding: 0 12px;
-  border: 1px solid #cbd6df;
-  border-radius: 8px;
-  background: #fff;
-  font-size: 14px;
-}
-
-/* One row: which kind of work on the left, where to look and how to look on
- * the right. The environments lead because that is the first question a person
- * asks of their own projects. */
-.project-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 4px 16px;
-  margin: 0 0 20px;
-  border-bottom: 1px solid #dde4ea;
-}
-
-:where(.project-kind-tabs) {
-  display: flex;
-  align-items: flex-end;
-  gap: 22px;
   min-width: 0;
-  overflow-x: auto;
 }
-
-.project-kind-tabs.asa-system-tabs > button {
-  flex: 0 0 auto;
-  min-width: max-content;
-  padding-inline: 7px;
+.project-hub-heading {
+  flex-wrap: wrap;
+  gap: 14px 26px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--library-line);
 }
-.project-kind-tabs.asa-system-tabs {
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  scrollbar-width: thin;
+.project-hub-heading h1 {
+  color: var(--library-ink);
+  font-size: clamp(24px, 2.1vw, 30px);
+  letter-spacing: -0.03em;
+  font-weight: 720;
+  line-height: 1.2;
+  margin: 0;
 }
-
-:where(.project-kind-tabs) button {
-  flex: none;
-  min-height: 40px;
-  padding: 0 2px;
+.project-work-kind-tabs {
+  gap: 4px;
+}
+.project-work-kind-tabs button,
+.project-hub .project-search-form button,
+.project-toolbar button {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 10px;
+  min-height: 36px;
   border: 0;
-  border-bottom: 3px solid transparent;
+  border-radius: 8px;
   background: transparent;
-  color: var(--ink-muted);
+  color: var(--library-muted);
+  font: inherit;
+  font-weight: 550;
   font-size: 14px;
-  font-weight: 600;
+  line-height: 1.3;
   white-space: nowrap;
   cursor: pointer;
 }
-
-:where(.project-kind-tabs) button:hover,
-:where(.project-kind-tabs) button.active {
-  color: #0878a9;
-  border-bottom-color: #1296cb;
+.project-work-kind-tabs button:hover,
+.project-hub .project-search-form button:hover,
+.project-toolbar button:hover {
+  color: var(--library-blue);
+  background: #edf5fa;
+}
+.project-work-kind-tabs button[aria-pressed='true'] {
+  background: #e1f1fc;
+  color: #075f96;
+  font-weight: 650;
+}
+.project-hub-heading-tools {
+  gap: 10px;
+  margin-left: auto;
+}
+.project-hub .project-search-form {
+  box-sizing: border-box;
+  width: clamp(195px, 18vw, 290px);
+  height: 40px;
+  padding: 0 3px;
+  gap: 0;
+  border: 1px solid #cddbe5;
+  border-radius: 10px;
+  background: white;
+  margin: 0;
+}
+.project-hub .project-search-form:focus-within {
+  border-color: var(--library-blue);
+  box-shadow: 0 0 0 3px #0877b31a;
+}
+.project-hub .project-search-form button {
+  min-height: 32px;
+  width: 32px;
+  padding: 0;
+}
+.project-hub .project-search-form input {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0 6px 0 4px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--library-ink);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+.project-hub .project-search-form input::-webkit-search-cancel-button {
+  display: none;
+}
+.project-hub .project-search-form input::placeholder {
+  color: #687e8e;
+  opacity: 1;
+}
+.project-hub .portal-header-create {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 16px;
+  gap: 7px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--library-blue);
+  color: white;
+  font-size: 14px;
+  font-weight: 620;
+}
+.project-hub .portal-quick-create > .portal-header-create::before {
+  content: none;
+}
+.project-hub .portal-header-create-label {
+  display: inline;
+}
+.project-hub .portal-header-create:hover,
+.project-hub .portal-quick-create[open] > summary {
+  background: #005e96;
+}
+.project-hub .portal-header-create > span:first-child {
+  display: inline;
+  font-size: 20px;
+  line-height: 1;
 }
 
-.project-toolbar-tools {
+.project-toolbar {
+  container: project-tools / inline-size;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-bottom: 6px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin: 16px 0 20px;
 }
-
-.project-place {
-  min-height: 34px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink-muted);
+.project-kind-tabs {
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.project-module-short {
+  display: none;
+}
+.project-kind-tabs button {
   font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.project-place:hover {
-  background: #eef4f8;
-}
-
-.project-place.active {
-  border-color: #b6cad8;
-  background: #e9f5fa;
-  color: #0878a9;
-}
-
-.project-toolbar-tools select {
-  /* Wide enough for the longest option, so the control never shows a clipped
-   * word where a person expects a choice. */
-  min-width: 168px;
-  min-height: 34px;
   padding: 0 8px;
-  border: 1px solid #cbd6df;
-  border-radius: 8px;
-  background: #fff;
-  font-size: 13px;
+  min-height: 36px;
 }
-
+.project-kind-tabs button[aria-selected='true'] {
+  color: #075f96;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px #acd1e9;
+}
+.project-toolbar-tools {
+  margin-left: auto;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+.project-display-tools {
+  gap: 10px;
+}
+.project-places,
 .project-layout-toggle {
-  display: grid;
-  grid-template-columns: repeat(2, 32px);
   gap: 2px;
-  padding: 2px;
-  border: 1px solid #cbd6df;
-  border-radius: 8px;
-  background: #fff;
+  border-radius: 10px;
+  padding: 3px;
+  background: #e9eff4;
 }
-
+.project-places button,
 .project-layout-toggle button {
-  height: 28px;
+  min-height: 32px;
+  padding: 0 9px;
+  font-size: 13px;
+  border-radius: 7px;
+}
+.project-places button[aria-pressed='true'],
+.project-layout-toggle button[aria-pressed='true'] {
+  color: var(--library-blue);
+  background: white;
+  box-shadow: 0 1px 3px #173a541c;
+}
+.project-layout-toggle button {
   padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--ink-muted);
-  font-size: 18px;
+  width: 33px;
+}
+.project-sort {
+  position: relative;
+  margin: 0;
+  gap: 5px;
+  color: var(--library-muted);
+}
+.project-sort > svg {
+  pointer-events: none;
+  position: absolute;
+  left: 8px;
+}
+.project-sort select {
+  width: auto;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  font-size: 13px;
+  height: 38px;
+  border: 1px solid var(--library-line);
+  border-radius: 9px;
+  padding: 0 6px 0 31px;
+  cursor: pointer;
+  background-color: white;
+}
+.project-trash-notice {
+  margin: 0 0 18px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--library-muted);
+}
+.project-list-end {
+  text-align: center;
+  padding: 18px;
+  min-height: 40px;
+  font-size: 14px;
+  color: var(--library-muted);
+}
+.project-list-end button {
+  margin-left: 8px;
+}
+.project-hub-heading :is(button, summary):focus-visible,
+.project-toolbar button:focus-visible {
+  outline: 2px solid #0877b3;
+  outline-offset: 1px;
 }
 
-.project-layout-toggle button:hover,
-.project-layout-toggle button.active {
-  background: #e9f5fa;
-  color: #0878a9;
+@container project-tools (max-width: 1135px) {
+  .project-toolbar-tools {
+    width: 100%;
+    margin-left: 0;
+  }
 }
-
-@media (max-width: 780px) {
-  /* One row becomes two: the environments keep their own horizontal scroll, and
-   * the tools sit under them rather than pushing the page sideways. */
-  .project-toolbar {
+@container project-tools (max-width: 600px) {
+  .project-toolbar-tools {
+    gap: 12px;
+  }
+  .project-places {
+    width: 100%;
+    gap: 0;
+    box-sizing: border-box;
+  }
+  .project-places button {
+    flex: 1;
+    min-height: 38px;
+    padding: 0 4px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .project-display-tools {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .project-sort select {
+    font-size: 14px;
+    height: 40px;
+  }
+  .project-layout-toggle button {
+    width: 40px;
+    min-height: 34px;
+  }
+  .project-kind-tabs {
+    width: 100%;
+    justify-content: space-between;
+    gap: 2px;
+  }
+  .project-kind-tabs button {
     flex-direction: column;
-    align-items: stretch;
+    flex: 1 0 auto;
+    font-size: 12px;
+    min-height: 54px;
+    gap: 3px;
+    padding: 3px 5px;
+  }
+  .project-kind-tabs .project-module-name {
+    display: none;
+  }
+  .project-kind-tabs .project-module-short {
+    display: inline;
+  }
+}
+@container project-tools (max-width: 340px) {
+  .project-kind-tabs button {
+    font-size: 11.5px;
+    padding-inline: 3px;
+  }
+  .project-places button {
+    font-size: 11.5px;
+    gap: 3px;
+    padding: 0 2px;
+  }
+  .project-places svg {
+    width: 14px;
+  }
+}
+
+@media (max-width: 1249px) {
+  .project-hub-heading {
+    gap: 12px 20px;
+  }
+  .project-hub-heading-tools {
+    flex: 1 1 314px;
+  }
+  .project-hub .project-search-form {
+    flex: 1;
+  }
+  .project-hub-heading-tools .portal-quick-create {
+    margin-left: auto;
+  }
+}
+@media (max-width: 720px) {
+  .project-hub-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: 10px;
+    padding-bottom: 14px;
+  }
+  .project-hub-heading-tools {
+    display: contents;
+  }
+  .project-hub-heading h1 {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .project-hub-heading .portal-quick-create {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .project-hub .portal-header-create {
+    padding: 0 11px;
+    gap: 4px;
+  }
+  .project-work-kind-tabs {
+    grid-column: 1/-1;
+    grid-row: 2;
+    justify-content: space-between;
+    overflow: auto;
+    padding-block: 2px;
+    gap: 0;
+    scrollbar-width: thin;
+  }
+  .project-work-kind-tabs button {
+    font-size: clamp(12px, 3.55vw, 14px);
+    padding: 0 clamp(4px, 1.9vw, 10px);
+    min-height: 40px;
+  }
+  .project-hub .project-search-form {
+    width: 100%;
+    grid-row: 3;
+    grid-column: 1/-1;
+  }
+  .project-hub .project-search-form input {
+    font-size: 16px;
+  }
+  .project-toolbar {
+    margin: 10px 0 14px;
+  }
+}
+@media (max-width: 360px) {
+  .project-work-kind-tabs button {
+    padding: 0 4px;
+    font-size: 11.5px;
+  }
+  .project-hub-heading h1 {
+    font-size: 21px;
+  }
+}
+
+/* Keep a single create action beside the search field on this page. */
+.portal-shell:has(> .project-hub) .portal-header .portal-quick-create {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .portal-shell:has(> .project-hub) .portal-header {
+    grid-template-areas: 'menu brand public account';
+    grid-template-columns: 44px minmax(0, 1fr) max-content 44px;
+  }
+}
+@container project-tools (min-width: 356px) and (max-width: 600px) {
+  .project-toolbar-tools {
     gap: 6px;
   }
-
-  .project-toolbar-tools {
-    flex-wrap: wrap;
-    padding-bottom: 8px;
-  }
-
-  .project-hub-heading-tools {
-    width: 100%;
-  }
-
-  .project-search {
+  .project-places {
     flex: 1;
-    min-width: 0;
+    min-width: min-content;
   }
-
-  .project-search input {
+  .project-places button {
+    padding: 0 3px;
+    gap: 3px;
+  }
+  .project-display-tools {
+    width: auto;
+    gap: 5px;
+  }
+  .project-layout-toggle button[aria-pressed='true'] {
+    display: none;
+  }
+  .project-layout-toggle {
+    padding: 0;
+  }
+  .project-layout-toggle button {
+    height: 42px;
+    width: 42px;
+    background: #fff;
+    box-shadow: inset 0 0 0 1px var(--library-line);
+  }
+}
+@container project-tools (356px <= width <= 600px) or (1020px <= width <= 1135px) {
+  .project-sort:has(select:not([data-sort='recent'])) > svg {
+    color: var(--library-blue);
+  }
+  .project-sort select:not([data-sort='recent']) {
+    border-color: #9dc8e4;
+    background-color: #eaf5ff;
+  }
+  .project-sort select {
+    appearance: none;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    color: transparent;
+  }
+  .project-sort select option {
+    color: var(--library-ink);
+  }
+  .project-sort > svg {
+    left: 12px;
+  }
+  .project-sort select:focus-visible {
+    outline: 2px solid var(--library-blue);
+  }
+}
+@container project-tools (min-width: 1020px) and (max-width: 1135px) {
+  .project-toolbar-tools {
+    width: auto;
+    margin-left: auto;
+  }
+  .project-kind-tabs:has(button:nth-child(6)) + .project-toolbar-tools {
     width: 100%;
-    min-width: 0;
+    margin-left: 0;
+  }
+  .project-sort select {
+    height: 38px;
   }
 }

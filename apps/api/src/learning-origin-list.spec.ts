@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { OriginLearnerList, readOriginLearnerList } from './learning-origin-list.js';
 import type { EvidenceRow } from './learning-canonical-projection.service.js';
+import { ProjectsController } from './projects.controller.js';
+import { STUDENT_SESSION_COOKIE } from './seat-context.js';
+import { SESSION_COOKIE } from './tokens.js';
 
 const seatId = '50000000-0000-4000-8000-000000000001';
 const assignmentId = '40000000-0000-4000-8000-000000000001';
@@ -162,5 +166,98 @@ describe('origin learner list adapter', () => {
     ]);
     expect(denied.courseLessonHasOrigin(seatId, runId)).toBe(true);
     expect(denied.courseLessonWork(seatId, runId)).toBeNull();
+  });
+});
+
+describe('personal project publication badges', () => {
+  const account = { tenantId: 'tenant', principalId: 'account-owner', userId: 'user' };
+  const seat = { tenantId: 'tenant', principalId: 'seat-owner', seatId, classroomId: 'class' };
+  const personal = { id: projectId, scope: 'personal', status: 'active' };
+
+  function fixture(items: unknown[], studentToken?: string) {
+    const activeContext = { resolve: vi.fn(async () => account) };
+    const seatContext = {
+      resolve: vi.fn(async (token: string) => (token === 'student' ? seat : null)),
+    };
+    const listUseCase = { execute: vi.fn(async () => ({ ok: true, value: items })) };
+    const query = vi.fn();
+    const controller = Object.create(ProjectsController.prototype) as ProjectsController;
+    Object.assign(controller, { activeContext, seatContext, listUseCase, pool: { query } });
+    const cookies = {
+      [SESSION_COOKIE]: 'account',
+      ...(studentToken ? { [STUDENT_SESSION_COOKIE]: studentToken } : {}),
+    };
+    const list = () =>
+      controller.list(
+        { cookies } as unknown as FastifyRequest,
+        'personal',
+        undefined,
+        undefined,
+        undefined,
+        'active',
+        undefined,
+        '40',
+        undefined,
+        undefined,
+        undefined,
+        'true',
+      );
+    return { list, query, activeContext, listUseCase };
+  }
+
+  it.each([false, true])(
+    'reads visible owner projects in one batch (student=%s)',
+    async (student) => {
+      const hidden = { ...personal, id: 'hidden' };
+      const privateCopy = { ...personal, id: 'private-copy' };
+      const f = fixture([personal, hidden, privateCopy], student ? 'student' : undefined);
+      f.query.mockResolvedValue({
+        rows: [
+          { project_id: privateCopy.id, published: false },
+          { project_id: projectId, published: true },
+        ],
+      });
+      expect(await f.list()).toEqual({
+        items: [
+          { ...personal, isPublished: true },
+          hidden,
+          { ...privateCopy, privateClassroomCopy: true },
+        ],
+        nextCursor: null,
+      });
+      const ids = [projectId, hidden.id, privateCopy.id];
+      expect(f.query).toHaveBeenCalledTimes(1);
+      expect(f.query).toHaveBeenCalledWith(
+        expect.stringContaining('public.gallery_state($1,requested.project_id)'),
+        [student ? seat.principalId : account.principalId, ids, ids],
+      );
+      if (student) expect(f.activeContext.resolve).not.toHaveBeenCalled();
+    },
+  );
+
+  it('checks retained trash but never labels archive or classroom rows as public', async () => {
+    const archived = { ...personal, id: 'archive', status: 'archived' };
+    const trashed = { ...personal, status: 'trashed' };
+    const classroom = { ...personal, id: 'shared', scope: 'classroom' };
+    const f = fixture([archived, trashed, classroom]);
+    f.query.mockResolvedValue({ rows: [{ project_id: projectId, published: true }] });
+    expect((await f.list()).items).toEqual([
+      archived,
+      { ...trashed, isPublished: true },
+      classroom,
+    ]);
+    expect(f.query).toHaveBeenCalledWith(expect.any(String), [
+      account.principalId,
+      [archived.id, projectId],
+      [projectId],
+    ]);
+  });
+
+  it('never falls back to the account when a student cookie has expired', async () => {
+    const f = fixture([personal], 'expired');
+    await expect(f.list()).rejects.toMatchObject({ status: 401 });
+    expect(f.activeContext.resolve).not.toHaveBeenCalled();
+    expect(f.listUseCase.execute).not.toHaveBeenCalled();
+    expect(f.query).not.toHaveBeenCalled();
   });
 });
