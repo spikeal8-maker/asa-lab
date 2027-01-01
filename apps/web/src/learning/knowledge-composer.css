@@ -23,9 +23,11 @@
   background: white;
   border-radius: 0.9rem 0.9rem 0 0;
   border-bottom: 1px solid #d5e1eb;
-  padding: 0.5rem 0.7rem;
+  padding: 0.3rem 0.5rem;
   box-shadow: 0 2px 6px #18365108;
 }
+.kc-toolbar,
+.kc-list-tools,
 .kc-tools,
 .kc-history {
   display: flex;
@@ -34,7 +36,11 @@
   gap: 0.15rem;
 }
 .kc-history {
-  margin-inline-start: auto;
+  margin-inline-start: 0.35rem;
+}
+.kc-toolbar {
+  justify-content: space-between;
+  gap: 0.15rem 0.45rem;
 }
 .kc .kc-tools button,
 .kc .kc-tools select,
@@ -58,7 +64,7 @@
   cursor: pointer;
 }
 .kc .kc-tools .kc-icon {
-  padding: 0.35rem;
+  padding: 0.25rem;
   font-size: 1rem;
 }
 .kc .kc-tools .kc-icon code {
@@ -86,13 +92,20 @@
   outline: 2px solid #2773b5;
 }
 .kc .kc-inserts {
-  margin-top: 0.35rem;
-  border-top: 1px solid #e4ecf2;
-  padding-top: 0.3rem;
+  gap: 0.05rem;
 }
 .kc .kc-inserts button,
 .kc .kc-continue {
   color: #145d91;
+  padding-inline: 0.36rem;
+}
+.kc .kc-inserts > span:nth-child(-n + 2) button {
+  background: #e9f4fc;
+  margin-inline-end: 0.15rem;
+}
+.kc .kc-inserts button[aria-expanded='true'] {
+  background: #125780;
+  color: white;
 }
 .kc .kc-inserts input[hidden] {
   display: none;
@@ -102,6 +115,24 @@
   margin-top: 0.45rem;
   padding-block: 0.6rem 0.25rem;
   gap: 0.4rem;
+}
+.kc .kc-video {
+  align-items: flex-end;
+}
+.kc .kc-video label {
+  display: grid;
+  flex: 1 1 13rem;
+  min-width: 0;
+  gap: 0.24rem;
+  margin: 0;
+  font-size: 0.86rem;
+}
+.kc .kc-edit-video {
+  border: 0;
+  color: #155f96;
+  background: none;
+  padding: 0.42rem 0.25rem;
+  font-size: 0.88rem;
 }
 .kc .kc-link input {
   flex: 1 1 11rem;
@@ -121,14 +152,14 @@
   color: #982830;
 }
 .kc-sheet {
-  padding: 0.85rem 1rem;
-  min-height: 12rem;
+  padding: 0.6rem 0.8rem;
+  min-height: 8rem;
 }
 .kc-block {
   position: relative;
   min-width: 0;
   margin-block: 0.18rem;
-  padding: 0.15rem 6.35rem 0.15rem 0.72rem;
+  padding: 0.15rem 0.72rem;
   border-left: 2px solid transparent;
   line-height: 1.65;
   scroll-margin-block: 14rem 4rem;
@@ -136,10 +167,7 @@
 .kc-block.is-active {
   border-left-color: #3187c5;
 }
-.kc-block .kc-actions {
-  position: absolute;
-  right: 0;
-  top: 0;
+.kc .kc-actions {
   gap: 0;
 }
 .kc .kc-actions .kc-icon {
@@ -233,9 +261,9 @@
 .kc .kd-story-media figcaption {
   display: none;
 }
-.kc .kd-story-media img,
+.kc .kd-story-media .kd-enlarge img,
 .kc .kd-story-media video {
-  max-height: 28rem;
+  max-height: min(45vh, 22rem);
 }
 .kc .kc-media > input {
   text-align: center;
@@ -270,42 +298,106 @@
   font-weight: 600;
 }
 .kc-foot {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  border-radius: 0 0 0.9rem 0.9rem;
+  min-height: 2.45rem;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   border-top: 1px solid #e1ebf2;
-  padding: 0.55rem 0.85rem;
+  padding: 0.1rem 0.7rem;
   font-size: 0.82rem;
   color: #4a6379;
 }
-@container knowledge-composer (max-width: 36rem) {
+@container knowledge-composer (max-width: 55rem) {
+  .kc .kc-list-tools {
+    display: none;
+  }
+  .kc .kc-inserts > button > span {
+    display: none;
+  }
+}
+@container knowledge-composer (max-width: 43rem) {
   .kc .kc-bar {
-    padding: 0.4rem;
-    position: static;
+    padding: 0.2rem 0.32rem;
+  }
+  .kc .kc-format,
+  .kc .kc-inserts {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.05rem;
+  }
+  .kc .kc-inserts {
+    border-top: 1px solid #e5eef5;
+    padding-top: 0.15rem;
+  }
+  .kc .kc-history {
+    gap: 0;
+    margin-inline-start: 0;
+  }
+  .kc .kc-tools select {
+    flex: 1 1 3.5rem;
+    min-width: 3rem;
+    max-width: 9rem;
+    margin: 0;
+    padding-inline: 0.25rem;
   }
   .kc-sheet {
-    padding: 0.55rem 0.4rem;
+    min-height: 5.5rem;
+    padding: 0.4rem;
   }
   .kc-block {
     padding: 0.15rem 0.2rem 0.15rem 0.46rem;
   }
-  .kc-block .kc-actions {
-    position: static;
-    justify-content: flex-end;
-    margin-inline-start: auto;
-    width: 100%;
+  .kc .kc-foot {
+    font-size: 0.75rem;
+    padding-inline: 0.36rem;
   }
   .kc-number,
   .kc-bullet {
     flex-wrap: wrap;
   }
   .kc .kc-tools button {
-    font-size: 0.87rem;
-    padding-inline: 0.45rem;
+    min-width: 2rem;
+    font-size: 0.86rem;
+    padding-inline: 0.22rem;
   }
   .kc .kc-inserts button {
-    padding-inline: 0.25rem;
     gap: 0.2rem;
+  }
+  .kc .kc-media > input,
+  .kc .kc-link input {
+    font-size: 1rem;
+  }
+  .kc .kc-link {
+    margin-top: 0.15rem;
+    gap: 0.25rem;
+    padding: 0.3rem 0.1rem;
+  }
+  .kc .kc-video label {
+    flex-basis: 100%;
+  }
+  .kc .kc-link button {
+    font-size: 0.82rem;
+    padding-inline: 0.38rem;
+  }
+}
+@container knowledge-composer (max-width: 22rem) {
+  .kc .kc-inserts > span:nth-child(3) button span,
+  .kc .kc-video button svg {
+    display: none;
+  }
+}
+@container knowledge-composer (max-width: 17.4rem) {
+  .kc .kc-inserts > span:first-child button span {
+    display: none;
+  }
+}
+@media (max-height: 540px) {
+  .kc .kc-bar {
+    position: static;
   }
 }

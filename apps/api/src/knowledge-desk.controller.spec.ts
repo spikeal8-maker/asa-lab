@@ -33,6 +33,23 @@ it('binds settings to the server account and accepts only single-purpose command
   await expect(controller.write(mixed, 'appoint', { id: target })).rejects.toMatchObject({
     status: 403,
   });
+  const requirements = { requireSummary: true, requireCover: false };
+  await expect(controller.write(mixed, 'requirements', requirements)).rejects.toMatchObject({
+    status: 403,
+  });
+  for (const invalid of [
+    { requireCover: true },
+    { ...requirements, requireSummary: 'true' },
+    { ...requirements, requireCover: 0 },
+    { ...requirements, actor },
+    { ...requirements, id: target },
+  ])
+    await expect(controller.write(req, 'requirements', invalid)).rejects.toMatchObject({
+      status: 400,
+    });
+  await expect(
+    controller.write(req, 'edit', { id: target, revision: 1, ...requirements }),
+  ).rejects.toMatchObject({ status: 400 });
   for (const value of [-1, 0.5, '10', 1_000_001])
     await expect(controller.write(req, 'threshold', { threshold: value })).rejects.toMatchObject({
       status: 400,
@@ -47,6 +64,14 @@ it('binds settings to the server account and accepts only single-purpose command
     controller.write(req, 'create', { kind: 'news', canNews: true }),
   ).rejects.toMatchObject({ status: 400 });
   expect(query).not.toHaveBeenCalled();
+  await controller.write(req, 'requirements', requirements);
+  expect(query).toHaveBeenLastCalledWith(expect.stringContaining('knowledge_command'), [
+    actor,
+    'requirements',
+    null,
+    null,
+    JSON.stringify(requirements),
+  ]);
   await controller.write(req, 'threshold', { threshold: 10 });
   expect(query).toHaveBeenLastCalledWith(expect.stringContaining('knowledge_command'), [
     actor,
@@ -63,8 +88,20 @@ it('binds settings to the server account and accepts only single-purpose command
     null,
     JSON.stringify({ id: target }),
   ]);
-  query.mockResolvedValueOnce({ rows: [{ result: { error: 'rating' } }] });
-  await expect(controller.write(req, 'publish', { id: target, revision: 1 })).rejects.toMatchObject(
-    { status: 422 },
-  );
+  for (const [code, fragment] of [
+    ['rating', 'баллов'],
+    ['draft_empty', 'черновик'],
+    ['publication_incomplete', '10 знаков'],
+    ['summary_required', 'краткое описание'],
+    ['cover_required', 'обложку'],
+    ['summary_cover_required', 'описание и выберите обложку'],
+  ] as const) {
+    query.mockResolvedValueOnce({ rows: [{ result: { error: code } }] });
+    await expect(
+      controller.write(req, 'publish', { id: target, revision: 1 }),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { error: { code, message: expect.stringContaining(fragment) } },
+    });
+  }
 });

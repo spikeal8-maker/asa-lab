@@ -1,3 +1,5 @@
+import { lessonVideoSource } from './lesson-video';
+
 export type Medium = 'image' | 'video' | 'html';
 
 // The editor emits consecutive ordinals starting with 1. Treat dates and
@@ -7,17 +9,26 @@ export function numberPrefix(line: string, ordinal: number) {
   return line.startsWith(prefix) ? prefix : undefined;
 }
 export interface Embed {
-  kind: Medium;
+  kind: Medium | 'embed';
   id: string;
   caption: string;
 }
 
 export function parseStoryMedia(line: string): Embed | null {
+  const external = /^\[\[embed:([^\]\s]{1,2000})\]\](?: (.*))?$/u.exec(line.trim());
+  if (external) {
+    const source = lessonVideoSource(external[1]!);
+    return source ? { kind: 'embed', id: source.embed, caption: external[2] ?? '' } : null;
+  }
   const match =
     /^\[\[(image|video|html):([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\]\](?: (.*))?$/u.exec(
       line.trim(),
     );
   return match ? { kind: match[1] as Medium, id: match[2]!, caption: match[3] ?? '' } : null;
+}
+export function storyVideo(value: string) {
+  const source = lessonVideoSource(value.trim());
+  return source ? '[[embed:' + source.embed + ']]' : null;
 }
 
 export type Mark = '' | '*' | '**' | '***' | '\u0060';

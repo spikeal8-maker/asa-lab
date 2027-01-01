@@ -27,6 +27,15 @@ function invalid(): never {
 function forbidden(): never {
   throw publicationError('forbidden', 'Действие недоступно.', 403);
 }
+const feedback: Readonly<Record<string, string>> = {
+  rating: 'Для публикации статьи пока не хватает баллов. Ранее сохранённая версия не изменилась.',
+  draft_empty: 'Добавьте в черновик заголовок, описание, текст или обложку.',
+  publication_incomplete: 'Для публикации нужны заголовок от 3 знаков и текст от 10 знаков.',
+  summary_required: 'Для публикации заполните краткое описание.',
+  cover_required: 'Для публикации выберите обложку или добавьте изображение в текст.',
+  summary_cover_required:
+    'Заполните краткое описание и выберите обложку. Вместо отдельной обложки можно добавить изображение в текст.',
+};
 
 @Controller('api/knowledge-desk')
 export class KnowledgeDeskController {
@@ -60,12 +69,8 @@ export class KnowledgeDeskController {
         'Публикация или жалобы изменились. Обновите список и проверьте материал снова.',
         409,
       );
-    if (data.error === 'rating')
-      throw publicationError(
-        'rating',
-        'Для публикации статьи пока не хватает баллов. Ранее сохранённая версия не изменилась.',
-        422,
-      );
+    if (data.error && Object.hasOwn(feedback, data.error))
+      throw publicationError(data.error, feedback[data.error]!, 422);
     if (data.error) invalid();
     return data;
   }
@@ -147,15 +152,19 @@ export class KnowledgeDeskController {
         'report',
         'dismiss',
         'threshold',
+        'requirements',
         'appoint',
         'revoke',
       ].includes(action)
     )
       invalid();
     if (!data || typeof data !== 'object' || Array.isArray(data)) invalid();
-    if (['threshold', 'appoint', 'revoke'].includes(action)) {
-      if (Object.keys(data).length !== 1) invalid();
-      if (action === 'threshold') {
+    if (['threshold', 'requirements', 'appoint', 'revoke'].includes(action)) {
+      if (Object.keys(data).length !== (action === 'requirements' ? 2 : 1)) invalid();
+      if (action === 'requirements') {
+        if (typeof data.requireSummary !== 'boolean' || typeof data.requireCover !== 'boolean')
+          invalid();
+      } else if (action === 'threshold') {
         if (
           typeof data.threshold !== 'number' ||
           !Number.isSafeInteger(data.threshold) ||
@@ -174,6 +183,14 @@ export class KnowledgeDeskController {
       ]);
     }
     const fields = ['id', 'title', 'summary', 'body', 'reason', 'kind', 'cover'];
+    if (action === 'create') {
+      if (
+        data.draftKey !== undefined &&
+        (typeof data.draftKey !== 'string' || !/^[0-9a-f]{32}$/.test(data.draftKey))
+      )
+        invalid();
+      fields.push('draftKey');
+    }
     if (
       data.cover !== undefined &&
       (!['create', 'describe', 'edit'].includes(action) ||

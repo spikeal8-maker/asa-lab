@@ -6,7 +6,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { electronicsStory } from './electronics-story';
 import { KnowledgeComposer } from './KnowledgeComposer';
 import { parseDocument, printDocument, updateText, visible } from './knowledge-composer-model';
-import { parseStoryMedia, readInline, safeStoryLink, writeInline } from './knowledge-composer-text';
+import {
+  parseStoryMedia,
+  readInline,
+  safeStoryLink,
+  storyVideo,
+  writeInline,
+} from './knowledge-composer-text';
 import { StoryMedia, StoryText } from './knowledge-composer-reader';
 import * as desk from './knowledge-desk';
 
@@ -49,6 +55,94 @@ async function click(label: string) {
   expect(button, label).toBeTruthy();
   await act(async () => button!.click());
 }
+
+async function fill(name: string, value: string) {
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="' + name + '"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+it('round trips direct video links as approved player URLs only', () => {
+  const video = storyVideo(' https://vk.com/video-12_987?autoplay=1 ');
+  expect(video).toBe('[[embed:https://vkvideo.ru/video_ext.php?oid=-12&id=987]]');
+  const rutube = storyVideo('https://rutube.ru/video/0123456789abcdef0123456789abcdef/');
+  expect(rutube).toBe('[[embed:https://rutube.ru/play/embed/0123456789abcdef0123456789abcdef]]');
+  const body = ['Начало', video + ' Видео', 'Продолжение', rutube].join('\n');
+  const rows = parseDocument(body);
+  expect(printDocument(rows)).toBe(body);
+  expect(rows.filter((row) => row.kind === 'media')).toHaveLength(2);
+  for (const other of [
+    'http://vk.com/video-12_987',
+    'https://vkvideo.ru.invalid/video-12_987',
+    'https://rutube.ru/',
+    '<iframe>',
+    'javascript:alert(1)',
+  ]) {
+    expect(storyVideo(other)).toBeNull();
+    expect(parseStoryMedia('[[embed:' + other + ']]')).toBeNull();
+  }
+});
+
+it('waits for consent, changes providers without leaking a previous player and keeps its caption', async () => {
+  await mount('Первый абзац');
+  await click('Видео');
+  await fill('Ссылка на видео', 'https://example.org/');
+  await click('Вставить видео');
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('прямую ссылку');
+  expect(current).toBe('Первый абзац');
+  await fill('Ссылка на видео', 'https://vk.com/video-12_987');
+  await click('Вставить видео');
+  await fill('Подпись к вложению', 'Смотрим опыт');
+  expect(host.querySelector('iframe')).toBeNull();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('.lesson-video-start button')!.click(),
+  );
+  expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
+    'https://vkvideo.ru/video_ext.php?oid=-12&id=987',
+  );
+  await click('Изменить ссылку');
+  await fill('Ссылка на видео', 'https://rutube.ru/video/0123456789abcdef0123456789abcdef/');
+  await click('Обновить ссылку');
+  expect(current).toBe(
+    'Первый абзац\n[[embed:https://rutube.ru/play/embed/0123456789abcdef0123456789abcdef]] Смотрим опыт',
+  );
+  expect(host.querySelector('iframe')).toBeNull();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('.lesson-video-start button')!.click(),
+  );
+  expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
+    'https://rutube.ru/play/embed/0123456789abcdef0123456789abcdef',
+  );
+});
+
+it('inserts a batch at the caret in order and preserves completed uploads when a later file fails', async () => {
+  const nextId = id.slice(0, -1) + '2';
+  const upload = vi
+    .spyOn(desk, 'uploadKnowledgeMedia')
+    .mockResolvedValueOnce(id)
+    .mockResolvedValueOnce(nextId)
+    .mockRejectedValueOnce(new Error('Ошибка загрузки'));
+  await mount('ПерваяВторая');
+  const field = host.querySelector<HTMLElement>('.kc-text')!;
+  document.getSelection()!.collapse(field.firstChild, 6);
+  const picker = host.querySelector<HTMLInputElement>('input[accept*="image/png"]')!;
+  expect(picker.multiple).toBe(true);
+  expect(host.querySelector<HTMLInputElement>('input[accept*="video/mp4"]')?.multiple).toBe(true);
+  Object.defineProperty(picker, 'files', {
+    value: ['a', 'b', 'c'].map((name) => new File(['test'], name + '.png')),
+  });
+  await act(async () => {
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(current).toBe('Первая\n[[image:' + id + ']]\n[[image:' + nextId + ']]\nВторая');
+  expect(upload.mock.calls.map(([, file]) => file.name)).toEqual(['a.png', 'b.png', 'c.png']);
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Добавлено 2 из 3.');
+  expect(busy.mock.calls).toEqual([[true], [false]]);
+  await click('Отменить действие');
+  expect(current).toBe('ПерваяВторая');
+});
 
 it('preserves dates and standalone numbered paragraphs when editing ordered lists', () => {
   const text = '2026. Открытие\n1. Проверьте\n2. Соберите\n2027. Новая версия\n7. Другой раздел';

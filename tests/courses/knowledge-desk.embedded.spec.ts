@@ -247,14 +247,26 @@ it('gates immutable course versions, complaints and editorial decisions on the a
     const post = { kind: 'article', title: 'Электроника', body: 'Длинная пластина\n[[lamp]]' };
     const settings = (actor: string, search = '') =>
       scalar("knowledge_desk($1,'settings',NULL,'all',$2,0)", [actor, search]);
+    const configure = (actor: string, rules: object) =>
+      scalar("knowledge_command($1,'requirements',NULL,NULL,$2)", [actor, JSON.stringify(rules)]);
+    const optional = { requireSummary: false, requireCover: false };
+    const required = { requireSummary: true, requireCover: true };
     const setThreshold = (actor: string, threshold: unknown) =>
       scalar("knowledge_command($1,'threshold',NULL,NULL,$2)", [
         actor,
         JSON.stringify({ threshold }),
       ]);
     expect(await settings(reader.id)).toBeNull();
+    expect(await configure(reader.id, required)).toBeNull();
+    for (const bad of [
+      { requireCover: true },
+      { ...required, requireSummary: 'true' },
+      { ...required, id: author.id },
+    ])
+      expect(await configure(admin.id, bad)).toEqual({ error: 'invalid' });
     expect(await setThreshold(reader.id, 0)).toBeNull();
     expect(await settings(admin.id, 'reader')).toMatchObject({
+      ...optional,
       articleThreshold: 10,
       editors: [],
       candidates: [{ id: reader.account, name: 'Педагог reader' }],
@@ -263,6 +275,8 @@ it('gates immutable course versions, complaints and editorial decisions on the a
       candidates: [{ id: author.account }],
     });
     expect(await read(admin.id, 'mine')).toMatchObject({
+      ...optional,
+      viewerName: 'Педагог editor',
       admin: true,
       canNews: true,
       canPublishArticle: true,
@@ -319,7 +333,222 @@ it('gates immutable course versions, complaints and editorial decisions on the a
     ).id;
     await act(admin.id, 'publish', 1, news);
     expect(await read(reader.id, 'item', news)).toMatchObject({ kind: 'news' });
+    // Applying a policy must never silently withdraw a prior publication.
+    expect(await configure(admin.id, required)).toMatchObject(required);
+    expect(await read(admin.id, 'desk')).toMatchObject({
+      ...required,
+      viewerName: 'Педагог editor',
+    });
+    expect(await read(author.id, 'mine')).toMatchObject({
+      ...required,
+      viewerName: 'Педагог teacher',
+    });
+    expect(await read(author.id, 'feed')).not.toHaveProperty('viewerName');
+    expect(await read(reader.id, 'item', news)).toMatchObject({ kind: 'news', title: post.title });
+    expect(await act(admin.id, 'edit', 2, news, { ...post, title: 'Плохая правка' })).toEqual({
+      error: 'summary_cover_required',
+    });
+    expect(await read(reader.id, 'item', news)).toMatchObject({ title: post.title });
+    expect(await act(admin.id, 'edit', 2, news, { ...post, summary: 'Резюме' })).toEqual({
+      error: 'cover_required',
+    });
+    expect(await act(admin.id, 'edit', 2, news, { ...post, body: 'Коротко' })).toEqual({
+      error: 'publication_incomplete',
+    });
+    // Private changes can start with one field, but each write retains compare-and-set.
+    const partial = { kind: 'article', title: 'Э', draftKey: randomUUID().replaceAll('-', '') };
+    expect(
+      await act(author.id, 'create', 0, course, { kind: 'article', body: ' \n\u00a0' }),
+    ).toEqual({ error: 'draft_empty' });
+    expect(
+      await act(author.id, 'create', 0, course, { ...partial, title: 'Э'.repeat(181) }),
+    ).toEqual({ error: 'invalid' });
+    const created = (await act(author.id, 'create', 0, course, partial)) as {
+      id: string;
+      revision: number;
+    };
+    const draftId = created.id;
+    expect(created).toEqual({ id: draftId, revision: 1 });
+    expect(await act(author.id, 'create', 0, course, partial)).toEqual({
+      ...created,
+      needsEdit: false,
+    });
+    expect(await act(author.id, 'create', 0, course, { ...partial, title: 'Новая мысль' })).toEqual(
+      { ...created, needsEdit: true },
+    );
+    expect(await act(author.id, 'edit', 1, draftId, { body: 'И' })).toEqual({
+      id: draftId,
+      revision: 2,
+    });
+    expect(await act(author.id, 'edit', 1, draftId, post)).toEqual({ error: 'conflict' });
+    expect(await act(author.id, 'create', 0, course, partial)).toEqual({ error: 'conflict' });
+    expect(await act(author.id, 'edit', 2, draftId, { summary: 'С' })).toEqual({
+      id: draftId,
+      revision: 3,
+    });
+    expect(await act(author.id, 'edit', 3, draftId, {})).toEqual({ error: 'draft_empty' });
+    expect(await act(author.id, 'publish', 3, draftId, post)).toEqual({
+      error: 'publication_incomplete',
+    });
+    expect(await act(author.id, 'edit', 3, draftId, post)).toEqual({ id: draftId, revision: 4 });
+    expect(await act(author.id, 'publish', 4, draftId, { summary: 'Подмена' })).toEqual({
+      error: 'summary_cover_required',
+    });
+    // The automatic cover must come from an access-checked image, not [[lamp]]
+    // or an arbitrary URL. Test removal against the new body on live edits.
+    const locator = "decode('004153414d01','hex')||uuid_send($2)||$3::bytea||int4send(42)";
+    const params = [author.id, author.tenant, Buffer.alloc(32, 8)];
+    expect(
+      await scalar(
+        '(SELECT result FROM knowledge_reserve_media($1,' + locator + ",'image/png',42))",
+        params,
+      ),
+    ).toBe('reserved');
+    const image = (await scalar(
+      'knowledge_store_media($1,' + locator + ",'image/png')",
+      params,
+    )) as string;
+    const illustrated = { ...post, body: post.body + '\n[[image:' + image + ']] Пример' };
+    const vk = '[[embed:https://vkvideo.ru/video_ext.php?oid=-12&id=987]]';
+    const rutube = '[[embed:https://rutube.ru/play/embed/0123456789abcdef0123456789abcdef]]';
+    const players = ('\t' + vk + ' Подпись ' + rutube + '\r\n\u00a0' + rutube + '\t\r\n').repeat(4);
+    const pictures = ('[[image:' + image + ']] Подпись ' + vk + '\n').repeat(32);
+    const full = players + pictures + 'В тексте ' + rutube;
+    const mixed = (await act(author.id, 'create', 0, course, { ...post, body: full })) as {
+      id: string;
+    };
+    expect(mixed).toMatchObject({ revision: 1 });
+    expect(await act(author.id, 'edit', 1, mixed.id, { ...post, body: players + vk })).toEqual({
+      error: 'invalid',
+    });
+    expect(
+      await act(author.id, 'edit', 1, mixed.id, {
+        ...post,
+        body: full + '\n[[image:' + image + ']]',
+      }),
+    ).toEqual({ error: 'invalid' });
     await db.exec('RESET ROLE');
+    expect(
+      await scalar('(SELECT count(*)::integer FROM knowledge_media_links WHERE edition=$1)', [
+        mixed.id,
+      ]),
+    ).toBe(1);
+    await db.exec('SET ROLE asalab_app');
+    expect(await act(author.id, 'edit', 4, draftId, { cover: image })).toEqual({
+      id: draftId,
+      revision: 5,
+    });
+    expect(await act(author.id, 'edit', 5, draftId, { ...illustrated, cover: '' })).toEqual({
+      id: draftId,
+      revision: 6,
+    });
+    expect(await act(author.id, 'publish', 6, draftId)).toEqual({ error: 'summary_required' });
+    expect(await configure(admin.id, { ...required, requireSummary: false })).toMatchObject({
+      requireSummary: false,
+      requireCover: true,
+    });
+    expect(await act(author.id, 'publish', 6, draftId)).toEqual({ id: draftId, revision: 7 });
+    expect(await read(reader.id, 'item', draftId)).toMatchObject({ cover: image });
+    expect(await act(author.id, 'edit', 7, draftId, post)).toEqual({ error: 'cover_required' });
+    expect(await act(author.id, 'edit', 7, draftId, { ...post, cover: image })).toEqual({
+      id: draftId,
+      revision: 8,
+    });
+    expect(await configure(admin.id, { ...required, requireCover: false })).toMatchObject({
+      requireSummary: true,
+      requireCover: false,
+    });
+    expect(await act(author.id, 'edit', 8, draftId, { ...post, summary: '\t\n\u00a0' })).toEqual({
+      error: 'summary_required',
+    });
+    expect(await act(admin.id, 'edit', 2, news, { ...post, summary: 'Сегодня' })).toEqual({
+      id: news,
+      revision: 3,
+    });
+    expect(await act(admin.id, 'return', 8, draftId)).toMatchObject({ revision: 9 });
+    expect(await act(author.id, 'edit', 9, draftId, partial)).toEqual({
+      id: draftId,
+      revision: 10,
+    });
+    expect(await act(author.id, 'publish', 10, draftId)).toEqual({
+      error: 'publication_incomplete',
+    });
+    expect(await act(admin.id, 'edit', 5, id, partial)).toEqual({
+      error: 'publication_incomplete',
+    });
+    expect(await configure(admin.id, optional)).toMatchObject(optional);
+    // Moderators retain the report on a withdrawn edition, never the owner's
+    // subsequent private edits. Guessing a draft ID grants no moderation action.
+    const deskForDraft = (filter: string, search = '') =>
+      scalar("knowledge_desk($1,'desk',$2,$3,$4,0)", [admin.id, draftId, filter, search]);
+    const mayRead = (actor: string) =>
+      scalar('EXISTS(SELECT FROM knowledge_read_media($1,$2))', [actor, image]);
+    for (const action of ['publish', 'block', 'return', 'remove'])
+      expect(await act(admin.id, action, 10, draftId)).toBeNull();
+    expect(await act(author.id, 'edit', 10, draftId, illustrated)).toMatchObject({ revision: 11 });
+    expect(await act(author.id, 'publish', 11, draftId)).toMatchObject({ revision: 12 });
+    expect(await mayRead(reader.id)).toBe(true);
+    await act(reader.id, 'report', 0, draftId);
+    expect(await act(author.id, 'withdraw', 13, draftId)).toMatchObject({ revision: 14 });
+    expect(
+      await act(author.id, 'edit', 14, draftId, {
+        ...illustrated,
+        title: 'Закрытый черновик',
+        summary: 'Приватно',
+        cover: image,
+      }),
+    ).toMatchObject({ revision: 15 });
+    expect(await deskForDraft('all')).toMatchObject({ items: [] });
+    expect(await deskForDraft('reports', 'Закрытый')).toMatchObject({ items: [] });
+    expect(await deskForDraft('reports')).toMatchObject({
+      items: [
+        {
+          title: 'Снятая публикация',
+          summary: null,
+          cover: null,
+          circuit: false,
+          privateDraft: true,
+          reports: 1,
+        },
+      ],
+    });
+    expect(await read(admin.id, 'detail', draftId)).toMatchObject({
+      body: null,
+      cover: null,
+      reports: [{ reason: 'Проверьте схему' }],
+    });
+    expect(await read(author.id, 'own', draftId)).toMatchObject({
+      body: illustrated.body,
+      cover: image,
+    });
+    expect(await mayRead(admin.id)).toBe(false);
+    expect(await mayRead(reader.id)).toBe(false);
+    expect(await mayRead(author.id)).toBe(true);
+    expect(await act(admin.id, 'publish', 15, draftId)).toBeNull();
+    expect(await act(admin.id, 'block', 15, draftId)).toMatchObject({ revision: 16 });
+    expect(await mayRead(admin.id)).toBe(false);
+    expect(await read(admin.id, 'detail', draftId)).toMatchObject({ body: null, cover: null });
+    expect(await act(admin.id, 'remove', 16, draftId)).toMatchObject({ revision: 17 });
+    expect(await act(admin.id, 'restore', 17, draftId)).toMatchObject({ revision: 18 });
+    expect(await read(admin.id, 'detail', draftId)).toBeNull();
+    expect(await act(admin.id, 'publish', 18, draftId)).toBeNull();
+    expect(await read(author.id, 'mine', draftId)).toMatchObject({
+      items: [{ state: 'draft', title: 'Закрытый черновик' }],
+    });
+    expect(await read(reader.id, 'item', draftId)).toBeNull();
+    await db.exec('RESET ROLE');
+    expect(
+      await scalar(
+        "(SELECT count(*)::integer FROM administrative_audit_events WHERE action='knowledge.requirements' AND actor_principal_id=$1 AND result='succeeded')",
+        [admin.id],
+      ),
+    ).toBe(4);
+    expect(
+      await scalar(
+        "(SELECT count(*)::integer FROM administrative_audit_events WHERE action='knowledge.requirements' AND target_id='summary=true,cover=true')",
+        [],
+      ),
+    ).toBe(1);
     await db.query(
       "UPDATE capability_grants SET state='revoked' WHERE account_id=$1 AND capability='educator'",
       [reader.account],

@@ -91,9 +91,11 @@ function Review({
   }, [entry, onAccessDenied, mine]);
   const mustExplain = action && ['hide', 'return', 'block', 'remove', 'dismiss'].includes(action);
   const course = entry.kind === 'course';
+  const restoreDraft = entry.privateDraft && (action === 'restore' || action === 'unblock');
   if (editing && detail)
     return (
       <Editor
+        access={access}
         entry={entry}
         initial={{
           kind: entry.kind,
@@ -117,7 +119,7 @@ function Review({
           {kinds[entry.kind]} · {states[entry.state]} · {dateLabel(entry.date)}
         </span>
       </div>
-      <h2>{entry.title}</h2>
+      <h2>{entry.title || 'Без названия'}</h2>
       <p>{entry.summary}</p>
       {!mine && (
         <div className="kd-author">
@@ -160,7 +162,7 @@ function Review({
               </a>
             </p>
           )}
-          {mine && entry.state === 'published' && !entry.withdrawn && (
+          {(mine || !course) && entry.state === 'published' && !entry.withdrawn && (
             <a href={'/#/knowledge/' + (course ? '' : 'post-') + entry.id}>Открыть публикацию →</a>
           )}
           {!mine && course && !entry.withdrawn && (
@@ -245,7 +247,10 @@ function Review({
                 });
                 setBusy(false);
                 if (r.ok)
-                  done(decisions[action], !course && action === 'publish' ? entry.id : undefined);
+                  done(
+                    restoreDraft ? 'Материал возвращён в черновики автора.' : decisions[action],
+                    !course && action === 'publish' ? entry.id : undefined,
+                  );
                 else if (r.status === 403 && !mine) onAccessDenied();
                 else if (r.status === 403) {
                   choose(undefined);
@@ -254,7 +259,11 @@ function Review({
               }}
             >
               <strong>{actions[action]}</strong>
-              <span>{confirmation[action]}</span>
+              <span>
+                {restoreDraft
+                  ? 'Материал вернётся в личные черновики автора.'
+                  : confirmation[action]}
+              </span>
               {course && action === 'withdraw' && !entry.withdrawn && (
                 <span>
                   Доступ для преподавателей в библиотеке сохранится. Чтобы закрыть и его, выберите
@@ -456,10 +465,14 @@ export function KnowledgePublications({
           <p role="status">Открываем публикацию…</p>
         )
       ) : draft ? (
-        <Editor initial={draft} {...context} />
+        <Editor access={access} initial={draft} {...context} />
       ) : selected ? (
         <>
-          {notice && <p role="status">{notice}</p>}
+          {notice && (
+            <p className="kd-review-notice" role="status">
+              {notice}
+            </p>
+          )}
           <Review access={access} mine={mine} entry={selected} {...context} />
         </>
       ) : (
@@ -561,7 +574,7 @@ export function KnowledgePublications({
                         <small>
                           {kinds[item.kind]} · {dateLabel(item.date)}
                         </small>
-                        <strong>{item.title}</strong>
+                        <strong>{item.title || 'Без названия'}</strong>
                         <span>{item.authorName}</span>
                       </span>
                       <span>

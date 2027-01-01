@@ -6,6 +6,8 @@ import { resolve, sep } from 'node:path';
 // Actual media conversion and reader/author permissions are covered separately.
 const dist = resolve('apps/web/dist');
 const photo = 'apps/web/public/guest-lab/breadboard.png';
+const photo2 = 'apps/web/public/guest-lab/sensor.png';
+const image2 = '21000000-0000-4000-8000-000000000004';
 const image = '21000000-0000-4000-8000-000000000001';
 const video = '21000000-0000-4000-8000-000000000003';
 const clip = 'e2e/fixtures/lesson-blue.mp4';
@@ -41,6 +43,9 @@ const article = {
 async function catalogue(page: Page, canNews: boolean, admin = false) {
   const access = {
     canWrite: true,
+    viewerName: profile.displayName,
+    requireCover: false,
+    requireSummary: false,
     canNews,
     articleThreshold: 10,
     rating: 20,
@@ -110,13 +115,21 @@ async function catalogue(page: Page, canNews: boolean, admin = false) {
       });
     if (admin && path === '/api/knowledge-desk/desk')
       return reply({ ...access, admin: true, items: [] });
-    if (admin && /^\/api\/knowledge-desk\/(settings|threshold|appoint|revoke)$/.test(path)) {
+    if (
+      admin &&
+      /^\/api\/knowledge-desk\/(settings|threshold|appoint|revoke|requirements)$/.test(path)
+    ) {
+      if (path.endsWith('/requirements')) {
+        expect(request.postDataJSON()).toEqual({ requireCover: true, requireSummary: true });
+        Object.assign(access, request.postDataJSON());
+      }
       if (path.endsWith('/threshold')) threshold = request.postDataJSON().threshold;
       if (path.endsWith('/appoint') || path.endsWith('/revoke')) {
         expect(request.postDataJSON()).toEqual({ id });
         assigned = path.endsWith('/appoint');
       }
       return reply({
+        ...access,
         articleThreshold: threshold,
         editors: assigned ? [editor] : [],
         candidates: !assigned && url.searchParams.get('search') === 'Павел' ? [editor] : [],
@@ -170,31 +183,40 @@ async function catalogue(page: Page, canNews: boolean, admin = false) {
         html = request.postDataBuffer()!;
         return reply({ id: exercise });
       }
+      if (request.postDataBuffer()?.equals(readFileSync(photo2))) return reply({ id: image2 });
       expect(request.postDataBuffer()?.equals(readFileSync(photo))).toBe(true);
       return reply({ id: image });
     }
+    if (path === '/api/knowledge-desk/media/' + image2) return route.fulfill({ path: photo2 });
     if (path === '/api/knowledge-desk/media/' + image) return route.fulfill({ path: photo });
     if (path === '/api/knowledge-desk/media/' + exercise && html)
       return route.fulfill({ body: html, contentType: 'text/plain' });
     if (path === '/api/knowledge-desk/create') {
       const draft = request.postDataJSON();
-      expect(draft.body).toContain('[[image:' + image + ']]');
-      expect(draft.body).toContain('[[html:' + exercise + ']]');
+      expect(current).toBeUndefined();
       current = {
         ...draft,
         ...byline,
         id,
-        cover: image,
+        cover: draft.cover ?? '',
         revision: 1,
         isAuthor: true,
         state: 'draft',
       };
-      return reply({ id });
+      return reply({ id, revision: 1 });
+    }
+    if (path === '/api/knowledge-desk/edit') {
+      const data = request.postDataJSON();
+      expect(data).toMatchObject({ id, revision: current?.revision });
+      const revision = Number(current?.revision) + 1;
+      current = { ...current, ...data, revision };
+      return reply({ id, revision });
     }
     if (path === '/api/knowledge-desk/publish') {
-      expect(request.postDataJSON()).toMatchObject({ id, revision: 1 });
-      current = { ...current, state: 'published', revision: 2 };
-      return reply({ id, revision: 2 });
+      expect(request.postDataJSON()).toMatchObject({ id, revision: current?.revision });
+      const revision = Number(current?.revision) + 1;
+      current = { ...current, state: 'published', revision };
+      return reply({ id, revision });
     }
     return reply({});
   });
@@ -242,16 +264,26 @@ test('personal author publishes illustrated article, opens interactive content a
     await page.setViewportSize({ width, height: 900 });
     await fits(page);
     await page.evaluate(() => window.scrollTo(0, 0));
+    if (width <= 390) {
+      await expect(page.locator('.kn-tabs')).toBeHidden();
+      const bounds = await page.locator('.kc-text').first().boundingBox();
+      expect(bounds?.y).toBeLessThan(430);
+      expect(await page.locator('.kc-bar').evaluate((e) => e.clientHeight)).toBeLessThan(100);
+    }
     await page.screenshot({ path: info.outputPath('editor-' + width + '.png'), fullPage: true });
   }
   await page.getByLabel('Файл · Видео').setInputFiles(clip);
   await expect(page.getByLabel('Подпись к вложению')).toHaveCount(3);
   await button('Предпросмотр').click();
+  await expect(page.locator('.ke-preview article')).toBeVisible();
+  await button('В ленте').click();
   await expect(page.locator('.ke-preview .kt-card img')).toBeVisible();
+  await button('Статья').click();
   await expect(page.locator('.ke-preview article img')).toHaveCount(1);
   await expect(page.locator('.ke-preview article img')).toHaveAttribute('alt', 'Макетная плата');
   await page.screenshot({ path: info.outputPath('preview.png'), fullPage: true });
   await button('Сохранить черновик').click();
+  await expect(page.locator('.ke-status')).toContainText('Сохранено в');
   await button('Опубликовать').click();
   await button('Подтвердить').click();
   await page.getByRole('link', { name: /Открыть публикацию/ }).click();
@@ -310,6 +342,10 @@ test('administrator sets the article threshold and appoints and revokes news edi
   await threshold.fill('25');
   await button('Сохранить порог').click();
   await expect(desk.getByRole('status')).toContainText('Порог публикации сохранён');
+  await desk.getByRole('checkbox', { name: 'Краткое описание обязательно' }).check();
+  await desk.getByRole('checkbox', { name: 'Обложка обязательна' }).check();
+  await button('Сохранить требования').click();
+  await expect(desk.getByText('Требования к оформлению сохранены.')).toBeVisible();
   await desk.getByLabel('Найти редактора').fill('Павел');
   await button('Найти').click();
   await button('Назначить').click();
@@ -317,6 +353,7 @@ test('administrator sets the article threshold and appoints and revokes news edi
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await fits(page);
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: info.outputPath('admin-' + width + '.png'), fullPage: true });
   }
   await button('Отозвать права').click();
@@ -325,4 +362,136 @@ test('administrator sets the article threshold and appoints and revokes news edi
   await button('Добавить новость').click();
   await expect(desk.getByRole('button', { name: 'Изображение', exact: true })).toBeVisible();
   await fits(page);
+});
+
+test('mobile draft provides article and card previews, mixed media and explicit third-party playback', async ({
+  page,
+}, info) => {
+  const sources: string[] = [];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await catalogue(page, true);
+  await page.route(/^https:\/\/(?:vkvideo\.ru|rutube\.ru)\//, (route) => {
+    sources.push(route.request().url());
+    return route.fulfill({ contentType: 'text/html', body: '<main>Player</main>' });
+  });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Написать статью').click();
+  const writer = page.locator('.ke-editor');
+  await expect(writer).toBeVisible();
+  await expect(page.locator('.kn-tabs')).toBeHidden();
+  await page.getByLabel('Заголовок', { exact: true }).fill('Как работает дальномер');
+  await button('Сохранить черновик').click();
+  await expect(writer.locator('.ke-status')).toContainText('Сохранено в');
+  await button('Назад').click();
+  await button('Редактировать текст').click();
+  await expect(page.getByLabel('Заголовок', { exact: true })).toHaveValue('Как работает дальномер');
+  await page
+    .getByLabel('Краткое описание')
+    .fill('Почему у датчика два «глаза» и как он узнаёт, что впереди стена.');
+  await writer
+    .locator('.kc-text')
+    .first()
+    .fill(
+      'Один излучатель посылает короткий ультразвуковой сигнал, второй принимает эхо. Чем дольше ждём ответ, тем дальше препятствие.',
+    );
+  await writer.getByLabel('Файл · Изображение').setInputFiles([photo, photo2]);
+  await expect(writer.getByLabel('Подпись к вложению')).toHaveCount(2);
+  await writer.getByLabel('Подпись к вложению').nth(0).fill('Питание на макетной плате');
+  await writer.getByLabel('Подпись к вложению').nth(1).fill('Датчик на входе контроллера');
+  await button('Из текста').click();
+  await button('Выбрать обложку 2').click();
+  for (const url of [
+    'https://vk.com/video-128_1024',
+    'https://rutube.ru/video/' + 'a'.repeat(32) + '/',
+  ]) {
+    await button('Видео').click();
+    await page.getByLabel('Ссылка на видео').fill(url);
+    await button('Вставить видео').click();
+  }
+  await expect(writer.getByLabel('Подпись к вложению')).toHaveCount(4);
+  await page.setViewportSize({ width: 1440, height: 920 });
+  await button('Рядом').click();
+  await expect(page.locator('.ke-paired article')).toContainText('Как работает дальномер');
+  await writer.getByLabel('Заголовок', { exact: true }).fill('Как робот измеряет расстояние');
+  await expect(page.locator('.ke-paired h1')).toHaveText('Как робот измеряет расстояние');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: info.outputPath('alongside.png') });
+  await button('Предпросмотр').click();
+  await button('На телефоне').click();
+  await page.screenshot({ path: info.outputPath('mobile-preview.png') });
+  await expect(page.locator('.ke-phone')).toHaveCSS('width', '390px');
+  await button('В ленте').click();
+  await expect(page.locator('.ke-preview .kt-card img')).toHaveAttribute('src', new RegExp(image2));
+  await button('Статья').click();
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await fits(page);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('.ke-preview .kd-enlarge')).toHaveCount(2);
+  await expect(page.locator('.ke-preview iframe')).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: info.outputPath('preview-390.png'), fullPage: true });
+  expect(sources).toHaveLength(0);
+  await page.locator('.ke-preview .kd-enlarge').first().click();
+  await button('Увеличить масштаб').click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await button('Опубликовать').click();
+  await expect(button('Подтвердить')).toBeInViewport();
+  await button('Подтвердить').click();
+  await page.getByRole('link', { name: /Открыть публикацию/ }).click();
+  await expect(page.locator('.kd-story-head h1')).toHaveText('Как робот измеряет расстояние');
+  await expect(page.locator('.kd-story .kd-enlarge')).toHaveCount(2);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: info.outputPath('article-390.png'), fullPage: true });
+  expect(sources).toHaveLength(0);
+  await button('Открыть плеер VK Видео').click();
+  await expect.poll(() => sources[0]).toBe('https://vkvideo.ru/video_ext.php?oid=-128&id=1024');
+  await button('Открыть плеер RUTUBE').click();
+  await expect.poll(() => sources[1]).toBe('https://rutube.ru/play/embed/' + 'a'.repeat(32));
+  await fits(page);
+});
+
+test.describe('touchscreen editing', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 360, height: 740 } });
+  test('news draft survives switching between editor and preview on a phone', async ({
+    page,
+  }, info) => {
+    await catalogue(page, true);
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('Добавить новость').tap();
+    const writer = page.locator('.ke-editor');
+    await writer.getByLabel('Заголовок', { exact: true }).fill('Новая мастерская');
+    await writer
+      .getByLabel('Краткое описание')
+      .fill('Учимся собирать простые схемы на макетной плате.');
+    await writer
+      .locator('.kc-text')
+      .first()
+      .fill('Посмотрите, какие дорожки на плате соединены между собой.');
+    await writer.getByLabel('Файл · Изображение').setInputFiles(photo);
+    await writer.getByLabel('Подпись к вложению').first().fill('Макетная плата');
+    await button('Предпросмотр').tap();
+    await expect(writer.locator('article')).toContainText('Новая мастерская');
+    await button('В ленте').tap();
+    await expect(writer.locator('.kt-card')).toContainText('Новая мастерская');
+    await expect(writer.locator('.kt-card img')).toBeVisible();
+    await fits(page);
+    await page.screenshot({ path: info.outputPath('news-card-360.png') });
+    await button('К редактированию').tap();
+    await expect(writer.getByLabel('Заголовок', { exact: true })).toHaveValue('Новая мастерская');
+    await button('Сохранить черновик').tap();
+    await expect(writer.locator('.ke-status')).toContainText('Сохранено в');
+    await page.getByLabel('Заголовок', { exact: true }).fill('Занятия в мастерской');
+    await button('Предпросмотр').tap();
+    await button('Опубликовать').tap();
+    await button('Подтвердить').tap();
+    await page.getByRole('link', { name: /Открыть публикацию/ }).tap();
+    await expect(page.locator('.kd-story-head h1')).toHaveText('Занятия в мастерской');
+    await expect(page.locator('.kd-story-kind')).toHaveText('Новость');
+    await expect(page.locator('.kd-story-media img')).toHaveCount(1);
+    await fits(page);
+  });
 });

@@ -12,6 +12,9 @@ CREATE TABLE public.knowledge_media_files (
  UNIQUE(uploader,locator,content_type)
 );
 ALTER TABLE public.knowledge_editions ADD COLUMN cover uuid REFERENCES public.knowledge_media_files(id);
+-- Blocking or removing a reported private draft cannot make its content public
+-- to the moderation desk. Releasing the hold restores the original private state.
+ALTER TABLE public.knowledge_editions ADD COLUMN private_hold boolean NOT NULL DEFAULT false;
 
 -- Materialize only the current edition. Each GET checks live publication state
 -- through an indexed reverse lookup, without scanning article text or a feed.
@@ -99,14 +102,17 @@ RETURNS TABLE(media uuid,kind text,media_position integer)
 LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
  SELECT p_cover,'image',0 WHERE p_cover IS NOT NULL
  UNION ALL
- SELECT token[2]::uuid,token[1],n::integer FROM (
+ -- External players spend both quotas, but never mint a local file reference.
+ SELECT token[2]::uuid,CASE WHEN external_player THEN 'embed' ELSE token[1] END,n::integer FROM (
    SELECT regexp_match(clean.line,
-    '^\[\[(image|video|html):([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\]\]( |$)') token,n
+    '^\[\[(image|video|html):([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\]\]( |$)') token,n,
+    starts_with(clean.line,'[[embed:') AS external_player
    FROM unnest(string_to_array(p_body,E'\n')) WITH ORDINALITY AS lines(raw,n)
    -- Match String.trim() in the reader, including nonbreaking spaces from pasted text.
    CROSS JOIN LATERAL (SELECT btrim(raw,
      U&' \0009\000A\000B\000C\000D\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF') AS line) clean
    WHERE clean.line ~ '^\[\[(image|video|html):'
+      OR clean.line ~ '^\[\[embed:[Hh][Tt][Tt][Pp][Ss]://[^][:space:]]+\]\]( |$)'
  ) parts;
 $$;
 
@@ -115,8 +121,8 @@ $$;
 CREATE FUNCTION public.knowledge_media_allowed(p_actor uuid,p_edition uuid,p_cover uuid,p_body text)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
  SELECT count(*) FILTER(WHERE part.media_position>0)<=40
-   AND count(*) FILTER(WHERE part.kind IN ('video','html'))<=8
-   AND count(*)=count(m.id)
+   AND count(*) FILTER(WHERE part.kind IN ('video','html','embed'))<=8
+   AND count(*) FILTER(WHERE part.kind IS DISTINCT FROM 'embed')=count(m.id)
  FROM public.knowledge_media_parts(p_cover,p_body) part
  LEFT JOIN public.knowledge_media_files m ON m.id=part.media AND m.kind=part.kind
    AND (m.uploader=p_actor OR EXISTS(SELECT FROM public.knowledge_media_links l
@@ -130,7 +136,8 @@ BEGIN
  THEN RETURN NEW; END IF;
  DELETE FROM public.knowledge_media_links WHERE edition=NEW.id;
  INSERT INTO public.knowledge_media_links(edition,media,media_position)
- SELECT NEW.id,media,min(media_position) FROM public.knowledge_media_parts(NEW.cover,NEW.body) GROUP BY media;
+ SELECT NEW.id,media,min(media_position) FROM public.knowledge_media_parts(NEW.cover,NEW.body)
+ WHERE kind IS DISTINCT FROM 'embed' GROUP BY media;
  RETURN NEW;
 END $$;
 -- Install this trigger in 0400 alongside the media-aware knowledge_command.
@@ -155,8 +162,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
    WHERE l.media=f.id AND (e.author=p_actor
      OR (e.state='published' AND (e.kind<>'course' OR public.knowledge_visible(e.id,p_actor)))
      OR (public.admin_authorized_role(p_actor,'platform',NULL)='platform_admin'
-         AND (e.state<>'draft' OR EXISTS(SELECT FROM public.knowledge_reports r
-           WHERE r.edition=e.id AND r.resolved_at IS NULL))))));
+         AND NOT e.private_hold AND (e.state<>'draft' OR (e.kind='course' AND EXISTS(
+           SELECT FROM public.knowledge_reports r WHERE r.edition=e.id AND r.resolved_at IS NULL)))))));
 $$;
 
 REVOKE ALL ON FUNCTION public.knowledge_upload_scope(uuid),public.knowledge_store_media(uuid,bytea,text),

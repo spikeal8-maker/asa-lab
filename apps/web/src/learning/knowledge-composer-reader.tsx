@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { InteractiveLesson } from '../components/InteractiveLesson';
-import { LocalLessonVideo } from '../components/LessonVideo';
+import { ExternalLessonVideo, LocalLessonVideo } from '../components/LessonVideo';
+import { lessonVideoSource } from './lesson-video';
 import { packageSuffix } from './interactive-package';
 import { knowledgeMediaUrl } from './knowledge-desk';
 import { readInline, type Embed } from './knowledge-composer-text';
@@ -39,8 +40,95 @@ export function StoryText({ text }: { text: string }) {
   );
 }
 
+function Illustration({ src, title, fail }: { src: string; title: string; fail: () => void }) {
+  const origin = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState(false);
+  useEffect(() => {
+    if (open) dialog.current?.showModal();
+  }, [open]);
+  return (
+    <>
+      <button
+        ref={origin}
+        className="kd-enlarge"
+        type="button"
+        aria-label={'Увеличить изображение · ' + title}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <img src={src} alt={title} loading="lazy" decoding="async" onError={fail} />
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          aria-hidden="true"
+        >
+          <circle cx="10" cy="10" r="7" />
+          <path d="M7 10H13M10 7V13M15 15L21 21" />
+        </svg>
+      </button>
+      {open && (
+        <dialog
+          ref={dialog}
+          className="kd-zoom"
+          aria-label={title}
+          onClose={() => {
+            setOpen(false);
+            setDetail(false);
+            origin.current?.focus({ preventScroll: true });
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) e.currentTarget.close();
+          }}
+        >
+          <button type="button" className="kd-zoom-close" onClick={() => dialog.current?.close()}>
+            Закрыть ×
+          </button>
+          <div>
+            <button
+              type="button"
+              aria-label={detail ? 'Уместить в окне' : 'Увеличить масштаб'}
+              aria-pressed={detail}
+              onClick={() => setDetail(!detail)}
+            >
+              <img alt={title} src={src} />
+            </button>
+          </div>
+        </dialog>
+      )}
+    </>
+  );
+}
+
 export function StoryMedia({ kind, id, caption }: Embed) {
   const [failed, setFailed] = useState('');
+  if (kind === 'embed') {
+    const source = lessonVideoSource(id);
+    if (!source) return null;
+    const name = source.provider === 'vk' ? 'VK Видео' : 'RUTUBE';
+    const url = new URL(source.embed);
+    const href =
+      url.searchParams.has('hash') || url.searchParams.has('p')
+        ? source.embed
+        : source.provider === 'vk'
+          ? 'https://vkvideo.ru/video' + source.id
+          : 'https://rutube.ru/video/' + source.id + '/';
+    return (
+      <div className="kd-story-video" data-provider={source.provider}>
+        <ExternalLessonVideo
+          key={source.embed}
+          blockId={source.provider + '-' + source.id}
+          source={source}
+          href={href}
+          title={caption || name}
+        />
+      </div>
+    );
+  }
   const src = knowledgeMediaUrl(id);
   const title = caption || (kind === 'image' ? 'Иллюстрация' : 'Видео');
   if (kind === 'html') {
@@ -68,14 +156,7 @@ export function StoryMedia({ kind, id, caption }: Embed) {
           )}
         </p>
       ) : kind === 'image' ? (
-        <img
-          key={id}
-          src={src}
-          alt={title}
-          loading="lazy"
-          decoding="async"
-          onError={() => setFailed(id)}
-        />
+        <Illustration key={id} src={src} title={title} fail={() => setFailed(id)} />
       ) : (
         <LocalLessonVideo
           key={id}

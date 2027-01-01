@@ -24,6 +24,7 @@ export interface Card {
   featured: boolean;
 }
 export interface Entry extends Card {
+  privateDraft?: boolean;
   revision: number;
   confirmed: boolean;
   isAuthor: boolean;
@@ -135,6 +136,9 @@ export interface Access {
   rating: number;
   articleThreshold: number;
   canPublishArticle: boolean;
+  viewerName?: string | null;
+  requireSummary?: boolean;
+  requireCover?: boolean;
 }
 export function knowledgeMediaUrl(id: string) {
   return '/api/knowledge-desk/media/' + encodeURIComponent(id);
@@ -150,8 +154,11 @@ export async function uploadKnowledgeMedia(kind: 'image' | 'video' | 'html', fil
   return result.data.id;
 }
 export function command(action: Action | 'describe' | 'create' | 'edit' | 'report', body: object) {
-  return call<{ id: string; revision?: number }>('/api/knowledge-desk/' + action, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
+  return call<{ id: string; revision?: number; needsEdit?: boolean }>(
+    '/api/knowledge-desk/' + action,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  );
 }

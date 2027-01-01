@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { CircuitSymbol } from '../electronics/circuit-symbols';
 import { StoryMedia, StoryText } from './knowledge-composer-reader';
 import { numberPrefix, parseStoryMedia } from './knowledge-composer-text';
-import { KnowledgeCover } from './KnowledgeCover';
+import { KnowledgeIcon } from './KnowledgeCover';
 import { PortalLink } from '../components/PortalLink';
 import {
   command,
@@ -14,6 +14,7 @@ import {
   type Post,
 } from './knowledge-desk';
 import './knowledge-desk.css';
+import './knowledge-story.css';
 
 const CircuitArtwork = lazy(() => import('./knowledge-circuit'));
 function Diagram({ closed, lit, ohms }: { closed: boolean; lit: boolean; ohms: number }) {
@@ -277,6 +278,20 @@ export function Report({ id }: { id: string }) {
   );
 }
 
+// Estimate text reading time only. Never count media IDs or link destinations,
+// and keep an author's inline illustration (with its caption) in its own place.
+function storyInfo(body: string, cover?: string | null) {
+  let words = 0;
+  let inlineCover = false;
+  for (const line of body.split('\n')) {
+    const media = parseStoryMedia(line);
+    if (media?.kind === 'image' && media.id === cover) inlineCover = true;
+    const text = (media?.caption ?? line).replace(/https:\/\/[^\s)]+/giu, '');
+    words += text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
+  }
+  return { inlineCover, minutes: Math.max(1, Math.ceil(words / 200)) };
+}
+
 export function StoryHeader({
   post,
 }: {
@@ -284,19 +299,47 @@ export function StoryHeader({
     body: string;
   };
 }) {
-  const hasInlineCover =
-    post.cover && post.body.split('\n').some((line) => parseStoryMedia(line)?.id === post.cover);
+  const { inlineCover, minutes } = storyInfo(post.body, post.cover);
+  const author = post.authorName?.trim() || 'Редакция ASA Lab';
   return (
     <>
-      <p className="kd-meta">
-        {kinds[post.kind]} · {post.authorName} ·{' '}
-        <time dateTime={post.date}>{dateLabel(post.date)}</time>
-      </p>
-      <h1>{post.title}</h1>
-      {post.summary && <p className="kd-intro">{post.summary}</p>}
-      {post.cover && !hasInlineCover && (
-        <KnowledgeCover kind={post.kind} cover={post.cover} large />
-      )}
+      <header className="kd-story-head">
+        <div className="kd-story-info">
+          <span className={'kd-story-kind kd-story-kind-' + post.kind}>
+            <KnowledgeIcon name={post.kind} />
+            {kinds[post.kind]}
+          </span>
+          <span>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5l3 2" />
+            </svg>
+            {minutes} мин чтения
+          </span>
+        </div>
+        <h1>{post.title}</h1>
+        {post.summary && <p className="kd-intro">{post.summary}</p>}
+        <div className="kd-byline">
+          <span aria-hidden="true">{Array.from(author)[0]?.toLocaleUpperCase('ru')}</span>
+          <bdi>{author}</bdi>
+          <time dateTime={post.date}>
+            {new Date(post.date).toLocaleDateString('ru-RU', {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+            })}
+          </time>
+        </div>
+      </header>
+      {post.cover && !inlineCover && <StoryMedia kind="image" id={post.cover} caption="" />}
     </>
   );
 }
@@ -317,17 +360,34 @@ export function PostPage({ id, onBack }: { id: string; onBack: () => void }) {
     };
   }, [id]);
   return (
-    <main className="portal-content knowledge-page" id="main-content" tabIndex={-1}>
-      <PortalLink href="/#/knowledge" onNavigate={onBack}>
-        ‹ Все знания
-      </PortalLink>
+    <main className="portal-content knowledge-page kd-reading" id="main-content" tabIndex={-1}>
+      <div className="kd-reading-nav">
+        <PortalLink href="/#/knowledge" onNavigate={onBack}>
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M20 12H4m7-7-7 7 7 7" />
+          </svg>
+          Все знания
+        </PortalLink>
+      </div>
       {error ? (
         <p role="alert">{error}</p>
       ) : post ? (
         <article className="kd-article">
           <StoryHeader post={post} />
           <ArticleBody body={post.body} />
-          <Report id={id} />
+          <footer className="kd-reading-end">
+            <Report id={id} />
+          </footer>
         </article>
       ) : (
         <p role="status">Загружаем…</p>

@@ -30,6 +30,7 @@ import {
   type Medium,
   parseStoryMedia,
   safeStoryLink,
+  storyVideo,
   writeInline,
 } from './knowledge-composer-text';
 import './knowledge-composer.css';
@@ -57,6 +58,11 @@ const paths = {
   table: 'M3 3H21V21H3ZM3 9H21M3 15H21M9 3V21M15 3V21',
   bullet: 'M9 6H21M9 12H21M9 18H21M3 6H4M3 12H4M3 18H4',
   quote: 'M3 13V9L8 4M3 13H10V19H3ZM14 13V9L19 4M14 13H21V19H14Z',
+  rule: 'M3 12H21',
+  paragraph: 'M14 20V4H9A5 5 0 0 0 9 14H11M10 4V20M14 4H19',
+  upload: 'M4 16V20H20V16M12 16V3L7 8M12 3L17 8',
+  up: 'M5 11L12 4L19 11M12 4V20',
+  down: 'M5 13L12 20L19 13M12 20V4',
   trash: 'M4 6H20M9 6V3H15V6M6 6L7 21H17L18 6M10 10V17M14 10V17',
 };
 function Icon({ name }: { name: keyof typeof paths }) {
@@ -96,6 +102,10 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState('');
   const [link, setLink] = useState<{ text: string; url: string; range: Cursor } | null>(null);
+  const [video, setVideo] = useState<{ url: string; position: number; replace: boolean } | null>(
+    null,
+  );
+  const videoFile = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<Mark>();
   const root = useRef<HTMLFieldSetElement>(null);
   const selection = useRef(cursor(Infinity));
@@ -139,6 +149,7 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
     if (mode !== 'type') {
       setPending(undefined);
       setLink(null);
+      setVideo(null);
     }
     setError('');
     restore.current = where;
@@ -162,6 +173,7 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
     typing.current = 0;
     selection.current = cursor();
     setLink(null);
+    setVideo(null);
     setPending(undefined);
     setSnapshot({ rows, index: at });
   }
@@ -177,17 +189,19 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
     next.splice(index + delta, 0, target!);
     apply({ rows: next, index: index + delta }, cursor(Infinity));
   }
-  function insert(value: Block, position = remember().end, target = index) {
+  function insert(value: Block | Block[], position = remember().end, target = index) {
+    const values = Array.isArray(value) ? value : [value];
     const source = rows[target]!;
-    if (isText(source) && source.value && position === 0) return splice(target, 0, [value], target);
+    if (isText(source) && source.value && position === 0)
+      return splice(target, 0, values, target + values.length - 1);
     if (isText(source) && position > 0 && position < visible(source.value).length) {
       const before = { ...source, value: writeInline(sliceRuns(source.value, 0, position)) };
       const after = block('text', writeInline(sliceRuns(source.value, position)));
-      return splice(target, 1, [before, value, after], target + 1);
+      return splice(target, 1, [before, ...values, after], target + values.length);
     }
     const replace = source.kind === 'text' && !source.value;
     const at = replace ? target : target + 1;
-    splice(at, replace ? 1 : 0, [value], at);
+    splice(at, replace ? 1 : 0, values, at + values.length - 1);
   }
   function style(kind: TextStyle) {
     if (!isText(row)) return insert(block(kind));
@@ -215,6 +229,8 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
   }
   function openLink() {
     if (!text) return;
+    setVideo(null);
+    setError('');
     let range = remember();
     const value = visible(row.value);
     const selected = sliceRuns(row.value, range.start, range.end);
@@ -250,6 +266,9 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
     if (paste && paste.length > 50_000) {
       setError('Слишком большой фрагмент. В публикации может быть до 50 000 знаков.');
       return;
+    }
+    if (paste && one.kind === 'text' && !one.value && storyVideo(paste)) {
+      return saveVideo({ url: paste, position: 0, replace: false });
     }
     const range = remember();
     if (!one.value && one.kind !== 'text' && paste === undefined) return style('text');
@@ -317,52 +336,103 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
       }
     }
   }
-  async function upload(kind: Medium, file: File, target = index, position = remember().end) {
-    if (locked) return;
-    setError('');
-    const embeds = rows.filter((b) => b.kind === 'media');
-    if (
-      embeds.length >= 40 ||
-      (kind !== 'image' &&
-        embeds.filter((b) => parseStoryMedia(b.value)?.kind !== 'image').length >= 8)
-    ) {
+  function roomFor(additions: (Medium | 'embed')[]) {
+    const kinds = rows
+      .flatMap((entry) => {
+        const media = entry.kind === 'media' && parseStoryMedia(entry.value);
+        return media ? [media.kind] : [];
+      })
+      .concat(additions);
+    if (kinds.length > 40 || kinds.filter((kind) => kind !== 'image').length > 8) {
       setError('Допустимо до 40 вложений, из них до 8 видео и HTML вместе.');
-      return;
+      return false;
     }
-    setUploading(file.name);
-    onBusy(true);
-    try {
+    return true;
+  }
+  function showVideo(url = '') {
+    setError('');
+    setLink(null);
+    setVideo({ url, position: remember().end, replace: !!url });
+  }
+  function saveVideo(data: NonNullable<typeof video>) {
+    const value = storyVideo(data.url);
+    if (!value)
+      return setError(
+        'Вставьте прямую ссылку на ролик VK Видео или RUTUBE, начинающуюся с https://.',
+      );
+    if (data.replace) {
+      const current = parseStoryMedia(row.value);
+      if (current?.kind !== 'embed') return;
+      splice(
+        index,
+        1,
+        [block('media', value + (current.caption ? ' ' + current.caption : ''))],
+        index,
+      );
+    } else if (roomFor(['embed'])) insert(block('media', value), data.position);
+  }
+  async function upload(
+    picked: File[],
+    expected?: Medium,
+    target = index,
+    position = remember().end,
+  ) {
+    if (locked || !picked.length) return;
+    setError('');
+    const jobs = picked.map((file) => {
+      const kind: Medium =
+        expected ??
+        (/\.(zip|html?)$/iu.test(file.name)
+          ? 'html'
+          : /\.mp4$/iu.test(file.name)
+            ? 'video'
+            : 'image');
+      return { file, kind };
+    });
+    if (!roomFor(jobs.map((job) => job.kind))) return;
+    for (const { file, kind } of jobs) {
       if (
         !file.size ||
         (kind === 'image' &&
           (file.size > 20_000_000 || !/\.(jpe?g|png|webp)$/iu.test(file.name))) ||
-        (kind === 'video' && (file.size > 50_000_000 || !file.name.toLowerCase().endsWith('.mp4')))
+        (kind === 'video' &&
+          (file.size > 50_000_000 || !file.name.toLowerCase().endsWith('.mp4'))) ||
+        (kind === 'html' && (file.size > 5_000_000 || !/\.(zip|html?)$/iu.test(file.name)))
       )
-        throw new Error('Выберите ' + files[kind].hint + '.');
-      const id = await uploadKnowledgeMedia(
-        kind,
-        kind === 'html' ? await makeInteractive(file) : file,
-      );
-      const value = '[[' + kind + ':' + id + ']]';
-      if (!parseStoryMedia(value))
-        throw new Error('Не удалось получить вложение. Попробуйте ещё раз.');
-      insert(block('media', value), position, target);
+        return setError('«' + file.name + '» · выберите ' + files[kind].hint + '.');
+    }
+    const ready: Block[] = [];
+    onBusy(true);
+    setVideo(null);
+    try {
+      // Preserve file order and keep a single upload in flight, even for large MP4s.
+      for (const { file, kind } of jobs) {
+        setUploading(
+          (jobs.length > 1 ? ready.length + 1 + ' из ' + jobs.length + ' · ' : '') + file.name,
+        );
+        const id = await uploadKnowledgeMedia(
+          kind,
+          kind === 'html' ? await makeInteractive(file) : file,
+        );
+        const value = '[[' + kind + ':' + id + ']]';
+        if (!parseStoryMedia(value))
+          throw new Error('Не удалось получить вложение. Попробуйте ещё раз.');
+        ready.push(block('media', value));
+      }
+      insert(ready, position, target);
     } catch (cause) {
+      if (ready.length) insert(ready, position, target);
+      const note = ready.length ? 'Добавлено ' + ready.length + ' из ' + jobs.length + '. ' : '';
       setError(
-        cause instanceof Error ? cause.message : 'Не удалось загрузить файл. Повторите попытку.',
+        note +
+          (cause instanceof Error
+            ? cause.message
+            : 'Не удалось загрузить файл. Повторите попытку.'),
       );
     } finally {
       setUploading('');
       onBusy(false);
     }
-  }
-  function accept(file: File, target?: number, position?: number) {
-    const kind = /\.(zip|html?)$/iu.test(file.name)
-      ? 'html'
-      : /\.mp4$/iu.test(file.name)
-        ? 'video'
-        : 'image';
-    void upload(kind, file, target, position);
   }
   function tool(
     label: string,
@@ -396,116 +466,214 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        const file = e.dataTransfer.files[0];
-        if (!file) return;
+        const picked = Array.from(e.dataTransfer.files);
+        if (!picked.length) return;
         const target = e.target instanceof Element && e.target.closest<HTMLElement>('[data-row]');
         if (target)
-          accept(file, Number(target.dataset.row), dropPosition(target, e.clientX, e.clientY));
-        else accept(file);
+          void upload(
+            picked,
+            undefined,
+            Number(target.dataset.row),
+            dropPosition(target, e.clientX, e.clientY),
+          );
+        else void upload(picked);
       }}
     >
       <legend>Содержание</legend>
       <div className="kc-bar">
-        <div className="kc-tools" role="group" aria-label="Оформление">
-          <select
-            aria-label="Тип блока"
-            value={text ? row.kind : 'other'}
-            onChange={(e) => style(e.target.value as TextStyle)}
-          >
-            {!text && (
-              <option value="other" disabled>
-                Добавить
-              </option>
+        <div className="kc-toolbar">
+          <div className="kc-tools kc-format" role="group" aria-label="Оформление">
+            <select
+              aria-label="Тип блока"
+              value={text ? row.kind : 'other'}
+              onChange={(e) => style(e.target.value as TextStyle)}
+            >
+              {!text && (
+                <option value="other" disabled>
+                  Добавить
+                </option>
+              )}
+              {Object.entries(styles).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            {tool(
+              'Полужирный',
+              <b>Ж</b>,
+              () => format('**'),
+              !text,
+              pending === '**' || pending === '***',
             )}
-            {Object.entries(styles).map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
+            {tool(
+              'Курсив',
+              <i>К</i>,
+              () => format('*'),
+              !text,
+              pending === '*' || pending === '***',
+            )}
+            {tool('Ссылка', <Icon name="link" />, openLink, !text, !!link)}
+            {tool(
+              'Код',
+              <code>&lt;/&gt;</code>,
+              () => format('\u0060'),
+              !text,
+              pending === '\u0060',
+            )}
+            <span className="kc-list-tools">
+              {tool(
+                'Маркированный список',
+                <Icon name="bullet" />,
+                () => style(row.kind === 'bullet' ? 'text' : 'bullet'),
+                false,
+                row.kind === 'bullet',
+              )}
+              {tool(
+                'Нумерованный список',
+                '1.',
+                () => style(row.kind === 'number' ? 'text' : 'number'),
+                false,
+                row.kind === 'number',
+              )}
+              {tool(
+                'Цитата',
+                <Icon name="quote" />,
+                () => style(row.kind === 'quote' ? 'text' : 'quote'),
+                false,
+                row.kind === 'quote',
+              )}
+            </span>
+            <span className="kc-history">
+              {tool(
+                'Отменить действие',
+                <Icon name="undo" />,
+                () => history(false),
+                !undo.current.length,
+              )}
+              {tool(
+                'Повторить действие',
+                <Icon name="redo" />,
+                () => history(true),
+                !redo.current.length,
+              )}
+            </span>
+          </div>
+          <div className="kc-tools kc-inserts" role="group" aria-label="Вставка">
+            {(Object.keys(files) as Medium[]).map((kind) => (
+              <span key={kind}>
+                <button
+                  type="button"
+                  title={kind === 'video' ? 'VK Видео, RUTUBE или MP4' : files[kind].hint}
+                  aria-label={files[kind].label}
+                  aria-expanded={kind === 'video' ? !!video : undefined}
+                  onClick={(event) => {
+                    if (kind === 'video') return video ? setVideo(null) : showVideo();
+                    (event.currentTarget.nextElementSibling as HTMLInputElement).click();
+                  }}
+                >
+                  <Icon name={kind} />
+                  <span>{kind === 'image' ? 'Фото' : files[kind].label}</span>
+                </button>
+                <input
+                  hidden
+                  type="file"
+                  ref={kind === 'video' ? videoFile : undefined}
+                  multiple={kind !== 'html'}
+                  aria-label={'Файл · ' + files[kind].label}
+                  accept={files[kind].accept}
+                  onChange={(event) => {
+                    const picked = Array.from(event.target.files ?? []);
+                    event.target.value = '';
+                    void upload(
+                      picked,
+                      kind,
+                      index,
+                      kind === 'video' ? video?.position : undefined,
+                    );
+                  }}
+                />
+              </span>
             ))}
-          </select>
-          {tool(
-            'Полужирный',
-            <b>Ж</b>,
-            () => format('**'),
-            !text,
-            pending === '**' || pending === '***',
-          )}
-          {tool('Курсив', <i>К</i>, () => format('*'), !text, pending === '*' || pending === '***')}
-          {tool('Код', <code>&lt;/&gt;</code>, () => format('\u0060'), !text, pending === '\u0060')}
-          {tool('Ссылка', <Icon name="link" />, openLink, !text, !!link)}
-          {tool(
-            'Маркированный список',
-            <Icon name="bullet" />,
-            () => style(row.kind === 'bullet' ? 'text' : 'bullet'),
-            false,
-            row.kind === 'bullet',
-          )}
-          {tool(
-            'Нумерованный список',
-            '1.',
-            () => style(row.kind === 'number' ? 'text' : 'number'),
-            false,
-            row.kind === 'number',
-          )}
-          {tool(
-            'Цитата',
-            <Icon name="quote" />,
-            () => style(row.kind === 'quote' ? 'text' : 'quote'),
-            false,
-            row.kind === 'quote',
-          )}
-          <span className="kc-history">
-            {tool(
-              'Отменить действие',
-              <Icon name="undo" />,
-              () => history(false),
-              !undo.current.length,
-            )}
-            {tool(
-              'Повторить действие',
-              <Icon name="redo" />,
-              () => history(true),
-              !redo.current.length,
-            )}
-          </span>
+            <button
+              type="button"
+              title="Таблица"
+              aria-label="Таблица"
+              onClick={() => insert(block('table', '|||\n|||\n|||'))}
+            >
+              <Icon name="table" />
+              <span>Таблица</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Разделительная линия"
+              title="Разделительная линия"
+              onClick={() => insert(block('rule', '---'))}
+            >
+              <Icon name="rule" />
+            </button>
+            <button type="button" title="Абзац" aria-label="Абзац" onClick={() => insert(block())}>
+              <Icon name="paragraph" />
+            </button>
+          </div>
         </div>
-        <div className="kc-tools kc-inserts" role="group" aria-label="Вставка">
-          {(Object.keys(files) as Medium[]).map((kind) => (
-            <span key={kind}>
-              <button
-                type="button"
-                title={files[kind].hint}
-                onClick={(event) =>
-                  (event.currentTarget.nextElementSibling as HTMLInputElement).click()
-                }
-              >
-                <Icon name={kind} />
-                {files[kind].label}
-              </button>
+        {video && (
+          <div
+            className="kc-video kc-link kc-tools"
+            role="group"
+            aria-label="Вставка видео"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setVideo(null);
+                setError('');
+              }
+              if (e.key === 'Enter' && e.target instanceof HTMLInputElement) {
+                e.preventDefault();
+                saveVideo(video);
+              }
+            }}
+          >
+            <label>
+              VK Видео или RUTUBE
               <input
-                hidden
-                type="file"
-                aria-label={'Файл · ' + files[kind].label}
-                accept={files[kind].accept}
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = '';
-                  if (file) void upload(kind, file);
+                autoFocus
+                aria-label="Ссылка на видео"
+                type="url"
+                inputMode="url"
+                placeholder="https://…"
+                maxLength={2000}
+                value={video.url}
+                onChange={(e) => {
+                  setVideo({ ...video, url: e.target.value });
+                  setError('');
                 }}
               />
-            </span>
-          ))}
-          <button type="button" onClick={() => insert(block('table', '|||\n|||\n|||'))}>
-            <Icon name="table" />
-            Таблица
-          </button>
-          <button type="button" onClick={() => insert(block('rule', '---'))}>
-            ― Линия
-          </button>
-          <button type="button" onClick={() => insert(block())}>
-            + Абзац
-          </button>
-        </div>
+            </label>
+            <button type="button" disabled={!video.url.trim()} onClick={() => saveVideo(video)}>
+              {video.replace ? 'Обновить ссылку' : 'Вставить видео'}
+            </button>
+            {!video.replace && (
+              <button
+                type="button"
+                title={files.video.hint}
+                onClick={() => videoFile.current?.click()}
+              >
+                <Icon name="upload" />
+                Загрузить MP4
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setVideo(null);
+                setError('');
+              }}
+            >
+              Отмена
+            </button>
+          </div>
+        )}
         {link && (
           <div
             className="kc-link kc-tools"
@@ -577,8 +745,8 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
               onPaste={(e) => {
                 if (!(e.target as HTMLElement).classList.contains('kc-text')) return;
                 e.preventDefault();
-                const file = e.clipboardData.files[0];
-                if (file) accept(file);
+                const picked = Array.from(e.clipboardData.files ?? []);
+                if (picked.length) void upload(picked);
                 else split(i, e.clipboardData.getData('text/plain'));
               }}
             >
@@ -620,6 +788,15 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
               {media && (
                 <>
                   {!previewing && <StoryMedia {...media} />}
+                  {media.kind === 'embed' && (
+                    <button
+                      type="button"
+                      className="kc-edit-video"
+                      onClick={() => showVideo(media.id)}
+                    >
+                      Изменить ссылку
+                    </button>
+                  )}
                   <input
                     aria-label="Подпись к вложению"
                     placeholder={
@@ -641,18 +818,6 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
                   />
                 </>
               )}
-              {index === i && (
-                <div className="kc-tools kc-actions" role="group" aria-label="Выбранный блок">
-                  {tool('Переместить выше', '↑', () => move(-1), i === 0)}
-                  {tool('Переместить ниже', '↓', () => move(1), i === rows.length - 1)}
-                  {tool(
-                    'Удалить блок',
-                    <Icon name="trash" />,
-                    () => splice(i, 1, [], i),
-                    rows.length === 1 && entry.kind === 'text' && !entry.value,
-                  )}
-                </div>
-              )}
             </div>
           );
         })}
@@ -670,6 +835,18 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
         <span>
           Блок {index + 1} из {rows.length}
         </span>
+        {(rows.length > 1 || row.kind !== 'text' || !!row.value) && (
+          <div className="kc-tools kc-actions" role="group" aria-label="Выбранный блок">
+            {tool('Переместить выше', <Icon name="up" />, () => move(-1), index === 0)}
+            {tool(
+              'Переместить ниже',
+              <Icon name="down" />,
+              () => move(1),
+              index === rows.length - 1,
+            )}
+            {tool('Удалить блок', <Icon name="trash" />, () => splice(index, 1, [], index))}
+          </div>
+        )}
         <span role={body.length > 50000 ? 'alert' : undefined}>
           {body.length.toLocaleString('ru-RU')} / 50 000
         </span>

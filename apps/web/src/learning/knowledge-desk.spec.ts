@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, expect, vi } from 'vitest';
 import { AdminPage } from '../admin/AdminPage';
 import { KnowledgePublications } from '../admin/KnowledgePublications';
+import { Editor } from '../admin/KnowledgeEditor';
 import { adminSectionFromLocation } from '../admin/admin-navigation';
 import { ArticleBody, PostPage } from './knowledge-editorial';
 import { electronicsStory } from './electronics-story';
@@ -29,7 +30,9 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 async function click(label: string) {
-  const target = Array.from(host.querySelectorAll('button')).find((b) => b.textContent === label);
+  const target = Array.from(host.querySelectorAll('button')).find(
+    (b) => b.getAttribute('aria-label') === label || b.textContent === label,
+  );
   expect(target, label).toBeTruthy();
   await act(async () => target!.click());
 }
@@ -48,10 +51,10 @@ it('has a direct admin route, protects locked work and does not approve withdraw
 async function startArticle() {
   await click('Новая статья');
   expect(host.textContent).not.toContain('Вставить статью о схемах');
-  const input = host.querySelector<HTMLInputElement>('.ke-intro input')!;
+  const input = host.querySelector<HTMLTextAreaElement>('.ke-intro .ke-title')!;
   const body = host.querySelector<HTMLElement>('.kc-text')!;
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
       input,
       electronicsStory.title,
     );
@@ -242,15 +245,146 @@ it('protects the draft on tab/route changes and keeps the text after losing auth
       }),
   );
   await click('Сохранить черновик');
-  expect(host.querySelector('input')?.readOnly).toBe(true);
+  expect(host.querySelector<HTMLTextAreaElement>('textarea.ke-title')?.readOnly).toBe(true);
   await act(async () => resolve());
   expect(denied).not.toHaveBeenCalled();
-  expect(host.querySelector('input')?.value).toBe(electronicsStory.title);
+  expect(host.querySelector<HTMLTextAreaElement>('textarea.ke-title')?.value).toBe(
+    electronicsStory.title,
+  );
   expect(host.querySelector('[role=alert]')?.textContent).toContain('права автора');
   vi.mocked(window.confirm).mockReturnValue(true);
-  await click('‹ Назад');
+  await click('Назад');
   requestPortalNavigation(() => true, leave);
   expect(leave).toHaveBeenCalledOnce();
+});
+it('autosaves one private draft per minute without losing in-flight typing or publishing a change', async () => {
+  vi.useFakeTimers();
+  try {
+    let acknowledge!: () => void;
+    const api = vi
+      .spyOn(transport, 'call')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            acknowledge = () =>
+              resolve({ ok: true, status: 200, data: { id: 'saved', revision: 1 } });
+          }),
+      )
+      .mockResolvedValueOnce({ ok: true, status: 200, data: { id: 'saved', revision: 2 } });
+    const callbacks = { onAccessDenied: vi.fn(), back: vi.fn(), done: vi.fn() };
+    const initial = { kind: 'article' as const, title: '', body: '', summary: '' };
+    await act(async () => root.render(createElement(Editor, { ...callbacks, initial })));
+    const tick = async (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    const type = async (title: string) =>
+      act(async () => {
+        const field = host.querySelector<HTMLTextAreaElement>('.ke-title')!;
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+          field,
+          title,
+        );
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    await tick(60000);
+    expect(api).not.toHaveBeenCalled();
+    await type('Начало');
+    await tick(59999);
+    expect(api).not.toHaveBeenCalled();
+    await tick(1);
+    expect(api.mock.calls[0]?.[0]).toBe('/api/knowledge-desk/create');
+    await type('Новое начало');
+    await tick(60000);
+    expect(api).toHaveBeenCalledTimes(1);
+    await act(async () => acknowledge());
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+    await tick(60000);
+    expect(api.mock.calls[1]?.[0]).toBe('/api/knowledge-desk/edit');
+    expect(JSON.parse(String(api.mock.calls[1]?.[1]?.body))).toMatchObject({
+      title: 'Новое начало',
+      id: 'saved',
+      revision: 1,
+    });
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
+    await tick(120000);
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(callbacks.done).not.toHaveBeenCalled();
+    api
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        error: { code: 'timeout', message: 'Нет ответа' },
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, data: { id: 'saved', revision: 3 } })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        error: { code: 'conflict', message: 'Версия изменилась' },
+      });
+    await type('После обрыва');
+    await tick(60000);
+    expect(host.querySelector('[role=alert]')?.textContent).toBe('Нет ответа');
+    await tick(60000);
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    await type('Параллельная правка');
+    await tick(60000);
+    await tick(120000);
+    expect(api).toHaveBeenCalledTimes(5);
+    expect(host.querySelector('[role=alert]')?.textContent).toBe('Версия изменилась');
+    const entry: Entry = {
+      ...initial,
+      authorId: 'person',
+      isAuthor: true,
+      authorName: 'Автор',
+      date: '2026-01-02',
+      confirmed: false,
+      featured: false,
+      reports: 0,
+      withdrawn: false,
+      revision: 9,
+      id: 'live',
+      state: 'published',
+    };
+    await act(async () =>
+      root.render(createElement(Editor, { ...callbacks, key: 'live', initial, entry })),
+    );
+    await type('Новая редакция');
+    await tick(120000);
+    expect(api).toHaveBeenCalledTimes(5);
+    api.mockClear();
+    api
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        error: { code: 'timeout', message: 'Нет ответа' },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { id: 'recovered', revision: 1, needsEdit: true },
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, data: { id: 'recovered', revision: 2 } });
+    await act(async () =>
+      root.render(createElement(Editor, { ...callbacks, key: 'retry', initial })),
+    );
+    await type('Первый текст');
+    await tick(60000);
+    await type('Более новый текст');
+    await tick(60000);
+    const sent = api.mock.calls.map(([url, init]) => ({ url, ...JSON.parse(String(init?.body)) }));
+    expect(sent[0].draftKey).toMatch(/^[a-f0-9]{32}$/);
+    expect(sent[1].draftKey).toBe(sent[0].draftKey);
+    expect(sent[2]).toMatchObject({
+      url: '/api/knowledge-desk/edit',
+      id: 'recovered',
+      revision: 1,
+      title: 'Более новый текст',
+    });
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 it('opens an author decision directly even if a different publication would be first', async () => {
   const call = vi
@@ -384,7 +518,7 @@ it('keeps the admin draft when a change to school scope is cancelled', async () 
   });
   expect(confirm).toHaveBeenCalledOnce();
   expect(picker.selectedIndex).toBe(0);
-  expect(host.querySelector<HTMLInputElement>('.ke-intro input')?.value).toBe(
+  expect(host.querySelector<HTMLTextAreaElement>('.ke-intro .ke-title')?.value).toBe(
     electronicsStory.title,
   );
 });
