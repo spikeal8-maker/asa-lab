@@ -1392,7 +1392,7 @@ export function ArduinoCodePanel({
         ) : null}
       </div>
       <ArduinoSerialMonitor
-        open={program.serialOpen}
+        open={open && program.serialOpen}
         running={c.simulationRunning}
         boardId={selectedBoard.id}
         store={c.serialStore}

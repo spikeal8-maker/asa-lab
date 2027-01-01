@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { ARDUINO_BLOCK_SUPPORT, ARDUINO_TEXT_COMMAND_SUPPORT } from '@asa-lab/electronics';
+import * as electronics from '@asa-lab/electronics';
 import { ARDUINO_COMPLETIONS } from '../arduino-source-language';
 import webViteConfig from '../../../vite.config';
 
@@ -73,7 +73,6 @@ describe('Arduino programming room contract', () => {
   });
 
   it('primes only the current idle text sketch and leaves the visible editor in charge of diagnostics', async () => {
-    const electronics = await import('@asa-lab/electronics');
     const analyse = vi.spyOn(electronics, 'analyseArduinoSourceSupport');
     const { warmArduinoBlocks } = await import('../ArduinoCodePanel');
     const idle: (() => void)[] = [];
@@ -294,10 +293,12 @@ describe('Arduino programming room contract', () => {
       (match) => match[1],
     );
     expect(offeredBlocks.length).toBeGreaterThan(50);
-    expect(offeredBlocks.filter((block) => !(block in ARDUINO_BLOCK_SUPPORT))).toEqual([]);
+    expect(offeredBlocks.filter((block) => !(block in electronics.ARDUINO_BLOCK_SUPPORT))).toEqual(
+      [],
+    );
     expect(
       ARDUINO_COMPLETIONS.filter(
-        (completion) => !(completion.label in ARDUINO_TEXT_COMMAND_SUPPORT),
+        (completion) => !(completion.label in electronics.ARDUINO_TEXT_COMMAND_SUPPORT),
       ),
     ).toEqual([]);
     expect(blocksSource).toContain("const UNSUPPORTED_BLOCK = '#59636b'");

@@ -88,8 +88,10 @@ export function ArduinoSerialMonitor({
 
   useEffect(() => {
     const output = outputRef.current;
-    if (output) output.scrollTop = output.scrollHeight;
-  }, [visibleGroups]);
+    // A scrollHeight read also lays out the whole newly mounted sketch.
+    // Keep receiving TX while collapsed and catch up when it becomes visible.
+    if (open && output) output.scrollTop = output.scrollHeight;
+  }, [open, visibleGroups]);
 
   return (
     <section className={`arduino-serial-monitor${open ? ' open' : ''}`}>
