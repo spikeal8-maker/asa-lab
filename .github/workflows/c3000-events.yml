@@ -1,0 +1,33 @@
+name: C3000 isolated event checks
+on:
+  push:
+    branches: ['perf/optimization-c3000-classroom-events']
+    paths:
+      - 'tools/capacity/c3000/**'
+      - '.github/workflows/c3000-events.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts-and-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      NX_SKIP_NX_CACHE: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Validate profiles, actors, reports and isolation
+        run: node --test tools/capacity/c3000/*.test.mjs
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec nx build api --skip-nx-cache
+      - name: Six synthetic participants in a fresh local API
+        run: bash tools/capacity/c3000/lab.sh smoke
