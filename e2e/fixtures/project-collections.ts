@@ -170,6 +170,17 @@ export async function createProjectCollectionsFixture(page: Page) {
       diagnostics.push(diagnostic);
       return reply({ accepted: true }, 202);
     }
+    if (method === 'POST' && path === '/api/progress/rating' && url.search === '') {
+      expect(request.postDataJSON()).toEqual({});
+      return reply({
+        scope: { kind: 'account', accountId },
+        version: 'v2',
+        value: 0,
+        points: { projects: 0, publications: 0, reactions: 0, learning: 0, teaching: 0 },
+        history: [],
+        nextCursor: null,
+      });
+    }
     if (method === 'GET') {
       if (path === '/api/games/avatar-honors' && url.search === '') {
         honorReads++;

@@ -17,6 +17,52 @@ ALTER TABLE public.personal_rating_project_cache ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.personal_rating_project_cache FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON public.personal_rating_project_cache FROM PUBLIC, asalab_app;
 
+-- Walk the scripts of one Scratch target from root blocks. A child must
+-- name its parent. Visit each child at most once, even if a malformed block
+-- repeats a reference. Cycles cannot be reached from a parentless root.
+-- The fixed-size address describes a path of input names/positions, not IDs.
+CREATE FUNCTION public.personal_rating_scratch_scripts(script jsonb)
+RETURNS jsonb LANGUAGE sql IMMUTABLE STRICT SECURITY INVOKER
+SET search_path=pg_catalog,pg_temp AS $$
+ WITH RECURSIVE tree(root,id,block,address) AS (
+   SELECT id,id,block,''::bytea
+   FROM jsonb_each(CASE WHEN jsonb_typeof(script)='object' THEN script ELSE '{}' END) b(id,block)
+   WHERE block->>'parent' IS NULL AND block->'shadow'='false' AND nullif(block->>'opcode','') IS NOT NULL
+   UNION ALL
+   SELECT t.root,link.child,script->link.child,sha256(t.address||convert_to(link.slot,'UTF8'))
+   FROM tree t CROSS JOIN LATERAL (
+     SELECT DISTINCT ON (child) child,slot FROM (
+       SELECT t.block->>'next' AS child,'next' AS slot
+       UNION ALL
+       SELECT value->>idx,key||':'||idx
+       FROM jsonb_each(CASE WHEN jsonb_typeof(t.block->'inputs')='object' THEN t.block->'inputs' ELSE '{}' END)
+       CROSS JOIN (VALUES(1),(2)) inputs(idx)
+       WHERE jsonb_typeof(value->idx)='string'
+     ) links WHERE child IS NOT NULL ORDER BY child,slot
+   ) link
+   WHERE script->link.child->>'parent'=t.id AND nullif(script->link.child->>'opcode','') IS NOT NULL
+ ), scripts AS (
+   SELECT root,jsonb_agg(jsonb_build_array(encode(address,'hex'),block->'opcode',
+     block#>'{mutation,proccode}',fields.names,inputs.values) ORDER BY address) AS content
+   FROM tree
+   -- Keep variable/broadcast names and literal values. Editor-generated
+   -- field IDs and references to other blocks must not enter the fingerprint.
+   CROSS JOIN LATERAL (
+     SELECT jsonb_object_agg(key,value->0) AS names FROM jsonb_each(
+       CASE WHEN jsonb_typeof(block->'fields')='object' THEN block->'fields' ELSE '{}' END)
+   ) fields
+   CROSS JOIN LATERAL (
+     SELECT jsonb_object_agg(key,jsonb_build_array(value->0,
+       CASE WHEN jsonb_typeof(value->1)='array' THEN jsonb_build_array(value#>'{1,0}',value#>'{1,1}') END,
+       CASE WHEN jsonb_typeof(value->2)='array' THEN jsonb_build_array(value#>'{2,0}',value#>'{2,1}') END)) AS values
+     FROM jsonb_each(CASE WHEN jsonb_typeof(block->'inputs')='object' THEN block->'inputs' ELSE '{}' END)
+   ) inputs
+   GROUP BY root HAVING count(*) FILTER(WHERE block->'shadow'='false')>=2
+ )
+ SELECT jsonb_agg(content ORDER BY content) FROM scripts;
+$$;
+REVOKE ALL ON FUNCTION public.personal_rating_scratch_scripts(jsonb) FROM PUBLIC,asalab_app;
+
 -- Module writers already validate documents. Here we require actual subject
 -- content, ignoring the project title, preview, editor camera and empty shells.
 -- A content fingerprint also collapses repeated saves under new project IDs.
@@ -25,7 +71,6 @@ RETURNS bytea LANGUAGE plpgsql IMMUTABLE STRICT SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     body jsonb;
-    components jsonb;
     drive jsonb;
     program text;
 BEGIN
@@ -42,23 +87,39 @@ BEGIN
         HAVING bool_or(shape->>'operation' = 'solid');
     ELSIF p_module = 'electronics' AND doc->'schemaVersion' IN ('1','4','5')
        AND jsonb_typeof(doc->'components') = 'array' AND jsonb_typeof(doc->'connections') = 'array' THEN
-        -- Resolve endpoints before discarding transient identifiers. Floating
-        -- components and a wire with a missing end cannot establish a circuit.
-        SELECT jsonb_object_agg(c->>'id',jsonb_build_array(c->'kind',c->'componentTypeId',
-                                c->'variantId',c->'value',c->'stateProperties')) INTO components
-        FROM jsonb_array_elements(doc->'components') c
-        WHERE nullif(c->>'id','') IS NOT NULL AND nullif(c->>'kind','') IS NOT NULL;
-        SELECT jsonb_agg(edge ORDER BY edge) INTO body
-        FROM (
-            -- Wires are undirected. Swapping the two ends does not create new work.
-            SELECT jsonb_build_array(least(left_end,right_end),greatest(left_end,right_end)) AS edge
+        -- Preserve separate vertices for identical parts. Sort by connected
+        -- pins and neighbouring parts before using document order to break ties.
+        -- Renaming component IDs or reversing wires cannot change the result.
+        WITH parts AS MATERIALIZED (
+            SELECT c->>'id' AS id,ordinality,
+              jsonb_build_array(c->'kind',c->'componentTypeId',c->'variantId',c->'value',c->'stateProperties') AS shape
+            FROM jsonb_array_elements(doc->'components') WITH ORDINALITY components(c,ordinality)
+            WHERE nullif(c->>'id','') IS NOT NULL AND nullif(c->>'kind','') IS NOT NULL
+        ), unique_parts AS (
+            SELECT * FROM parts WHERE id IN (SELECT id FROM parts GROUP BY id HAVING count(*)=1)
+        ), links AS MATERIALIZED (
+            SELECT a.id AS left_id,b.id AS right_id,wire#>>'{from,terminal}' AS lpin,wire#>>'{to,terminal}' AS rpin
             FROM jsonb_array_elements(doc->'connections') wire
-            CROSS JOIN LATERAL (SELECT wire#>>'{from,componentId}' a, wire#>>'{to,componentId}' b) endpoints
-            CROSS JOIN LATERAL (SELECT jsonb_build_array(components->a,wire#>'{from,terminal}') left_end,
-                                       jsonb_build_array(components->b,wire#>'{to,terminal}') right_end) pins
-            WHERE a <> b AND components ? a AND components ? b
-              AND nullif(wire#>>'{from,terminal}','') IS NOT NULL AND nullif(wire#>>'{to,terminal}','') IS NOT NULL
-        ) edges;
+            JOIN unique_parts a ON a.id=wire#>>'{from,componentId}'
+            JOIN unique_parts b ON b.id=wire#>>'{to,componentId}' AND b.id<>a.id
+            WHERE nullif(wire#>>'{from,terminal}','') IS NOT NULL AND nullif(wire#>>'{to,terminal}','') IS NOT NULL
+        ), neighbourhood AS (
+            SELECT part.id,part.shape,part.ordinality,jsonb_agg(DISTINCT adjacent ORDER BY adjacent) AS pins
+            FROM (
+              SELECT left_id AS id,lpin AS pin,right_id AS other,rpin AS other_pin FROM links
+              UNION ALL SELECT right_id,rpin,left_id,lpin FROM links
+            ) ends JOIN unique_parts part ON part.id=ends.id
+            JOIN unique_parts neighbour ON neighbour.id=ends.other
+            CROSS JOIN LATERAL (SELECT jsonb_build_array(pin,neighbour.shape,other_pin) AS adjacent) link
+            GROUP BY part.id,part.shape,part.ordinality
+        ), vertices AS MATERIALIZED (
+            SELECT id,jsonb_build_array(shape,row_number() OVER (PARTITION BY shape ORDER BY pins,ordinality)) AS vertex
+            FROM neighbourhood
+        )
+        SELECT jsonb_agg(DISTINCT edge ORDER BY edge) INTO body
+        FROM links JOIN vertices a ON a.id=left_id JOIN vertices b ON b.id=right_id
+        CROSS JOIN LATERAL (SELECT jsonb_build_array(a.vertex,lpin) AS p,jsonb_build_array(b.vertex,rpin) AS q) pair
+        CROSS JOIN LATERAL (SELECT jsonb_build_array(least(p,q),greatest(p,q)) AS edge) normalized;
     ELSIF p_module = 'cad' AND doc->'schemaVersion' = '4' THEN
         -- Empty sheets and inactive features are present in valid empty CAD files.
         SELECT jsonb_agg(item - ARRAY['id','name'] ORDER BY item - ARRAY['id','name']) INTO body
@@ -79,19 +140,10 @@ BEGIN
             WHERE doc->>'kind' = 'drawing' AND nullif(drawing->>'type','') IS NOT NULL
         ) parts WHERE nullif(item->>'id','') IS NOT NULL;
     ELSIF p_module = 'blocks' AND doc->'schemaVersion' = '1' AND doc->>'format' = 'scratch-3' THEN
-        -- A default sprite or one detached block is not a script. Require
-        -- both sides of a Scratch connection on the same target.
-        SELECT jsonb_agg(pair ORDER BY pair) INTO body
-        FROM (
-            SELECT jsonb_build_array(block->'opcode',block->'fields',block->'inputs',
-                                     child->'opcode',child->'fields',child->'inputs') AS pair
-            FROM jsonb_path_query(doc,'strict $.projectJson.targets[*].blocks','{}',true) script
-            CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(script) = 'object' THEN script ELSE '{}' END) b(id,block)
-            CROSS JOIN LATERAL (SELECT script->(block->>'next') AS child) link
-            WHERE block->>'next' <> b.id AND child->>'parent' = b.id
-              AND nullif(block->>'opcode','') IS NOT NULL AND nullif(child->>'opcode','') IS NOT NULL
-              AND block->'shadow' = 'false' AND child->'shadow' = 'false'
-        ) connections;
+        SELECT jsonb_agg(content ORDER BY content) INTO body
+        FROM jsonb_path_query(doc,'strict $.projectJson.targets[*].blocks','{}',true) script
+        CROSS JOIN LATERAL public.personal_rating_scratch_scripts(script) content
+        WHERE content IS NOT NULL;
     ELSIF p_module = 'robotics' AND doc->'schemaVersion' IN ('2','3') THEN
         -- Stock robot, Arduino sketch, empty start/forever hats, calibration,
         -- and the legacy barrier are already present before the first edit.

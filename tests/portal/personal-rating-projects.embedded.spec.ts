@@ -167,6 +167,82 @@ it('recognizes content in all five editors and rejects starter or disconnected d
   expect(await check('blocks', scratch({ a: flag, b: move }))).toBe(true);
   expect(await check('blocks', scratch({ a: flag, b: { ...move, shadow: true } }))).toBe(false);
   expect(await check('blocks', scratch({ a: flag }))).toBe(false);
+  const nested = (text: string) => {
+    const id = randomUUID(),
+      child = randomUUID(),
+      inner = randomUUID();
+    return scratch({
+      a: flag,
+      b: {
+        opcode: 'looks_say',
+        parent: 'a',
+        shadow: false,
+        inputs: { MESSAGE: [3, id, [10, '']] },
+      },
+      [id]: {
+        opcode: 'operator_join',
+        parent: 'b',
+        shadow: false,
+        inputs: { STRING1: [3, child, [10, '']], STRING2: [1, [10, '!']] },
+      },
+      [child]: {
+        opcode: 'operator_join',
+        parent: id,
+        shadow: false,
+        inputs: { STRING1: [1, [10, text]], STRING2: [1, [10, '?']] },
+      },
+      [inner]: { opcode: 'event_whenflagclicked', parent: null, shadow: false },
+    });
+  };
+  expect(await fingerprint('blocks', nested('hello'))).toBe(
+    await fingerprint('blocks', nested('hello')),
+  );
+  expect(await fingerprint('blocks', nested('hello'))).not.toBe(
+    await fingerprint('blocks', nested('bye')),
+  );
+  const loop = (steps: number) => {
+    const start = randomUUID(),
+      body = randomUUID();
+    return scratch({
+      [start]: {
+        opcode: 'control_forever',
+        shadow: false,
+        parent: null,
+        inputs: { SUBSTACK: [2, body] },
+      },
+      [body]: { ...move, parent: start, inputs: { STEPS: [1, [4, String(steps)]] } },
+    });
+  };
+  expect(await fingerprint('blocks', loop(4))).toBe(await fingerprint('blocks', loop(4)));
+  expect(await fingerprint('blocks', loop(4))).not.toBe(await fingerprint('blocks', loop(8)));
+  expect(
+    await check('blocks', scratch({ a: { ...flag, parent: 'b' }, b: { ...move, next: 'a' } })),
+  ).toBe(false);
+  const twoResistors = (series: boolean, reverse = false) => {
+    const a = randomUUID(),
+      b = randomUUID();
+    const parts = [
+      { id: 'p', kind: 'source' },
+      { id: a, kind: 'resistor' },
+      { id: b, kind: 'resistor' },
+    ];
+    const connect = (from: string, pin: string, to: string, end: string) => ({
+      from: { componentId: from, terminal: pin },
+      to: { componentId: to, terminal: end },
+    });
+    return {
+      schemaVersion: 4,
+      components: reverse ? parts.reverse() : parts,
+      connections: [
+        connect('p', '+', a, 'a'),
+        connect(a, 'b', b, 'a'),
+        connect(series ? b : a, 'b', 'p', '-'),
+      ],
+    };
+  };
+  const series = await fingerprint('electronics', twoResistors(true));
+  expect(await fingerprint('electronics', twoResistors(true, true))).toBe(series);
+  expect(await fingerprint('electronics', twoResistors(false))).not.toBe(series);
   const robot = (inputs: unknown) => ({
     schemaVersion: 3,
     world: { field: { obstacles: [{ id: 'barrier', xMeters: 1, yMeters: 2 }] } },

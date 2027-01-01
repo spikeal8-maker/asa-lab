@@ -864,7 +864,7 @@ const upgradeArtifacts = [
   [
     '0397',
     '0397_platform_rating_projects.sql',
-    'b045528f1bbe6132b53590ee97999a13f1843d525c26b0cd9659b0f50636f92f',
+    '74b71d8fc44a944705e350180558537bc4f67b6d6e5ccbbd0002f469b2711516',
   ],
 
   [

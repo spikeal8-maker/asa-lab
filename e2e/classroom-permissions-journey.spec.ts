@@ -682,6 +682,10 @@ test('Private points survive reload, do not move an unpublished avatar and never
     if (new URL(req.url()).pathname === '/api/progress/rating' && req.method() === 'POST') reads++;
   });
   const home = async (page: Page, expected: number) => {
+    // A code login can already have mounted Home at the root URL. A hash-only
+    // change then correctly reuses the loaded page and issues no new request.
+    // Start from a fresh document, preserving cookies in this browser context.
+    await page.goto('about:blank');
     const path = page === teacher ? '/api/progress/rating' : '/api/class-join/progress/rating';
     const response = page.waitForResponse(
       (r) =>
@@ -689,8 +693,7 @@ test('Private points survive reload, do not move an unpublished avatar and never
         r.request().method() === 'POST' &&
         !r.request().failure(),
     );
-    if (new URL(page.url()).hash === '#/home') await page.reload();
-    else await page.goto('/#/home');
+    await page.goto(origin + '/#/home', { waitUntil: 'domcontentloaded' });
     const result = await response;
     expect(result.status(), path).toBe(200);
     const data = await result.json();
