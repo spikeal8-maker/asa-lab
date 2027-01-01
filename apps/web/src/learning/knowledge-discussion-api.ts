@@ -23,9 +23,9 @@ export type Flagged = Comment & {
   reportCount: number;
   reasons: string[];
 };
-type Totals = { likeCount: number; liked: boolean; commentCount: number };
+type Totals = { canLike: boolean; likeCount: number; liked: boolean; commentCount: number };
 type Batch = { items: Comment[]; nextBefore: string | null };
-export type Discussion = Batch & Totals & { canLike: boolean; canComment: boolean; admin: boolean };
+export type Discussion = Batch & Totals & { canComment: boolean; admin: boolean };
 export type Reports = { items: Flagged[]; nextBefore: string | null };
 type Receipt = Totals & { item?: Comment };
 type Target = { commentId: string; revision: number };

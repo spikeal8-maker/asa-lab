@@ -191,7 +191,7 @@ async function catalogue(page: Page, canNews: boolean, admin = false) {
             edited: entry.revision > 1,
           }
         : undefined;
-      if (request.method() === 'POST') return reply({ ...totals(key), item });
+      if (request.method() === 'POST') return reply({ ...totals(key), canLike: key !== id, item });
       return reply({
         ...totals(key),
         canComment: true,

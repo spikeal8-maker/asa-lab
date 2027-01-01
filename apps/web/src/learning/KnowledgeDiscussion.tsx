@@ -280,7 +280,13 @@ function Responses({ id, feed, page }: { id: string; feed: Feed; page: Discussio
   }
   async function like() {
     const result = await send(id, { action: 'like', liked: !page.liked });
-    if (result) setPage({ ...page, liked: result.liked, likeCount: result.likeCount });
+    if (result)
+      setPage({
+        ...page,
+        liked: result.liked,
+        likeCount: result.likeCount,
+        canLike: result.canLike,
+      });
   }
   return (
     <>

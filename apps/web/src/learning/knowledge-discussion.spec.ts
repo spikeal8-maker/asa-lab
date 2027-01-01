@@ -20,7 +20,7 @@ const row = {
   revision: 3,
   canDelete: false,
 };
-const totals = { likeCount: 7, liked: false, commentCount: 1 };
+const totals = { canLike: true, likeCount: 7, liked: false, commentCount: 1 };
 const first = {
   ...totals,
   admin: false,
@@ -87,6 +87,17 @@ it('uses one bounded read and changes likes from the server receipt without relo
     { action: 'like', liked: true },
     { action: 'like', liked: false },
   ]);
+  expect(button('Нравится').getAttribute('aria-pressed')).toBe('false');
+});
+
+it('disables a second vote after a linked author removes a pre-existing like', async () => {
+  vi.spyOn(api, 'call')
+    .mockResolvedValueOnce(ok({ ...first, liked: true }))
+    .mockResolvedValueOnce(ok({ ...totals, canLike: false }));
+  await mount();
+  expect(button('Нравится').disabled).toBe(false);
+  await click('Нравится');
+  expect(button('Нравится').disabled).toBe(true);
   expect(button('Нравится').getAttribute('aria-pressed')).toBe('false');
 });
 
