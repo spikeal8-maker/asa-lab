@@ -17,7 +17,7 @@ export interface Embed {
 export function parseStoryMedia(line: string): Embed | null {
   const external = /^\[\[embed:([^\]\s]{1,2000})\]\](?: (.*))?$/u.exec(line.trim());
   if (external) {
-    const source = lessonVideoSource(external[1]!);
+    const source = storyVideoSource(external[1]!);
     return source ? { kind: 'embed', id: source.embed, caption: external[2] ?? '' } : null;
   }
   const match =
@@ -26,8 +26,46 @@ export function parseStoryMedia(line: string): Embed | null {
     );
   return match ? { kind: match[1] as Medium, id: match[2]!, caption: match[3] ?? '' } : null;
 }
+
+// Courses keep their separate playback and progress protocol. Publications
+// accept only these video IDs and rebuild each frame URL, never user HTML.
+export function storyVideoSource(value: string) {
+  const lesson = lessonVideoSource(value);
+  if (lesson) return lesson;
+  if (!/^https:\/\//i.test(value) || /[\s\\]/u.test(value) || value.length > 2000) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.username || url.password || url.port) return null;
+  const host = url.hostname.replace(/^www\./u, '');
+  if (['vk.com', 'm.vk.com', 'vk.ru', 'm.vk.ru', 'vkvideo.ru'].includes(host)) {
+    const target = url.searchParams.get('z');
+    const video = target && /^(video-?[1-9]\d{0,11}_[1-9]\d{0,11})(?:\/|$)/u.exec(target)?.[1];
+    return video && url.searchParams.getAll('z').length === 1
+      ? lessonVideoSource('https://vkvideo.ru/' + video)
+      : null;
+  }
+  let id: string | undefined;
+  if (host === 'youtu.be') id = /^\/([\w-]{11})\/?$/u.exec(url.pathname)?.[1];
+  else if (host === 'youtube-nocookie.com')
+    id = /^\/embed\/([\w-]{11})\/?$/u.exec(url.pathname)?.[1];
+  else if (host === 'youtube.com' || host === 'm.youtube.com') {
+    if (url.pathname === '/watch' && url.searchParams.getAll('v').length === 1)
+      id = url.searchParams.get('v') ?? undefined;
+    else id = /^\/(?:embed|shorts|live)\/([\w-]{11})\/?$/u.exec(url.pathname)?.[1];
+  }
+  if (!id || !/^[\w-]{11}$/u.test(id)) return null;
+  return {
+    provider: 'youtube' as const,
+    id,
+    embed: 'https://www.youtube-nocookie.com/embed/' + id + '?playsinline=1',
+  };
+}
 export function storyVideo(value: string) {
-  const source = lessonVideoSource(value.trim());
+  const source = storyVideoSource(value.trim());
   return source ? '[[embed:' + source.embed + ']]' : null;
 }
 

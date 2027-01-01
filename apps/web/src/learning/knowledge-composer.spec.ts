@@ -77,6 +77,15 @@ it('round trips direct video links as approved player URLs only', () => {
     'http://vk.com/video-12_987',
     'https://vkvideo.ru.invalid/video-12_987',
     'https://rutube.ru/',
+    'https://youtube.com/watch?v=M7lc1UVf-VE&v=abcdef01234',
+    'https://youtu.be/M7lc1UVf-VE/other',
+    'https://youtube.com.evil.invalid/watch?v=M7lc1UVf-VE',
+    'https://fake@www.youtube.com/embed/M7lc1UVf-VE',
+    'https://www.youtube-nocookie.com:8080/embed/M7lc1UVf-VE',
+    'http://www.youtube.com/embed/M7lc1UVf-VE',
+    'https://youtube.com/watch?v=wrong',
+    'https://youtube.com/playlist?list=M7lc1UVf-VE',
+    'https://vk.com/video?z=video-1_2&z=video-2_3',
     '<iframe>',
     'javascript:alert(1)',
   ]) {
@@ -85,7 +94,27 @@ it('round trips direct video links as approved player URLs only', () => {
   }
 });
 
-it('waits for consent, changes providers without leaking a previous player and keeps its caption', async () => {
+it('rebuilds links to one inline YouTube player and strips tracking, playlists and autoplay', () => {
+  const clean = 'https://www.youtube-nocookie.com/embed/M7lc1UVf-VE?playsinline=1';
+  for (const link of [
+    'https://m.youtube.com/watch?v=M7lc1UVf-VE&list=ignore&autoplay=1',
+    'https://youtu.be/M7lc1UVf-VE?si=ignore',
+    'https://www.youtube.com/shorts/M7lc1UVf-VE',
+    'https://youtube.com/live/M7lc1UVf-VE',
+    'https://www.youtube.com/embed/M7lc1UVf-VE?autoplay=1',
+    clean,
+  ]) {
+    expect(storyVideo(link)).toBe('[[embed:' + clean + ']]');
+    const text = storyVideo(link) + ' Смотрим опыт';
+    expect(parseStoryMedia(text)).toEqual({ kind: 'embed', id: clean, caption: 'Смотрим опыт' });
+    expect(printDocument(parseDocument(text))).toBe(text);
+  }
+  expect(storyVideo('https://vk.com/video?z=video-12_987%2Fplaylist&autoplay=1')).toBe(
+    '[[embed:https://vkvideo.ru/video_ext.php?oid=-12&id=987]]',
+  );
+});
+
+it('keeps private drafts free from player requests while changing a link and retains its caption', async () => {
   await mount('Первый абзац');
   await click('Видео');
   await fill('Ссылка на видео', 'https://example.org/');
@@ -96,12 +125,7 @@ it('waits for consent, changes providers without leaking a previous player and k
   await click('Вставить видео');
   await fill('Подпись к вложению', 'Смотрим опыт');
   expect(host.querySelector('iframe')).toBeNull();
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('.lesson-video-start button')!.click(),
-  );
-  expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
-    'https://vkvideo.ru/video_ext.php?oid=-12&id=987',
-  );
+  expect(host.querySelector('.kd-video-note')?.textContent).toContain('VK Видео');
   await click('Изменить ссылку');
   await fill('Ссылка на видео', 'https://rutube.ru/video/0123456789abcdef0123456789abcdef/');
   await click('Обновить ссылку');
@@ -109,12 +133,13 @@ it('waits for consent, changes providers without leaking a previous player and k
     'Первый абзац\n[[embed:https://rutube.ru/play/embed/0123456789abcdef0123456789abcdef]] Смотрим опыт',
   );
   expect(host.querySelector('iframe')).toBeNull();
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('.lesson-video-start button')!.click(),
-  );
-  expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
-    'https://rutube.ru/play/embed/0123456789abcdef0123456789abcdef',
-  );
+  expect(host.querySelector('.kd-video-note')?.textContent).toContain('RUTUBE');
+  await click('Изменить ссылку');
+  await fill('Ссылка на видео', 'https://youtu.be/M7lc1UVf-VE');
+  await click('Обновить ссылку');
+  expect(host.querySelector('iframe')).toBeNull();
+  expect(host.querySelector('.kd-video-note')?.textContent).toContain('YouTube');
+  expect(current).toContain('?playsinline=1]] Смотрим опыт');
 });
 
 it('inserts a batch at the caret in order and preserves completed uploads when a later file fails', async () => {

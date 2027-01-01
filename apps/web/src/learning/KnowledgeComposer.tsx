@@ -358,7 +358,7 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
     const value = storyVideo(data.url);
     if (!value)
       return setError(
-        'Вставьте прямую ссылку на ролик VK Видео или RUTUBE, начинающуюся с https://.',
+        'Вставьте прямую ссылку на ролик YouTube, VK Видео или RUTUBE, начинающуюся с https://.',
       );
     if (data.replace) {
       const current = parseStoryMedia(row.value);
@@ -564,7 +564,7 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
               <span key={kind}>
                 <button
                   type="button"
-                  title={kind === 'video' ? 'VK Видео, RUTUBE или MP4' : files[kind].hint}
+                  title={kind === 'video' ? 'YouTube, VK Видео, RUTUBE или MP4' : files[kind].hint}
                   aria-label={files[kind].label}
                   aria-expanded={kind === 'video' ? !!video : undefined}
                   onClick={(event) => {
@@ -635,7 +635,8 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
             }}
           >
             <label>
-              VK Видео или RUTUBE
+              YouTube, VK Видео или RUTUBE
+              <small>Выберите ролик с разрешённым встраиванием.</small>
               <input
                 autoFocus
                 aria-label="Ссылка на видео"
@@ -787,7 +788,7 @@ export function KnowledgeComposer({ body, onChange, onBusy, disabled, previewing
               )}
               {media && (
                 <>
-                  {!previewing && <StoryMedia {...media} />}
+                  {!previewing && <StoryMedia {...media} editing />}
                   {media.kind === 'embed' && (
                     <button
                       type="button"

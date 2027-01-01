@@ -116,65 +116,28 @@
   min-width: max(150vw, 42rem);
   height: auto;
 }
-.kd-story-video {
-  margin-block: 1.2rem;
-}
-.kd-story-video .lesson-external-video {
-  margin: 0;
-  padding: 0;
-  background: none;
+.kd-story-video iframe {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  min-height: 200px;
   border: 0;
+  border-radius: 0.75rem;
+  background: #0c202f;
 }
-/* Viewing an article is independent of task progress in the lesson player. */
-.kd-story-video .lesson-external-video > small {
-  display: none;
-}
-.kd-story-video .lesson-external-video figcaption {
-  gap: 0.4rem;
-  flex-wrap: wrap;
+.kd-video-note {
+  margin: 0.3rem 0;
+  padding: 0.6rem 0.75rem;
+  background: #eef6fc;
+  border-radius: 0.5rem;
+  color: #23445d;
+  font-size: 0.9rem;
   overflow-wrap: anywhere;
 }
-.kd-story-video .lesson-video-start {
-  --video-a: #0a5da5;
-  --video-b: #0a355c;
-  aspect-ratio: auto;
-  min-height: 7.5rem;
-  background:
-    radial-gradient(
-      circle at 90% 135%,
-      #7ccaff33 0 22%,
-      transparent 22.5% 26%,
-      #88cfff22 26.5% 31%,
-      transparent 31.5%
-    ),
-    linear-gradient(120deg, var(--video-b), var(--video-a));
-}
-.kd-story-video[data-provider='rutube'] .lesson-video-start {
-  --video-a: #38517f;
-  --video-b: #182541;
-}
-.kd-story-video .lesson-video-start button:first-of-type {
-  background: white;
-  border: 0;
-  padding: 0.65rem 1rem;
-  border-radius: 1.5rem;
-  color: #103e6b;
-}
-.kd-story-video .lesson-video-start button:first-of-type:hover {
-  background: #d9efff;
-}
-.kd-story-video .lesson-video-start button span {
-  color: var(--video-a);
-}
-.kd-story-video[data-provider='rutube'] .lesson-video-start button span {
-  color: #b72539;
-}
-.kc .kd-story-video {
-  margin-block: 0.2rem;
-}
-.kc .kd-story-video .lesson-video-start {
-  aspect-ratio: auto;
-  min-height: 5rem;
+.kd-video-note small {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.86rem;
 }
 .kd-story blockquote {
   border-inline-start: 0.2rem solid #207bb7;

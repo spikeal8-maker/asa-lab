@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 
@@ -227,6 +227,109 @@ async function fits(page: Page) {
     await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
   ).toBeLessThanOrEqual(0);
 }
+const players = {
+  vk: {
+    link: 'https://vk.com/video-128_1024',
+    src: 'https://vkvideo.ru/video_ext.php?oid=-128&id=1024',
+    name: 'VK Видео',
+  },
+  rutube: {
+    link: 'https://rutube.ru/video/' + 'a'.repeat(32) + '/',
+    src: 'https://rutube.ru/play/embed/' + 'a'.repeat(32),
+    name: 'RUTUBE',
+  },
+  youtube: {
+    link: 'https://youtu.be/M7lc1UVf-VE?si=123',
+    src: 'https://www.youtube-nocookie.com/embed/M7lc1UVf-VE?playsinline=1',
+    name: 'YouTube',
+  },
+};
+type Provider = keyof typeof players;
+const providers = Object.keys(players) as Provider[];
+
+// Only the provider documents are fixtures. The application's real cross-origin
+// frames load the exact canonical URLs. All other external requests stay blocked.
+async function providerFrames(page: Page) {
+  const requests: string[] = [];
+  const movie = readFileSync(clip).toString('base64');
+  for (const { src, name } of Object.values(players)) {
+    await page.route(
+      (url) => url.href === src,
+      (route) => {
+        requests.push(route.request().url());
+        return route.fulfill({
+          contentType: 'text/html; charset=utf-8',
+          body: `<!doctype html><meta name="viewport" content="width=device-width">
+          <style>
+            body{margin:0;background:#163653}video,button{position:absolute;width:100%;height:100%;border:0}
+            button{background:#163653;color:white;font:600 16px system-ui;cursor:pointer}
+          </style>
+          <video playsinline muted loop></video>
+          <button>▶ ${name}</button>
+          <script>
+            const player = document.querySelector('video');
+            const play = document.querySelector('button');
+            play.onclick = () => {
+              if (player.canPlayType('video/mp4; codecs="avc1.64001f"')) {
+                player.src = 'data:video/mp4;base64,${movie}';
+              } else {
+                // Chromium without H.264 still plays a real local video stream.
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                player.srcObject = canvas.captureStream(12);
+                let i = 0;
+                function paint() {
+                  ctx.fillStyle = '#1768aa';
+                  ctx.fillRect(0,0,300,150);
+                  ctx.fillStyle = 'white';
+                  ctx.fillRect(0,144,++i,6);
+                  if (i < 300) requestAnimationFrame(paint);
+                }
+                paint();
+              }
+              player.play().then(() => { play.hidden = true; });
+            };
+          </script>`,
+        });
+      },
+    );
+  }
+  return requests;
+}
+
+async function inlinePlayers(page: Page, scope: Locator, touch = false) {
+  const url = page.url();
+  const pages = page.context().pages().length;
+  const expected: Provider[] = touch ? ['youtube'] : providers;
+  await expect(scope.locator('.kd-story-video iframe')).toHaveCount(expected.length);
+  await expect(scope.locator('.kd-story-video a, .kd-story-video button')).toHaveCount(0);
+  for (const provider of expected) {
+    const frame = scope.locator(`.kd-story-video[data-provider="${provider}"] iframe`);
+    await expect(frame).toHaveAttribute('src', players[provider].src);
+    await expect(frame).toHaveAttribute('loading', 'lazy');
+    await frame.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const inside = frame.contentFrame();
+    const play = inside.getByRole('button', { name: '▶ ' + players[provider].name });
+    await expect(play).toBeVisible();
+    const size = await frame.evaluate((el) => ({
+      width: el.clientWidth,
+      height: el.clientHeight,
+      available: el.closest('.kd-story-video')!.clientWidth,
+    }));
+    expect(size.width).toBeGreaterThanOrEqual(size.available * 0.9);
+    expect(size.width).toBeGreaterThan(200);
+    expect(Math.abs(size.height - Math.max(200, (size.width * 9) / 16))).toBeLessThan(3);
+    if (touch) await play.tap();
+    else await play.click();
+    await expect(play).toBeHidden();
+    await expect
+      .poll(() => inside.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThan(0);
+    await expect(page).toHaveURL(url);
+    expect(page.context().pages()).toHaveLength(pages);
+  }
+  await fits(page);
+}
 test.use({
   serviceWorkers: 'block',
   ...(process.env['ASA_KNOWLEDGE_CHROME'] === 'true' ? { channel: 'chrome' } : {}),
@@ -364,16 +467,12 @@ test('administrator sets the article threshold and appoints and revokes news edi
   await fits(page);
 });
 
-test('mobile draft provides article and card previews, mixed media and explicit third-party playback', async ({
+test('mobile draft provides article and card previews with three inline video players', async ({
   page,
 }, info) => {
-  const sources: string[] = [];
   await page.setViewportSize({ width: 390, height: 844 });
   await catalogue(page, true);
-  await page.route(/^https:\/\/(?:vkvideo\.ru|rutube\.ru)\//, (route) => {
-    sources.push(route.request().url());
-    return route.fulfill({ contentType: 'text/html', body: '<main>Player</main>' });
-  });
+  const sources = await providerFrames(page);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('Написать статью').click();
   const writer = page.locator('.ke-editor');
@@ -400,18 +499,18 @@ test('mobile draft provides article and card previews, mixed media and explicit 
   await writer.getByLabel('Подпись к вложению').nth(1).fill('Датчик на входе контроллера');
   await button('Из текста').click();
   await button('Выбрать обложку 2').click();
-  for (const url of [
-    'https://vk.com/video-128_1024',
-    'https://rutube.ru/video/' + 'a'.repeat(32) + '/',
-  ]) {
+  for (const { link } of Object.values(players)) {
     await button('Видео').click();
-    await page.getByLabel('Ссылка на видео').fill(url);
+    await page.getByLabel('Ссылка на видео').fill(link);
     await button('Вставить видео').click();
   }
-  await expect(writer.getByLabel('Подпись к вложению')).toHaveCount(4);
+  await expect(writer.getByLabel('Подпись к вложению')).toHaveCount(5);
+  await expect(writer.locator('iframe')).toHaveCount(0);
+  expect(sources).toHaveLength(0);
   await page.setViewportSize({ width: 1440, height: 920 });
   await button('Рядом').click();
   await expect(page.locator('.ke-paired article')).toContainText('Как работает дальномер');
+  await expect(page.locator('.ke-paired article .kd-story-video iframe')).toHaveCount(3);
   await writer.getByLabel('Заголовок', { exact: true }).fill('Как робот измеряет расстояние');
   await expect(page.locator('.ke-paired h1')).toHaveText('Как робот измеряет расстояние');
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -429,10 +528,9 @@ test('mobile draft provides article and card previews, mixed media and explicit 
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('.ke-preview .kd-enlarge')).toHaveCount(2);
-  await expect(page.locator('.ke-preview iframe')).toHaveCount(0);
+  await inlinePlayers(page, page.locator('.ke-preview article'));
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: info.outputPath('preview-390.png'), fullPage: true });
-  expect(sources).toHaveLength(0);
   await page.locator('.ke-preview .kd-enlarge').first().click();
   await button('Увеличить масштаб').click();
   await page.keyboard.press('Escape');
@@ -444,14 +542,12 @@ test('mobile draft provides article and card previews, mixed media and explicit 
   await page.getByRole('link', { name: /Открыть публикацию/ }).click();
   await expect(page.locator('.kd-story-head h1')).toHaveText('Как робот измеряет расстояние');
   await expect(page.locator('.kd-story .kd-enlarge')).toHaveCount(2);
+  await expect(page.locator('.kd-story .kd-story-video iframe')).toHaveCount(3);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: info.outputPath('article-390.png'), fullPage: true });
-  expect(sources).toHaveLength(0);
-  await button('Открыть плеер VK Видео').click();
-  await expect.poll(() => sources[0]).toBe('https://vkvideo.ru/video_ext.php?oid=-128&id=1024');
-  await button('Открыть плеер RUTUBE').click();
-  await expect.poll(() => sources[1]).toBe('https://rutube.ru/play/embed/' + 'a'.repeat(32));
-  await fits(page);
+  await page.setViewportSize({ width: 1440, height: 920 });
+  await inlinePlayers(page, page.locator('.kd-story'));
+  await page.screenshot({ path: info.outputPath('article-players-1440.png'), fullPage: true });
 });
 
 test.describe('touchscreen editing', () => {
@@ -460,6 +556,7 @@ test.describe('touchscreen editing', () => {
     page,
   }, info) => {
     await catalogue(page, true);
+    await providerFrames(page);
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await button('Добавить новость').tap();
     const writer = page.locator('.ke-editor');
@@ -473,8 +570,13 @@ test.describe('touchscreen editing', () => {
       .fill('Посмотрите, какие дорожки на плате соединены между собой.');
     await writer.getByLabel('Файл · Изображение').setInputFiles(photo);
     await writer.getByLabel('Подпись к вложению').first().fill('Макетная плата');
+    await button('Видео').tap();
+    await writer.getByLabel('Ссылка на видео').fill(players.youtube.link);
+    await button('Вставить видео').tap();
+    await expect(writer.getByLabel('Подпись к вложению')).toHaveCount(2);
     await button('Предпросмотр').tap();
     await expect(writer.locator('article')).toContainText('Новая мастерская');
+    await inlinePlayers(page, writer.locator('article'), true);
     await button('В ленте').tap();
     await expect(writer.locator('.kt-card')).toContainText('Новая мастерская');
     await expect(writer.locator('.kt-card img')).toBeVisible();
@@ -492,6 +594,7 @@ test.describe('touchscreen editing', () => {
     await expect(page.locator('.kd-story-head h1')).toHaveText('Занятия в мастерской');
     await expect(page.locator('.kd-story-kind')).toHaveText('Новость');
     await expect(page.locator('.kd-story-media img')).toHaveCount(1);
-    await fits(page);
+    await inlinePlayers(page, page.locator('.kd-story'), true);
+    await page.screenshot({ path: info.outputPath('news-player-360.png'), fullPage: true });
   });
 });

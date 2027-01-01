@@ -95,19 +95,31 @@ function cell(value: string) {
     <StoryText text={value} />
   );
 }
-// Resolve only internal media IDs. Literal HTML is never inserted into this page.
+// Resolve internal media IDs and approved video players. Never insert author HTML.
 export function ArticleBody({ body }: { body: string }) {
   const lines = body.split(/\r?\n/);
   const blocks = [];
   // A submitted post must not mount a solver for every repeated line.
   let hasCircuit = false;
   let remainingArt = 40;
+  // Limit frame creation even for a pasted, unsaved or legacy document.
+  let players = 8;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.trim();
     if (!line) continue;
     const media = parseStoryMedia(line);
-    if (media) blocks.push(<StoryMedia key={i} {...media} />);
-    else if (line === '[[lamp]]' && !hasCircuit) {
+    if (media) {
+      if (media.kind !== 'image' && --players < 0) {
+        if (players === -1)
+          blocks.push(
+            <p key={i} role="status">
+              Можно вставить до 8 видео и упражнений в один материал.
+            </p>,
+          );
+        continue;
+      }
+      blocks.push(<StoryMedia key={i} {...media} />);
+    } else if (line === '[[lamp]]' && !hasCircuit) {
       hasCircuit = true;
       blocks.push(<Lamp key={i} />);
     } else if (line.startsWith('## '))

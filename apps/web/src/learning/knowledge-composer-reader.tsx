@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { InteractiveLesson } from '../components/InteractiveLesson';
-import { ExternalLessonVideo, LocalLessonVideo } from '../components/LessonVideo';
-import { lessonVideoSource } from './lesson-video';
+import { LocalLessonVideo } from '../components/LessonVideo';
 import { packageSuffix } from './interactive-package';
 import { knowledgeMediaUrl } from './knowledge-desk';
-import { readInline, type Embed } from './knowledge-composer-text';
+import { readInline, storyVideoSource, type Embed } from './knowledge-composer-text';
 import './knowledge-composer-reader.css';
 
 export { parseStoryMedia } from './knowledge-composer-text';
@@ -104,31 +103,53 @@ function Illustration({ src, title, fail }: { src: string; title: string; fail: 
   );
 }
 
-export function StoryMedia({ kind, id, caption }: Embed) {
-  const [failed, setFailed] = useState('');
-  if (kind === 'embed') {
-    const source = lessonVideoSource(id);
-    if (!source) return null;
-    const name = source.provider === 'vk' ? 'VK Видео' : 'RUTUBE';
-    const url = new URL(source.embed);
-    const href =
-      url.searchParams.has('hash') || url.searchParams.has('p')
-        ? source.embed
-        : source.provider === 'vk'
-          ? 'https://vkvideo.ru/video' + source.id
-          : 'https://rutube.ru/video/' + source.id + '/';
+// Embeds are independent of course progress. Do not mount a third-party
+// frame while typing. The preview and published page share the same player.
+function StoryPlayer({ id, caption, editing }: { id: string; caption: string; editing: boolean }) {
+  const [failed, setFailed] = useState(
+    () => typeof navigator !== 'undefined' && navigator.onLine === false,
+  );
+  const source = storyVideoSource(id);
+  if (!source) return null;
+  const name = { vk: 'VK Видео', rutube: 'RUTUBE', youtube: 'YouTube' }[source.provider];
+  if (editing)
     return (
-      <div className="kd-story-video" data-provider={source.provider}>
-        <ExternalLessonVideo
-          key={source.embed}
-          blockId={source.provider + '-' + source.id}
-          source={source}
-          href={href}
-          title={caption || name}
-        />
+      <div className="kd-video-note">
+        <strong>{name}</strong> · Плеер в предпросмотре
+        {/[?&](p|hash)=/u.test(source.embed) && (
+          <small>После публикации ссылка с ключом доступа будет доступна всем читателям.</small>
+        )}
       </div>
     );
-  }
+  return (
+    <figure className="kd-story-media kd-story-video" data-provider={source.provider}>
+      {failed ? (
+        <p role="status">
+          Не удалось загрузить плеер {name}.{' '}
+          <button type="button" onClick={() => setFailed(false)}>
+            Повторить загрузку
+          </button>
+        </p>
+      ) : (
+        <iframe
+          title={caption ? name + ' · ' + caption : name}
+          loading="lazy"
+          src={source.embed}
+          allow="fullscreen; encrypted-media; picture-in-picture"
+          allowFullScreen
+          sandbox="allow-scripts allow-same-origin allow-presentation"
+          referrerPolicy={source.provider === 'youtube' ? 'strict-origin' : 'no-referrer'}
+          onErrorCapture={() => setFailed(true)}
+        />
+      )}
+      {caption && <figcaption>{caption}</figcaption>}
+    </figure>
+  );
+}
+
+export function StoryMedia({ kind, id, caption, editing = false }: Embed & { editing?: boolean }) {
+  const [failed, setFailed] = useState('');
+  if (kind === 'embed') return <StoryPlayer key={id} id={id} caption={caption} editing={editing} />;
   const src = knowledgeMediaUrl(id);
   const title = caption || (kind === 'image' ? 'Иллюстрация' : 'Видео');
   if (kind === 'html') {

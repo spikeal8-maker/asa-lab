@@ -193,6 +193,33 @@ it('keeps years before and after a numbered list', async () => {
     '2027. Работа',
   ]);
 });
+it('loads bounded inline players without outbound navigation and retries a failed frame in place', async () => {
+  const body = [
+    '[[embed:https://youtu.be/M7lc1UVf-VE]] Дальномер',
+    '[[embed:https://vk.com/video-12_987]]',
+    ...Array<string>(8).fill('[[embed:https://rutube.ru/video/0123456789abcdef0123456789abcdef/]]'),
+  ].join('\n');
+  await act(async () => root.render(createElement(ArticleBody, { body })));
+  const frames = host.querySelectorAll('iframe');
+  expect(frames).toHaveLength(8);
+  expect(host.querySelector('a')).toBeNull();
+  const first = frames[0]!;
+  expect(first.title).toBe('YouTube · Дальномер');
+  expect(first.getAttribute('referrerpolicy')).toBe('strict-origin');
+  expect(frames[1]!.getAttribute('referrerpolicy')).toBe('no-referrer');
+  expect(first.getAttribute('loading')).toBe('lazy');
+  expect(first.hasAttribute('allowfullscreen')).toBe(true);
+  expect(first.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-presentation');
+  await act(async () => {
+    first.dispatchEvent(new Event('error'));
+  });
+  expect(host.querySelector('button')?.textContent).toBe('Повторить загрузку');
+  await act(async () => host.querySelector('button')!.click());
+  expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
+    'https://www.youtube-nocookie.com/embed/M7lc1UVf-VE?playsinline=1',
+  );
+});
+
 it('renders markup as text and accepts no arbitrary media or script links', async () => {
   await act(async () =>
     root.render(

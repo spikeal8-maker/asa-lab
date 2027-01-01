@@ -412,15 +412,18 @@ it('gates immutable course versions, complaints and editorial decisions on the a
     const vk = '[[embed:https://vkvideo.ru/video_ext.php?oid=-12&id=987]]';
     const rutube = '[[embed:https://rutube.ru/play/embed/0123456789abcdef0123456789abcdef]]';
     const players = ('\t' + vk + ' Подпись ' + rutube + '\r\n\u00a0' + rutube + '\t\r\n').repeat(4);
+    const youtube = '[[embed:https://www.youtube-nocookie.com/embed/M7lc1UVf-VE?playsinline=1]]';
     const pictures = ('[[image:' + image + ']] Подпись ' + vk + '\n').repeat(32);
-    const full = players + pictures + 'В тексте ' + rutube;
+    const full = players.replace(vk, youtube) + pictures + 'В тексте ' + rutube;
     const mixed = (await act(author.id, 'create', 0, course, { ...post, body: full })) as {
       id: string;
     };
     expect(mixed).toMatchObject({ revision: 1 });
-    expect(await act(author.id, 'edit', 1, mixed.id, { ...post, body: players + vk })).toEqual({
-      error: 'invalid',
-    });
+    expect(await act(author.id, 'edit', 1, mixed.id, { ...post, body: players + youtube })).toEqual(
+      {
+        error: 'invalid',
+      },
+    );
     expect(
       await act(author.id, 'edit', 1, mixed.id, {
         ...post,
