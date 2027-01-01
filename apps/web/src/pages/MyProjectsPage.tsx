@@ -79,20 +79,6 @@ function FeedbackNote({
   );
 }
 
-const LEARNING_STATES: Readonly<
-  Record<NonNullable<Project['learningWork']>['workflowState'], string>
-> = {
-  not_applicable: 'Состояние недоступно',
-  not_started: 'В работе',
-  in_progress: 'В работе',
-  submitted: 'Сдано, ждёт проверки',
-  waiting_review: 'Сдано, ждёт проверки',
-  changes_requested: 'Требуется доработка',
-  completed: 'Выполнено',
-  invalidated: 'Участие завершено',
-  unavailable: 'Состояние недоступно',
-};
-
 type LibraryProps = {
   onOpenProject: (projectId: string, moduleKey: string) => void;
   view: ProjectListView;
@@ -709,14 +695,6 @@ function ProjectLibrary({
             const active = statusFilter === 'active';
             const learning = project.isLearningWork === true;
             const actions = project.learningWork?.allowedActions;
-            const learningDetail = project.learningWork
-              ? [
-                  project.learningWork.courseTitle ?? project.learningWork.classroomTitle,
-                  project.learningWork.lessonTitle,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-              : undefined;
             // A teacher's verdict belongs on the learner's own card. Until now
             // it lived only on the teacher's copy: a mark nobody reads.
             const response = feedback[project.id];
@@ -724,19 +702,8 @@ function ProjectLibrary({
             return (
               <ProjectCard
                 key={project.id}
-                {...(learning ? { className: 'is-learning' } : {})}
                 project={project}
                 module={module}
-                showLearningBadge={project.isLearningWork === true}
-                {...(learningDetail ? { learningDetail } : {})}
-                {...(learning && project.learningWork
-                  ? {
-                      learningStateLabel:
-                        project.learningWork.collectionState === 'learning_archive'
-                          ? 'В учебном архиве'
-                          : LEARNING_STATES[project.learningWork.workflowState],
-                    }
-                  : {})}
                 {...(learning && actions?.moveToLearningArchive
                   ? {
                       learningCollectionAction: {
@@ -755,11 +722,7 @@ function ProjectLibrary({
                       }
                     : {})}
                 footerLabel={
-                  response
-                    ? (FEEDBACK_LABELS[response.badge ?? ''] ?? 'Есть отклик педагога')
-                    : learning
-                      ? 'Приватный'
-                      : 'Личный проект'
+                  response ? (FEEDBACK_LABELS[response.badge ?? ''] ?? 'Есть отклик педагога') : ''
                 }
                 {...(tone ? { footerTone: tone } : {})}
                 {...(response

@@ -2790,9 +2790,14 @@ test('SP-03 school-free Account sees durable publication feedback, complete copy
     for (const width of [1440, 320]) {
       await reader.page.setViewportSize({ width, height: 900 });
       await reader.page.goto('/#/home');
-      const provenance = reader.page.locator(
-        '.creator-module-section[data-module="three-d"] .project-card-origin',
-      );
+      const shelf = reader.page.locator('.creator-module-section[data-module="three-d"]');
+      const context = shelf.locator('.project-card-context').filter({ hasText: authorLabel });
+      await expect(context).toHaveText(`Копия · ${authorLabel}`);
+      await context.click();
+      const info = shelf.locator('.project-card-info[open]');
+      await expect(info).toBeVisible();
+      const provenance = info.locator('.project-card-origin');
+      await expect(provenance).toBeVisible();
       await expect(provenance).toHaveText(`Копия работы «${sourceTitle}», автор ${authorLabel}`);
       expect(
         await provenance.evaluate((element) => {
@@ -2813,6 +2818,8 @@ test('SP-03 school-free Account sees durable publication feedback, complete copy
         path: `${EVIDENCE}/sp03-copy-provenance-${width}.png`,
         fullPage: true,
       });
+      await info.getByRole('button', { name: 'Закрыть', exact: true }).click();
+      await expect(info).toBeHidden();
     }
 
     // Negative network faults only: the app must retain four directions and

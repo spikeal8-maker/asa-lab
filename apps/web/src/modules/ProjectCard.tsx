@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { useRef, type CSSProperties, type ReactNode } from 'react';
 import type { ModuleSummary, Project } from '../api';
 import { PortalLink } from '../components/PortalLink';
 import { ProjectCardMenu } from './ProjectCardMenu';
@@ -14,6 +14,87 @@ const shortDate = new Intl.DateTimeFormat('ru-RU', {
   month: 'short',
   year: 'numeric',
 });
+
+const LEARNING_STATES: Readonly<
+  Record<NonNullable<Project['learningWork']>['workflowState'], string>
+> = {
+  not_applicable: 'Состояние недоступно',
+  not_started: 'В работе',
+  in_progress: 'В работе',
+  submitted: 'Сдано, ждёт проверки',
+  waiting_review: 'Сдано, ждёт проверки',
+  changes_requested: 'Требуется доработка',
+  completed: 'Выполнено',
+  invalidated: 'Участие завершено',
+  unavailable: 'Состояние недоступно',
+};
+
+function ProjectContext({ project, timeLabel }: { project: Project; timeLabel: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const work = project.isLearningWork ? project.learningWork : undefined;
+  const source = project.copiedFrom;
+  const summary = source
+    ? 'Копия · ' + source.author
+    : work?.taskTitle
+      ? 'Задание · ' + work.taskTitle
+      : work?.lessonTitle
+        ? 'Урок · ' + work.lessonTitle
+        : work?.courseTitle || work?.classroomTitle || 'Сведения об учебной работе';
+  return (
+    <>
+      <button
+        type="button"
+        className="project-card-context"
+        aria-haspopup="dialog"
+        title={summary}
+        onClick={() => dialog.current?.showModal()}
+      >
+        {summary}
+      </button>
+      <dialog className="project-card-info" ref={dialog} aria-label="Сведения о работе">
+        <h3>Проект «{project.title}»</h3>
+        {project.isLearningWork && <p>Приватный учебный проект</p>}
+        {work && (
+          <dl>
+            {work.classroomTitle && (
+              <>
+                <dt>Класс</dt>
+                <dd>{work.classroomTitle}</dd>
+              </>
+            )}
+            {work.courseTitle && (
+              <>
+                <dt>Курс</dt>
+                <dd>{work.courseTitle}</dd>
+              </>
+            )}
+            {work.lessonTitle && (
+              <>
+                <dt>Урок</dt>
+                <dd>{work.lessonTitle}</dd>
+              </>
+            )}
+            {work.taskTitle && (
+              <>
+                <dt>Задание</dt>
+                <dd>{work.taskTitle}</dd>
+              </>
+            )}
+          </dl>
+        )}
+        {source && (
+          <p className="project-card-origin">
+            Копия работы «{source.title}», автор {source.author}
+          </p>
+        )}
+        {timeLabel && <p>Изменён {timeLabel}</p>}
+        <button className="btn-secondary" type="button" onClick={() => dialog.current?.close()}>
+          Закрыть
+        </button>
+      </dialog>
+    </>
+  );
+}
 
 export interface ProjectCardMenuItem {
   readonly action?: 'publication';
@@ -33,9 +114,6 @@ export function ProjectCard({
   project,
   module,
   timeLabel: customTimeLabel,
-  showLearningBadge = false,
-  learningDetail,
-  learningStateLabel,
   learningCollectionAction,
   footerLabel,
   footerTone,
@@ -50,9 +128,6 @@ export function ProjectCard({
   readonly project: Project;
   readonly module?: ModuleSummary | undefined;
   readonly timeLabel?: string;
-  readonly showLearningBadge?: boolean;
-  readonly learningDetail?: string | undefined;
-  readonly learningStateLabel?: string | undefined;
   readonly learningCollectionAction?: ProjectCardMenuItem | undefined;
   readonly footerLabel: string;
   /**
@@ -72,13 +147,21 @@ export function ProjectCard({
   readonly editing?: ReactNode;
 }): JSX.Element {
   const subject = module?.displayName ?? project.moduleKey;
-  const learning = showLearningBadge || project.isLearningWork === true;
+  const learning = project.isLearningWork === true;
+  const work = learning ? project.learningWork : undefined;
+  const state =
+    work?.collectionState === 'learning_archive'
+      ? 'В учебном архиве'
+      : work
+        ? LEARNING_STATES[work.workflowState]
+        : null;
+  const hasContext = learning || !!project.copiedFrom;
   const updated = new Date(project.updatedAt);
   const timeLabel =
     customTimeLabel ??
     (Number.isNaN(updated.getTime()) ? '' : shortDate.format(updated).replace(/ г\.$/, ''));
-  const badge = project.isPublished ? 'public' : learning ? 'learning' : 'personal';
-  const label = project.isPublished ? 'Опубликован' : learning ? 'Учебная работа' : 'Личный';
+  const badge = learning ? 'learning' : project.isPublished ? 'public' : 'personal';
+  const label = learning ? 'Учебная работа' : project.isPublished ? 'Опубликован' : 'Личный';
   const actionLabel =
     primaryLabel ??
     (learning
@@ -114,10 +197,22 @@ export function ProjectCard({
       data-testid="project-card"
     >
       <div className="project-card-frame">
-        <span className={'project-card-kind kind-' + badge}>
-          <ProjectLibraryIcon name={badge} size={13} />
-          {label}
+        <span className="project-card-labels">
+          <span className={'project-card-kind kind-' + badge}>{label}</span>
+          {state && <span className="project-card-learning-state">{state}</span>}
         </span>
+        {footerAction && (
+          <button
+            type="button"
+            title={footerAction.label}
+            className={
+              'project-card-mark project-card-feedback is-action tone-' + (footerTone ?? 'teacher')
+            }
+            onClick={footerAction.onSelect}
+          >
+            {footerLabel}
+          </button>
+        )}
         {[
           'three-d',
           'electronics',
@@ -152,25 +247,44 @@ export function ProjectCard({
         {editing ?? (
           <>
             <div className="project-card-caption">
-              <h2 className="project-card-title" title={project.title}>
-                {open ? (
-                  <PortalLink href={open.href} onNavigate={open.onNavigate}>
-                    {project.title}
-                  </PortalLink>
-                ) : (
-                  project.title
-                )}
-              </h2>
+              <div className="project-card-heading">
+                <h2 className="project-card-title" title={project.title}>
+                  {open ? (
+                    <PortalLink href={open.href} onNavigate={open.onNavigate}>
+                      {project.title}
+                    </PortalLink>
+                  ) : (
+                    project.title
+                  )}
+                </h2>
+                {hasContext && <ProjectContext project={project} timeLabel={timeLabel} />}
+              </div>
               {menuItems.length > 0 && <ProjectCardMenu title={project.title} items={menuItems} />}
             </div>
             <div className="project-card-summary">
-              <time
-                className="project-card-time"
-                dateTime={project.updatedAt}
-                title={'Изменён ' + timeLabel}
-              >
-                {timeLabel}
-              </time>
+              {learningCollectionAction ? (
+                <button
+                  type="button"
+                  className="project-card-learning-collection"
+                  title={learningCollectionAction.label}
+                  aria-label={learningCollectionAction.label}
+                  disabled={learningCollectionAction.disabled === true}
+                  onClick={learningCollectionAction.onSelect}
+                >
+                  <span>{learningCollectionAction.label}</span>
+                  <span aria-hidden="true">
+                    {work?.collectionState === 'learning_archive' ? 'Вернуть' : 'В архив'}
+                  </span>
+                </button>
+              ) : (
+                <time
+                  className="project-card-time"
+                  dateTime={project.updatedAt}
+                  title={'Изменён ' + timeLabel}
+                >
+                  {timeLabel}
+                </time>
+              )}
               {open ? (
                 <PortalLink
                   className="project-card-primary"
@@ -192,59 +306,8 @@ export function ProjectCard({
                 </button>
               ) : null}
             </div>
-            {showLearningBadge ? (
-              <div className="project-card-learning">
-                {learningDetail ? (
-                  <p className="project-card-learning-detail">{learningDetail}</p>
-                ) : null}
-                {learningStateLabel ? (
-                  <p className="project-card-learning-state">{learningStateLabel}</p>
-                ) : null}
-                {learningCollectionAction ? (
-                  <button
-                    type="button"
-                    className="project-card-learning-collection"
-                    disabled={learningCollectionAction.disabled === true}
-                    onClick={learningCollectionAction.onSelect}
-                  >
-                    {learningCollectionAction.label}
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-            {/* Where it came from, when it was taken from the gallery. Set once
-                at copy time and never removable, so a borrowed model cannot be
-                handed in as one's own — the teacher reads it on the same card. */}
-            {project.copiedFrom ? (
-              <p
-                className="project-card-origin"
-                title={`Скопировано из «${project.copiedFrom.title}»`}
-              >
-                Копия работы «{project.copiedFrom.title}», автор {project.copiedFrom.author}
-              </p>
-            ) : null}
           </>
         )}
-        <p
-          className={`project-card-footer${!footerTone && !footerAction && (!footerLabel || footerLabel === 'Личный проект') ? ' is-redundant' : ''}`}
-        >
-          {/* When the mark leads somewhere — a teacher's note behind a verdict —
-              it is a button. A learner should not have to find a hover menu to
-              read why they got "Нужно доделать". */}
-          {footerAction ? (
-            <button
-              type="button"
-              className={`project-card-mark is-action tone-${footerTone ?? 'teacher'}`}
-              onClick={footerAction.onSelect}
-            >
-              {footerLabel}
-            </button>
-          ) : (
-            <span className={footerTone ? `project-card-mark tone-${footerTone}` : undefined}>
-              {footerLabel}
-            </span>
-          )}
-        </p>
       </div>
     </li>
   );
