@@ -474,7 +474,9 @@ def report(site, previous=None, job="", follow=False, *, preview=False):
             stamp = ""
             if mark and body:
                 msk = datetime.timezone(datetime.timedelta(hours=3))
-                stamp = datetime.datetime.fromtimestamp(mark[1] / 1e9, msk).strftime("Журнал  %d.%m.%Y  %H:%M МСК")
+                # Windows strftime can only encode its format in the active locale.
+                modified = datetime.datetime.fromtimestamp(mark[1] / 1e9, msk)
+                stamp = f"Журнал  {modified:%d.%m.%Y  %H:%M} МСК"
             show(site, body, state, stamp, preview=preview and last is None)
         elif last[0] != phase(body):
             elapsed = int(time.monotonic() - start)

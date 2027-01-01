@@ -230,6 +230,7 @@ class ReleaseTitleTests(unittest.TestCase):
             self.assertEqual(panel.report(panel.TEST, follow=True, preview=True), 0)
         text = stream.getvalue()
         self.assertIn("По последней проверке · 1df73e99f0d5", text)
+        self.assertRegex(text, r"Журнал  \d{2}\.\d{2}\.\d{4}  \d{2}:\d{2} МСК")
         self.assertIn("aaaaaaaa", text)
         self.assertEqual(text.count("6. Правка 6"), 3)
         self.assertEqual(self.api.call_count, 2)
