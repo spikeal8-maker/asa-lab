@@ -344,6 +344,20 @@ for (const [name, service] of Object.entries(baseServices)) {
   }
 }
 
+function checkPostgresProbe(service, profile) {
+  const { test, timeout, disable } = service?.healthcheck ?? {};
+  const probe = 'exec pg_isready -h 127.0.0.1 -t 2 -U "$$POSTGRES_USER" -d postgres';
+  if (
+    service?.init !== true ||
+    disable === true ||
+    timeout !== '10s' ||
+    JSON.stringify(test) !== JSON.stringify(['CMD-SHELL', probe])
+  ) {
+    errors.push(`${profile}/postgres: require init, an independent TCP probe and 2s/10s timeouts`);
+  }
+}
+
+checkPostgresProbe(baseServices.postgres, 'source');
 if ((baseServices.postgres?.ports ?? []).length > 0) {
   errors.push('PostgreSQL must not publish a host port');
 }
@@ -366,11 +380,8 @@ if (
   errors.push('Dedicated search signing secret must not be passed to API/Web');
 }
 
-// `docker compose config` needs a Docker CLI. It is always present in CI; on a
-// developer machine it may not be (for example a WSL distro without Docker
-// Desktop integration, where the daemon is reachable only from the host). Skip
-// loudly there instead of crashing, and never skip where CI enforces the gate.
-const dockerProbe = spawnSync('docker', ['version', '--format', '{{.Client.Version}}'], {
+// Compose renders these profiles locally, including when Docker Desktop is stopped.
+const dockerProbe = spawnSync('docker', ['compose', 'version'], {
   encoding: 'utf8',
 });
 const dockerAvailable = dockerProbe.error === undefined && dockerProbe.status === 0;
@@ -387,7 +398,7 @@ if (!dockerAvailable && !dockerRequired) {
   // — did not run. Calling this a pass is how a partial result gets quoted as
   // evidence later.
   console.log('compose:check SKIPPED (static file checks only)');
-  console.log('- no Docker CLI on PATH; rendered compose config was not validated');
+  console.log('- Docker Compose unavailable; rendered compose config was not validated');
   console.log('- run in CI, or set ASA_REQUIRE_DOCKER=true, for the complete gate');
   process.exit(0);
 }
@@ -426,6 +437,7 @@ for (const [profile, overlays] of Object.entries(OVERLAYS)) {
     continue;
   }
   const config = JSON.parse(result.stdout);
+  checkPostgresProbe(config.services?.postgres, profile);
   const migrationEnvironment = config.services?.migration?.environment ?? {};
   if ('DATABASE_URL' in migrationEnvironment) {
     errors.push(`${profile}/migration: generic DATABASE_URL must not enter the container`);

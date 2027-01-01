@@ -39,6 +39,8 @@ services:
         'log_parameter_max_length_on_error=0',
       ]
     user: postgres
+    # Reap orphaned probe processes outside the PostgreSQL postmaster.
+    init: true
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-asalab}
@@ -47,9 +49,10 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      # TCP skips the socket-only initdb server. Cloning the app DB can block logins to it.
+      test: ['CMD-SHELL', 'exec pg_isready -h 127.0.0.1 -t 2 -U "$$POSTGRES_USER" -d postgres']
       interval: 5s
-      timeout: 3s
+      timeout: 10s
       retries: 20
     networks:
       - database
