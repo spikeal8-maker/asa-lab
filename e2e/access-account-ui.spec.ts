@@ -2708,6 +2708,12 @@ async function assertShellGeometry(page: Page, width: number, wideText = false) 
       '.learning-inbox-button',
       '.portal-account > summary',
     ];
+    const library = document.querySelector('.portal-shell > .project-hub');
+    const createTargets = [
+      ...document.querySelectorAll('.portal-shell .portal-quick-create > summary'),
+    ].filter((element) => element.checkVisibility());
+    const create = createTargets[0]!;
+    const search = library?.querySelector('.project-search-form');
     return {
       header: bounds(header),
       controls: selectors.flatMap((selector) =>
@@ -2747,11 +2753,13 @@ async function assertShellGeometry(page: Page, width: number, wideText = false) 
       brandCopyVisible: header.querySelector('.asa-brand-copy')!.checkVisibility(),
       brand: bounds(header.querySelector('.portal-brand')!),
       brandMark: bounds(header.querySelector('.asa-brand-mark')!),
-      create: bounds(header.querySelector('.portal-quick-create > summary')!),
-      createLabelVisible: header.querySelector('.portal-header-create-label')!.checkVisibility(),
-      createPlusVisible: header
-        .querySelector('.portal-header-create > span:first-child')!
-        .checkVisibility(),
+      inLibrary: !!library,
+      search: search ? bounds(search) : null,
+      createCount: createTargets.length,
+      createInHeader: header.contains(create),
+      create: bounds(create),
+      createLabelVisible: create.querySelector('.portal-header-create-label')!.checkVisibility(),
+      createPlusVisible: create.querySelector('span:first-child')!.checkVisibility(),
       main: bounds(document.querySelector('.portal-shell > main')!),
       overflow: document.documentElement.scrollWidth > innerWidth,
     };
@@ -2804,7 +2812,21 @@ async function assertShellGeometry(page: Page, width: number, wideText = false) 
   expect(metrics.brandMark.height).toBeGreaterThanOrEqual(23);
   expect(metrics.brandMark.x).toBeGreaterThanOrEqual(metrics.brand.x);
   expect(metrics.brandMark.right).toBeLessThanOrEqual(metrics.brand.right);
-  const compactCreate = width <= 560 || (width >= 601 && width <= 760);
+  expect(metrics.createCount, `${width}px single visible Create action`).toBe(1);
+  expect(metrics.createInHeader).toBe(!metrics.inLibrary);
+  if (metrics.inLibrary) {
+    expect(metrics.createPlusVisible).toBe(true);
+    expect(metrics.create.height).toBeGreaterThanOrEqual(44);
+    expect(metrics.create.width).toBeGreaterThanOrEqual(44);
+    expect(metrics.create.x).toBeGreaterThanOrEqual(metrics.main.x);
+    expect(metrics.create.right).toBeLessThanOrEqual(metrics.main.right);
+    if (metrics.search && width > 720) {
+      expect(metrics.create.y).toBeCloseTo(metrics.search.y, 0);
+      expect(metrics.create.height).toBe(metrics.search.height);
+      expect(metrics.search.right).toBeLessThanOrEqual(metrics.create.x);
+    }
+  }
+  const compactCreate = !metrics.inLibrary && (width <= 560 || (width >= 601 && width <= 760));
   expect(metrics.createLabelVisible, `${width}px Create label mode`).toBe(!compactCreate);
   if (compactCreate) {
     expect(metrics.create.width, `${width}px compact Create target`).toBe(44);

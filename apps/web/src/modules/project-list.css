@@ -81,7 +81,7 @@
 .project-hub .project-search-form {
   box-sizing: border-box;
   width: clamp(195px, 18vw, 290px);
-  height: 40px;
+  height: 44px;
   padding: 0 3px;
   gap: 0;
   border: 1px solid #cddbe5;
@@ -121,8 +121,8 @@
   opacity: 1;
 }
 .project-hub .portal-header-create {
-  height: 40px;
-  min-height: 40px;
+  height: 44px;
+  min-height: 44px;
   padding: 0 16px;
   gap: 7px;
   border: 0;
@@ -399,7 +399,7 @@
   display: none;
 }
 @media (max-width: 1023px) {
-  .portal-shell:has(> .project-hub) .portal-header {
+  .portal-shell:has(> main.project-hub) .portal-header {
     grid-template-areas: 'menu brand public account';
     grid-template-columns: 44px minmax(0, 1fr) max-content 44px;
   }
