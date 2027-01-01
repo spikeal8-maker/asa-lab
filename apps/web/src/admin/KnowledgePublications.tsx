@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Editor } from './KnowledgeEditor';
+import { KnowledgeDiscussionReports } from '../learning/KnowledgeDiscussion';
 import { KnowledgeSettings } from './KnowledgeSettings';
 import { KnowledgeCover } from '../learning/KnowledgeCover';
 import { call } from '../api-call';
@@ -367,7 +368,7 @@ export function KnowledgePublications({
   const [target, setTarget] = useState(openId);
   const [more, setMore] = useState(false);
   const [access, setAccess] = useState<Access>();
-  const [settings, showSettings] = useState(false);
+  const [settings, showSettings] = useState<false | 'comments' | 'publishing'>(false);
   const [start, launch] = useState(create);
   const canWrite = !mine || !!access?.canWrite;
   const [filter, setFilter] = useState('all'),
@@ -452,7 +453,14 @@ export function KnowledgePublications({
   };
   return (
     <section className="kd-desk" aria-label="Управление знаниями">
-      {settings ? (
+      {settings === 'comments' ? (
+        <>
+          <div className="kd-bar">
+            <button onClick={() => showSettings(false)}>К публикациям</button>
+          </div>
+          <KnowledgeDiscussionReports />
+        </>
+      ) : settings ? (
         <KnowledgeSettings back={() => showSettings(false)} />
       ) : target ? (
         error ? (
@@ -487,7 +495,12 @@ export function KnowledgePublications({
             {(!mine || access?.canNews) && (
               <button onClick={() => setDraft(empty('news'))}>Добавить новость</button>
             )}
-            {!mine && <button onClick={() => showSettings(true)}>Права публикации</button>}
+            {!mine && (
+              <>
+                <button onClick={() => showSettings('publishing')}>Права публикации</button>
+                <button onClick={() => showSettings('comments')}>Жалобы на комментарии</button>
+              </>
+            )}
           </div>
           {mine && items && !canWrite && <p>Для создания статьи войдите в личный аккаунт.</p>}
           {mine && access?.canPublishArticle === false && (

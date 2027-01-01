@@ -9,6 +9,7 @@ export interface ReadingPosition {
 }
 
 export interface ReadingPreview extends CatalogueCoursePreview {
+  cover?: string | null;
   authorName?: string;
   ageBand?: string | null;
   study?: ReadingPosition & {

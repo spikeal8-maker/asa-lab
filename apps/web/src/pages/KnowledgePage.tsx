@@ -1,12 +1,15 @@
 import { requestPortalNavigation } from '../creator-portal/portal-navigation-guard';
 import { Notifications, PostPage, Report } from '../learning/knowledge-editorial';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, useRef } from 'react';
 import { api, type PublicKnowledgeItem } from '../api';
 import { KnowledgeReader } from '../components/SelfStudyCourses';
 import type { ReadingPreview } from '../learning/self-study';
 import { PortalLink } from '../components/PortalLink';
 import { desk, type Card } from '../learning/knowledge-desk';
-import { KnowledgeIcon } from '../learning/KnowledgeCover';
+import { call } from '../api-call';
+import { KnowledgeDiscussion } from '../learning/KnowledgeDiscussion';
+import { KnowledgeIcon } from '../learning/KnowledgeIcon';
+import { KnowledgeCover } from '../learning/KnowledgeCover';
 import { KnowledgeTile } from '../learning/KnowledgeTile';
 import './knowledge-page.css';
 
@@ -52,10 +55,12 @@ function coverOf(courseId: string, preview: ReadingPreview) {
 function CourseEntry({
   item,
   featured,
+  stats,
   onOpen,
 }: {
   item: PublicKnowledgeItem;
   featured: boolean;
+  stats: Counts | undefined;
   onOpen: (id: string) => void;
 }) {
   const [detail, setDetail] = useState<ReadingPreview | null>(null);
@@ -99,6 +104,7 @@ function CourseEntry({
           cover: item.cover ?? null,
         }}
         src={cover || undefined}
+        stats={stats}
         meta={
           <>
             {status && <span>{status}</span>}
@@ -123,6 +129,8 @@ type Page = Shelf | 'mine' | 'messages';
 type Offset = { courses: number; posts: number };
 const first: Offset = { courses: 0, posts: 0 };
 type Item = PublicKnowledgeItem | Card;
+type Counts = { id: string; likeCount: number; commentCount: number; liked: boolean };
+type Rights = { canWrite: boolean; canNews: boolean };
 function changed(item: Item) {
   return Date.parse('kind' in item ? (item.orderDate ?? item.date) : item.publishedAt);
 }
@@ -162,7 +170,7 @@ async function readPage(shelf: Shelf, at: Offset): Promise<Batch> {
     canWrite: !!(posts?.ok && posts.data.canWrite),
     canNews: !!(posts?.ok && posts.data.canNews),
     next:
-      !error && rows.length > items.length
+      !error && (rows.length > items.length || (courses?.ok && courses.data.nextOffset != null))
         ? { courses: at.courses + items.length - count, posts: at.posts + count }
         : null,
   };
@@ -173,49 +181,44 @@ function Feed({
   history,
   paginate,
   onOpen,
-  onCreate,
+  onRights,
 }: {
   shelf: Shelf;
   history: Offset[];
   paginate: (next: Offset[]) => void;
   onOpen: (id: string) => void;
-  onCreate: (kind: Create) => void;
+  onRights: (rights: Rights) => void;
 }) {
+  const [counts, setCounts] = useState<Map<string, Counts>>();
   const [data, show] = useState<Batch>(),
     [reload, retry] = useState(0);
   useEffect(() => {
     let active = true;
     show(undefined);
     void readPage(shelf, history[history.length - 1]!).then((result) => {
-      if (active) show(result);
+      if (!active) return;
+      show(result);
+      if (shelf !== 'course' && !result.error.includes('публикации'))
+        onRights({ canWrite: result.canWrite, canNews: result.canNews });
+      setCounts(undefined);
+      if (!result.items.length) return;
+      const ids = result.items.map((item) => item.id).join(',');
+      void call<{ items: Counts[] }>(
+        '/api/knowledge-desk/community/counts?ids=' + encodeURIComponent(ids),
+      ).then((r) => {
+        if (active && r.ok && Array.isArray(r.data.items))
+          setCounts(new Map(r.data.items.map((entry) => [entry.id, entry])));
+      });
     });
     return () => {
       active = false;
     };
-  }, [history, reload, shelf]);
+  }, [history, reload, shelf, onRights]);
   if (!data) return <p role="status">Загружаем материалы…</p>;
   const { items, next } = data;
   const lead = items.find((item) => !('kind' in item));
   return (
     <>
-      {(data.canWrite || data.canNews) && (
-        <div className="kn-create kd-bar">
-          {data.canWrite && shelf !== 'news' && (
-            <button className="kd-primary" type="button" onClick={() => onCreate('article')}>
-              Написать статью
-            </button>
-          )}
-          {data.canNews && shelf !== 'article' && (
-            <button
-              className={shelf === 'news' ? 'kd-primary' : ''}
-              type="button"
-              onClick={() => onCreate('news')}
-            >
-              Добавить новость
-            </button>
-          )}
-        </div>
-      )}
       {data.error && (
         <div role="alert" className="kd-bar">
           Не удалось загрузить {data.error}.{' '}
@@ -244,10 +247,15 @@ function Feed({
                   href={'/#/knowledge/post-' + item.id}
                   onNavigate={() => onOpen('post-' + item.id)}
                 >
-                  <KnowledgeTile item={item} action="Читать" />
+                  <KnowledgeTile item={item} stats={counts?.get(item.id)} action="Читать" />
                 </PortalLink>
               ) : (
-                <CourseEntry item={item} featured={item === lead} onOpen={onOpen} />
+                <CourseEntry
+                  item={item}
+                  featured={item === lead}
+                  stats={counts?.get(item.id)}
+                  onOpen={onOpen}
+                />
               )}
             </li>
           ))}
@@ -268,6 +276,131 @@ function Feed({
         </div>
       )}
     </>
+  );
+}
+
+function KnowledgeBar({
+  page,
+  select,
+  rights,
+}: {
+  page: Page;
+  select: (page: Page, id?: string, create?: Create) => void;
+  rights: Rights;
+}) {
+  const [panel, setPanel] = useState<'create' | 'personal'>();
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!panel) return;
+    const away = (e: Event) => {
+      if (!root.current?.contains(e.target as Node)) setPanel(undefined);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPanel(undefined);
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('focusin', away);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', away);
+      document.removeEventListener('focusin', away);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [panel]);
+  function go(target: Page, kind?: Create) {
+    setPanel(undefined);
+    select(target, undefined, kind);
+  }
+  return (
+    <div ref={root} className="kn-bar">
+      <nav className="kn-tabs" aria-label="Разделы знаний">
+        {(Object.keys(sections) as Shelf[]).map((id) => (
+          <button type="button" key={id} aria-pressed={page === id} onClick={() => go(id)}>
+            <KnowledgeIcon name={id} />
+            {sections[id]}
+          </button>
+        ))}
+      </nav>
+      {(rights.canWrite || rights.canNews) && page !== 'mine' && (
+        <div className="kn-maker">
+          <button
+            type="button"
+            className="kn-add"
+            aria-label="Создать"
+            aria-expanded={panel === 'create'}
+            onClick={(e) => {
+              trigger.current = e.currentTarget;
+              setPanel(panel === 'create' ? undefined : 'create');
+            }}
+          >
+            <KnowledgeIcon name="write" />
+            <span>Создать</span>
+          </button>
+          {panel === 'create' && (
+            <div className="kn-popup" role="group" aria-label="Что создать">
+              {rights.canWrite && (
+                <button type="button" onClick={() => go('mine', 'article')}>
+                  <KnowledgeIcon name="article" />
+                  Написать статью
+                </button>
+              )}
+              {rights.canNews && (
+                <button type="button" onClick={() => go('mine', 'news')}>
+                  <KnowledgeIcon name="news" />
+                  Добавить новость
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      <button
+        className="kn-account"
+        type="button"
+        aria-label="Личный раздел"
+        aria-expanded={panel === 'personal'}
+        aria-pressed={page === 'mine' || page === 'messages'}
+        onClick={(e) => {
+          trigger.current = e.currentTarget;
+          setPanel(panel === 'personal' ? undefined : 'personal');
+        }}
+      >
+        <KnowledgeIcon name="person" />
+      </button>
+      <nav
+        className={'kn-personal' + (panel === 'personal' ? ' kn-popup' : '')}
+        aria-label="Личный раздел"
+      >
+        <PortalLink href="/#/learning?view=self" title="Моё обучение" aria-label="Моё обучение">
+          <KnowledgeIcon name="course" />
+          <span>Моё обучение</span>
+        </PortalLink>
+        <button
+          type="button"
+          aria-label="Мои публикации"
+          title="Мои публикации"
+          aria-pressed={page === 'mine'}
+          onClick={() => go('mine')}
+        >
+          <KnowledgeIcon name="mine" />
+          <span>Мои публикации</span>
+        </button>
+        <button
+          type="button"
+          aria-label="Уведомления"
+          title="Уведомления"
+          aria-pressed={page === 'messages'}
+          onClick={() => go('messages')}
+        >
+          <KnowledgeIcon name="messages" />
+          <span>Уведомления</span>
+        </button>
+      </nav>
+    </div>
   );
 }
 
@@ -307,12 +440,22 @@ function CoursePage({ id, onBack }: { id: string; onBack: () => void }) {
         <p role="status">Загружаем…</p>
       ) : (
         <>
-          <div className="knowledge-title">
-            <h1>{course.title}</h1>
-          </div>
-          {course.summary && <p className="knowledge-intro">{course.summary}</p>}
+          <header className="kn-course-intro">
+            <div>
+              <span>
+                <KnowledgeIcon name="course" />
+                Курс
+              </span>
+              <h1>{course.title}</h1>
+              {course.summary && <p>{course.summary}</p>}
+            </div>
+            <KnowledgeCover kind="course" cover={course.cover} src={coverOf(id, course)} />
+          </header>
           <KnowledgeReader course={course} courseId={id} onReload={() => setReload((n) => n + 1)} />
-          <Report id={id} />
+          <footer className="kn-course-end">
+            <KnowledgeDiscussion id={id} />
+            <Report id={id} />
+          </footer>
         </>
       )}
     </main>
@@ -328,6 +471,7 @@ export function KnowledgePage({
   onOpen: (id: string) => void;
   onBack: () => void;
 }): JSX.Element {
+  const [rights, setRights] = useState<Rights>({ canWrite: false, canNews: false });
   const [page, setPage] = useState<Page>('all');
   const [history, paginate] = useState<Offset[]>([first]);
   const [openId, setOpenId] = useState<string>(),
@@ -358,32 +502,9 @@ export function KnowledgePage({
     );
   return (
     <main className="portal-content knowledge-page" id="main-content" tabIndex={-1}>
-      <div className="knowledge-title">
-        <h1>Знания</h1>
-        <nav className="kn-personal" aria-label="Личный раздел">
-          <PortalLink href="/#/learning?view=self">
-            <KnowledgeIcon name="course" />
-            Моё обучение
-          </PortalLink>
-          <button aria-pressed={page === 'mine'} onClick={() => select('mine')}>
-            <KnowledgeIcon name="mine" />
-            Мои публикации
-          </button>
-          <button aria-pressed={page === 'messages'} onClick={() => select('messages')}>
-            <KnowledgeIcon name="messages" />
-            Уведомления
-          </button>
-        </nav>
-      </div>
+      <h1 className="kn-sr">Знания</h1>
       <div className="kn-layout">
-        <nav className="kn-tabs" aria-label="Разделы знаний">
-          {(Object.keys(sections) as Shelf[]).map((id) => (
-            <button type="button" key={id} aria-pressed={page === id} onClick={() => select(id)}>
-              <KnowledgeIcon name={id} />
-              {sections[id]}
-            </button>
-          ))}
-        </nav>
+        <KnowledgeBar page={page} select={select} rights={rights} />
         {page === 'mine' ? (
           <Suspense fallback={<p role="status">Загружаем публикации…</p>}>
             <OwnPublications openId={openId} create={create} />
@@ -397,7 +518,7 @@ export function KnowledgePage({
             history={history}
             paginate={paginate}
             onOpen={onOpen}
-            onCreate={(kind) => select('mine', undefined, kind)}
+            onRights={setRights}
           />
         )}
       </div>

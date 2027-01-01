@@ -99,3 +99,27 @@ a.kt-card:is(:hover, :focus-visible) {
   content: '·';
   margin-right: 0.65rem;
 }
+
+.kt-bottom > .kt-reactions,
+.kt-reactions span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.24rem;
+  flex: none;
+}
+.kt-bottom > .kt-reactions {
+  gap: 0.6rem;
+  font-variant-numeric: tabular-nums;
+}
+.kt-reactions svg {
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+}
+.kt-reactions .kt-liked svg {
+  color: #b72f53;
+  fill: currentColor;
+}

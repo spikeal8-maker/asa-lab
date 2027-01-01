@@ -109,6 +109,7 @@ function StoryPlayer({ id, caption, editing }: { id: string; caption: string; ed
   const [failed, setFailed] = useState(
     () => typeof navigator !== 'undefined' && navigator.onLine === false,
   );
+  const [attempt, retry] = useState(0);
   const source = storyVideoSource(id);
   if (!source) return null;
   const name = { vk: 'VK Видео', rutube: 'RUTUBE', youtube: 'YouTube' }[source.provider];
@@ -132,17 +133,43 @@ function StoryPlayer({ id, caption, editing }: { id: string; caption: string; ed
         </p>
       ) : (
         <iframe
+          key={attempt}
           title={caption ? name + ' · ' + caption : name}
           loading="lazy"
           src={source.embed}
           allow="fullscreen; encrypted-media; picture-in-picture"
           allowFullScreen
           sandbox="allow-scripts allow-same-origin allow-presentation"
-          referrerPolicy={source.provider === 'youtube' ? 'strict-origin' : 'no-referrer'}
+          referrerPolicy={source.provider === 'rutube' ? 'no-referrer' : 'strict-origin'}
           onErrorCapture={() => setFailed(true)}
         />
       )}
-      {caption && <figcaption>{caption}</figcaption>}
+      <figcaption>
+        {caption && <span>{caption}</span>}
+        {!failed && (
+          <button
+            className="kd-reload"
+            type="button"
+            aria-label={'Перезагрузить плеер ' + name}
+            onClick={() => retry((i) => i + 1)}
+          >
+            <svg
+              width="16"
+              height="16"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M20 5v6h-6m6 0a8 8 0 1 0-1.6 6" />
+            </svg>
+            {name}
+          </button>
+        )}
+      </figcaption>
     </figure>
   );
 }

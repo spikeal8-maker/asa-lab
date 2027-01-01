@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { CircuitSymbol } from '../electronics/circuit-symbols';
+import { StoryCallout, parseCallout } from './knowledge-composer-callout';
+import { KnowledgeDiscussion } from './KnowledgeDiscussion';
 import { StoryMedia, StoryText } from './knowledge-composer-reader';
-import { numberPrefix, parseStoryMedia } from './knowledge-composer-text';
-import { KnowledgeIcon } from './KnowledgeCover';
+import { numberPrefix, parseStoryMedia, readInline } from './knowledge-composer-text';
+import { KnowledgeIcon } from './KnowledgeIcon';
 import { PortalLink } from '../components/PortalLink';
 import {
   command,
@@ -98,7 +100,14 @@ function cell(value: string) {
 // Resolve internal media IDs and approved video players. Never insert author HTML.
 export function ArticleBody({ body }: { body: string }) {
   const lines = body.split(/\r?\n/);
+  const story = useRef<HTMLDivElement>(null);
+  const sections: string[] = [];
   const blocks = [];
+  const isReference = (text?: string) => {
+    if (!text?.trimStart().startsWith('[')) return false;
+    const runs = readInline(text.trim());
+    return runs.length === 1 && !!runs[0]?.url;
+  };
   // A submitted post must not mount a solver for every repeated line.
   let hasCircuit = false;
   let remainingArt = 40;
@@ -107,6 +116,47 @@ export function ArticleBody({ body }: { body: string }) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.trim();
     if (!line) continue;
+    const callout = parseCallout(line);
+    if (callout) {
+      if (callout.text.trim())
+        blocks.push(
+          <StoryCallout key={i} kind={callout.kind}>
+            <StoryText text={callout.text} />
+          </StoryCallout>,
+        );
+      continue;
+    }
+    if (isReference(line) && isReference(lines[i + 1])) {
+      const first = i;
+      const links = [];
+      while (i < lines.length && isReference(lines[i])) {
+        links.push(
+          <li key={i}>
+            <StoryText text={lines[i]!.trim()} />
+          </li>,
+        );
+        i++;
+      }
+      i--;
+      blocks.push(
+        <ol key={first} className="kd-sources">
+          {links}
+        </ol>,
+      );
+      continue;
+    }
+    const step = /^((?:Шаг|Провод|Опыт) \d{1,3}\.) (.+)$/u.exec(line);
+    if (step) {
+      blocks.push(
+        <p className="kd-step" key={i}>
+          <strong>{step[1]}</strong>{' '}
+          <span>
+            <StoryText text={step[2]!} />
+          </span>
+        </p>,
+      );
+      continue;
+    }
     const media = parseStoryMedia(line);
     if (media) {
       if (media.kind !== 'image' && --players < 0) {
@@ -122,13 +172,19 @@ export function ArticleBody({ body }: { body: string }) {
     } else if (line === '[[lamp]]' && !hasCircuit) {
       hasCircuit = true;
       blocks.push(<Lamp key={i} />);
-    } else if (line.startsWith('## '))
+    } else if (line.startsWith('## ')) {
+      if (sections.length < 50)
+        sections.push(
+          readInline(line.slice(3))
+            .map((run) => run.text)
+            .join(''),
+        );
       blocks.push(
-        <h2 key={i}>
+        <h2 tabIndex={-1} key={i}>
           <StoryText text={line.slice(3)} />
         </h2>,
       );
-    else if (line.startsWith('### '))
+    } else if (line.startsWith('### '))
       blocks.push(
         <h3 key={i}>
           <StoryText text={line.slice(4)} />
@@ -227,7 +283,55 @@ export function ArticleBody({ body }: { body: string }) {
         </p>,
       );
   }
-  return <div className="kd-story">{blocks}</div>;
+  return (
+    <div className="kd-story" ref={story}>
+      {sections.length >= 3 && (
+        <Contents
+          sections={sections}
+          navigate={(index) => {
+            const target = story.current?.querySelectorAll<HTMLElement>(':scope > h2')[index];
+            target?.focus({ preventScroll: true });
+            target?.scrollIntoView({ block: 'start' });
+          }}
+        />
+      )}
+      {blocks}
+    </div>
+  );
+}
+
+function Contents({ sections, navigate }: { sections: string[]; navigate: (i: number) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <nav className="kd-contents" aria-label="Содержание">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <svg
+          aria-hidden="true"
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        >
+          <path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13" />
+        </svg>
+        {open ? 'Скрыть содержание' : 'Содержание'}
+      </button>
+      {open && (
+        <ol>
+          {sections.map((title, i) => (
+            <li key={i}>
+              <button type="button" onClick={() => navigate(i)}>
+                {title}
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </nav>
+  );
 }
 
 export function Report({ id }: { id: string }) {
@@ -295,13 +399,45 @@ export function Report({ id }: { id: string }) {
 function storyInfo(body: string, cover?: string | null) {
   let words = 0;
   let inlineCover = false;
+  let circuit = false;
   for (const line of body.split('\n')) {
+    if (line.trim() === '[[lamp]]') circuit = true;
     const media = parseStoryMedia(line);
     if (media?.kind === 'image' && media.id === cover) inlineCover = true;
     const text = (media?.caption ?? line).replace(/https:\/\/[^\s)]+/giu, '');
     words += text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
   }
-  return { inlineCover, minutes: Math.max(1, Math.ceil(words / 200)) };
+  return { inlineCover, circuit, minutes: Math.max(1, Math.ceil(words / 200)) };
+}
+
+// The lamp is an illustrated teaching block, including in editions that
+// predate cover uploads. Use the same part and schematic as the simulator.
+function LampKey() {
+  return (
+    <figure className="kd-led-key">
+      <div aria-hidden="true">
+        <img
+          alt=""
+          width="50"
+          height="88"
+          src="/assets/electronics/component-database/components/led/red/led_red_i099.svg"
+        />
+        <svg
+          viewBox="-34 -30 68 51"
+          fill="none"
+          stroke="currentColor"
+          strokeLinejoin="round"
+          strokeWidth="1.85"
+        >
+          <CircuitSymbol kind="HL" closed={false} lit />
+        </svg>
+      </div>
+      <figcaption>
+        <strong>Как читать знак светодиода</strong>Две стрелки направлены наружу. Они показывают,
+        что диод излучает свет.
+      </figcaption>
+    </figure>
+  );
 }
 
 export function StoryHeader({
@@ -311,7 +447,7 @@ export function StoryHeader({
     body: string;
   };
 }) {
-  const { inlineCover, minutes } = storyInfo(post.body, post.cover);
+  const { inlineCover, circuit, minutes } = storyInfo(post.body, post.cover);
   const author = post.authorName?.trim() || 'Редакция ASA Lab';
   return (
     <>
@@ -351,6 +487,7 @@ export function StoryHeader({
           </time>
         </div>
       </header>
+      {!post.cover && circuit && <LampKey />}
       {post.cover && !inlineCover && <StoryMedia kind="image" id={post.cover} caption="" />}
     </>
   );
@@ -361,6 +498,8 @@ export function PostPage({ id, onBack }: { id: string; onBack: () => void }) {
     [error, setError] = useState('');
   useEffect(() => {
     let active = true;
+    setError('');
+    setPost(undefined);
     void desk<Post>('item', { id }).then((r) => {
       if (active) {
         if (r.ok) setPost(r.data);
@@ -398,6 +537,7 @@ export function PostPage({ id, onBack }: { id: string; onBack: () => void }) {
           <StoryHeader post={post} />
           <ArticleBody body={post.body} />
           <footer className="kd-reading-end">
+            <KnowledgeDiscussion id={id} />
             <Report id={id} />
           </footer>
         </article>

@@ -46,6 +46,7 @@ interface ReadingRow {
 }
 
 interface KnowledgeRow extends CataloguePreviewRow, ReadingRow {
+  cover?: string | null;
   author_name: string;
   is_author: boolean;
   enrollment_open: boolean;
@@ -230,7 +231,7 @@ export class GalleryController {
         !viewer.isSeat &&
         !Object.prototype.hasOwnProperty.call(request.cookies, STUDENT_SESSION_COOKIE)
         ? "SELECT 'Предпросмотр' AS author_name,false AS is_author,false AS enrollment_open,preview.* FROM knowledge_inspect($1,$2) preview"
-        : `SELECT entry.author_name,entry.is_author,entry.enrollment_open,preview.*
+        : `SELECT entry.author_name,entry.is_author,entry.enrollment_open,knowledge_course_cover(entry.id,$2) AS cover,preview.*
          FROM knowledge_catalogue($2,$1) entry
          CROSS JOIN LATERAL knowledge_course(entry.id,$2) preview`,
       [courseId, viewer.principalId],
@@ -259,6 +260,7 @@ export class GalleryController {
     }
     return {
       ...preview,
+      ...(row.cover ? { cover: row.cover } : {}),
       authorName: row.author_name,
       ageBand: row.age_band,
       study: {
