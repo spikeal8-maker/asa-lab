@@ -709,7 +709,16 @@ function useWorkbenchCore(
     let publishing = false;
     let elapsedWaitingForWitness = false;
     let elapsedRetry: number | null = null;
+    // A cold SVG can finish loading between an elapsed offer and its next RAF.
+    // Keep only its readiness signal, never reserve the rejected display frame.
+    let waitingForAsset: PendingOpticalObservation | null = null;
+    const cancelAssetRetry = () => {
+      if (!waitingForAsset) return;
+      waitingForAsset = null;
+      setLedAssetPreparation(null);
+    };
     const cancelElapsedRetry = () => {
+      cancelAssetRetry();
       if (elapsedRetry !== null) window.clearTimeout(elapsedRetry);
       elapsedRetry = null;
     };
@@ -748,6 +757,7 @@ function useWorkbenchCore(
     };
     simulationPaceCommandRef.current = changePace;
     const cancelNativePreparation = () => {
+      cancelAssetRetry();
       queuedNativePreparation = null;
       if (nativePreparation) {
         nativePreparation = null;
@@ -784,8 +794,8 @@ function useWorkbenchCore(
     let queuedReadiness: PendingOpticalObservation | null = null;
     const acceptAssetReadiness = (event: LedAssetReadiness) => {
       if (!currentSession()) return;
-      if (!recordOpticalAssetReadiness(pending, event)) return;
-      const candidate = pending;
+      const candidate = pending ?? waitingForAsset;
+      if (!recordOpticalAssetReadiness(candidate, event)) return;
       if (!candidate || queuedReadiness === candidate) return;
       queuedReadiness = candidate;
       // Native readiness can arrive during child render/layout. Leave that
@@ -794,6 +804,13 @@ function useWorkbenchCore(
         if (queuedReadiness !== candidate) return;
         queuedReadiness = null;
         if (pending === candidate) publishReady(candidate);
+        else if (waitingForAsset === candidate && opticalAssetLeasesReady(candidate)) {
+          // Re-sample elapsed time and acquire fresh leases. The original source,
+          // shared render witness, Pause and Stop still gate the new proposal.
+          const current = candidate.canAcknowledge?.();
+          cancelAssetRetry();
+          if (current) publishElapsedFrame(false);
+        }
       });
     };
     ledAssetReadinessRef.current = acceptAssetReadiness;
@@ -828,7 +845,7 @@ function useWorkbenchCore(
           !publishing &&
           opticalPublicationRef.current === null &&
           ledPresentation.preparedFrame === null;
-        if (!current() || !latestResult) return;
+        if (!current() || !latestResult || waitingForAsset) return;
         const initial = ledPresentation.prepareInitialFrame();
         if (initial) {
           // A resident dark H0 need not consume the first real display RAF.
@@ -904,22 +921,23 @@ function useWorkbenchCore(
       nativeOpticalPresentation.propose(next, displayed?.ledAssets ?? null);
     };
     const publishReady = (candidate: PendingOpticalObservation, ownsFrame?: () => boolean) => {
-      const ready = () =>
+      const current = () =>
         currentSession() &&
         session?.active === true &&
         nativePreparationSource === nativePreparationSourceRef.current &&
         !publishing &&
         pending === candidate &&
         ledPresentation.preparedFrame === candidate.frame &&
-        ledPresentation.canPublishDistinctFrame &&
-        opticalAssetLeasesReady(candidate) &&
-        (!ownsFrame || ownsFrame());
-      if (!ready()) return;
+        ledPresentation.canPublishDistinctFrame;
+      // Only preflight the inventory here. Reading mounted SVG state twice
+      // in the same turn can force layout twice on the first lit frame.
+      if (!current() || candidate.readiness.size !== candidate.assets.size) return;
       // A flush may also commit a pending Stop/source change or Suspense work.
       // Recheck the exact pending frame and native leases inside publication;
       // the unchanged parent layout effect still owns ACK or whole-vector rollback.
       flushSync(() => {
-        if (ready()) publish(candidate);
+        if (current() && opticalAssetLeasesReady(candidate) && (!ownsFrame || ownsFrame()))
+          publish(candidate);
       });
     };
     const prepareNativeFrame = (
@@ -999,7 +1017,11 @@ function useWorkbenchCore(
               setLiveObservation(displayed);
             });
           }
-          setLedAssetPreparation(null);
+          if (retry && ownsFrame() && !opticalAssetLeasesReady(candidate)) {
+            waitingForAsset = candidate;
+          } else {
+            setLedAssetPreparation(null);
+          }
           settlePause();
         }
       }

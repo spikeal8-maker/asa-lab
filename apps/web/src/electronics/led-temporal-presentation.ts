@@ -242,6 +242,8 @@ export class LedTemporalPresentation {
   private heldHorizon = 0;
   private heldUntil = 0;
   private layout = new PulseLayout();
+  // Only a witnessed direct mount can price the next refresh of this polarity.
+  private readonly paintCosts = new Map<boolean, number>();
   private measuringLayout = false;
   private distinctCommitWallMicroseconds: number | null = null;
   private firstRafAfterCommit: number | null = null;
@@ -353,6 +355,7 @@ export class LedTemporalPresentation {
     this.heldSlot = -1;
     this.heldHorizon = 0;
     this.layout = new PulseLayout();
+    this.paintCosts.clear();
     this.measuringLayout = false;
     this.k = null;
     this.j = null;
@@ -845,7 +848,17 @@ export class LedTemporalPresentation {
 
   confirmVisiblePulse(frame: LedPresentationFrame, wall: number): void {
     if (this.pulse && frame === this.j && this.h === this.i) {
+      if (this.pulse.paintTail !== undefined) return;
       confirmPulse(this.pulse, wall);
+      if (
+        this.pulse.paintTail !== undefined &&
+        this.i !== this.elapsedAckSlot &&
+        this.rafStarted !== null
+      ) {
+        const cost = wall - this.rafStarted;
+        if (cost >= 0 && cost < FAST_PHASE_MICROSECONDS) this.paintCosts.set(this.pulse.high, cost);
+        else this.paintCosts.delete(this.pulse.high);
+      }
       if (this.opticalTransitions === 1) this.firstPulse = this.pulse;
     }
   }
@@ -947,6 +960,35 @@ export class LedTemporalPresentation {
       this.i !== this.elapsedAckSlot &&
       this.pulse?.paintTail !== undefined;
     const lateBy = wall - transitionWall;
+    // The commit of a long phase can precede its visible SVG by most of a refresh.
+    // Once each level has been seen, use the actual previous exposure and the
+    // cost of the *incoming* level. Only spend a refresh on a known idle successor.
+    if (
+      path === 'raf' &&
+      idleNextFrame &&
+      !first &&
+      this.firstPulse === null &&
+      to - from > HISTORY_MICROSECONDS &&
+      this.pulse?.edge === from &&
+      this.pulse.paintTail !== undefined &&
+      lateBy >= 0 &&
+      this.c
+        .values()
+        .next()
+        .value!.samples.some(
+          (sample) =>
+            sample.atMicroseconds === to &&
+            sample.voltage >= ARDUINO_INDICATOR_ON_VOLTS !== this.pulse!.high,
+        )
+    ) {
+      const cost = this.paintCosts.get(!this.pulse.high);
+      if (cost !== undefined) {
+        const visible = wall + cost - this.pulse.wall;
+        return (
+          visible + FAST_PHASE_MICROSECONDS < to - from && lateBy + cost < FAST_PHASE_MICROSECONDS
+        );
+      }
+    }
     // Two closely spaced refreshes can follow a late mount. Counting the
     // unobserved part of that mount as visible clips a full held phase. Allow
     // just one more refresh, only with a known idle successor and spare time.

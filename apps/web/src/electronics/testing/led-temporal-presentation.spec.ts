@@ -1466,6 +1466,65 @@ describe('one early elapsed optical phase', () => {
     },
   );
 
+  it('keeps the first measured period intact when both paint costs are already known', () => {
+    const presenter = withDarkFrame();
+    const transition = (from: number, at: number, level: number) => {
+      const o = accepted(from, at, [point(from, 80 - level), point(at, level)]);
+      presenter.accept(solved(o), o, at);
+    };
+    const paint = (at: number, cost: number) => {
+      const frame = presenter.prepareFrame(at, undefined, true)!;
+      expect(presenter.acknowledgeFrame(frame, at + 2_000, true)).toBe(true);
+      presenter.finishOpticalFrame(at + 2_000);
+      presenter.confirmVisiblePulse(frame, at + cost);
+    };
+    transition(0, 2, 80);
+    paint(24_000, 7_000);
+    drawFrame(presenter, 40_000);
+    transition(2, 5_000_004, 0);
+    paint(5_015_000, 5_000);
+    drawFrame(presenter, 5_032_000);
+    drawFrame(presenter, 9_986_700);
+    transition(5_000_004, 10_000_007, 80);
+    expect(presenter.prepareFrame(10_003_007, 15_000_009)).toBeNull();
+    paint(10_020_000, 7_000);
+    expect(presenter.arduinoLStates().get('uno')).toBe(true);
+    expect(presenter.reanchorCount).toBe(0);
+  });
+
+  it('counts steady exposure from the witnessed LED, including a slow HIGH paint', () => {
+    const presenter = withDarkFrame();
+    const transition = (from: number, at: number, level: number) => {
+      const o = accepted(from, at, [point(from, 80 - level), point(at, level)]);
+      presenter.accept(solved(o), o, at);
+    };
+    // A paint can take longer than the synchronous mount. The next LOW
+    // previously cut 21.5 ms off this HIGH despite an exact MCU history.
+    transition(0, 2, 80);
+    drawFrame(presenter, 24_000);
+    const paint = (at: number, mount: number, cost: number) => {
+      const frame = presenter.prepareFrame(at, undefined, true)!;
+      expect(presenter.acknowledgeFrame(frame, at + mount, true)).toBe(true);
+      presenter.finishOpticalFrame(at + mount);
+      presenter.confirmVisiblePulse(frame, at + cost);
+    };
+    transition(2, 5_000_004, 0);
+    paint(5_020_000, 3_000, 9_100);
+    drawFrame(presenter, 5_038_000);
+    transition(5_000_004, 10_000_007, 80);
+    paint(10_020_400, 6_000, 13_600);
+    drawFrame(presenter, 10_038_000);
+    drawFrame(presenter, 14_986_700);
+    transition(10_000_007, 15_000_009, 0);
+    expect(presenter.prepareElapsedFrame(15_002_400)).toBeNull();
+    expect(presenter.prepareFrame(15_003_400, 20_000_011)).toBeNull();
+    expect(presenter.arduinoLStates().get('uno')).toBe(true);
+    paint(15_021_200, 3_000, 9_100);
+    expect(presenter.arduinoLStates().get('uno')).toBe(false);
+    expect(presenter.presentedMicroseconds).toBe(15_000_009);
+    expect(presenter.reanchorCount).toBe(0);
+  });
+
   it('avoids shortening a steady five-second phase by two refreshes after a late commit', () => {
     const presenter = withDarkFrame();
     const change = (from: number, at: number, level: number) => {
@@ -3109,9 +3168,12 @@ describe('ordinary LED native readiness and the shared host publication barrier'
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
-      ['publishElapsedFrame', 'cancelElapsedRetry', 'requestAfterHeldRefresh'].includes(
-        node.name.text,
-      ) &&
+      [
+        'publishElapsedFrame',
+        'cancelElapsedRetry',
+        'cancelAssetRetry',
+        'requestAfterHeldRefresh',
+      ].includes(node.name.text) &&
       node.initializer
     )
       hostClosures.set(node.name.text, node.initializer.getText(host));
@@ -3124,7 +3186,7 @@ describe('ordinary LED native readiness and the shared host publication barrier'
     ts.forEachChild(node, visitHost);
   };
   visitHost(host);
-  if (hostClosures.size !== 7)
+  if (hostClosures.size !== 8)
     throw new Error('actual host rollback/RAF closure declarations not found');
 
   it.each(['current', 'stopped', 'manual', 'averaged', 'unmounted'])(
@@ -3191,7 +3253,8 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       const cancel = runInNewContext(
         ts.transpileModule(
           `
-        let elapsedRetry=null, elapsedWaitingForWitness=false;
+        let elapsedRetry=null, elapsedWaitingForWitness=false, waitingForAsset=null;
+        const cancelAssetRetry=${hostClosures.get('cancelAssetRetry')};
         const cancelElapsedRetry=${hostClosures.get('cancelElapsedRetry')};
         const publishElapsedFrame=${hostClosures.get('publishElapsedFrame')};
         publishElapsedFrame(); cancelElapsedRetry;

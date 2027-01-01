@@ -72,6 +72,34 @@ describe('Arduino programming room contract', () => {
     }
   });
 
+  it('primes only the current idle text sketch and leaves the visible editor in charge of diagnostics', async () => {
+    const electronics = await import('@asa-lab/electronics');
+    const analyse = vi.spyOn(electronics, 'analyseArduinoSourceSupport');
+    const { warmArduinoBlocks } = await import('../ArduinoCodePanel');
+    const idle: (() => void)[] = [];
+    vi.stubGlobal('window', { requestIdleCallback: (callback: () => void) => idle.push(callback) });
+    try {
+      const previous = { arduinoSource: 'void setup(){}\nvoid loop(){ Serial.begin(9600); }' };
+      const current = { arduinoSource: 'void setup(){}\nvoid loop(){ delay(10); }' };
+      let active = true;
+      const aborted = warmArduinoBlocks(previous, () => active);
+      active = false;
+      await warmArduinoBlocks(previous, () => false);
+      const pending = warmArduinoBlocks(current, () => true);
+      expect(idle).toHaveLength(2);
+      expect(analyse).not.toHaveBeenCalled();
+      idle.forEach((wake) => wake());
+      await Promise.all([aborted, pending]);
+      expect(analyse).toHaveBeenCalledTimes(1);
+      expect(analyse).toHaveBeenCalledWith(current.arduinoSource);
+      expect(panelShell).not.toContain('arduinoSourceHasUnsupportedFeatures');
+      expect(panelShell).toContain('requestedDiagnosticsOpen ?? unsupportedCount > 0');
+    } finally {
+      vi.unstubAllGlobals();
+      analyse.mockRestore();
+    }
+  });
+
   it('keeps shared static block metadata outside the executable solver chunk', () => {
     if (typeof webViteConfig !== 'function') throw new Error('Expected the canonical Vite config');
     const config = webViteConfig({ command: 'build', mode: 'production' });
