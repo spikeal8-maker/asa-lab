@@ -7,8 +7,8 @@ ARG CADDY_IMAGE=caddy:2.10.2-alpine
 # project data reach the runtime. Refresh revision and archive digest together.
 FROM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS cad-editor
 WORKDIR /cad-source
-ARG ASA_CAD_SOURCE_REVISION=f89b691d0e287b29c0289b63653c60e95272dd88
-ADD --checksum=sha256:2e683ab8df43ca99a58ba55a401ea338a3c56ae5e2d40f6e63e273ce8f0367eb https://codeload.github.com/spikeal8-maker/ASA-CAD/tar.gz/${ASA_CAD_SOURCE_REVISION} /tmp/editor.tar.gz
+ARG ASA_CAD_SOURCE_REVISION=9a4e67b7919c312fe8f120a35199366df09cffee
+ADD --checksum=sha256:05326ab948c886fccd9ca0d9a242db25993d68296f402861780dc3cfc27593d0 https://codeload.github.com/spikeal8-maker/ASA-CAD/tar.gz/${ASA_CAD_SOURCE_REVISION} /tmp/editor.tar.gz
 RUN tar -xzf /tmp/editor.tar.gz --strip-components=1
 RUN --mount=type=cache,id=asa-cad-npm,target=/root/.npm npm --prefix vendor/toubkal ci --no-audit --no-fund
 RUN npm run build:asa
