@@ -444,6 +444,10 @@ export function shouldHoldPulse({
     closeToTwoFrames &&
     phaseDeficit > frame / 2 &&
     cycleDeficit > frame / 2 &&
+    // At an actual refresh, a phase and a full cycle already within one
+    // refresh of their targets need no extra slot. Keep protecting clipped
+    // phases and leave accumulated skew to the independent check below.
+    (betweenFrames || clipped || phaseDeficit > frame || cycleDeficit > frame) &&
     (last.visible < last.duration || skew < -frame / 2 || clipped);
   return (
     next.visible > 0 &&
