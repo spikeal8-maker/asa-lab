@@ -62,8 +62,9 @@ async function ready(page: Page, editor: string, count: number) {
   await expect(model).toHaveAttribute('data-recompute-status', 'clean', { timeout: 45000 });
 }
 
-async function picker(page: Page) {
-  const menu = page.locator('.portal-header .portal-quick-create:visible');
+async function picker(page: Page, section: 'home' | 'projects' = 'home') {
+  const area = section === 'projects' ? '.project-hub' : '.portal-header';
+  const menu = page.locator(area + ' .portal-quick-create');
   await menu.locator('> summary').click();
   await menu.getByRole('button', { name: /^3D модель/ }).click();
   const dialog = page.locator('dialog.lab-chooser:modal');
@@ -347,7 +348,7 @@ test('a drawing and a self-contained assembly survive a clean browser and protec
   await newAccount(page);
   async function create(label: string, editor: string) {
     await page.goto('/#/projects');
-    const dialog = await picker(page);
+    const dialog = await picker(page, 'projects');
     await dialog.getByRole('button', { name: label, exact: true }).click();
     await dialog.locator('[data-editor=' + editor + ']').click();
     await page.waitForURL(/\/cad\/projects\//);

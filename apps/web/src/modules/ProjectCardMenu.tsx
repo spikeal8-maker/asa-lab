@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { SettingsGlyph } from '../components/portal-icons';
 import { ProjectActionIcon } from './ProjectActionIcon';
 import type { ProjectCardMenuItem } from './ProjectCard';
 
@@ -54,7 +53,11 @@ export function ProjectCardMenu({
       }}
     >
       <summary aria-label={`Действия с проектом ${title}`}>
-        <SettingsGlyph />
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <circle cx="5" cy="12" r="2" />
+          <circle cx="12" cy="12" r="2" />
+          <circle cx="19" cy="12" r="2" />
+        </svg>
       </summary>
       <div className="project-card-menu" aria-label={`Меню проекта ${title}`}>
         {items.map((item) => (

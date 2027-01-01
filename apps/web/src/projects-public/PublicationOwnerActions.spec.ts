@@ -2,7 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { MyPublications } from './MyPublications';
+import { MyPublicationList, MyPublications } from './MyPublications';
 import { PublicationCardEditor } from './PublicationCardEditor';
 import { PublicationOwnerActions } from './PublicationOwnerActions';
 import { publicProjectsApi, type PublicProject, type MyPublication } from './api';
@@ -44,6 +44,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 const editor = {
@@ -334,6 +335,10 @@ it('lists moderated entries and confirms withdrawal independently of private pro
   expect(list).toHaveBeenCalledWith(0, expect.any(AbortSignal));
   const rows = document.querySelectorAll('.publication-list li');
   expect(rows[0]?.textContent).toContain('в корзине');
+  expect(rows[0]?.querySelector('.project-card-surface img')?.getAttribute('src')).toBe(
+    '/api/public-projects/published/image?revision=accepted',
+  );
+  expect(rows[1]?.querySelector('.publication-preview')).toBeNull();
   expect(rows[1]?.textContent).toContain('Публикация удалена администратором');
   expect(rows[1]?.textContent).toContain(removed.reason);
   expect(rows[1]?.querySelector('button,a')).toBeNull();
@@ -345,4 +350,173 @@ it('lists moderated entries and confirms withdrawal independently of private pro
   expect(list).toHaveBeenCalledTimes(2);
   expect(onUpdated).toHaveBeenCalledOnce();
   expect(document.querySelectorAll('.publication-list li')).toHaveLength(1);
+});
+
+it('keeps inline publications on a failed append, retries the same page and merges by publication id', async () => {
+  const first = Array.from({ length: 25 }, (_, index) => ({
+    ...mine,
+    title: 'Работа ' + index,
+    publicationId: 'pub-' + index,
+    sourceStatus: 'active',
+  }));
+  const list = vi
+    .spyOn(publicProjectsApi, 'mine')
+    .mockResolvedValueOnce({ ok: true, status: 200, data: { items: first, hasMore: true } })
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      error: { code: 'unavailable', message: 'Unavailable' },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { items: [first[24]!, { ...mine, canEdit: false }], hasMore: false },
+    });
+  // With no IntersectionObserver jsdom takes the short-viewport fallback.
+  await act(async () => root.render(createElement(MyPublicationList)));
+  expect(document.querySelector('dialog')).toBeNull();
+  expect(host.querySelectorAll('.publication-list li')).toHaveLength(25);
+  expect(host.querySelector('[role=alert]')).not.toBeNull();
+  expect(list.mock.calls.map(([offset]) => offset)).toEqual([0, 25]);
+  await click(findButton('Повторить'));
+  expect(list.mock.calls.map(([offset]) => offset)).toEqual([0, 25, 25]);
+  expect(host.querySelector('[role=alert]')).toBeNull();
+  expect(host.querySelectorAll('.publication-list li')).toHaveLength(26);
+  const last = host.querySelector('.publication-list li:last-child')!;
+  expect(last.textContent).toContain(mine.title);
+  expect(last.textContent).toContain('в корзине');
+  expect(findButton('Изменить карточку', last)).toBeUndefined();
+  expect(findButton('Снять с публикации', last)).toBeDefined();
+  expect(host.textContent).not.toContain('Страница');
+});
+
+it('clears private rows when access is lost while scrolling and retries from the start', async () => {
+  const list = vi
+    .spyOn(publicProjectsApi, 'mine')
+    .mockResolvedValueOnce({ ok: true, status: 200, data: { items: [mine], hasMore: true } })
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      error: { code: 'forbidden', message: 'Forbidden' },
+    })
+    .mockResolvedValueOnce({ ok: true, status: 200, data: { items: [], hasMore: false } });
+  await act(async () => root.render(createElement(MyPublicationList)));
+  expect(host.textContent).not.toContain(mine.title);
+  expect(host.querySelector('.publication-list li')).toBeNull();
+  expect(host.querySelector('[role=alert]')).not.toBeNull();
+  await click(findButton('Повторить'));
+  expect(list.mock.calls.map(([offset]) => offset)).toEqual([0, 1, 0]);
+  expect(host.textContent).toContain('Публикаций пока нет');
+});
+
+it('restores a trashed source from its publication without changing the public version', async () => {
+  vi.spyOn(publicProjectsApi, 'mine').mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { items: [mine], hasMore: false },
+  });
+  const restore = vi
+    .spyOn(api, 'changeProjectStatus')
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      error: { code: 'forbidden', message: 'Forbidden' },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { project: { id: mine.projectId, status: 'active' } as Project },
+    });
+  const revoke = vi.spyOn(publicProjectsApi, 'revoke');
+  await act(async () => root.render(createElement(MyPublicationList)));
+  await click(findButton('Восстановить проект'));
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Не удалось восстановить');
+  await click(findButton('Восстановить проект'));
+  expect(restore).toHaveBeenLastCalledWith(mine.projectId, 'active');
+  expect(host.textContent).not.toContain('в корзине');
+  expect(host.textContent).toContain('Личный проект восстановлен');
+  expect(host.textContent).toContain('В каталоге');
+  expect(revoke).not.toHaveBeenCalled();
+});
+
+it('shows only the current public revision in the library, including sources in trash', async () => {
+  const hidden = { ...mine, hidden: true, moduleKey: 'three-d', publicationId: 'hidden' };
+  const archived = {
+    ...mine,
+    publicPath: null,
+    moduleKey: 'cad',
+    publicationId: 'archived',
+    sourceStatus: 'archived',
+  };
+  const revoked: MyPublication = { ...mine, state: 'revoked', publicationId: 'revoked' };
+  vi.spyOn(publicProjectsApi, 'mine').mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { items: [mine, hidden, archived, revoked], hasMore: false },
+  });
+  await act(async () => root.render(createElement(MyPublicationList)));
+  const cards = host.querySelectorAll('.publication-list.project-card-grid .project-card');
+  expect(cards).toHaveLength(4);
+  const image = cards[0]!.querySelector<HTMLImageElement>('.publication-preview img')!;
+  expect(image.getAttribute('loading')).toBe('lazy');
+  expect(image.getAttribute('src')).toBe('/api/public-projects/published/image?revision=accepted');
+  expect(image.closest('a')?.getAttribute('href')).toBe('/#/public-projects/published');
+  for (const card of [...cards].slice(1)) {
+    expect(card.querySelector('a, .publication-preview, .three-d-hover-preview')).toBeNull();
+  }
+  await act(async () => {
+    image.dispatchEvent(new Event('error'));
+  });
+  expect(cards[0]!.textContent).toContain('Изображение не загрузилось');
+  expect(cards[0]!.querySelector('.project-card-surface img')).toBeNull();
+  expect(cards[0]!.querySelector('a.project-card-primary')).not.toBeNull();
+});
+
+it('reuses the 3D publication preview and keeps approval-only editing restrictions', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  vi.spyOn(publicProjectsApi, 'mine').mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: {
+      items: [{ ...mine, moduleKey: 'three-d', sourceStatus: 'active', canEdit: false }],
+      hasMore: false,
+    },
+  });
+  await act(async () => root.render(createElement(MyPublicationList)));
+  expect(host.querySelector('.three-d-hover-preview img')?.getAttribute('src')).toBe(
+    '/api/public-projects/published/image?revision=accepted',
+  );
+  expect(findButton('Изменить карточку')).toBeUndefined();
+  await click(findButton('Согласование'));
+  expect(document.querySelector('dialog')?.textContent).toContain(
+    'изменения проходят согласование',
+  );
+});
+
+it('waits for a fresh public path before showing a restored publication', async () => {
+  const list = vi
+    .spyOn(publicProjectsApi, 'mine')
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { items: [{ ...mine, publicPath: null, canEdit: false }], hasMore: false },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { items: [{ ...mine, sourceStatus: 'active' }], hasMore: false },
+    });
+  vi.spyOn(api, 'changeProjectStatus').mockResolvedValueOnce({
+    ok: true,
+    status: 200,
+    data: { project: { id: mine.projectId, status: 'active' } as Project },
+  });
+  await act(async () => root.render(createElement(MyPublicationList)));
+  expect(host.querySelector('.publication-preview')).toBeNull();
+  await click(findButton('Восстановить проект'));
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('.publication-preview img')?.getAttribute('src')).toBe(
+    '/api/public-projects/published/image?revision=accepted',
+  );
+  expect(findButton('Изменить карточку')).toBeDefined();
 });

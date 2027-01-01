@@ -882,7 +882,7 @@ test('real 3D editor creates the Project and its raster, then UI publication sho
       new URL(response.url()).pathname === '/api/projects' &&
       response.request().method() === 'POST',
   );
-  const create = page.locator('.portal-header .portal-quick-create:visible');
+  const create = page.locator('.project-hub .portal-quick-create:visible');
   await create.locator('> summary').click();
   await create.getByRole('button', { name: /^3D модель/ }).click();
   const created = await createdResponse;
@@ -1333,6 +1333,18 @@ test('ordinary Account publishes in UI; anonymous V1 survives draft V2 until exp
     await guest.reload();
     await expect(guest.getByTestId('public-project-title')).toHaveText(titleV1);
     await guest.screenshot({ path: `${EVIDENCE}/03-v1-after-private-v2.png`, fullPage: true });
+
+    // The owner should still see the public image and title, not the private V2 draft.
+    await page.goto('/#/projects?kind=publications');
+    const owned = page.getByTestId('my-publication-card').filter({ hasText: titleV1 });
+    await expect(owned.getByRole('heading')).toHaveText(titleV1);
+    const cover = owned.getByTestId('public-project-card-preview');
+    await expect(cover).toHaveAttribute('src', v1.preview.url);
+    await expect
+      .poll(() => cover.evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBeGreaterThan(0);
+    await cover.click();
+    await expect(page.getByTestId('public-project-title')).toHaveText(titleV1);
 
     const updateDialog = await openPublicationDialog(page, titleV2);
     const updateResponse = page.waitForResponse(
@@ -2790,9 +2802,14 @@ test('SP-03 school-free Account sees durable publication feedback, complete copy
     for (const width of [1440, 320]) {
       await reader.page.setViewportSize({ width, height: 900 });
       await reader.page.goto('/#/home');
-      const provenance = reader.page.locator(
-        '.creator-module-section[data-module="three-d"] .project-card-origin',
-      );
+      const shelf = reader.page.locator('.creator-module-section[data-module="three-d"]');
+      const context = shelf.locator('.project-card-context').filter({ hasText: authorLabel });
+      await expect(context).toHaveText(`Копия · ${authorLabel}`);
+      await context.click();
+      const info = shelf.locator('.project-card-info[open]');
+      await expect(info).toBeVisible();
+      const provenance = info.locator('.project-card-origin');
+      await expect(provenance).toBeVisible();
       await expect(provenance).toHaveText(`Копия работы «${sourceTitle}», автор ${authorLabel}`);
       expect(
         await provenance.evaluate((element) => {
@@ -2813,6 +2830,8 @@ test('SP-03 school-free Account sees durable publication feedback, complete copy
         path: `${EVIDENCE}/sp03-copy-provenance-${width}.png`,
         fullPage: true,
       });
+      await info.getByRole('button', { name: 'Закрыть', exact: true }).click();
+      await expect(info).toBeHidden();
     }
 
     // Negative network faults only: the app must retain four directions and
@@ -3019,10 +3038,13 @@ test('SP-03 StudentSeat code login shows only Seat progress and preserves existi
 });
 
 async function sp03SignIn(page: Page, account: Sp03Account) {
-  // Hash navigation preserves the mounted document and its retired caches.
-  await page.evaluate(() => {
-    location.hash = '#/sign-in';
-  });
+  // The learning page already lacks the home feed. Its absence cannot signal
+  // completed logout. Wait for the guest action and keep this document alive
+  // so the prior actor's paused response is still exercised after sign-in.
+  await page
+    .locator('.public-home-header-actions')
+    .getByRole('button', { name: 'Войти', exact: true })
+    .click();
   await page.getByLabel('Почта или логин').fill(account.email);
   await page.getByLabel('Пароль', { exact: true }).fill(account.password);
   await page.getByRole('checkbox', { name: 'Я не робот' }).press('Space');

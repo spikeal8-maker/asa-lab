@@ -219,10 +219,6 @@ function HomeContent({
                             ? { ...module, displayName: title }
                             : undefined
                       }
-                      timeLabel={new Date(project.updatedAt).toLocaleDateString('ru-RU', {
-                        day: 'numeric',
-                        month: 'short',
-                      })}
                       footerLabel=""
                       menuItems={projectActions.menuItems(project)}
                       open={{

@@ -38,23 +38,32 @@ export function useQuickProjectCreation(): CreationContext {
 }
 
 /** Only a numeric scroll position, never a private project list, is retained. */
-export function useProjectScroll(ready: boolean): () => void {
+export function useProjectScroll(ready: boolean, loadMore?: () => void): () => void {
   const { contextKey } = useQuickProjectCreation();
   const path = `${location.pathname}${location.search}${location.hash}`;
   const key = `asa-project-scroll:${contextKey}:${path}`;
+  const restored = useRef<string | null>(null);
   useEffect(() => {
-    if (!ready) return;
+    if (restored.current !== key) restored.current = null;
+    if (!ready || restored.current === key) return;
     let y = 0;
     try {
       y = Number(sessionStorage.getItem(key) ?? 0);
     } catch {
       /* Storage can be disabled. */
     }
-    const frame = requestAnimationFrame(() =>
-      window.scrollTo(0, Number.isFinite(y) ? Math.max(0, y) : 0),
-    );
+    const frame = requestAnimationFrame(() => {
+      const top = Number.isFinite(y) ? Math.max(0, y) : 0;
+      // Rebuild a long list on return from the editor without keeping private rows in storage.
+      if (top > 0 && loadMore && document.documentElement.scrollHeight < top + window.innerHeight) {
+        loadMore();
+        return;
+      }
+      window.scrollTo(0, top);
+      restored.current = key;
+    });
     return () => cancelAnimationFrame(frame);
-  }, [ready, key]);
+  }, [ready, key, loadMore]);
   return () => {
     try {
       sessionStorage.setItem(key, String(window.scrollY));
