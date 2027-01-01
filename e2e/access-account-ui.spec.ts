@@ -1039,6 +1039,22 @@ async function fixture(
     }
     const telemetry = telemetryReceipt(request);
     if (telemetry) return route.fulfill(telemetry);
+    if (
+      method === 'POST' &&
+      path === (options.seat ? '/api/class-join/progress/rating' : '/api/progress/rating')
+    ) {
+      expect(request.postDataJSON()).toEqual({});
+      return reply({
+        scope: options.seat
+          ? { kind: 'seat', seatId: fixtureSeatId, classroomId: fixtureClassId }
+          : { kind: 'account', accountId: '20000000-0000-4000-8000-000000000001' },
+        version: 'v2',
+        value: 0,
+        points: { projects: 0, publications: 0, reactions: 0, learning: 0, teaching: 0 },
+        history: [],
+        nextCursor: null,
+      });
+    }
     if (!['GET', 'HEAD'].includes(method)) mutations.push(path);
     if (path === '/api/account/presentation') {
       if (presentationFailure)
@@ -2290,7 +2306,11 @@ for (const destination of ['home', 'learning'] as const)
       if (request.resourceType() === 'document') documents += 1;
       const path = new URL(request.url()).pathname;
       if (!path.startsWith('/api/')) return;
-      if (request.method() === 'GET') reads.push(path);
+      if (
+        request.method() === 'GET' ||
+        (request.method() === 'POST' && path === '/api/progress/rating')
+      )
+        reads.push(path);
       else writes.push(path);
     });
     page.on('requestfailed', (request) => {
@@ -2301,6 +2321,7 @@ for (const destination of ['home', 'learning'] as const)
       const count = (path: string) => reads.filter((entry) => entry === path).length;
       return {
         summary: count('/api/progress/summary'),
+        rating: count('/api/progress/rating'),
         avatar: count('/api/account/avatar'),
         assignments: count('/api/class-join/account/assignments'),
         courses: count('/api/class-join/account/course-runs'),
@@ -2345,6 +2366,7 @@ for (const destination of ['home', 'learning'] as const)
     await expect.poll(() => counts().avatar).toBe(1);
     const initial = counts();
     expect(initial.summary).toBe(1);
+    expect(initial.rating).toBe(1);
     await openAccountSettings(page);
     await panel(page, 'Материалы и классы').click();
     await expect(page.getByRole('button', { name: 'Подключить', exact: true })).toBeEnabled();
@@ -2399,6 +2421,7 @@ for (const destination of ['home', 'learning'] as const)
       const expected = {
         ...duringHold,
         summary: duringHold.summary + 1,
+        rating: duringHold.rating + (destination === 'home' ? 1 : 0),
         avatar: duringHold.avatar + 1,
         assignments: duringHold.assignments + 1,
         courses: duringHold.courses + (destination === 'learning' ? 1 : 0),

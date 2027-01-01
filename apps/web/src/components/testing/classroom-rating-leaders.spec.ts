@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   classroomRatingLeaders,
   classroomRatingLeaderLabel,
+  participantRatingLeaders,
   type RatingClassroom,
 } from '../classroom-rating-leaders';
 import type { ObservationRating } from '../../classroom-observation-api';
@@ -19,6 +20,58 @@ const metric = (averageRating: number | null, overrides: Partial<ObservationRati
   ...overrides,
 });
 const rows = [item('a'), item('b'), item('c'), item('d')];
+
+describe('participantRatingLeaders', () => {
+  const pupil = (seatId: string, rank: number | null, score: number | null) => ({
+    seatId,
+    rank,
+    score,
+  });
+
+  it('uses the server places without breaking ties or numbering visible rows', () => {
+    const result = participantRatingLeaders(
+      [pupil('bronze', 3, 69.25), pupil('a', 1, 100), pupil('outside', 4, 60), pupil('b', 1, 100)],
+      30,
+    );
+    expect(result.size).toBe(3);
+    expect(result.get('bronze')).toEqual({ rank: 3, label: '3-е место в классе за 30 дней.' });
+    expect(result.get('a')).toEqual(result.get('b'));
+    expect(result.get('b')?.label).toBe(
+      '1-е место в классе за 30 дней. Место делят несколько учеников.',
+    );
+  });
+
+  it('honors every pupil sharing third place and preserves a fractional score', () => {
+    const result = participantRatingLeaders(
+      [pupil('a', 1, 98), pupil('b', 2, 55), pupil('c', 3, 0.01), pupil('d', 3, 0.01)],
+      90,
+    );
+    expect([...result.values()].map(({ rank }) => rank)).toEqual([1, 2, 3, 3]);
+    expect(result.get('b')?.label).toBe('2-е место в классе за 90 дней.');
+    expect(result.get('c')).toEqual(result.get('d'));
+  });
+
+  it('does not award a medal for zero, disabled, missing or invalid data', () => {
+    expect(participantRatingLeaders([pupil('a', 1, 1)], undefined).size).toBe(0);
+    expect(
+      participantRatingLeaders(
+        [
+          pupil('a', 1, 0),
+          pupil('b', null, null),
+          pupil('c', null, 50),
+          pupil('d', 1, null),
+          pupil('e', 0, 100),
+          pupil('f', 1.5, 65),
+          pupil('g', 1, Infinity),
+          pupil('h', 1, NaN),
+          pupil('i', 2, -1),
+          pupil('j', 3, 100.01),
+        ],
+        7,
+      ).size,
+    ).toBe(0);
+  });
+});
 
 describe('classroomRatingLeaders', () => {
   it('returns at most three ranks by canonical score', () => {

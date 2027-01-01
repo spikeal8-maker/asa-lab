@@ -1,4 +1,5 @@
 import type { ObservationRating } from '../classroom-observation-api';
+import type { ParticipantMetrics, ParticipantSettings } from '../classroom-participants-api';
 
 export interface RatingClassroom {
   id: string;
@@ -87,4 +88,33 @@ export function classroomRatingLeaders(
 
 export function classroomRatingLeaderLabel(leader: ClassroomRatingLeader): string {
   return `${leader.rank}-е место по среднему рейтингу среди активных классов текущей роли за последние ${leader.periodDays} дней. Рейтинг: ${leader.score} из 100.${leader.tied ? ' Есть равный рейтинг.' : ''} При равном рейтинге порядок определяется названием класса (числа по возрастанию), затем идентификатором.`;
+}
+
+type ParticipantPlace = { rank: 1 | 2 | 3; label: string };
+
+/** PostgreSQL ranks the whole class, including ties (1, 1, 3). The roster
+ * index is just a row number and changes with search and sorting. */
+export function participantRatingLeaders(
+  items: readonly Pick<ParticipantMetrics, 'seatId' | 'rank' | 'score'>[],
+  days: ParticipantSettings['periodDays'] | undefined,
+): Map<string, ParticipantPlace> {
+  const leaders = new Map<string, ParticipantPlace>();
+  if (days !== 7 && days !== 30 && days !== 90) return leaders;
+  const counts = [0, 0, 0, 0];
+  for (const { seatId, rank, score } of items) {
+    if (
+      (rank !== 1 && rank !== 2 && rank !== 3) ||
+      typeof score !== 'number' ||
+      !Number.isFinite(score) ||
+      score <= 0 ||
+      score > 100
+    )
+      continue;
+    counts[rank] = (counts[rank] ?? 0) + 1;
+    leaders.set(seatId, { rank, label: `${rank}-е место в классе за ${days} дней.` });
+  }
+  for (const place of leaders.values()) {
+    if ((counts[place.rank] ?? 0) > 1) place.label += ' Место делят несколько учеников.';
+  }
+  return leaders;
 }

@@ -107,6 +107,17 @@ export function usePersonalRead<T>(
   };
 }
 
+export function matchesProgressScope(
+  actor: OwnProgressActor,
+  scope: PersonalProgressSummaryV1['scope'],
+): boolean {
+  return actor.kind === 'account'
+    ? scope?.kind === 'account' && scope.accountId === actor.accountId.toLowerCase()
+    : scope?.kind === 'seat' &&
+        scope.seatId === actor.seatId.toLowerCase() &&
+        scope.classroomId === actor.classroomId.toLowerCase();
+}
+
 export async function readPersonalProgress(
   actor: OwnProgressActor,
   signal: AbortSignal,
@@ -119,14 +130,7 @@ export async function readPersonalProgress(
     { signal },
   );
   if (result.ok) {
-    const scope = result.data.scope;
-    const matching =
-      actor.kind === 'account'
-        ? scope.kind === 'account' && scope.accountId === actor.accountId.toLowerCase()
-        : scope.kind === 'seat' &&
-          scope.seatId === actor.seatId.toLowerCase() &&
-          scope.classroomId === actor.classroomId.toLowerCase();
-    if (!matching)
+    if (!matchesProgressScope(actor, result.data.scope))
       return {
         ok: false,
         status: 0,

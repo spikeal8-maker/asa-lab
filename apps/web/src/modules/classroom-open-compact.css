@@ -578,6 +578,41 @@
   font-size: 11px;
 }
 
+.participant-rating-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.participant-rating-medal {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid currentColor;
+  box-sizing: border-box;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1;
+}
+
+.participant-rating-medal-1 {
+  color: #806019;
+  background: #faf5e8;
+}
+
+.participant-rating-medal-2 {
+  color: #526373;
+  background: #f1f4f6;
+}
+
+.participant-rating-medal-3 {
+  color: #885735;
+  background: #f8f0e9;
+}
+
 /* The fixed first student column remains fully legible on phones: original
    Classroom journal acceptance requires a 16px row-heading font. */
 .teacher-open-compact.classroom-owner-workspace.classroom-workspace .manual-journal tbody th {

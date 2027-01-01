@@ -157,7 +157,8 @@ async function fixture(count = 2) {
     );
     return { id, principal, token };
   }
-  const seats = [];
+  type Seat = Awaited<ReturnType<typeof seat>>;
+  const seats: Seat[] = [];
   for (let i = 0; i < count; i++) seats.push(await seat());
   const login = await inject(api, {
     method: 'POST',
@@ -234,12 +235,12 @@ async function fixture(count = 2) {
       id ?? null,
     ]);
   };
-  async function assign(ids: string[]) {
+  async function assign(ids: string[], targetClass = classId) {
     const version = await seedProfileProjectActivity(admin, teacher, 'Самостоятельная работа');
     const result = (
       await runtime.query(
         "SELECT * FROM learning_direct_assignment_create($1,$2,$3,$4,NULL,'named_learners',$5::uuid[],$6)",
-        [actor.principal_id, teacher.tenantId, classId, version, ids, randomUUID()],
+        [actor.principal_id, teacher.tenantId, targetClass, version, ids, randomUUID()],
       )
     ).rows[0];
     expect(result.result_code).toBe('ok');
@@ -278,6 +279,30 @@ async function fixture(count = 2) {
     expect(response.statusCode, response.body).toBe(200);
     return response.json() as { projectId: string; attemptId: string; participationId: string };
   }
+  async function complete(run: string, pupil: Seat, targetClass = classId) {
+    const started = await start(run, pupil);
+    const revision = (
+      await admin.query('SELECT revision FROM project_drafts WHERE project_id=$1', [
+        started.projectId,
+      ])
+    ).rows[0].revision;
+    expect(
+      (
+        await runtime.query(
+          'SELECT * FROM learning_origin_project_submission_create($1,$2,$3,$4)',
+          [pupil.principal, started.projectId, randomUUID(), revision],
+        )
+      ).rows[0].result_code,
+    ).toBe('ok');
+    const reviewed = (
+      await runtime.query(
+        "SELECT * FROM learning_attempt_review_v2($1,$2,$3,$4,'accepted',NULL,'Готово',NULL,NULL,$5)",
+        [actor.account_id, actor.principal_id, targetClass, started.attemptId, randomUUID()],
+      )
+    ).rows[0];
+    expect(reviewed.result_code).toBe('ok');
+    return { started, reviewed };
+  }
   return {
     teacher,
     actor,
@@ -292,6 +317,7 @@ async function fixture(count = 2) {
     history,
     assign,
     start,
+    complete,
     withdraw,
   };
 }
@@ -1175,10 +1201,63 @@ describe('classroom observation — real PostgreSQL, restricted runtime and API'
     expect((await copyPinned()).statusCode).toBe(404);
   });
 
+  it('withdraws only the unlinked class from a shared school learner and the activity author', async () => {
+    const author = await fixture(0);
+    const pupil = await fixture(0);
+    const second = await author.createClass();
+    const a = await author.seat(author.classId, pupil.actor.account_id);
+    const b = await author.seat(second, pupil.actor.account_id);
+    await author.complete((await author.assign([a.id])).run, a);
+    await author.complete((await author.assign([b.id], second)).run, b, second);
+    const rating = (owner: typeof author) =>
+      read('public.personal_rating_read', [
+        'account',
+        owner.actor.account_id,
+        owner.actor.principal_id,
+        hashSessionToken(owner.teacherToken),
+      ]);
+    expect(await rating(pupil)).toMatchObject({ value: 200, points: { learning: 200 } });
+    expect(await rating(author)).toMatchObject({ value: 50, points: { teaching: 50 } });
+
+    // Keep the Account and A links to this same learner active. The school-wide
+    // learner id must not retain B's credit after B's own link is revoked.
+    const removed = await admin.query(
+      `UPDATE learner_identity_links b SET status='inactive',disabled_at=now()
+       WHERE b.seat_id=$1 AND b.status='active'
+         AND EXISTS (SELECT 1 FROM learner_identity_links a WHERE a.seat_id=$2
+           AND a.learner_identity_id=b.learner_identity_id AND a.status='active')
+         AND EXISTS (SELECT 1 FROM learner_identity_links owner WHERE owner.account_id=$3
+           AND owner.learner_identity_id=b.learner_identity_id AND owner.status='active')`,
+      [b.id, a.id, pupil.actor.account_id],
+    );
+    expect(removed.rowCount).toBe(1);
+    expect(await rating(pupil)).toMatchObject({
+      value: 100,
+      points: { learning: 100 },
+      history: [{ reason: 'withdrawn', delta: -100 }, { delta: 100 }, { delta: 100 }],
+    });
+    expect(await rating(author)).toMatchObject({
+      value: 25,
+      points: { teaching: 25 },
+      history: [{ reason: 'withdrawn', delta: -25 }, { delta: 25 }, { delta: 25 }],
+    });
+  }, 60_000);
+
   it('rejects out-of-audience modern work; preserves whole-class legacy work and stable submission counts after corrections/withdrawal', async () => {
     const f = await fixture(3),
       [a, b, outside] = f.seats;
     const issued = await f.assign([a!.id, b!.id]);
+    const points = async (kind: 'seat' | 'account') => {
+      const args =
+        kind === 'seat'
+          ? ['seat', a!.id, a!.principal, hashSessionToken(a!.token)]
+          : ['account', f.actor.account_id, f.actor.principal_id, hashSessionToken(f.teacherToken)];
+      return (
+        await runtime.query('SELECT public.personal_rating_read($1,$2,$3,$4) AS rating', args)
+      ).rows[0].rating;
+    };
+    expect((await points('account')).value).toBe(0);
+    expect((await points('seat')).value).toBe(0);
     const ghost = await f.project(outside!.principal);
     // The production trigger forbids creating this out-of-audience state.
     // Preserve the guard and prove no work or counts appear after rejection.
@@ -1194,27 +1273,17 @@ describe('classroom observation — real PostgreSQL, restricted runtime and API'
       waiting: 0,
       notSubmitted: 2,
     });
-    const started = await f.start(issued.run);
-    const revision = (
-      await admin.query('SELECT revision FROM project_drafts WHERE project_id=$1', [
-        started.projectId,
-      ])
-    ).rows[0].revision;
-    expect(
-      (
-        await runtime.query(
-          'SELECT * FROM learning_origin_project_submission_create($1,$2,$3,$4)',
-          [a!.principal, started.projectId, randomUUID(), revision],
-        )
-      ).rows[0].result_code,
-    ).toBe('ok');
-    const reviewed = (
-      await runtime.query(
-        "SELECT * FROM learning_attempt_review_v2($1,$2,$3,$4,'accepted',NULL,'Готово',NULL,NULL,$5)",
-        [f.actor.account_id, f.actor.principal_id, f.classId, started.attemptId, randomUUID()],
-      )
-    ).rows[0];
-    expect(reviewed.result_code).toBe('ok');
+    const { started, reviewed } = await f.complete(issued.run, a!);
+    expect(await points('account')).toMatchObject({
+      value: 25,
+      points: { teaching: 25, learning: 0 },
+    });
+    const earned = await points('seat');
+    expect(earned).toMatchObject({
+      value: 100,
+      points: { learning: 100, projects: 0, teaching: 0 },
+    });
+    expect(await points('seat')).toEqual(earned);
     expect((await f.summary()).totals).toMatchObject({
       assigned: 2,
       submitted: 1,
@@ -1235,6 +1304,16 @@ describe('classroom observation — real PostgreSQL, restricted runtime and API'
       )
     ).rows[0];
     expect(correction.result_code).toBe('ok');
+    expect(await points('account')).toMatchObject({
+      value: 0,
+      history: [{ reason: 'withdrawn', delta: -25 }, { delta: 25 }],
+    });
+    const corrected = await points('seat');
+    expect(corrected).toMatchObject({
+      value: 0,
+      history: [{ reason: 'withdrawn', delta: -100 }, { delta: 100 }],
+    });
+    expect(await points('seat')).toEqual(corrected);
     const revisionWork = await f.start(issued.run);
     expect(revisionWork.attemptId).not.toBe(started.attemptId);
     expect(

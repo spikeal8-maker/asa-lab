@@ -11,6 +11,7 @@ import {
 } from '../creator-portal/QuickProjectCreation';
 import { HomeShelf } from '../creator-portal/HomeShelf';
 import { HomePublicShelves } from '../creator-portal/HomePublicShelves';
+import { PersonalRating, usePersonalRating } from '../creator-portal/PersonalRating';
 import { PersonalProgress } from '../creator-portal/PersonalProgress';
 import {
   useNextLearningAction,
@@ -77,10 +78,12 @@ function HomeContent({
     robotics: useModuleProjects('robotics', lifetime, revision),
   };
   const progress = usePersonalProgress(actor);
+  const rating = usePersonalRating(actor, lifetime);
   const next = useNextLearningAction(actor, lifetime);
   const settled =
     Object.values(lists).every((list) => list.settled) &&
     progress.summary.settled &&
+    rating.settled &&
     next.settled &&
     (modules !== null || modulesError);
   // Restoring earlier would clamp the saved position against a still-short page.
@@ -106,6 +109,7 @@ function HomeContent({
           />
         </Suspense>
       ) : null}
+      <PersonalRating actor={actor} rating={rating} lifetime={lifetime} />
       <PersonalProgress actor={actor} progress={progress} onLearning={openLearning} />
       {lifetime.key && (next.action || next.error) ? (
         <section className="personal-progress-next" aria-label="Доступное учебное действие">

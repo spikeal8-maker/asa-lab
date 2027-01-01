@@ -261,9 +261,14 @@ describe('Personal Home sections', () => {
     );
     await act(async () => root.render(createElement(Harness, { shell: true })));
     expect(host.querySelector('.portal-header')).not.toBeNull();
+    expect(host.querySelector('#portal-sidebar [data-testid="profile-metric-strip"]')).toBeNull();
     expect(
-      host.querySelector('#portal-sidebar [data-testid="profile-metric-strip"]'),
+      host.querySelector('#portal-sidebar .portal-sidebar-metric-slot[data-state="empty"]'),
     ).not.toBeNull();
+    expect(
+      vi.mocked(apiCall.call).mock.calls.filter(([path]) => path === '/api/progress/rating'),
+    ).toHaveLength(1);
+    expect(host.querySelector('[data-testid="personal-rating-trigger"]')).toBeNull();
     expect(
       vi.mocked(apiCall.call).mock.calls.filter(([path]) => path === '/api/progress/summary'),
     ).toHaveLength(1);

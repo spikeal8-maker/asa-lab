@@ -217,4 +217,6 @@ export type {
   OwnGroupResultV1,
   OwnProgressGroupV1,
   PersonalProgressSummaryV1,
+  PersonalRatingV2,
+  PersonalRatingCategoryV2,
 } from './personal-progress.js';

@@ -772,13 +772,7 @@ export function PortalHeader({
         <div className="portal-sidebar-profile">
           <div className="portal-sidebar-profile-top">
             {progressActor ? (
-              <Suspense
-                fallback={
-                  <span className="portal-sidebar-metric-help" role="status">
-                    …
-                  </span>
-                }
-              >
+              <Suspense fallback={null}>
                 <SidebarProfileMetrics actor={progressActor} active={active} />
               </Suspense>
             ) : null}

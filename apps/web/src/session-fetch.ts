@@ -190,6 +190,9 @@ function mayReplay(path: string, init: SessionRequestInit): boolean {
   if (method === 'GET' || method === 'HEAD') return true;
   if (init.retryAfterRefresh !== 'idempotent') return false;
   path = path.split('?')[0]!;
+  // Only an empty first-page read is replayable. History cursors are bound
+  // to the old session and must never be retried after a refresh.
+  if (method === 'POST' && path === '/api/progress/rating') return init.body === '{}';
   // session_v2_switch_context sets one exact workspace; its audit is conditional
   // on a changed workspace. Reapplying the same target cannot duplicate an action.
   if (method === 'POST' && path === '/api/session/context') {

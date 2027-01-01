@@ -56,6 +56,7 @@ export interface PersonalProgressSummaryV1 {
   readonly availability: ProgressAvailabilityV1;
   readonly metrics: Readonly<Record<ProgressMetricNameV1, ProgressCounterV1>>;
   readonly coverage: Readonly<Record<ProgressMetricNameV1, ProgressCoverageV1>>;
+  /** @deprecated V1 placeholder. Use the private PersonalRatingV2 projection. */
   readonly personalRating: { readonly availability: 'not_enabled'; readonly value: null };
   readonly groups: {
     readonly availability: ProgressAvailabilityV1;
@@ -111,3 +112,21 @@ export interface GroupRatingAvatarBatchV1 {
 
 export const PERSONAL_PROGRESS_GROUP_LIMIT = 20;
 export const GROUP_RATING_PAGE_LIMIT = 20;
+
+export type PersonalRatingCategoryV2 =
+  'projects' | 'publications' | 'reactions' | 'learning' | 'teaching';
+
+/** Only the current actor's verified activity, independent of classroom scores. */
+export interface PersonalRatingV2 {
+  readonly scope: ProgressScopeV1;
+  readonly version: 'v2';
+  readonly value: number;
+  readonly points: Readonly<Record<PersonalRatingCategoryV2, number>>;
+  readonly history: readonly {
+    readonly category: PersonalRatingCategoryV2;
+    readonly delta: number;
+    readonly at: string;
+    readonly reason: 'earned' | 'restored' | 'corrected' | 'withdrawn';
+  }[];
+  readonly nextCursor: string | null;
+}

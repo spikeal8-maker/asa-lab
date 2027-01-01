@@ -187,6 +187,24 @@ async function fixture(page: Page, identity: 'seat' | 'account', count: number) 
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     const method = route.request().method();
+    if (method === 'POST' && /^\/api\/(?:class-join\/)?progress\/rating$/.test(path)) {
+      state.reads.push(path);
+      return json(route, {
+        scope:
+          identity === 'account'
+            ? { kind: 'account', accountId: person.id }
+            : {
+                kind: 'seat',
+                seatId: state.studentSession.student.seatId,
+                classroomId: seat.classroom.id,
+              },
+        version: 'v2',
+        value: 0,
+        points: { projects: 0, publications: 0, reactions: 0, learning: 0, teaching: 0 },
+        history: [],
+        nextCursor: null,
+      });
+    }
     if (method === 'GET') state.reads.push(path);
     else state.writes.push(path);
     if (
@@ -1380,7 +1398,8 @@ test('P0 sidebar metrics refresh when Home is revisited after publishing elsewhe
   });
   await page.goto('/#/home');
   const publicationCount = page.getByTestId('profile-full-everPublishedWorks').locator('span');
-  await expect(publicationCount).toHaveText('0');
+  await expect(page.locator('.portal-sidebar-metric-slot')).toHaveAttribute('data-state', 'empty');
+  await expect(page.getByTestId('profile-metric-strip')).toHaveCount(0);
   const before = reads;
   published = 2;
   await openPortalSection(page, 'Мои проекты');
@@ -1394,7 +1413,7 @@ test('P0 sidebar metrics refresh when Home is revisited after publishing elsewhe
 
 for (const identity of ['account', 'seat'] as const) {
   test(
-    'P0 mobile drawer avatar geometry and profile metric details (' + identity + ')',
+    'P0 mobile drawer centers the avatar before publishing (' + identity + ')',
     async ({ page }) => {
       await fixture(page, identity, 0);
       await page.setViewportSize({ width: 320, height: 900 });
@@ -1410,11 +1429,17 @@ for (const identity of ['account', 'seat'] as const) {
       expect(bounds.width).toBeGreaterThanOrEqual(40);
       expect(bounds.width).toBeLessThanOrEqual(100);
       expect(Math.abs(bounds.width - bounds.height)).toBeLessThanOrEqual(1);
-      const metrics = sidebar.getByTestId('profile-metric-strip');
-      await expect(metrics).toBeAttached();
-      await metrics.locator('summary').click();
-      await expect(metrics.locator('.portal-sidebar-metric-details')).toBeVisible();
-      await expect(metrics.getByTestId('profile-full-everPublishedWorks')).toContainText('0');
+      await expect(sidebar.locator('.portal-sidebar-metric-slot')).toHaveAttribute(
+        'data-state',
+        'empty',
+      );
+      await expect(sidebar.getByTestId('profile-metric-strip')).toHaveCount(0);
+      const offset = await avatar.evaluate((node) => {
+        const area = node.closest('.portal-sidebar-profile')!.getBoundingClientRect();
+        const image = node.getBoundingClientRect();
+        return Math.abs(area.left + area.width / 2 - image.left - image.width / 2);
+      });
+      expect(offset).toBeLessThanOrEqual(1);
       const boundary = await sidebar.evaluate((node) => {
         const box = node.getBoundingClientRect();
         return { left: box.left, right: box.right, viewport: innerWidth };

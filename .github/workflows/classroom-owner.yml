@@ -7,6 +7,10 @@ name: Classroom Owner Real Scenarios
     paths:
       - ".github/workflows/classroom-owner.yml"
       - "apps/api/src/classroom*"
+      - "apps/api/src/personal-progress*"
+      - "apps/web/src/creator-portal/PersonalRating*"
+      - "tests/student-progress/personal-rating*"
+      - "tests/portal/personal-rating*"
       - "apps/api/src/public-projects.controller.ts"
       - "apps/api/src/ai-chat.controller.ts"
       - "apps/web/src/activity-lifecycle.ts"
@@ -144,6 +148,8 @@ jobs:
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER ROLE asalab_app WITH LOGIN PASSWORD 'classroom-owner-ci-isolated-test'"
           role=$(psql "$APP_TEST_DATABASE_URL" -Atqc "SELECT current_user || ':' || rolsuper || ':' || rolbypassrls FROM pg_roles WHERE rolname=current_user")
           test "$role" = "asalab_app:false:false"
+      - name: Concurrent personal rating, rollback and restricted-role checks
+        run: pnpm exec vitest run tests/student-progress/personal-rating.pg.spec.ts tests/student-progress/personal-rating.embedded.spec.ts
       - name: Teacher settings and learner permissions on the real API
         if: ${{ !cancelled() && steps.migrated.outcome == 'success' }}
         env:

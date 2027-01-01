@@ -84,7 +84,7 @@ function summary(
     asOf: '2026-11-12T12:00:00Z',
     availability: 'available',
     metrics: {
-      everPublishedWorks: { availability: 'available', value: 0 },
+      everPublishedWorks: { availability: 'available', value: 1 },
       currentLikes: { availability: 'available', value: 84 },
       createdCopies: { availability: 'available', value: 17 },
       activePublicWorks: { availability: 'available', value: 0 },
@@ -222,6 +222,22 @@ describe('Shared shell and page reads', () => {
       (node) => node.textContent,
     );
 
+  it('shows no metrics before the first publication even with class scores and other counters', async () => {
+    const data = summary([group('Класс', 100, 1)]);
+    vi.spyOn(apiCall, 'call').mockResolvedValue(
+      success({
+        ...data,
+        metrics: { ...data.metrics, everPublishedWorks: { availability: 'available', value: 0 } },
+      }),
+    );
+    await renderConsumers();
+    expect(host.querySelector('.portal-sidebar-metric-slot')?.getAttribute('data-state')).toBe(
+      'empty',
+    );
+    expect(host.querySelector('.portal-sidebar-metrics')).toBeNull();
+    expect(host.querySelector('[data-testid="own-progress-score"]')?.textContent).toBe('100');
+  });
+
   it.each([account, seat])(
     'shares one initial summary for independent $kind consumers',
     async (actor) => {
@@ -230,7 +246,7 @@ describe('Shared shell and page reads', () => {
       const read = vi.spyOn(apiCall, 'call').mockReturnValue(pending.promise);
       await renderConsumers({ actor });
       expect(read).toHaveBeenCalledTimes(1);
-      expect(allLikeValues()).toEqual(['…', '…']);
+      expect(allLikeValues()).toEqual([]);
       await act(async () => pending.resolve(success(summary([], actor))));
       expect(allLikeValues()).toEqual(['84', '84']);
       expect(api.accountAvatar).toHaveBeenCalledTimes(actor.kind === 'account' ? 1 : 0);
@@ -717,7 +733,7 @@ describe('Shared shell and page reads', () => {
     const pending = deferred<ApiResult<PersonalProgressSummaryV1>>();
     const read = vi.spyOn(apiCall, 'call').mockResolvedValue(success(unavailable));
     await renderConsumers();
-    expect(allLikeValues()).toEqual(['—', '—']);
+    expect(allLikeValues()).toEqual([]);
     const retryButtons = [...host.querySelectorAll<HTMLButtonElement>('button')].filter(
       (button) => button.textContent === 'Повторить загрузку прогресса',
     );
@@ -725,11 +741,9 @@ describe('Shared shell and page reads', () => {
     read.mockReturnValue(pending.promise);
     await act(async () => retryButtons.forEach((button) => button.click()));
     expect(read).toHaveBeenCalledTimes(2);
-    expect(allLikeValues()).toEqual(['…', '…']);
+    expect(allLikeValues()).toEqual([]);
     expect(host.textContent).not.toContain('Сейчас не удалось получить подтверждённые показатели');
-    expect(
-      host.querySelector<HTMLButtonElement>('.portal-sidebar-metric-details button')?.disabled,
-    ).toBe(true);
+    expect(host.querySelector('.portal-sidebar-metric-details button')).toBeNull();
     await act(async () => currentProgress.summary.reload());
     expect(read).toHaveBeenCalledTimes(2);
     await act(async () => pending.resolve(success(summary())));
@@ -776,7 +790,7 @@ describe('Shared shell and page reads', () => {
     expect(oldSignal.aborted).toBe(true);
     expect(read).toHaveBeenCalledTimes(2);
     await act(async () => old.resolve(success(summary([group('OLD MUTATION')]))));
-    expect(allLikeValues()).toEqual(['…', '…']);
+    expect(allLikeValues()).toEqual([]);
     expect(host.textContent).not.toContain('OLD MUTATION');
     await act(async () => fresh.resolve(success(summary())));
     expect(allLikeValues()).toEqual(['84', '84']);
@@ -871,7 +885,7 @@ describe('Own progress presentation', () => {
     expect(
       host.querySelector('[data-testid="progress-everPublishedWorks"] .portal-sidebar-metric-value')
         ?.textContent,
-    ).toBe('0');
+    ).toBe('1');
     expect(
       host.querySelector('[data-testid="progress-createdCopies"]')?.getAttribute('title'),
     ).toBe('Добавили к себе');
@@ -886,7 +900,7 @@ describe('Own progress presentation', () => {
       'Вы, 101-е место, рейтинг 99,99',
     );
     expect(host.textContent).not.toMatch(/из \d|\/100|99\+|1\s?240/);
-    expect(host.textContent).toContain('Общий личный рейтинг пока не рассчитывается');
+    expect(host.textContent).not.toContain('Общий личный рейтинг пока не рассчитывается');
     expect(host.querySelector('a[href="/#/learning"]')?.textContent).toContain('Все группы');
     await render(account, 'learning');
     expect(host.querySelectorAll('[data-testid="own-progress-group"]')).toHaveLength(3);
@@ -937,7 +951,7 @@ describe('Own progress presentation', () => {
     expect(
       host.querySelector('[data-testid="progress-everPublishedWorks"] .portal-sidebar-metric-value')
         ?.textContent,
-    ).toBe('0');
+    ).toBe('1');
     expect(host.textContent).toContain('Часть прогресса сейчас недоступна');
     await render(account, 'learning');
     expect(
@@ -965,15 +979,15 @@ describe('Own progress presentation', () => {
       expect(
         host.querySelector(
           '[data-testid="progress-everPublishedWorks"] .portal-sidebar-metric-value',
-        )?.textContent,
-      ).toBe('—');
+        ),
+      ).toBeNull();
       expect(host.textContent).toContain('Сейчас не удалось получить подтверждённые показатели');
       await click('Повторить загрузку прогресса');
       expect(
         host.querySelector(
           '[data-testid="progress-everPublishedWorks"] .portal-sidebar-metric-value',
         )?.textContent,
-      ).toBe('0');
+      ).toBe('1');
     },
   );
 

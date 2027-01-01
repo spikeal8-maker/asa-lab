@@ -787,6 +787,32 @@ describe('bounded recovery waves and explicit replay contracts', () => {
     expect(attempts.get('/api/auth/refresh')).toBe(1);
   });
 
+  it.each([
+    ['{}', true],
+    ['{"cursor":"old-session"}', false],
+    ['{"delta":500}', false],
+  ] as const)('limits personal rating refresh to the first page %s', async (body, replay) => {
+    const denied = new Response(null, { status: 401 });
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(denied)
+      .mockResolvedValueOnce(Response.json({ refreshed: true }))
+      .mockResolvedValueOnce(Response.json({ value: 20 }));
+    vi.stubGlobal('fetch', request);
+    const path = '/api/progress/rating';
+    const response = await fetchWithSessionRefresh(path, {
+      method: 'POST',
+      retryAfterRefresh: 'idempotent',
+      body,
+    });
+    expect(response.ok).toBe(replay);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      path,
+      '/api/auth/refresh',
+      ...(replay ? [path] : []),
+    ]);
+  });
+
   it('never replays an opted-in write across a pending scope boundary', async () => {
     let finish!: (value: Response) => void;
     const denied = new Response(null, { status: 401 });
