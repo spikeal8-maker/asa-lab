@@ -3,6 +3,10 @@ import { PGlite } from '@electric-sql/pglite';
 import { expect, it } from 'vitest';
 import type pg from 'pg';
 import { applyPlan, planMigrations } from '../../tools/migrate.mjs';
+import {
+  createEmptyThreeDDocument,
+  createThreeDNode,
+} from '../../contexts/three-d/domain/document';
 import { seedTeacher } from '../portal/helpers';
 
 it('gates immutable course versions, complaints and editorial decisions on the app role', async () => {
@@ -240,18 +244,49 @@ it('gates immutable course versions, complaints and editorial decisions on the a
       .soft(await read(admin.id, 'detail'))
       .toMatchObject({ revision: 16, reports: [{ reason: 'Уточнение к схеме' }] });
     expect.soft(await act(admin.id, 'dismiss', 15)).toEqual({ error: 'conflict' });
-    const post = { kind: 'article', title: 'Электроника', body: 'Длинная пластина' };
+    const post = { kind: 'article', title: 'Электроника', body: 'Длинная пластина\n[[lamp]]' };
+    const settings = (actor: string, search = '') =>
+      scalar("knowledge_desk($1,'settings',NULL,'all',$2,0)", [actor, search]);
+    const setThreshold = (actor: string, threshold: unknown) =>
+      scalar("knowledge_command($1,'threshold',NULL,NULL,$2)", [
+        actor,
+        JSON.stringify({ threshold }),
+      ]);
+    expect(await settings(reader.id)).toBeNull();
+    expect(await setThreshold(reader.id, 0)).toBeNull();
+    expect(await settings(admin.id, 'reader')).toMatchObject({
+      articleThreshold: 10,
+      editors: [],
+      candidates: [{ id: reader.account, name: 'Педагог reader' }],
+    });
+    expect(await settings(admin.id, author.account)).toMatchObject({
+      candidates: [{ id: author.account }],
+    });
+    expect(await read(admin.id, 'mine')).toMatchObject({
+      admin: true,
+      canNews: true,
+      canPublishArticle: true,
+    });
+    for (const invalid of [-1, 0.5, 1000001, '1'])
+      expect(await setThreshold(admin.id, invalid)).toEqual({ error: 'invalid' });
+    expect(await act(author.id, 'appoint', 0, author.account)).toBeNull();
+    expect(await act(author.id, 'create', 0, course, { ...post, cover: randomUUID() })).toEqual({
+      error: 'invalid',
+    });
     expect(await act(author.id, 'create', 0, course, { ...post, kind: 'news' })).toBeNull();
     const own = ((await act(author.id, 'create', 0, course, post)) as { id: string }).id;
     expect(await read(admin.id, 'detail', own)).toBeNull();
     expect(await read(reader.id, 'own', own)).toBeNull();
     expect(await read(author.id, 'own', own)).toMatchObject({ body: post.body });
     expect(await act(reader.id, 'publish', 1, own)).toBeNull();
-    await act(author.id, 'publish', 1, own);
+    expect(await act(author.id, 'publish', 1, own)).toEqual({ error: 'rating' });
+    expect(await read(reader.id, 'item', own)).toBeNull();
+    expect(await setThreshold(admin.id, 0)).toMatchObject({ articleThreshold: 0 });
+    expect(await act(author.id, 'publish', 1, own)).toMatchObject({ revision: 2 });
     expect(await read(reader.id, 'item', own)).toMatchObject(post);
     expect(await read(author.id, 'mine', own)).toMatchObject({ items: [{ id: own }] });
     expect(await read(reader.id, 'mine', own)).toMatchObject({ items: [] });
-    expect(await read(reader.id, 'feed')).toMatchObject({ items: [{ id: own }] });
+    expect(await read(reader.id, 'feed')).toMatchObject({ items: [{ id: own, circuit: true }] });
     await act(author.id, 'edit', 2, own, { ...post, title: 'Исправленная статья' });
     expect(await read(reader.id, 'item', own)).toMatchObject({ title: 'Исправленная статья' });
     await act(author.id, 'withdraw', 3, own);
@@ -263,12 +298,20 @@ it('gates immutable course versions, complaints and editorial decisions on the a
     const { id } = (await act(admin.id, 'create', 0, course, post)) as { id: string };
     expect(await read(reader.id, 'item', id)).toBeNull();
     await act(admin.id, 'publish', 1, id);
+    const published = (await read(reader.id, 'item', id)) as { date: string };
     await act(admin.id, 'feature', 2, id);
-    expect(await read(reader.id, 'item', id)).toMatchObject({ ...post, featured: true });
+    expect(await read(reader.id, 'item', id)).toMatchObject({
+      ...post,
+      featured: true,
+      date: published.date,
+    });
+    expect(await read(reader.id, 'feed')).toMatchObject({
+      items: [{ id, date: published.date, orderDate: expect.any(String) }],
+    });
     expect(JSON.stringify(await read(reader.id, 'feed'))).not.toContain('authorId');
     await act(admin.id, 'remove', 3, id);
     expect(await read(reader.id, 'item', id)).toBeNull();
-    expect(await read(reader.id, 'feed')).toEqual({ items: [], canWrite: false });
+    expect(await read(reader.id, 'feed')).toEqual({ items: [], canWrite: true, canNews: false });
     await act(admin.id, 'restore', 4, id);
     expect(await read(reader.id, 'item', id)).toBeNull();
     const news = (
@@ -282,8 +325,103 @@ it('gates immutable course versions, complaints and editorial decisions on the a
       [reader.account],
     );
     await db.exec('SET ROLE asalab_app');
-    expect(await read(reader.id, 'mine')).toMatchObject({ canWrite: false });
+    // No teacher privilege is required for a personal draft. News remains a distinct assignment.
+    expect(await setThreshold(admin.id, 10)).toMatchObject({ articleThreshold: 10 });
+    expect(await read(reader.id, 'mine')).toMatchObject({
+      canWrite: true,
+      canNews: false,
+      canPublishArticle: false,
+      rating: 0,
+      articleThreshold: 10,
+      admin: false,
+    });
+    const draft = ((await act(reader.id, 'create', 0, course, post)) as { id: string }).id;
+    expect(await act(reader.id, 'publish', 1, draft)).toEqual({ error: 'rating' });
+    expect(await act(admin.id, 'appoint', 0, reader.account)).toMatchObject({
+      editors: [{ id: reader.account }],
+    });
+    expect(await read(reader.id, 'feed')).toMatchObject({ canNews: true });
+    expect(await read(reader.id, 'desk')).toBeNull();
+    expect(await act(reader.id, 'publish', 1, draft)).toEqual({ error: 'rating' });
+    expect(await act(reader.id, 'edit', 2, news, post)).toBeNull();
+    const update = { ...post, kind: 'news' };
+    const assigned = ((await act(reader.id, 'create', 0, course, update)) as { id: string }).id;
+    expect(await act(reader.id, 'publish', 1, assigned)).toMatchObject({ revision: 2 });
+    expect(
+      await act(admin.id, 'edit', 2, assigned, { ...update, title: 'Точная новость' }),
+    ).toMatchObject({ revision: 3 });
+    expect(await read(author.id, 'item', assigned)).toMatchObject({
+      title: 'Точная новость',
+      kind: 'news',
+    });
+    expect(await act(admin.id, 'revoke', 0, reader.account)).toMatchObject({ editors: [] });
+    expect(await read(reader.id, 'feed')).toMatchObject({ canNews: false });
+    expect(await act(reader.id, 'create', 0, course, update)).toBeNull();
+    expect(await act(reader.id, 'edit', 3, assigned, post)).toBeNull();
+    expect(await act(reader.id, 'withdraw', 3, assigned)).toMatchObject({ revision: 4 });
+    expect(await act(reader.id, 'publish', 4, assigned)).toBeNull();
+
+    // Active evidence at the exact threshold unlocks publication. A stale balance
+    // must not allow a public edit after the project is moved to trash.
+    const project = randomUUID();
+    await db.exec('RESET ROLE');
+    await db.transaction(async (tx) => {
+      await tx.query("SELECT set_config('app.tenant_id',$1,true)", [reader.tenant]);
+      await tx.query(
+        "INSERT INTO projects(id,tenant_id,project_scope,module_key,title,owner_principal_id,license) VALUES($1,$2,'personal','three-d','Модель',$3,'reserved')",
+        [project, reader.tenant, reader.id],
+      );
+      await tx.query("SELECT record_project_writer_evidence($1,$2,'native',NULL)", [
+        reader.id,
+        project,
+      ]);
+      await tx.query(
+        'INSERT INTO project_drafts(project_id,tenant_id,document_json,updated_by_principal_id,revision) VALUES($1,$2,$3,$4,2)',
+        [
+          project,
+          reader.tenant,
+          JSON.stringify({
+            ...createEmptyThreeDDocument(),
+            nodes: [createThreeDNode('box', randomUUID())],
+          }),
+          reader.id,
+        ],
+      );
+    });
+    await db.exec('SET ROLE asalab_app');
+    expect(await act(reader.id, 'publish', 1, draft)).toMatchObject({ revision: 2 });
+    expect(await read(reader.id, 'mine')).toMatchObject({ canPublishArticle: true, rating: 10 });
+    expect(await read(reader.id, 'feed')).not.toHaveProperty('rating');
+    await db.exec('RESET ROLE');
+    await db.query("UPDATE projects SET status='trashed' WHERE id=$1", [project]);
+    await db.exec('SET ROLE asalab_app');
+    expect(await act(reader.id, 'edit', 2, draft, { ...post, title: 'Не публиковать' })).toEqual({
+      error: 'rating',
+    });
+    expect(await read(author.id, 'item', draft)).toMatchObject({ title: post.title });
+    expect(await act(reader.id, 'withdraw', 2, draft)).toMatchObject({ revision: 3 });
+    expect(await act(reader.id, 'edit', 3, draft, post)).toMatchObject({ revision: 4 });
+    expect(await act(reader.id, 'publish', 4, draft)).toEqual({ error: 'rating' });
+    // A suspended account is not an eligible writer or a candidate for a new grant.
+    await db.exec('RESET ROLE');
+    await db.query("UPDATE accounts SET status='suspended' WHERE id=$1", [reader.account]);
+    expect(
+      await scalar(
+        "(SELECT count(*)::integer FROM administrative_audit_events WHERE action IN ('knowledge.threshold','knowledge.appoint','knowledge.revoke'))",
+        [],
+      ),
+    ).toBe(4);
+    await db.exec('SET ROLE asalab_app');
+    expect(await act(admin.id, 'appoint', 0, reader.account)).toEqual({ error: 'invalid' });
+    expect(await settings(admin.id, reader.account)).toMatchObject({ candidates: [] });
+    expect(await read(reader.id, 'feed')).toMatchObject({ canWrite: false, canNews: false });
     expect(await act(reader.id, 'create', 0, course, post)).toBeNull();
+    await expect(db.query('SELECT * FROM knowledge_policy')).rejects.toMatchObject({
+      code: '42501',
+    });
+    await expect(db.query('SELECT * FROM knowledge_news_editors')).rejects.toMatchObject({
+      code: '42501',
+    });
     await expect(db.query('SELECT * FROM knowledge_reports')).rejects.toMatchObject({
       code: '42501',
     });

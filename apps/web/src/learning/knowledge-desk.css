@@ -46,8 +46,7 @@
 }
 .kd-bar button:hover,
 .kd-lamp button:hover,
-.kd-list button:hover,
-.kd-tile:hover {
+.kd-list button:hover {
   border-color: #217597;
   background: #eef8fc;
   color: #14344e;
@@ -128,7 +127,7 @@
 .kd-list li > button {
   cursor: pointer;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(9rem, 25%) auto;
+  grid-template-columns: 6rem minmax(0, 1fr) minmax(8rem, 22%) auto;
   gap: 1rem;
   align-items: center;
   text-align: left;
@@ -142,13 +141,15 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.kd-list li > button > span {
+.kd-list li > button > .kd-art {
+  border-radius: 0.5rem;
+}
+.kd-list li > button > span:not(.kd-art) {
   display: grid;
   gap: 0.35rem;
   min-width: 0;
 }
-.kd-list li > button > span:last-child,
-.kd-tile > span:last-child {
+.kd-list li > button > span:last-child {
   font-weight: 600;
   color: #075e93;
 }
@@ -187,29 +188,33 @@
 .kd-feed:empty {
   display: none;
 }
-.kd-tile {
-  background: white;
-  border: 1px solid #d5e3eb;
-  border-radius: 1rem;
-  color: #14344e;
-  display: flex;
-  flex-direction: column;
-  gap: 0.7rem;
-  padding: 1.25rem;
-  text-decoration: none;
-}
-.kd-tile h2,
 .kd-note h2 {
   font-size: 1.23rem;
   line-height: 1.32;
   margin: 0.1rem 0;
 }
-.kd-tile p {
-  margin: 0 0 0.45rem;
-  line-height: 1.5;
+.kd-article > .kd-art,
+.kd-lead {
+  border-radius: 1rem;
+  overflow: hidden;
+  margin: 1.4rem auto;
 }
-.kd-tile > span:last-child {
-  margin-top: auto;
+.kd-lead {
+  max-width: 49rem;
+}
+.kd-person {
+  justify-content: space-between;
+  border-bottom: 1px solid #d5e3eb;
+  padding-bottom: 0.6rem;
+}
+.kd-settings {
+  max-width: 46rem;
+}
+.kd-settings h3 {
+  margin: 1.8rem 0 0.45rem;
+}
+.kd-settings .kd-bar input[type='number'] {
+  flex: 0 1 8rem;
 }
 .kd-article,
 .kd-story {
@@ -297,8 +302,15 @@
 }
 @media (max-width: 680px) {
   .kd-list li > button {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 4.5rem minmax(0, 1fr);
     gap: 0.45rem;
+  }
+  .kd-list li > button .kd-art {
+    align-self: start;
+    grid-row: span 3;
+  }
+  .kd-list li > button > span:not(.kd-art) {
+    grid-column: 2;
   }
   .kd-bar button {
     padding: 0.5rem 0.7rem;

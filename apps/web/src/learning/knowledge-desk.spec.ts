@@ -45,7 +45,22 @@ it('has a direct admin route, protects locked work and does not approve withdraw
     available({ kind: 'course', withdrawn: true, state: 'draft', isAuthor: true } as Entry),
   ).not.toContain('publish');
 });
-it('previews and saves the real electronics story without publishing it', async () => {
+async function startArticle() {
+  await click('Новая статья');
+  expect(host.textContent).not.toContain('Вставить статью о схемах');
+  const input = host.querySelector<HTMLInputElement>('.ke-intro input')!;
+  const body = host.querySelector<HTMLElement>('.kc-text')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      electronicsStory.title,
+    );
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    body.textContent = 'История электроники';
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+it('edits, previews and saves the existing electronics story without duplicating it', async () => {
   configureProductionLibrary(
     JSON.parse(
       readFileSync('apps/web/public/assets/electronics/component-database/catalog.json', 'utf8'),
@@ -54,13 +69,36 @@ it('previews and saves the real electronics story without publishing it', async 
   await import('./knowledge-circuit');
   const api = vi
     .spyOn(transport, 'call')
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: {
+        items: [
+          {
+            ...electronicsStory,
+            id: 'existing',
+            revision: 4,
+            date: '2026-01-01',
+            isAuthor: true,
+            state: 'draft',
+          },
+        ],
+      },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { body: electronicsStory.body, revision: 4, reports: [], history: [] },
+    })
+    .mockResolvedValueOnce({ ok: true, status: 200, data: { id: 'existing' } })
     .mockResolvedValue({ ok: true, status: 200, data: { items: [] } });
   await act(async () =>
     root.render(createElement(KnowledgePublications, { onAccessDenied: vi.fn() })),
   );
   expect(host.querySelector('details')).toBeNull();
-  await click('Новая статья');
-  await click('Вставить статью о схемах ASA Lab');
+  await act(async () => host.querySelector<HTMLButtonElement>('.kd-list button')!.click());
+  await click('Редактировать текст');
+  expect(host.textContent).not.toContain('Вставить статью о схемах');
   await click('Предпросмотр');
   expect(host.querySelectorAll('tbody .kd-symbol svg')).toHaveLength(11);
   const sources = Array.from(host.querySelectorAll('.kd-story a'), (a) => a.getAttribute('href'));
@@ -71,7 +109,7 @@ it('previews and saves the real electronics story without publishing it', async 
   await act(async () => {
     await vi.dynamicImportSettled();
   });
-  const symbols = Array.from(host.querySelectorAll('tbody tr'), (row) => [
+  const symbols = Array.from(host.querySelectorAll('.kd-story tbody tr'), (row) => [
     row.querySelector('.kd-symbol')?.textContent,
     row.querySelector('[data-symbol]')?.getAttribute('data-symbol'),
     row.querySelector('[data-part]')?.getAttribute('data-part'),
@@ -109,7 +147,7 @@ it('previews and saves the real electronics story without publishing it', async 
         ?.replace(',', '.'),
     );
   const before = current();
-  const select = host.querySelector('select')!;
+  const select = host.querySelector<HTMLSelectElement>('.kd-bench select')!;
   await act(async () => {
     select.value = '680';
     select.dispatchEvent(new Event('change', { bubbles: true }));
@@ -125,11 +163,16 @@ it('previews and saves the real electronics story without publishing it', async 
   expect(outline()).toHaveLength(1);
   expect(outline()[0]?.getAttribute('fill')).toBe('none');
   expect(host.textContent).toContain('Тока нет');
-  await click('Сохранить черновик');
+  await click('Сохранить изменения');
   const writes = api.mock.calls.filter(([, init]) => init?.method === 'POST');
   expect(writes).toHaveLength(1);
-  expect(writes[0]![0]).toBe('/api/knowledge-desk/create');
-  expect(JSON.parse(String(writes[0]![1]?.body))).toEqual(electronicsStory);
+  expect(writes[0]![0]).toBe('/api/knowledge-desk/edit');
+  expect(JSON.parse(String(writes[0]![1]?.body))).toEqual({
+    ...electronicsStory,
+    id: 'existing',
+    revision: 4,
+    cover: '',
+  });
 });
 it('renders markup as text and accepts no arbitrary media or script links', async () => {
   await act(async () =>
@@ -173,8 +216,7 @@ it('protects the draft on tab/route changes and keeps the text after losing auth
   await act(async () =>
     root.render(createElement(KnowledgePublications, { mine: true, onAccessDenied: denied })),
   );
-  await click('Новая статья');
-  await click('Вставить статью о схемах ASA Lab');
+  await startArticle();
   vi.spyOn(window, 'confirm').mockReturnValue(false);
   requestPortalNavigation(() => true, leave);
   expect(leave).not.toHaveBeenCalled();
@@ -322,8 +364,7 @@ it('keeps the admin draft when a change to school scope is cancelled', async () 
       }),
     ),
   );
-  await click('Новая статья');
-  await click('Вставить статью о схемах ASA Lab');
+  await startArticle();
   const picker = host.querySelector<HTMLSelectElement>('.admin-scope-select select')!;
   await act(async () => {
     picker.selectedIndex = 1;
@@ -331,7 +372,7 @@ it('keeps the admin draft when a change to school scope is cancelled', async () 
   });
   expect(confirm).toHaveBeenCalledOnce();
   expect(picker.selectedIndex).toBe(0);
-  expect(host.querySelector<HTMLInputElement>('.kd-form input')?.value).toBe(
+  expect(host.querySelector<HTMLInputElement>('.ke-intro input')?.value).toBe(
     electronicsStory.title,
   );
 });

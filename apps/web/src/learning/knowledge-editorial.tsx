@@ -1,5 +1,8 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { CircuitSymbol } from '../electronics/circuit-symbols';
+import { StoryMedia, StoryText } from './knowledge-composer-reader';
+import { parseStoryMedia } from './knowledge-composer-text';
+import { KnowledgeCover } from './KnowledgeCover';
 import { PortalLink } from '../components/PortalLink';
 import {
   command,
@@ -7,7 +10,6 @@ import {
   decisions,
   desk,
   kinds,
-  type Card,
   type Notice,
   type Post,
 } from './knowledge-desk';
@@ -89,11 +91,10 @@ function cell(value: string) {
       {value}
     </span>
   ) : (
-    value
+    <StoryText text={value} />
   );
 }
-// Only literal text, fixed native symbols, headings, tables and HTTPS references.
-// No HTML, arbitrary embeds, styles or remote images.
+// Resolve only internal media IDs. Literal HTML is never inserted into this page.
 export function ArticleBody({ body }: { body: string }) {
   const lines = body.split(/\r?\n/);
   const blocks = [];
@@ -103,12 +104,47 @@ export function ArticleBody({ body }: { body: string }) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.trim();
     if (!line) continue;
-    const link = /^\[([^\]]{1,160})\]\((https:\/\/[^\s()]+)\)$/.exec(line);
-    if (line === '[[lamp]]' && !hasCircuit) {
+    const media = parseStoryMedia(line);
+    if (media) blocks.push(<StoryMedia key={i} {...media} />);
+    else if (line === '[[lamp]]' && !hasCircuit) {
       hasCircuit = true;
       blocks.push(<Lamp key={i} />);
-    } else if (line.startsWith('## ')) blocks.push(<h2 key={i}>{line.slice(3)}</h2>);
-    else if (line.startsWith('|') && line.endsWith('|')) {
+    } else if (line.startsWith('## '))
+      blocks.push(
+        <h2 key={i}>
+          <StoryText text={line.slice(3)} />
+        </h2>,
+      );
+    else if (line.startsWith('### '))
+      blocks.push(
+        <h3 key={i}>
+          <StoryText text={line.slice(4)} />
+        </h3>,
+      );
+    else if (line.startsWith('> '))
+      blocks.push(
+        <blockquote key={i}>
+          <StoryText text={line.slice(2)} />
+        </blockquote>,
+      );
+    else if (line === '---') blocks.push(<hr key={i} />);
+    else if (/^(?:-|\d{1,4}\.) /.test(line)) {
+      const ordered = !line.startsWith('-');
+      const List = ordered ? 'ol' : 'ul';
+      const pattern = ordered ? /^\d{1,4}\. / : /^- /;
+      const start = i;
+      const rows = [];
+      do {
+        rows.push(
+          <li key={i}>
+            <StoryText text={lines[i]!.trim().replace(pattern, '')} />
+          </li>,
+        );
+        i++;
+      } while (pattern.test(lines[i]?.trim() ?? ''));
+      i--;
+      blocks.push(<List key={start}>{rows}</List>);
+    } else if (line.startsWith('|') && line.endsWith('|')) {
       const table = [line];
       while (lines[i + 1]?.trim().startsWith('|') && lines[i + 1]?.trim().endsWith('|'))
         table.push(lines[++i]!.trim());
@@ -135,7 +171,7 @@ export function ArticleBody({ body }: { body: string }) {
               <tr>
                 {rows[0]!.map((col, j) => (
                   <th key={j} scope="col">
-                    {col}
+                    <StoryText text={col} />
                   </th>
                 ))}
               </tr>
@@ -155,7 +191,7 @@ export function ArticleBody({ body }: { body: string }) {
                             <CircuitArtwork code={designator.exec(row[0]!)![1]!} />
                           </Suspense>
                         )}
-                        {v}
+                        <StoryText text={v} />
                       </td>
                     ),
                   )}
@@ -168,13 +204,7 @@ export function ArticleBody({ body }: { body: string }) {
     } else
       blocks.push(
         <p key={i}>
-          {link ? (
-            <a href={link[2]} target="_blank" rel="noopener noreferrer">
-              {link[1]} ↗
-            </a>
-          ) : (
-            line
-          )}
+          <StoryText text={line} />
         </p>,
       );
   }
@@ -241,6 +271,30 @@ export function Report({ id }: { id: string }) {
   );
 }
 
+export function StoryHeader({
+  post,
+}: {
+  post: Pick<Post, 'title' | 'summary' | 'kind' | 'authorName' | 'date' | 'cover'> & {
+    body: string;
+  };
+}) {
+  const hasInlineCover =
+    post.cover && post.body.split('\n').some((line) => parseStoryMedia(line)?.id === post.cover);
+  return (
+    <>
+      <p className="kd-meta">
+        {kinds[post.kind]} · {post.authorName} ·{' '}
+        <time dateTime={post.date}>{dateLabel(post.date)}</time>
+      </p>
+      <h1>{post.title}</h1>
+      {post.summary && <p className="kd-intro">{post.summary}</p>}
+      {post.cover && !hasInlineCover && (
+        <KnowledgeCover kind={post.kind} cover={post.cover} large />
+      )}
+    </>
+  );
+}
+
 export function PostPage({ id, onBack }: { id: string; onBack: () => void }) {
   const [post, setPost] = useState<Post>(),
     [error, setError] = useState('');
@@ -265,11 +319,7 @@ export function PostPage({ id, onBack }: { id: string; onBack: () => void }) {
         <p role="alert">{error}</p>
       ) : post ? (
         <article className="kd-article">
-          <p className="kd-meta">
-            {kinds[post.kind]} · {post.authorName} · {dateLabel(post.date)}
-          </p>
-          <h1>{post.title}</h1>
-          {post.summary && <p className="kd-intro">{post.summary}</p>}
+          <StoryHeader post={post} />
           <ArticleBody body={post.body} />
           <Report id={id} />
         </article>
@@ -279,86 +329,46 @@ export function PostPage({ id, onBack }: { id: string; onBack: () => void }) {
     </main>
   );
 }
-export type Shelf = 'all' | 'course' | 'article' | 'news' | 'messages';
-export function Editorial({
-  filter,
-  onOpen,
-  onManage,
-}: {
-  filter: Exclude<Shelf, 'course'>;
-  onOpen: (id: string) => void;
-  onManage: (id: string) => void;
-}) {
-  const [skip, setSkip] = useState(0),
-    [data, setData] = useState<(Notice | Card)[]>(),
+export function Notifications({ onManage }: { onManage: (id: string) => void }) {
+  const [skip, setSkip] = useState(0);
+  const [data, setData] = useState<Notice[]>(),
     [error, setError] = useState('');
   useEffect(() => {
     let active = true;
     setData(undefined);
     setError('');
-    void desk<{ items: (Notice | Card)[] }>(filter === 'messages' ? 'messages' : 'feed', {
-      filter,
-      skip: String(skip),
-    }).then((r) => {
-      if (active) {
-        if (r.ok) setData(r.data.items);
-        else setError(r.error.message);
-      }
+    void desk<{ items: Notice[] }>('messages', { skip: String(skip) }).then((r) => {
+      if (!active) return;
+      if (r.ok) setData(r.data.items);
+      else setError(r.error.message);
     });
     return () => {
       active = false;
     };
-  }, [filter, skip]);
+  }, [skip]);
   if (error) return <p role="alert">{error}</p>;
-  if (!data) return <p role="status">Загружаем материалы…</p>;
-  if (!data.length && skip === 0)
-    return filter === 'all' ? null : (
-      <p>
-        {filter === 'messages' ? 'Решений по вашим публикациям пока нет.' : 'Публикаций пока нет.'}
-      </p>
-    );
-  const limit = filter === 'all' ? 3 : 20;
+  if (!data) return <p role="status">Загружаем уведомления…</p>;
   return (
-    <section className="kd-feed">
-      {data.slice(0, limit).map((item, i) =>
-        'action' in item ? (
-          <div key={i} className="kd-note">
-            <span className="kd-meta">
-              {dateLabel(item.date)} · {decisions[item.action]}
-            </span>
-            <h2>{item.title}</h2>
-            <p>{item.reason}</p>
-            <div className="kd-bar">
-              <button type="button" onClick={() => onManage(item.id)}>
-                К публикации
-              </button>
-            </div>
-          </div>
-        ) : (
-          <PortalLink
-            className="kd-tile"
-            key={item.id}
-            href={'/#/knowledge/post-' + item.id}
-            onNavigate={() => onOpen('post-' + item.id)}
-          >
-            <span className="kd-meta">
-              {item.featured ? 'Рекомендуем · ' : ''}
-              {kinds[item.kind]} · {dateLabel(item.date)}
-            </span>
-            <h2>{item.title}</h2>
-            <p>{item.summary}</p>
-            <span>{item.authorName} →</span>
-          </PortalLink>
-        ),
-      )}
-      {(skip > 0 || data.length > limit) && (
-        <div className="kd-bar">
-          {skip > 0 && <button onClick={() => setSkip(skip - limit)}>Назад</button>}
-          {data.length > limit && (
-            <button onClick={() => setSkip(skip + limit)}>
-              {filter === 'all' ? 'Ещё статьи и новости' : 'Дальше'}
+    <section aria-label="Уведомления" className="kd-feed">
+      {!data.length && <p>Решений по вашим публикациям пока нет.</p>}
+      {data.slice(0, 20).map((item, i) => (
+        <div key={i} className="kd-note">
+          <span className="kd-meta">
+            {dateLabel(item.date)} · {decisions[item.action]}
+          </span>
+          <h2>{item.title}</h2>
+          <p>{item.reason}</p>
+          <div className="kd-bar">
+            <button type="button" onClick={() => onManage(item.id)}>
+              К публикации
             </button>
-          )}
+          </div>
+        </div>
+      ))}
+      {(skip > 0 || data.length > 20) && (
+        <div className="kd-bar">
+          {skip > 0 && <button onClick={() => setSkip(skip - 20)}>Назад</button>}
+          {data.length > 20 && <button onClick={() => setSkip(skip + 20)}>Дальше</button>}
         </div>
       )}
     </section>

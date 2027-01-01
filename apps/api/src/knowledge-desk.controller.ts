@@ -9,8 +9,10 @@ import {
   Post,
   Query,
   Req,
+  Res,
 } from '@nestjs/common';
-import type { FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import { readKnowledgeMedia, uploadKnowledgeMedia } from './knowledge-media.js';
 import type pg from 'pg';
 import type { ActiveContextUseCase } from '@asa-lab/identity';
 import { TOKENS, SESSION_COOKIE } from './tokens.js';
@@ -20,7 +22,7 @@ import { publicationError } from './public-projects.errors.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function invalid(): never {
-  throw publicationError('validation_error', 'Проверьте поля публикации и причину решения.', 400);
+  throw publicationError('validation_error', 'Проверьте данные публикации.', 400);
 }
 function forbidden(): never {
   throw publicationError('forbidden', 'Действие недоступно.', 403);
@@ -58,8 +60,30 @@ export class KnowledgeDeskController {
         'Публикация или жалобы изменились. Обновите список и проверьте материал снова.',
         409,
       );
+    if (data.error === 'rating')
+      throw publicationError(
+        'rating',
+        'Для публикации статьи пока не хватает баллов. Ранее сохранённая версия не изменилась.',
+        422,
+      );
     if (data.error) invalid();
     return data;
+  }
+  @Post('media/:kind')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async upload(@Req() req: FastifyRequest, @Param('kind') kind: string) {
+    if (kind !== 'image' && kind !== 'html' && kind !== 'video') invalid();
+    const actor = await this.actor(req, true, true);
+    if (!this.pool) throw publicationError('database_unavailable', 'База данных недоступна.', 503);
+    return uploadKnowledgeMedia(this.pool, actor, kind, req);
+  }
+  @Get('media/:id')
+  async media(@Req() req: FastifyRequest, @Param('id') id: string, @Res() res: FastifyReply) {
+    if (!uuid.test(id)) invalid();
+    const actor = await this.actor(req, false, false);
+    if (!this.pool) throw publicationError('database_unavailable', 'База данных недоступна.', 503);
+    return readKnowledgeMedia(this.pool, actor, id, req, res);
   }
   @Get(':mode')
   @Header('Cache-Control', 'private, no-store')
@@ -68,7 +92,11 @@ export class KnowledgeDeskController {
     @Param('mode') mode: string,
     @Query() q: Record<string, string>,
   ) {
-    if (!['desk', 'detail', 'mine', 'own', 'status', 'item', 'feed', 'messages'].includes(mode))
+    if (
+      !['desk', 'detail', 'mine', 'own', 'status', 'item', 'feed', 'messages', 'settings'].includes(
+        mode,
+      )
+    )
       invalid();
     if (['detail', 'own', 'status', 'item'].includes(mode) && !q.id) invalid();
     if (q.id !== undefined && (typeof q.id !== 'string' || !uuid.test(q.id))) invalid();
@@ -81,7 +109,11 @@ export class KnowledgeDeskController {
       (q.filter?.length ?? 0) > 20
     )
       invalid();
-    const actor = await this.actor(req, ['desk', 'detail', 'mine', 'own'].includes(mode), false);
+    const actor = await this.actor(
+      req,
+      ['desk', 'detail', 'mine', 'own', 'settings'].includes(mode),
+      false,
+    );
     return this.query(
       'SELECT public.knowledge_desk($1,$2,$3,$4,$5,$6) AS result',
       [actor, mode, q.id ?? null, q.filter ?? 'all', q.search?.trim() ?? '', Number(q.skip ?? 0)],
@@ -114,11 +146,41 @@ export class KnowledgeDeskController {
         'unfeature',
         'report',
         'dismiss',
+        'threshold',
+        'appoint',
+        'revoke',
       ].includes(action)
     )
       invalid();
     if (!data || typeof data !== 'object' || Array.isArray(data)) invalid();
-    const fields = ['id', 'title', 'summary', 'body', 'reason', 'kind'];
+    if (['threshold', 'appoint', 'revoke'].includes(action)) {
+      if (Object.keys(data).length !== 1) invalid();
+      if (action === 'threshold') {
+        if (
+          typeof data.threshold !== 'number' ||
+          !Number.isSafeInteger(data.threshold) ||
+          data.threshold < 0 ||
+          data.threshold > 1000000
+        )
+          invalid();
+      } else if (typeof data.id !== 'string' || !uuid.test(data.id)) invalid();
+      const actor = await this.actor(req, true, true);
+      return this.query('SELECT public.knowledge_command($1,$2,$3,$4,$5) AS result', [
+        actor,
+        action,
+        data.id ?? null,
+        null,
+        JSON.stringify(data),
+      ]);
+    }
+    const fields = ['id', 'title', 'summary', 'body', 'reason', 'kind', 'cover'];
+    if (
+      data.cover !== undefined &&
+      (!['create', 'describe', 'edit'].includes(action) ||
+        typeof data.cover !== 'string' ||
+        (data.cover !== '' && !uuid.test(data.cover)))
+    )
+      invalid();
     if (
       Object.entries(data).some(
         ([k, v]) =>

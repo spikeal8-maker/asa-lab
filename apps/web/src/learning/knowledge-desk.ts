@@ -12,6 +12,9 @@ export const states = {
 export type State = keyof typeof states;
 export type Kind = keyof typeof kinds;
 export interface Card {
+  cover?: string | null;
+  circuit?: boolean;
+  orderDate?: string;
   id: string;
   kind: Kind;
   title: string;
@@ -33,6 +36,7 @@ export interface Post extends Card {
   body: string;
 }
 export interface Draft {
+  cover?: string;
   kind: Kind;
   title: string;
   summary: string;
@@ -80,6 +84,7 @@ export interface Notice {
   date: string;
 }
 export interface Detail {
+  cover?: string | null;
   body: string | null;
   revision: number;
   history: (Notice & { actor: string; revision: number })[];
@@ -118,10 +123,31 @@ export function dateLabel(date: string) {
   });
 }
 export function desk<T>(
-  mode: 'mine' | 'own' | 'feed' | 'messages' | 'item' | 'desk' | 'status' | 'detail',
+  mode: 'mine' | 'own' | 'feed' | 'messages' | 'item' | 'desk' | 'status' | 'detail' | 'settings',
   params: Record<string, string> = {},
 ) {
   return call<T>('/api/knowledge-desk/' + mode + '?' + new URLSearchParams(params));
+}
+export interface Access {
+  canWrite: boolean;
+  canNews: boolean;
+  admin: boolean;
+  rating: number;
+  articleThreshold: number;
+  canPublishArticle: boolean;
+}
+export function knowledgeMediaUrl(id: string) {
+  return '/api/knowledge-desk/media/' + encodeURIComponent(id);
+}
+export async function uploadKnowledgeMedia(kind: 'image' | 'video' | 'html', file: File) {
+  const result = await call<{ id: string }>(knowledgeMediaUrl(kind), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/vnd.asa.knowledge-media' },
+    body: file,
+  });
+  if (!result.ok)
+    throw new Error(result.status === 413 ? 'Файл слишком большой.' : result.error.message);
+  return result.data.id;
 }
 export function command(action: Action | 'describe' | 'create' | 'edit' | 'report', body: object) {
   return call<{ id: string; revision?: number }>('/api/knowledge-desk/' + action, {
