@@ -2367,10 +2367,10 @@ for (const destination of ['home', 'learning'] as const)
     const originalDocument = await page.evaluateHandle(() => document);
     const publicationCount = page.getByTestId('profile-full-everPublishedWorks').locator('span');
     await expect(publicationCount).toHaveText('3');
-    await expect.poll(() => counts().avatar).toBe(1);
+    // Native load no longer waits for MAX. The lazy Home page can start its
+    // rating read after the header has already rendered the avatar and summary.
+    await expect.poll(counts).toMatchObject({ avatar: 1, summary: 1, rating: 1 });
     const initial = counts();
-    expect(initial.summary).toBe(1);
-    expect(initial.rating).toBe(1);
     await openAccountSettings(page);
     await panel(page, 'Материалы и классы').click();
     await expect(page.getByRole('button', { name: 'Подключить', exact: true })).toBeEnabled();
