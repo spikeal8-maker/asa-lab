@@ -458,6 +458,60 @@ describe('one early elapsed optical phase', () => {
     },
   );
 
+  it.each([
+    { paintTail: 6000, idle: 200026, defer: true },
+    { paintTail: 12000, idle: 200026, defer: false },
+    { paintTail: 6000, idle: undefined, defer: false },
+  ])(
+    'preserves a reserved 50 ms blink under load ($paintTail, $idle)',
+    ({ paintTail, idle, defer }) => {
+      const presenter = withDarkFrame();
+      const push = (
+        from: number,
+        to: number,
+        wall: number,
+        samples: ElectronicsLedTemporalSample[],
+      ) => {
+        const observation = accepted(from, to, samples);
+        presenter.accept(solved(observation), observation, wall);
+      };
+      const raf = (at: number, until?: number) => {
+        const frame = presenter.prepareFrame(at, until);
+        if (frame) expect(presenter.acknowledgeFrame(frame, at)).toBe(true);
+        return frame;
+      };
+      // Replay the 400–450 ms interval under 3x CPU throttling, relative to 300 ms.
+      push(0, 26000, 27000, [point(0, 0), point(17, 70), point(26000, 70)]);
+      raf(28000);
+      raf(44000);
+      raf(55500);
+      push(26000, 51000, 59800, [point(26000, 70), point(50019, 0), point(51000, 0)]);
+      expect(raf(61000)?.brightness.get('led')).toBe(0);
+      raf(72000);
+      push(51000, 76000, 80200, [point(51000, 0), point(76000, 0)]);
+      raf(90000);
+      raf(106600);
+      push(76000, 101000, 110900, [point(76000, 0), point(100022, 70), point(101000, 70)]);
+      const high = presenter.prepareElapsedFrame(111700)!;
+      expect(presenter.acknowledgeFrame(high, 113800)).toBe(true);
+      expect(raf(121900)).toBeNull();
+      presenter.confirmVisiblePulse(high, 121900 + paintTail);
+      push(101000, 126000, 129300, [point(101000, 70), point(126000, 70)]);
+      raf(139400);
+      push(126000, 151000, 154900, [point(126000, 70), point(150024, 0), point(151000, 0)]);
+      expect(presenter.prepareElapsedFrame(155600)).toBeNull();
+      const low = raf(156400, idle);
+      if (defer) {
+        expect(low).toBeNull();
+        expect(presenter.arduinoLStates().get('uno')).toBe(true);
+        expect(raf(171700, idle)?.brightness.get('led')).toBe(0);
+      } else {
+        expect(low?.brightness.get('led')).toBe(0);
+      }
+      expect(presenter.arduinoLStates().get('uno')).toBe(false);
+    },
+  );
+
   function threeLedBlink() {
     const presenter = new LedTemporalPresentation();
     const push = (from: number, to: number, wall: number, edge?: number, level = 0) => {

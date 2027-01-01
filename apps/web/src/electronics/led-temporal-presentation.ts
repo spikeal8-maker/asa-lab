@@ -1003,7 +1003,10 @@ export class LedTemporalPresentation {
       to - from <= HISTORY_MICROSECONDS &&
       elapsed + FAST_PHASE_MICROSECONDS / 2 < to - from &&
       elapsed + 2 * FAST_PHASE_MICROSECONDS >= to - from &&
-      lateBy + slotCost < FAST_PHASE_MICROSECONDS / 2
+      // Round by visible time. Charge the witnessed work against the full
+      // refresh budget, not against the midpoint between two refreshes.
+      lateBy < FAST_PHASE_MICROSECONDS / 2 &&
+      lateBy + slotCost < FAST_PHASE_MICROSECONDS
     )
       return true;
     if (
