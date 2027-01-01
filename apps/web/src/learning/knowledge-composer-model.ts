@@ -1,5 +1,6 @@
 import {
   parseStoryMedia,
+  numberPrefix,
   readInline,
   type Mark,
   type Run,
@@ -31,9 +32,12 @@ export function isText(row: Block): row is Block & { kind: TextStyle } {
 const prefixes = { text: '', h2: '## ', h3: '### ', quote: '> ', bullet: '- ' };
 export function parseDocument(body: string) {
   const blocks: Block[] = [];
+  let ordinal = 1;
   for (const line of body.split(/\r?\n/u)) {
     const trimmed = line.trim();
-    const prefix = /^(\d{1,4}\. |## |### |> |- )/u.exec(line)?.[0];
+    const number = numberPrefix(line, ordinal);
+    ordinal = number ? ordinal + 1 : 1;
+    const prefix = number ?? /^(## |### |> |- )/u.exec(line)?.[0];
     const previous = blocks.at(-1);
     if (trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length > 1) {
       if (previous?.kind === 'table') previous.value += '\n' + line;

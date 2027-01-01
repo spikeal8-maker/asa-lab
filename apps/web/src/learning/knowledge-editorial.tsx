@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { CircuitSymbol } from '../electronics/circuit-symbols';
 import { StoryMedia, StoryText } from './knowledge-composer-reader';
-import { parseStoryMedia } from './knowledge-composer-text';
+import { numberPrefix, parseStoryMedia } from './knowledge-composer-text';
 import { KnowledgeCover } from './KnowledgeCover';
 import { PortalLink } from '../components/PortalLink';
 import {
@@ -128,20 +128,26 @@ export function ArticleBody({ body }: { body: string }) {
         </blockquote>,
       );
     else if (line === '---') blocks.push(<hr key={i} />);
-    else if (/^(?:-|\d{1,4}\.) /.test(line)) {
+    else if (line.startsWith('- ') || numberPrefix(lines[i]!, 1)) {
       const ordered = !line.startsWith('-');
       const List = ordered ? 'ol' : 'ul';
-      const pattern = ordered ? /^\d{1,4}\. / : /^- /;
       const start = i;
       const rows = [];
-      do {
+      while (i < lines.length) {
+        const current = lines[i]!;
+        const prefix = ordered
+          ? numberPrefix(current, i - start + 1)
+          : current.trimStart().startsWith('- ')
+            ? '- '
+            : undefined;
+        if (!prefix) break;
         rows.push(
           <li key={i}>
-            <StoryText text={lines[i]!.trim().replace(pattern, '')} />
+            <StoryText text={current.trimStart().slice(prefix.length)} />
           </li>,
         );
         i++;
-      } while (pattern.test(lines[i]?.trim() ?? ''));
+      }
       i--;
       blocks.push(<List key={start}>{rows}</List>);
     } else if (line.startsWith('|') && line.endsWith('|')) {

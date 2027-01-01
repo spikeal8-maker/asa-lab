@@ -1,4 +1,11 @@
 export type Medium = 'image' | 'video' | 'html';
+
+// The editor emits consecutive ordinals starting with 1. Treat dates and
+// other existing numbered prose literally, even immediately after a list.
+export function numberPrefix(line: string, ordinal: number) {
+  const prefix = ordinal + '. ';
+  return line.startsWith(prefix) ? prefix : undefined;
+}
 export interface Embed {
   kind: Medium;
   id: string;

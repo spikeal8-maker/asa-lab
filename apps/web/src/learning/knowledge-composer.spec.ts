@@ -50,6 +50,13 @@ async function click(label: string) {
   await act(async () => button!.click());
 }
 
+it('preserves dates and standalone numbered paragraphs when editing ordered lists', () => {
+  const text = '2026. Открытие\n1. Проверьте\n2. Соберите\n2027. Новая версия\n7. Другой раздел';
+  const rows = parseDocument(text);
+  expect(rows.map((row) => row.kind)).toEqual(['text', 'number', 'number', 'text', 'text']);
+  expect(printDocument(rows)).toBe(text);
+});
+
 it('retains the existing electronics story, symbol table, circuit and source links', () => {
   const parsed = parseDocument(electronicsStory.body);
   expect(printDocument(parsed)).toBe(electronicsStory.body);

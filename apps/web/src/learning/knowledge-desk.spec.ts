@@ -174,6 +174,18 @@ it('edits, previews and saves the existing electronics story without duplicating
     cover: '',
   });
 });
+it('keeps years before and after a numbered list', async () => {
+  await act(async () =>
+    root.render(
+      createElement(ArticleBody, { body: '2026. Открытие\n1. Шаг\n2. Проверка\n2027. Работа' }),
+    ),
+  );
+  expect(host.querySelectorAll('ol li')).toHaveLength(2);
+  expect(Array.from(host.querySelectorAll('p'), (p) => p.textContent)).toEqual([
+    '2026. Открытие',
+    '2027. Работа',
+  ]);
+});
 it('renders markup as text and accepts no arbitrary media or script links', async () => {
   await act(async () =>
     root.render(
