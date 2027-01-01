@@ -97,7 +97,7 @@ describe('Chassis contact reactions', () => {
       depthMeters: 0.04,
       heightMeters: 0.04,
       massKg: 0.04,
-      xMeters: 0.2 + base.robot.bodyLengthMeters / 2 + 0.023,
+      xMeters: 0.2 + 0.145,
       yMeters: 0.5,
       headingRadians: 0,
       contactFrictionCoefficient: 0.5,
@@ -108,10 +108,10 @@ describe('Chassis contact reactions', () => {
     run.setLift!(0);
     const start = run.advance(frame(500));
     expect(start.bodies![0]!.xMeters).toBeCloseTo(load.xMeters, 4);
-    // Actual lowered pad front = 48 mm pivot + 61 mm offset + 3 mm half length.
+    // Actual lowered pad front = 47.29 mm pivot + 64.9 mm offset + 3.5 mm half length.
     const gap = (s: typeof start) =>
-      s.bodies![0]!.xMeters - load.widthMeters / 2 - s.pose.xMeters - 0.112;
-    expect(gap(start)).toBeCloseTo(0.00928, 4);
+      s.bodies![0]!.xMeters - load.widthMeters / 2 - s.pose.xMeters - 0.11569;
+    expect(gap(start)).toBeCloseTo(0.00931, 4);
     run.advance(frame(505, 6));
     const atFork = run.advance(frame(1050, 6));
     expect(Math.abs(gap(atFork))).toBeLessThan(0.0005);
@@ -137,7 +137,7 @@ describe('Chassis contact reactions', () => {
         ...(can
           ? { kind: 'can' as const, radiusMeters: 0.02 }
           : { kind: 'box' as const, widthMeters: 0.04, depthMeters: width }),
-        xMeters: 0.2 + base.robot.bodyLengthMeters / 2 + 0.023,
+        xMeters: 0.2 + 0.145,
         yMeters: 0.5 + offset,
         heightMeters: height,
         massKg: 0.04,
@@ -153,11 +153,12 @@ describe('Chassis contact reactions', () => {
       run.setLift!(0);
       run.advance(frame(500));
       run.advance(frame(505, 6));
-      // At the inner edge (16 mm), a 20 mm radius can has 12 mm of reach,
-      // so it needs another 8 mm of approach compared with the cube.
+      // A 40 mm can meets the centre axle before it can touch both outer pads.
+      // It should be pushed, never lifted from a single contact.
       const ms = can ? 1510 : 1050;
       const atFork = run.advance(frame(ms, 6));
       expect(atFork.pose.xMeters).toBeGreaterThan(0.209);
+      if (can) expect(atFork.bodies![0]!.xMeters).toBeGreaterThan(load.xMeters + 0.002);
       run.setLift!(70);
       const first = run.advance(frame(ms + 5));
       const end = run.advance(frame(ms + 1000));
@@ -173,6 +174,6 @@ describe('Chassis contact reactions', () => {
     expect(pickup(0.04, 0.04, 0.006)).toBeUndefined();
     expect(pickup(0.06, 0.04)).toBeUndefined();
     expect(pickup(0.05, 0.03)).toBe('load');
-    expect(pickup(0.04, 0.04, 0, true)).toBe('load');
+    expect(pickup(0.04, 0.04, 0, true)).toBeUndefined();
   });
 });

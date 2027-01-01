@@ -5,7 +5,7 @@ import { assemblyInertia, chassisFrameHeight, type DriveAssembly } from './studi
 import { usesAssemblyMass } from './world-document.js';
 import { roadFrame } from './world-terrain.js';
 import { warehouseParts, liftTravel, openGap } from './studio-warehouse-lift.js';
-import { forkPad, forkPivot } from './studio-fork.js';
+import { forkBarRadius, forkPad, forkPivot } from './studio-fork.js';
 import { fieldSurface, type RoboticsWorldV3Document } from './world-document.js';
 
 export const FORK_GROUP = 2;
@@ -121,24 +121,64 @@ export function buildDrive(
       }
     }
   } else if (ev3) {
-    box(-0.048, 0, 0.036, 0.118, 0.086, 0.038);
-    box(0.031, 0, 0.04, 0.04, 0.086, 0.03);
-    for (const side of [-1, 1]) box(0.046, side * 0.04, 0.032, 0.032, 0.008, 0.016);
-    box(-0.043, 0, 0.088, 0.128, 0.088, 0.067);
-    box(0.01, 0, 0.065, 0.082, 0.076, 0.031);
-    // Axle-frame sections of the assembled 45544 GLB, including its caster
-    // pitch. Only the narrow central S4 bracket descends below the barrels.
+    // Axle-frame sections of the 45544 GLB, in mm including caster pitch.
+    // Keep the tunnel between the two drive motors and the clearance to
+    // either side of the rear ball. Neither belongs to the EV3 brick.
+    const section = (x0: number, x1: number, y: number, w: number, z0: number, z1: number) =>
+      box(
+        (x0 + x1) / 2000,
+        y / 1000,
+        (z0 + z1) / 2000,
+        (x1 - x0) / 1000,
+        w / 1000,
+        (z1 - z0) / 1000,
+      );
+    section(-115, -92, 0, 23, 21, 29);
+    section(-94, -83, 0, 40, 22, 57);
+    section(-52, -44, 0, 24, 23, 35);
+    section(-89.5, 20, 0, 62, 80, 116);
+    section(-77, 21, 0, 61, 116, 121);
+    section(-42, 4, 0, 29, 50, 80);
+    section(4, 35, 0, 40, 49, 80);
+    section(35, 44, 0, 23, 57.5, 80.5);
+    for (const side of [-1, 1]) {
+      section(-92, -44, side * 27, 34, 22, 54);
+      section(-44, -11, side * 26, 22, 24, 53);
+      section(-10, 10, side * 24, 24, 16.3, 41);
+      section(-36, 20, side * 39, 10, 48, 56);
+      section(-85, -46, side * 25, 38, 54, 65);
+      section(-93, -76, side * 25, 16, 54, 80);
+      section(-69, 0, side * 33.5, 5, 83, 116);
+      section(-5, 1, side * 40, 8, 56, 119);
+      section(-4, 4, side * 45, 12, 16.3, 39);
+      section(12, 20, side * 35, 18, 37, 55);
+      section(20, 34, side * 40, 8, 33, 45);
+      section(33, 62, side * 40, 8, 24, 31.5);
+    }
+    // S4. Only the narrow central bracket descends below the barrels.
     // Its approach tangent passes through (34.72, 9.67) mm.
-    box(0.0345, 0, 0.0335, 0.044, 0.055, 0.031);
-    box(0.0585, 0, 0.03, 0.004, 0.043, 0.018);
-    box(0.025, 0, 0.0143, 0.0194, 0.008, 0.0092);
-    box(0.0215, 0, 0.014, 0.011, 0.008, 0.0102);
+    section(13, 37, 0, 24, 18, 48);
+    section(20, 36, 0, 54, 39, 44);
+    section(37, 56.5, 0, 55, 20.5, 39);
+    section(39, 57, 0, 39, 17.6, 20.5);
+    section(56.5, 60.6, 0, 43, 21, 39);
+    section(14, 33, 0, 8, 9.35, 18);
+    section(33, 34.72, 0, 8, 9.67, 18);
+    section(34.72, 36.7, 0, 8, 10.8, 18);
+    // The 12 mm radius gear and the fork axle occupy the pivot,
+    // not the open space between the two prongs.
+    add(new Cylinder(0.012, 0.012, 0.0068, 24), forkPivot.x, 0.0034, forkPivot.z);
+    add(new Cylinder(0.0036, 0.0036, 0.076, 16), forkPivot.x, 0, forkPivot.z);
+    for (const side of [-1, 1])
+      add(new Cylinder(0.0036, 0.0036, 0.002, 16), 0, (side * (track + width)) / 2, radius);
     for (const side of ev3S2 ? [-1, 1] : [-1]) {
-      // S3 (right) and optional S2 (left). The optical housing ends at
-      // X = 51.28 mm. The bracket extends to 71.57 mm only above Z = 26 mm.
-      box(0.0423, side * 0.059, 0.035, 0.018, 0.024, 0.039);
-      box(0.057, side * 0.059, 0.04, 0.012, 0.022, 0.028);
-      box(0.067, side * 0.059, 0.03, 0.009, 0.016, 0.007);
+      // S3 (right) and optional S2 (left). The black nose protrudes
+      // ahead of the optical face. The outer bracket is much narrower.
+      section(32, 54, side * 59, 20, 15.2, 54);
+      section(36, 50, side * 59, 24, 20, 51);
+      section(54, 62.5, side * 59, 9, 26, 54.5);
+      section(54, 71.5, side * 55, 8, 26.4, 33.6);
+      section(58, 62, side * 64, 8, 28, 36);
     }
   } else {
     const deck = radius * 1.62;
@@ -161,19 +201,21 @@ export function buildDrive(
     );
   }
   const offsets = assembly?.axleOffsets ?? [0];
+  // The GLB's 30 mm wheel width includes an outboard 2 mm hub cap.
+  const tyreWidth = ev3 ? width - 0.002 : width;
   const wheels = offsets.flatMap((x) =>
     [1, -1].map((side) => ({
       side,
       // A crowned tread bears on its centre. Separate shoulders resolve kerbs
       // and side impacts without a spurious left/right force split on a plane.
       tread: add(
-        new Sphere(Math.min(width / 2, radius)),
+        new Sphere(Math.min(tyreWidth / 2, radius)),
         x,
         (side * track) / 2,
-        Math.min(width / 2, radius),
+        Math.min(tyreWidth / 2, radius),
       ),
       shape: add(
-        new Cylinder(radius * 0.985, radius * 0.985, width, 32),
+        new Cylinder(radius * 0.985, radius * 0.985, tyreWidth, 32),
         x,
         (side * track) / 2,
         radius,
@@ -218,6 +260,17 @@ export function buildDrive(
   }
   const fork: { index: number; x: number; y: number; z: number; turn: Quaternion }[] = [];
   if (ev3) {
+    // The thin cross axle spans the 34 mm gap only at the very tip.
+    // It can push a narrow load but is not one of the two grip pads.
+    fork.push({ index: chassis.shapes.length, x: forkPad.x, y: 0, z: forkPad.z, turn: pitch(0) });
+    box(
+      0,
+      0,
+      0.05,
+      2 * forkBarRadius,
+      2 * forkPad.y - forkPad.width,
+      2 * forkBarRadius,
+    ).collisionFilterGroup = FORK_GROUP;
     for (const side of [-1, 1]) {
       // The Technic liftarm bends at 45°. Filling the bend with one box
       // makes a shelf under the parked fork that can lift the drive axle
@@ -225,7 +278,7 @@ export function buildDrive(
       for (const [x, y, z, l, w, h, angle = 0] of [
         [-0.0004, 0.032, -0.007, 0.0075, 0.008, 0.022],
         [0.0076, 0.032, -0.0235, 0.022, 0.008, 0.0075, Math.PI / 4 - 0.029],
-        [0.038, 0.032, -0.0307, 0.047, 0.008, 0.007],
+        [0.0383, 0.032, -0.0309, 0.0462, 0.008, 0.0074, -0.029],
         [forkPad.x, forkPad.y, forkPad.z, forkPad.length, forkPad.width, forkPad.height],
       ] as const) {
         fork.push({ index: chassis.shapes.length, x, y: y * side, z, turn: pitch(angle) });
@@ -243,17 +296,26 @@ export function buildDrive(
           return { index, part };
         })
     : [];
+  // The predictive probe contains just the moving links. Its transforms
+  // are independent so clearance checks never modify the live chassis.
+  const forkProbe = fork.length ? new Body({ mass: 1 }) : undefined;
+  if (forkProbe)
+    for (const { index } of fork) {
+      const link = chassis.shapes[index]!;
+      if (link instanceof Box) forkProbe.addShape(new Box(link.halfExtents));
+    }
   function updateFork(degrees: number, body = chassis, gap = openGap) {
     for (const { index, part } of carriage) {
       const cross = part.side ? (part.side * (gap + part.width)) / 2 : part.y;
       body.shapeOffsets[index]!.copy(local(part.x, cross, part.z + liftTravel(degrees)));
     }
     const q = pitch((-degrees * Math.PI) / 180);
-    for (const part of fork) {
-      body.shapeOffsets[part.index]!.copy(
+    for (const [i, part] of fork.entries()) {
+      const index = body === forkProbe ? i : part.index;
+      body.shapeOffsets[index]!.copy(
         local(forkPivot.x, 0, forkPivot.z).vadd(q.vmult(v(part.x, part.y, part.z))),
       );
-      q.mult(part.turn, body.shapeOrientations[part.index]!);
+      q.mult(part.turn, body.shapeOrientations[index]!);
     }
     if (fork.length || carriage.length) {
       body.updateBoundingRadius();
@@ -530,6 +592,7 @@ export function buildDrive(
     actuate,
     observe,
     updateFork,
+    forkProbe,
     carriageShapes: new Set(carriage.map((c) => chassis.shapes[c.index]!)),
     halfZ,
     treads,

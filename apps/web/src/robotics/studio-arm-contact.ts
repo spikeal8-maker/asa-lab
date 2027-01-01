@@ -14,7 +14,7 @@ import { drawingSurface, isRoboticsWorldV3 } from './world';
 import { STUDIO_ARM_TOOLS, type StudioGripCalibration } from '@asa-lab/robotics/document';
 import type { RoboticsWorldState } from './world';
 import type { RoboticsProject } from './robotics-project';
-import { getAssemblyParts, getManipulatorPose, type ArmConfig } from './studio-arm-model.js';
+import { getManipulatorContacts, getManipulatorPose, type ArmConfig } from './studio-arm-model.js';
 
 // Contact detection uses the same tool centre as the drawing. The original
 // tabletop integrator remains available for earlier project profiles.
@@ -647,35 +647,27 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
           });
     const parts =
       spatial && dt
-        ? getAssemblyParts({ manipulator: arm }, visible)
-            .filter((p) =>
-              /^arm-(?:base|turret|shoulder|upper|fore|elbow|wrist|tool|finger-left|finger-right|suction-cup|suction-neck|pen-shaft)$/.test(
-                p.id,
-              ),
-            )
-            .map((part) => {
-              const [u, v, w] = part.center;
-              return {
-                id: part.id,
-                size:
-                  part.style === 'suction-cup'
-                    ? ([cup.rim * 2, part.size[1], cup.rim * 2] as const)
-                    : part.size,
-                center: [
-                  x - w * Math.cos(a) + u * Math.sin(a),
-                  y - w * Math.sin(a) - u * Math.cos(a),
-                  v,
-                ] as const,
-                rotation: frame
-                  .clone()
-                  .multiply(toolRotation.clone().fromArray(part.quaternion))
-                  .toArray(),
-                pad: part.style === 'finger' || part.style === 'suction-cup',
-                round: ['base', 'turret', 'suction-cup', 'suction-neck', 'pen-shaft'].includes(
-                  part.style,
-                ),
-              };
-            })
+        ? getManipulatorContacts({ manipulator: arm }, visible).map((part) => {
+            const [u, v, w] = part.center;
+            return {
+              id: part.id,
+              size:
+                part.style === 'suction-cup'
+                  ? ([cup.rim * 2, part.size[1], cup.rim * 2] as const)
+                  : part.size,
+              center: [
+                x - w * Math.cos(a) + u * Math.sin(a),
+                y - w * Math.sin(a) - u * Math.cos(a),
+                v,
+              ] as const,
+              rotation: frame
+                .clone()
+                .multiply(toolRotation.clone().fromArray(part.quaternion))
+                .toArray(),
+              pad: part.style === 'finger' || part.style === 'suction-cup',
+              round: part.round,
+            };
+          })
         : [];
     const result = spatial ? (dt ? spatial.step(0, 0, hand, parts) : spatial.read()) : undefined;
     // Project each contact onto its upstream axes in the same coordinate
@@ -697,31 +689,33 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
         elbow = toWorld(pose.elbow),
         wrist = toWorld(pose.wrist);
       const up = base.clone().set(0, 0, 1);
-      const pitch = up
-        .clone()
-        .set(-1, 0, 0)
-        .applyQuaternion(pose.rotation)
-        .applyQuaternion(frame.clone().multiply(toolRotation.clone().invert()));
-      const roll = up.clone().set(0, 1, 0).applyQuaternion(frame);
-      for (const { part, point, force } of contacts) {
+      const pitch = up.clone().set(-1, 0, 0).applyQuaternion(pose.rotation).applyQuaternion(frame);
+      const roll = up.clone().set(0, 1, 0).applyQuaternion(toolInWorld);
+      const rodOffset = up.clone().multiplyScalar(pose.dimensions.parallelSeparation);
+      for (const { part: key, point, force } of contacts) {
+        const part = key.split(':', 1)[0]!;
         if (part === 'arm-base') continue;
         const p = base.clone().fromArray(point),
           f = base.clone().fromArray(force);
         const moment = (origin: typeof p, axis: typeof p) =>
           p.clone().sub(origin).cross(f).dot(axis);
         reaction[0]! += moment(base, up);
-        if (part === 'arm-turret' || part === 'arm-shoulder') continue;
-        if (part === 'arm-upper' || part === 'arm-elbow') {
-          reaction[1]! += moment(base, pitch);
-          continue;
-        }
-        const end = part !== 'arm-fore' && part !== 'arm-wrist';
-        reaction[1]! += moment(parallel ? p.clone().sub(elbow).add(base) : base, pitch);
-        reaction[2]! += moment(parallel && end ? p.clone().sub(wrist).add(elbow) : elbow, pitch);
-        if (end) {
-          if (!parallel) reaction[3]! -= moment(wrist, pitch);
+        if (/^arm-(turret|shoulder|axis-shoulder|coupler-base)/.test(part)) continue;
+
+        // A tie rod rotates around the upper pin of its four-bar. The
+        // couplers themselves translate without rotating on a parallel arm.
+        const upper = part === 'arm-upper' || part.startsWith('arm-parallel-upper');
+        const elbowPart = /^arm-(elbow|axis-elbow|coupler-elbow)/.test(part);
+        const fore = part === 'arm-fore' || part.startsWith('arm-parallel-fore');
+        const wristPart = /^arm-(wrist$|axis-wrist|coupler-wrist)/.test(part);
+        if (part.startsWith('arm-parallel-')) p.sub(rodOffset);
+        reaction[1]! += moment(parallel && !upper ? p.clone().sub(elbow).add(base) : base, pitch);
+        if (upper || elbowPart) continue;
+        reaction[2]! += moment(parallel && !fore ? p.clone().sub(wrist).add(elbow) : elbow, pitch);
+        if (fore || wristPart) continue;
+        if (!parallel) reaction[3]! -= moment(wrist, pitch);
+        if (!/^arm-wrist-(yoke|roll)/.test(part))
           reaction[reaction.length - 1]! += moment(wrist, roll);
-        }
       }
     }
     // A blocked part can slip out while the programmed TCP continues.

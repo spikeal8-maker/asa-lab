@@ -31,6 +31,7 @@ export function getManipulatorDimensionsV21(arm: ArmConfig): {
   wristExtension: number;
 };
 export function getManipulatorPose(robot: { manipulator: ArmConfig }): {
+  dimensions: { parallelSeparation: number };
   base: Vector3;
   elbow: Vector3;
   wrist: Vector3;
@@ -42,17 +43,23 @@ export function getManipulatorPose(robot: { manipulator: ArmConfig }): {
 export function getAssemblyParts(
   robot: { manipulator: ArmConfig },
   pose: ReturnType<typeof getManipulatorPose>,
-): Array<{
+): Array<ArmPartSpec>;
+export interface ArmPartSpec {
   id: string;
   style: string;
   center: [number, number, number];
   size: [number, number, number];
   quaternion: [number, number, number, number];
-}>;
+}
+export function getManipulatorContacts(
+  robot: { manipulator: ArmConfig },
+  pose?: ReturnType<typeof getManipulatorPose>,
+): Array<ArmPartSpec & { part: string; round: boolean }>;
 export function createManipulatorModel(
   robot: { manipulator: ArmConfig },
   options?: { decorative: boolean },
 ): {
   group: Group;
+  parts: Map<string, Group>;
   update(state: { robot: { manipulator: ArmConfig } }): void;
 };

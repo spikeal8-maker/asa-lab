@@ -9,11 +9,24 @@ import { FieldPanelIcon } from './FieldPanelIcon';
 
 type Snapshot = Pick<RoboticsWorldDocument, 'field' | 'initialPose'>;
 const stackTasks = [
+  { id: 'asa-stack-ev3', label: 'Штабель · EV3' },
+  { id: 'asa-stack-arm-parallel', label: 'Штабель · Параллельный' },
+  { id: 'asa-stack-arm-articulated', label: 'Штабель · Угловой' },
+  { id: 'asa-stack-arm-articulated-long', label: 'Штабель · Длинный' },
   { id: 'asa-stack-user', label: 'Штабель · TT' },
   { id: 'asa-stack-round', label: 'Штабель · N20' },
   { id: 'asa-stack-current', label: 'Штабель · моя сборка' },
 ];
-const stackGoal = 'В зоне A1 поставьте жёлтый ящик на синий. Оба ящика подвижные, с ребром 40 мм.';
+function stackGoal(id: string) {
+  return (
+    'В зоне A1 поставьте жёлтый ящик на синий. Оба подвижные, по 60 г, ребро 40 мм.' +
+    (id === 'asa-stack-ev3'
+      ? ' EV3 опустит вилку до касания опоры и отъедет назад.'
+      : id.startsWith('asa-stack-arm-')
+        ? ' Манипулятор поднимет ящик и повернётся на 90° к опоре.'
+        : '')
+  );
+}
 type Props = {
   world: RoboticsWorldDocument;
   canStackWithCurrent?: boolean;
@@ -143,7 +156,7 @@ export default function StudioFieldLibrary({
           '». ' +
           stack.label +
           '. ' +
-          stackGoal +
+          stackGoal(stack.id) +
           ' ' +
           (id === 'asa-stack-current'
             ? 'Поле и блоки заменятся. Настройки вашей сборки и текстовые черновики сохранятся.'
@@ -277,7 +290,7 @@ export default function StudioFieldLibrary({
           <div className="fm-field-grid">
             {fields.map((item) => {
               const cargo = item.id === 'asa-cargo';
-              const description = cargo && stack ? stackGoal : item.description;
+              const description = cargo && stack ? stackGoal(stack.id) : item.description;
               return (
                 <article key={item.id} className="fm-field-card">
                   <button

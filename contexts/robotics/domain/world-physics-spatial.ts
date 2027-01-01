@@ -9,7 +9,7 @@ import {
   clampForce,
   rackForce,
 } from './studio-warehouse-lift.js';
-import { forkPatches } from './studio-fork.js';
+import { forkPatches, forkPose } from './studio-fork.js';
 import {
   Body,
   Box,
@@ -513,6 +513,8 @@ export function createSpatialPhysics(
   const equipped = model === 'ev3' || rack;
   let gap = openGap;
   let rackStall: number | undefined;
+  let forkStall: number | undefined;
+  let checkFork = false;
   let held:
     { body: Body; id: string; joint: ReturnType<typeof forkGrip>; force?: number } | undefined;
   function release() {
@@ -528,6 +530,8 @@ export function createSpatialPhysics(
     target = degrees;
     liftRate = 0;
     rackStall = undefined;
+    forkStall = undefined;
+    checkFork = false;
     if (rack && !held && gap !== openGap) {
       gap = openGap;
       updateFork(degrees, chassis, gap);
@@ -541,7 +545,7 @@ export function createSpatialPhysics(
           blocked: false,
           ...(rack ? { gapMeters: gap } : {}),
           torqueNm: 0,
-          loadKg: held && rack ? supportedLoad(held.body).mass : (held?.body.mass ?? 0),
+          loadKg: held ? supportedLoad(held.body).mass : 0,
           ...(held ? { carried: held.id } : {}),
         };
     }
@@ -769,8 +773,56 @@ export function createSpatialPhysics(
     updateFork(degrees, chassis, gap);
     return sample();
   }
+  const forkProbe = driveModel.forkProbe;
+  const forkSolids = forkProbe ? engine.bodies.filter((b) => !b.mass) : [];
+  const forkNarrow = forkProbe ? new Narrowphase(engine) : undefined;
+  function forkBlocked(next: number) {
+    if (!forkProbe || !forkNarrow || next === degrees) return false;
+    const probe = forkProbe,
+      narrow = forkNarrow;
+    probe.position.copy(chassis.position);
+    probe.quaternion.copy(chassis.quaternion);
+    const nearby = forkSolids.filter(
+      (b) => b.position.distanceTo(chassis.position) <= b.boundingRadius + 0.2,
+    );
+    const probes = nearby.map(() => probe);
+    function penetrations(angle: number) {
+      updateFork(angle, probe);
+      const hits: World['contacts'] = [];
+      narrow.getContacts(probes, nearby, engine, hits, [], [], []);
+      const depth = new Map<Body, number>();
+      for (const c of hits) {
+        const d = c.bi.position.vadd(c.ri).vsub(c.bj.position.vadd(c.rj)).dot(c.ni);
+        const obstacle = c.bi === probe ? c.bj : c.bi;
+        if (d > 0.00001) depth.set(obstacle, Math.max(depth.get(obstacle) ?? 0, d));
+      }
+      return depth;
+    }
+    const after = penetrations(next);
+    if (!after.size) return false;
+    // The chassis may already be pressing against a support. Allow retreat.
+    const before = penetrations(degrees);
+    for (const [b, d] of after) if (d > (before.get(b) ?? 0) + 1e-6) return true;
+    return false;
+  }
   function lift(dt: number): NonNullable<DriveSample['lift']> {
-    if (!held && degrees === 0 && target > 0) {
+    const upward = target > degrees;
+    const support = held && supportedLoad(held.body);
+    // End the downstroke on the first upward reaction from a shelf or
+    // another load. Keep the pad height until the next explicit command.
+    if (held && target < degrees && forkHeight(degrees) > 0.004 && resisted(held.body, -1)) {
+      release();
+      liftRate = 0;
+      target = degrees;
+      return { ...stepFork(degrees, degrees, 0, dt), target, loadKg: 0 };
+    }
+    if (forkStall !== undefined || (upward && support?.ceiling)) {
+      liftRate = 0;
+      const loadKg = support?.mass ?? forkStall ?? 0;
+      forkStall = loadKg;
+      return { ...stepFork(degrees, degrees, loadKg, dt), degrees, blocked: true, loadKg, target };
+    }
+    if (!held && upward && checkFork) {
       for (const spec of bodies) {
         const body = objects.get(spec.id)!;
         if (!body.mass) continue;
@@ -784,21 +836,31 @@ export function createSpatialPhysics(
           local.y - axle.y,
           local.z - axle.z + halfZ - bodyExtents(spec, q).z,
           graspSurface(spec, q),
+          degrees,
         );
         if (!patches) continue;
-        const initial = stepFork(0, target, body.mass, dt);
-        if (initial.blocked) return { ...initial, target, loadKg: body.mass };
+        const top = supportedLoad(body);
+        const initial = stepFork(degrees, target, top.mass, dt);
+        if (initial.blocked || top.ceiling) {
+          // Latch the overload. A momentary loss of a contact manifold must
+          // not restart the lift or let it pass through the upper crate.
+          checkFork = false;
+          forkStall = top.mass;
+          return { ...initial, degrees, blocked: true, target, loadKg: top.mass };
+        }
         const joint = forkGrip(engine, chassis, body, patches, axle, halfZ);
         held = { id: spec.id, body, joint };
         break;
       }
     }
-    const value = stepFork(degrees, target, held?.body.mass ?? 0, dt);
+    checkFork = false;
+    const mass = support?.mass ?? (held ? supportedLoad(held.body).mass : 0);
+    const value = stepFork(degrees, target, mass, dt);
     if (held) {
       // Acceleration-limited fork: a speed step would place the constraint
       // several mm away from the load before its first contact impulse.
       const speed = (value.degrees - degrees) / dt;
-      const limit = Math.min(12, Math.max(1, (4 / held.body.mass - g) * 0.7));
+      const limit = Math.min(12, Math.max(1, (4 / mass - g) * 0.7));
       const change = ((limit * 180) / Math.PI / 0.072) * dt;
       const rate = Math.min(
         Math.abs(speed),
@@ -810,16 +872,28 @@ export function createSpatialPhysics(
         speed === 0 || Math.sign(target - degrees) !== Math.sign(target - next)
           ? value.degrees
           : next;
-      const reach = (angle: number) =>
-        0.064 * Math.cos((angle * Math.PI) / 180) + 0.032 * Math.sin((angle * Math.PI) / 180);
-      held.joint.translate(
-        vector(
-          reach(value.degrees) - reach(degrees),
-          0,
-          forkHeight(value.degrees) - forkHeight(degrees),
-        ),
-      );
+    }
+    if (forkBlocked(value.degrees)) {
+      liftRate = 0;
+      forkStall = mass;
+      return {
+        ...value,
+        degrees,
+        target,
+        blocked: true,
+        loadKg: mass,
+        ...(held ? { carried: held.id } : {}),
+      };
+    }
+    if (held) {
+      const previous = forkPose(degrees);
+      const pad = forkPose(value.degrees);
+      held.joint.translate(vector(pad.front - previous.front, 0, pad.rise - previous.rise));
       if (!value.degrees || held.joint.separated()) {
+        if (value.degrees > 0) {
+          forkStall = 0;
+          value.blocked = true;
+        }
         release();
         liftRate = 0;
       }
@@ -830,7 +904,7 @@ export function createSpatialPhysics(
     return {
       ...value,
       target,
-      loadKg: held?.body.mass ?? 0,
+      loadKg: held ? mass : 0,
       ...(held ? { carried: held.id } : {}),
     };
   }
@@ -892,7 +966,12 @@ export function createSpatialPhysics(
     setLift(angle: number) {
       if (!equipped || !Number.isFinite(angle) || angle < 0 || angle > EV3_PARK)
         throw Error('Для мотора A задайте угол от 0 до 105°.');
-      if (angle !== target) rackStall = undefined;
+      if (angle !== target) {
+        const stalled = forkStall !== undefined;
+        rackStall = undefined;
+        forkStall = undefined;
+        checkFork = !rack && angle > degrees && (target === degrees || stalled);
+      }
       target = angle;
     },
     sweepUpperServo(from: number, to: number, seconds: number) {

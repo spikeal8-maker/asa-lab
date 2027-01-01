@@ -50,40 +50,58 @@ export async function checkCargoField(page) {
     assert.equal(await loadX(), before);
     assert.equal(await x(), 1.6);
     console.log('PASS load, drive and reset the cargo lesson', width);
-    if (await button('Развернуть компоненты поля').isVisible())
-      await press(button('Развернуть компоненты поля'));
-    await press(button('Выбрать поле'));
-    const model = mobile ? 'round' : 'user';
-    await page
-      .getByRole('combobox', { name: 'Задание грузового терминала' })
-      .selectOption('asa-stack-' + model);
-    await press(page.locator('[data-fm-lesson=asa-cargo]'));
-    await press(button('Загрузить задание'));
-    await panel
-      .locator('canvas[data-studio-assembly="' + model + '"]')
-      .first()
-      .waitFor();
-    assert.equal(await loadX(), 1.75);
-    await press(button('Запустить'));
-    await page.waitForFunction(
-      () =>
+    for (const model of [
+      mobile ? 'round' : 'user',
+      'ev3',
+      'arm-parallel',
+      'arm-articulated',
+      'arm-articulated-long',
+    ]) {
+      const arm = model.startsWith('arm-');
+      if (await button('Развернуть компоненты поля').isVisible())
+        await press(button('Развернуть компоненты поля'));
+      await press(button('Выбрать поле'));
+
+      await page
+        .getByRole('combobox', { name: 'Задание грузового терминала' })
+        .selectOption('asa-stack-' + model);
+      await press(page.locator('[data-fm-lesson=asa-cargo]'));
+      await press(button('Загрузить задание'));
+      await panel
+        .locator('canvas[data-studio-assembly="' + model + '"]')
+        .first()
+        .waitFor();
+      const initial = await loadX();
+      if (arm) assert.ok(initial > 1.8);
+      else assert.equal(initial, model === 'ev3' ? 1.745 : 1.75);
+      await press(button('Запустить'));
+      await page.waitForFunction(
+        () =>
+          Number(
+            document.querySelector('#robotics-panel-field [data-body-id=cargo]')?.dataset
+              .centerZMeters,
+          ) > 0.05,
+        null,
+        { timeout: 60000 },
+      );
+      await button('Запустить').waitFor({ timeout: 60000 });
+      const location = async (id, key) =>
         Number(
-          document.querySelector('#robotics-panel-field [data-body-id=cargo]')?.dataset.xMeters,
-        ) > 1.86,
-      null,
-      { timeout: 60000 },
-    );
-    await button('Запустить').waitFor({ timeout: 60000 });
-    const base = Number(
-      await panel.locator('[data-body-id=target]').first().getAttribute('data-x-meters'),
-    );
-    assert.ok(
-      Math.abs((await loadX()) - base) < 0.01,
-      'the crate aligns with the free lower crate',
-    );
-    await press(button('Сбросить'));
-    assert.equal(await loadX(), 1.75);
-    assert.equal(await x(), 1.6);
-    console.log('PASS load, stack and reset the warehouse lift', model, width);
+          await panel
+            .locator('[data-body-id=' + id + ']')
+            .first()
+            .getAttribute('data-' + key + '-meters'),
+        );
+      for (const axis of ['x', 'y']) {
+        const delta = (await location('cargo', axis)) - (await location('target', axis));
+        assert.ok(Math.abs(delta) < 0.01, model + ' ' + axis + ' misalignment ' + delta);
+      }
+      assert.ok(Math.abs((await location('cargo', 'center-z')) - 0.06) < 0.001, model + ' top');
+      assert.ok(Math.abs((await location('target', 'center-z')) - 0.02) < 0.001, model + ' bottom');
+      await press(button('Сбросить'));
+      assert.equal(await loadX(), initial);
+      assert.equal(await x(), 1.6);
+      console.log('PASS load, stack and reset the warehouse lift', model, width);
+    }
   }
 }

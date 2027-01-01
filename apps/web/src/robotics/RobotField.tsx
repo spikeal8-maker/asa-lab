@@ -895,13 +895,15 @@ export function RobotField({
             );
           })}
           {(world.field.bodies ?? []).map((body) => {
-            const current = state?.bodies?.find((entry) => entry.id === body.id) ?? body;
+            const snapshot = state?.bodies?.find((entry) => entry.id === body.id);
+            const current = snapshot ?? body;
             const selected = selection === `body:${body.id}`;
             const canRadius = body.kind === 'can' ? body.radiusMeters * 1000 : 0;
             return (
               <g
                 key={body.id}
                 data-body-id={body.id}
+                data-center-z-meters={snapshot?.spatial?.centerZMeters}
                 data-scene-key={`body:${body.id}`}
                 data-object-kind={body.kind}
                 data-field-ghost={ghostMarker(`body:${body.id}`)}

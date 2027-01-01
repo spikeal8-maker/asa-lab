@@ -1,4 +1,3 @@
-import { STUDIO_EV3_ROBOT } from '@asa-lab/robotics/document';
 import type {
   RoboticsBody,
   RoboticsRectObstacle,
@@ -191,7 +190,7 @@ export function cargoTerminal() {
   }
   crate(
     'cargo',
-    start.xMeters + STUDIO_EV3_ROBOT.bodyLengthMeters / 2 + 0.023,
+    start.xMeters + 0.145, // Clear the front of the fork throughout the lowering arc.
     start.yMeters,
     0,
     0.04,

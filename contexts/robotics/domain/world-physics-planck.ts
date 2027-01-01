@@ -1,6 +1,6 @@
 import type { DrivePoint } from './studio-calibration.js';
 import { addRoundBorder, isRoundTable } from './field-perimeter.js';
-import { forkFront, forkPad, forkPatches, forkPivot } from './studio-fork.js';
+import { forkBarRadius, forkFront, forkPad, forkPatches, forkPivot } from './studio-fork.js';
 import {
   createStudioAxle,
   EV3_PARK,
@@ -113,6 +113,15 @@ export function createPlanckRoboticsPhysics(
       // Each contacting polygon has a collision skin. Inset the end pads
       // by the two skins, keeping the shared contact plane at forkFront.
       const reach = forkFront * SCALE - 2 * hull.getRadius();
+      const bar = (forkPivot.x + forkPad.x + forkBarRadius) * SCALE - 2 * hull.getRadius();
+      body.createFixture(
+        new Box(
+          forkBarRadius * SCALE,
+          (forkPad.y - forkPad.width / 2) * SCALE,
+          Vec2(bar - forkBarRadius * SCALE, 0),
+        ),
+        material,
+      );
       for (const sign of [-1, 1]) {
         body.createFixture(
           new Box(

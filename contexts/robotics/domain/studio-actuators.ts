@@ -1,3 +1,4 @@
+import { forkPose, forkPivot } from './studio-fork.js';
 import type { DrivePoint } from './studio-calibration.js';
 import {
   STUDIO_DEAD_ZONE,
@@ -345,14 +346,11 @@ export function createStudioAxle(
 
 export const EV3_PARK = 105;
 // Side view of the 45544 fork, in metres relative to the axle centre.
-// A 64 x 32 mm bent lever rotates on a 1:1 pair of knob wheels.
 export function forkHeight(degrees: number) {
-  const theta = (degrees * Math.PI) / 180;
-  return 0.064 * Math.sin(theta) + 0.032 * (1 - Math.cos(theta));
+  return forkPose(degrees).rise;
 }
 export function stepFork(angle: number, target: number, mass: number, seconds: number) {
-  const theta = (angle * Math.PI) / 180;
-  const lever = 0.064 * Math.cos(theta) + 0.032 * Math.sin(theta);
+  const lever = forkPose(angle).x - forkPivot.x;
   const loadNm = 9.81 * (mass + 0.022) * lever;
   const direction = Math.sign(target - angle);
   const stall = 0.12;

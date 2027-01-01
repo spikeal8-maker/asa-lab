@@ -384,7 +384,12 @@ describe('One EV3 transfer with feedback from the physical fork', () => {
       if (massKg === 0.06) {
         expect(raised.drive!.lift).toMatchObject({ carried: 'cube', degrees: 70, loadKg: massKg });
         expect(blocks[2]!.state.drive!.lift!.carried).toBe('cube');
-        expect(final.state.drive!.lift).toMatchObject({ degrees: 0, loadKg: 0 });
+        const fork = final.state.drive!.lift!;
+        expect(fork.carried).toBeUndefined();
+        expect(fork.loadKg).toBe(0);
+        expect(fork.degrees).toBe(fork.target);
+        const theta = (fork.degrees * Math.PI) / 180;
+        expect(0.0684 * Math.sin(theta) + 0.03013 * (1 - Math.cos(theta))).toBeCloseTo(0.04, 2);
         expect(Math.abs(cargo.xMeters - 0.965)).toBeLessThan(0.08);
         expect(cargo.spatial!.centerZMeters).toBeCloseTo(0.06, 4);
       } else {
