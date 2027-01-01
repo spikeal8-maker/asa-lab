@@ -1,0 +1,120 @@
+.kd-settings .kd-requirements {
+  display: grid;
+  gap: 0.35rem;
+  color: #16344d;
+}
+.kd-requirements > label {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  cursor: pointer;
+  min-height: 2.4rem;
+  font-weight: 600;
+}
+.kd-settings .kd-requirements input[type='checkbox'] {
+  margin: 0;
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: none;
+  accent-color: #11567f;
+}
+.kd-requirements > small {
+  margin-left: 1.8rem;
+}
+.kd-requirements .kd-bar {
+  margin: 0.6rem 0 0;
+  gap: 0.8rem;
+}
+.kd-requirements .kd-bar small {
+  flex: 1 1 17rem;
+}
+.kd-settings small {
+  color: #425e73;
+  line-height: 1.45;
+}
+.kd-settings .kd-person span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kd-desk .kd-settings {
+  max-width: 60rem;
+  container: knowledge-settings / inline-size;
+}
+.kd-settings .kd-settings-head {
+  justify-content: space-between;
+  margin: 0.6rem 0 1rem;
+}
+.kd-settings-head h2 {
+  margin: 0;
+  order: -1;
+}
+.kd-settings-head button {
+  padding: 0.4rem;
+  border: 0;
+  background: transparent;
+  color: #075d91;
+}
+.kd-rules {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.kd-rules > section {
+  border-radius: 0.9rem;
+  min-width: 0;
+  background: #fff;
+  border: 1px solid #d5e2eb;
+  padding: 1.2rem;
+}
+.kd-rules > section:last-child {
+  grid-column: 1/-1;
+}
+.kd-rules .kd-bar {
+  margin: 0.7rem 0;
+}
+.kd-rules h3 {
+  margin: 0 0 0.85rem;
+  font-size: 1.1rem;
+}
+.kd-rules h4 {
+  margin: 1rem 0 0.5rem;
+}
+.kd-rules label[for='kd-rating'] {
+  flex-basis: 100%;
+}
+.kd-rules .kd-bar input[type='number'] {
+  flex: 1 1 4.5rem;
+  max-width: 8rem;
+}
+.kd-rules small {
+  display: block;
+  font-size: 0.88rem;
+}
+.kd-rules .kd-person:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+  margin-bottom: 0;
+}
+@container knowledge-settings (width < 45rem) {
+  .kd-rules {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.8rem;
+  }
+  .kd-rules > section {
+    padding: 0.95rem;
+  }
+  .kd-rules .kd-bar button {
+    font-size: 0.875rem;
+    padding: 0.45rem 0.68rem;
+  }
+  .kd-rules input[type='search'] {
+    flex: 1 1 8rem;
+  }
+  .kd-settings-head h2 {
+    font-size: clamp(1.02rem, 5cqw, 1.3rem);
+  }
+  .kd-settings .kd-settings-head button {
+    font-size: 0.85rem;
+    padding-inline: 0.1rem;
+  }
+}
