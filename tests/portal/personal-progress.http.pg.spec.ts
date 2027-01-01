@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi, type MockInstance } from
 import type pg from 'pg';
 import type { PersonalProgressSummaryV1 } from '@asa-lab/contracts';
 import { hashSessionToken } from '../../contexts/identity/dist/index.js';
+import { nativeModel } from '../student-progress/personal-rating-fixture';
 import { PgProjectRepository } from '../../contexts/projects/infrastructure/pg-project.repository';
 import { buildTestApp, WEB_ORIGIN, type NestApp } from './app';
 import { seedTeacher, testAdminPool, testAppPool } from './helpers';
@@ -673,6 +674,65 @@ describe('personal progress genuine HTTP with restricted PostgreSQL', () => {
     ).toEqual([]);
   }, 30_000);
 
+  it('serves only the current rating and rejects client adjustments, mixed cookies and missing authority', async () => {
+    const actor = await identity(),
+      seat = await seatIdentity();
+    const url = '/api/progress/rating',
+      joined = '/api/class-join/progress/rating';
+    const project = await nativeModel(admin, actor.teacher.tenantId, actor.principalId, 24);
+    const first = await post(url, {}, actor.modern);
+    expect(first.status, first.text).toBe(200);
+    expect(first.headers.get('cache-control')).toBe('private, no-store');
+    expect(first.body).toMatchObject({
+      version: 'v2',
+      scope: { kind: 'account', accountId: actor.accountId },
+      value: 10,
+      history: [{ category: 'projects', delta: 10 }],
+    });
+    expect(first.text).not.toContain(project);
+    expect(first.text).not.toContain(actor.principalId);
+    expect((await post(url, {}, actor.legacy)).body).toEqual(first.body);
+    expect((await post(url, { delta: 1000 }, actor.modern)).status).toBe(400);
+    expect((await post(joined, {}, seat.cookies)).body).toMatchObject({
+      scope: { kind: 'seat', seatId: seat.seatId, classroomId: seat.classroomId },
+      value: 0,
+    });
+    expect((await post(url, {}, seat.cookies)).status).toBe(401);
+    expect((await post(joined, {}, actor.modern)).status).toBe(401);
+    for (const route of [url, joined])
+      expect((await post(route, {}, { ...actor.modern, ...seat.cookies })).status).toBe(409);
+  });
+
+  it('limits pages to ten changes and refuses stale and foreign cursors', async () => {
+    const actor = await identity(),
+      url = '/api/progress/rating';
+    const models: string[] = [];
+    for (let i = 0; i < 10; i++)
+      models.push(await nativeModel(admin, actor.teacher.tenantId, actor.principalId, 30 + i));
+    const read = () => post(url, {}, actor.modern);
+    expect((await read()).body).toMatchObject({ value: 100, nextCursor: null });
+    const withdraw = (index: number) =>
+      admin.query(
+        "UPDATE project_drafts SET revision=revision+1,document_json='{}' WHERE project_id=$1",
+        [models[index]],
+      );
+    await withdraw(0);
+    const page = (await read()).body as { history: unknown[]; nextCursor: string; value: number };
+    expect(page.value).toBe(90);
+    expect(page.history).toHaveLength(10);
+    expect(page.nextCursor).toBeTruthy();
+    const cursor = { cursor: page.nextCursor };
+    expect((await post(url, cursor, actor.legacy)).status).toBe(400);
+    expect((await post(url, cursor, actor.modern)).body).toMatchObject({
+      value: 90,
+      history: [{ delta: 10 }],
+      nextCursor: null,
+    });
+    await withdraw(1);
+    expect((await post(url, cursor, actor.modern)).status).toBe(409);
+    expect((await read()).body).toMatchObject({ value: 80 });
+  });
+
   it('accepts persisted modern and verified legacy Account sessions, with honest zero/coverage and real query observations', async () => {
     const owner = await identity();
     const measured = await measuredRead(ACCOUNT_ROUTE, owner.modern, 'modern empty Account');
@@ -779,6 +839,14 @@ describe('personal progress genuine HTTP with restricted PostgreSQL', () => {
         account.accountId,
       ],
     );
+    const sid = (await admin.query('SELECT id FROM principals WHERE seat_id=$1', [seat.seatId]))
+      .rows[0].id;
+    await nativeModel(admin, learner.tenant_id, sid, 31);
+    await nativeModel(admin, account.teacher.tenantId, account.principalId, 32);
+    const personal = () => post('/api/progress/rating', {}, account.modern);
+    const seatRating = () => post('/api/class-join/progress/rating', {}, cookies);
+    expect((await personal()).body).toMatchObject({ points: { projects: 20 } });
+    expect((await seatRating()).body).toMatchObject({ points: { projects: 10 } });
     const linkedAccount = successful(await request(ACCOUNT_ROUTE, account.modern));
     expect(linkedAccount.metrics.everPublishedWorks.value).toBe(2);
     expect(linkedAccount.groups.items?.map((group) => group.groupId)).toEqual([seat.classroomId]);
@@ -790,6 +858,8 @@ describe('personal progress genuine HTTP with restricted PostgreSQL', () => {
       "UPDATE learner_identity_links SET status='inactive',disabled_at=now() WHERE id=$1",
       [linkId],
     );
+    expect((await personal()).body).toMatchObject({ points: { projects: 10 } });
+    expect((await seatRating()).body).toMatchObject({ points: { projects: 10 } });
     const revoked = successful(await request(ACCOUNT_ROUTE, account.modern));
     expect(revoked.metrics.everPublishedWorks.value).toBe(1);
     expect(revoked.groups.items).toEqual([]);

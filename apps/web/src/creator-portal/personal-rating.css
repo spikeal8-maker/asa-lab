@@ -1,0 +1,126 @@
+.personal-rating-line,
+.personal-rating-trigger,
+.personal-rating-heading,
+.personal-rating-body li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.personal-rating-line {
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.personal-rating-trigger,
+.personal-rating-heading button {
+  min-height: 44px;
+  min-width: 44px;
+  background: none;
+  border: 0;
+  color: #086695;
+  cursor: pointer;
+}
+.personal-rating-trigger {
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+.personal-rating-trigger span {
+  color: #19374b;
+}
+.personal-rating-trigger:hover {
+  text-decoration: underline;
+}
+.personal-rating-dialog {
+  box-sizing: border-box;
+  width: min(520px, calc(100vw - 24px));
+  max-width: none;
+  max-height: min(760px, calc(100dvh - 32px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  margin: auto;
+  border: 0;
+  border-radius: 14px;
+  color: #19374b;
+  background: #fff;
+  line-height: 1.4;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.personal-rating-dialog::backdrop {
+  background: rgb(16 39 61 / 45%);
+}
+.personal-rating-heading {
+  justify-content: space-between;
+  padding: 6px 6px 6px 18px;
+  position: sticky;
+  top: 0;
+  background: #fff;
+  border-bottom: 1px solid #dce5eb;
+}
+.personal-rating-heading h2 {
+  margin: 0;
+  font-size: 19px;
+}
+.personal-rating-heading button {
+  font-size: 25px;
+  line-height: 1;
+}
+.personal-rating-body {
+  padding: 12px 18px 20px;
+}
+.personal-rating-body p,
+.personal-rating-body dd,
+.personal-rating-body ol {
+  margin: 0;
+  padding: 0;
+}
+.personal-rating-body p:first-child {
+  font-size: 23px;
+  font-weight: 700;
+  color: #086695;
+}
+.personal-rating-body dl {
+  margin: 16px 0 22px;
+}
+.personal-rating-body dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 6px;
+  padding: 9px 0;
+  border-block-end: 1px solid #dce5eb;
+}
+.personal-rating-body dt,
+.personal-rating-body dt + dd {
+  font-weight: 700;
+}
+.personal-rating-body dd:last-child {
+  grid-column: 1 / -1;
+}
+.personal-rating-body p,
+.personal-rating-body dd:last-child,
+.personal-rating-body small {
+  color: #455f70;
+  font-size: 14px;
+}
+.personal-rating-body h3 {
+  font-size: 17px;
+  margin: 0 0 6px;
+}
+.personal-rating-body li {
+  justify-content: space-between;
+  padding: 7px 0;
+}
+.personal-rating-body small {
+  display: block;
+  font-size: 13px;
+}
+.personal-rating-body strong {
+  white-space: nowrap;
+}
+.personal-rating-body .btn-secondary {
+  margin-top: 12px;
+  min-height: 44px;
+}

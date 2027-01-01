@@ -3,6 +3,7 @@ import { call } from './api-call';
 import {
   beginPortalMutation,
   portalRead,
+  portalMutationCompleted,
   invalidatePortalSession,
   onPortalMutation,
   personalReadsPaused,
@@ -35,6 +36,35 @@ afterEach(async () => {
 });
 
 describe('session mutation personal-read admission', () => {
+  it.each(['/api/progress/rating', '/api/class-join/progress/rating'])(
+    'does not invalidate or refetch personal reads for %s history',
+    async (path) => {
+      const notified = vi.fn();
+      const unsubscribe = onPortalMutation(notified);
+      const pending = deferred<number>();
+      const run = vi.fn(() => pending.promise);
+      const read = () => portalRead('/api/projects', {}, run);
+      const requests = [read()];
+      try {
+        const init = { method: 'POST', body: JSON.stringify({ cursor: 'next' }) };
+        const done = beginPortalMutation(path, init);
+        requests.push(read());
+        portalMutationCompleted(path, init);
+        done();
+        requests.push(read());
+        await settle();
+        expect(notified).not.toHaveBeenCalled();
+        expect(run).toHaveBeenCalledTimes(1);
+        portalMutationCompleted(path, { method: 'PUT' });
+        portalMutationCompleted(path + '/change', init);
+        expect(notified).toHaveBeenCalledTimes(2);
+      } finally {
+        unsubscribe();
+        pending.resolve(1);
+        await Promise.all(requests);
+      }
+    },
+  );
   it('shares an in-flight project list across gameplay but separates real project writes', async () => {
     const pending = deferred<number>();
     const run = vi.fn(() => pending.promise);

@@ -892,6 +892,78 @@ test.describe('Owner mobile classroom: usable register', () => {
       expect(state.mutations).toEqual([]);
     });
   }
+  test('teacher sees whole-class places independently of row numbers, search and ties', async ({
+    page,
+  }) => {
+    const state = await fixture(page, 5);
+    let tied = false;
+    await page.route(`**/api/classrooms/${classId}/participants`, (route) =>
+      route.fulfill({
+        json: {
+          settings: { periodDays: 30, revision: 1, factors: { projects: true } },
+          items: [
+            { seatId: seat(0).id, rank: 4, score: 2 },
+            { seatId: seat(1).id, rank: 3, score: 77.25 },
+            { seatId: seat(2).id, rank: 1, score: 100 },
+            { seatId: seat(3).id, rank: tied ? 1 : 2, score: tied ? 100 : 98.75 },
+            { seatId: seat(4).id, rank: 5, score: 0 },
+          ].map((item) => ({
+            ...item,
+            totalWorks: 3,
+            archivedWorks: 0,
+            avatarUrl: null,
+            role: 'student',
+          })),
+        },
+      }),
+    );
+    await page.goto(`/#/classrooms/${classId}`);
+    const medals = page.locator('.participant-rating-medal');
+    const bronze = page.getByLabel('Рейтинг: Ученик 02').getByRole('img', {
+      name: '3-е место в классе за 30 дней.',
+      exact: true,
+    });
+    await expect(medals).toHaveText(['3', '1', '2']);
+    for (const width of [1440, 1024, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(bronze).toBeVisible();
+      expect(
+        await medals.evaluateAll(
+          (list) =>
+            list.every((el) => {
+              const medal = el.getBoundingClientRect();
+              const score = el.previousElementSibling!.getBoundingClientRect();
+              return (
+                medal.width > 0 &&
+                medal.left >= score.right &&
+                medal.right <= innerWidth &&
+                medal.top < score.bottom &&
+                medal.bottom > score.top
+              );
+            }) && document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+    }
+    await page.getByLabel('Сортировка учащихся', { exact: true }).selectOption('rating:desc');
+    await expect(medals).toHaveText(['1', '2', '3']);
+    const search = page.getByRole('searchbox', { name: 'Поиск учащихся' });
+    await search.fill('Ученик 02');
+    await expect(page.locator('.classroom-roster-index')).toHaveText(['1']);
+    await expect(bronze).toBeVisible();
+    await search.fill('Ученик 01');
+    await expect(medals).toHaveCount(0);
+    await search.clear();
+    tied = true;
+    await page.reload();
+    await expect(medals).toHaveCount(3);
+    await expect(
+      page.getByRole('img', { name: /1-е место в классе за 30 дней. Место делят/ }),
+    ).toHaveCount(2);
+    await expect(page.locator('.participant-rating-medal-2')).toHaveCount(0);
+    await expect(bronze).toBeVisible();
+    expect(state.errors).toEqual([]);
+    expect(state.mutations).toEqual([]);
+  });
   test('phone sorting, numbering and selected section survive viewport changes', async ({
     page,
   }) => {

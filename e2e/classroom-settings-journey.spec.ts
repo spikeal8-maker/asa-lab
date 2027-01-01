@@ -255,6 +255,12 @@ journey(
     // One manual 80/100 and no projects. The weighted mean is (3*80+1*0)/4.
     await teacher.reload();
     await expect(teacher.getByLabel('Рейтинг: ' + pupil).locator('strong')).toHaveText('60');
+    const firstPlace = teacher.getByLabel('Рейтинг: ' + pupil).getByRole('img', {
+      name: '1-е место в классе за 7 дней.',
+      ...exact,
+    });
+    await expect(firstPlace).toBeVisible();
+    await expect(teacher.locator('.participant-rating-medal')).toHaveCount(1);
     await tab(teacher, 'Настройки');
     await expect(period).toHaveValue('7');
     await expect(gradeWeight).toHaveValue('3');
@@ -299,6 +305,7 @@ journey(
     await expect(admission).toContainText('Доступ закрыт · Рейтинг: нет');
     await teacher.reload();
     await expect(teacher.getByLabel('Рейтинг: ' + pupil)).toContainText('Выключен');
+    await expect(teacher.locator('.participant-rating-medal')).toHaveCount(0);
     await tab(teacher, 'Настройки');
     await section(teacher, 'Рейтинг');
     await expect(grades).not.toBeChecked();
@@ -312,6 +319,7 @@ journey(
     );
     await tab(teacher, 'Ученики');
     await expect(teacher.getByLabel('Рейтинг: ' + pupil).locator('strong')).toHaveText('40');
+    await expect(firstPlace).toBeVisible();
     await checkChat(learner, false);
     await learner.screenshot({ path: info.outputPath('learner-chat-below-rating.png') });
     console.log(

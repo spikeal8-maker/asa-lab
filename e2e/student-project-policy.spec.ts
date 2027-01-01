@@ -1301,13 +1301,10 @@ test('owner UX cold Home resource evidence: three fresh contexts with the real A
             )
           )
             state.homeReady = performance.now();
-          const values = document.querySelectorAll(
-            '[data-testid="profile-metric-strip"] .portal-sidebar-metric-details p[data-testid] > span',
-          );
           if (
             state.metricsReady === null &&
-            values.length === 3 &&
-            [...values].every((entry) => entry.textContent === '0')
+            document.querySelector('.portal-sidebar-metric-slot[data-state="empty"]') &&
+            !document.querySelector('[data-testid="profile-metric-strip"]')
           )
             state.metricsReady = performance.now();
           if (state.homeReady !== null && state.metricsReady !== null)
@@ -1506,6 +1503,12 @@ test('owner UX cold Home resource evidence: three fresh contexts with the real A
   persist();
 });
 
+async function assertHiddenMetrics(page: Page, state: 'empty' | 'unavailable' | 'pending') {
+  await expect(page.locator('.portal-sidebar-metric-slot')).toHaveAttribute('data-state', state);
+  await expect(page.getByTestId('profile-metric-strip')).toHaveCount(0);
+  await expect(page.locator('.portal-sidebar-metric-value')).toHaveCount(0);
+}
+
 test('owner UX real empty Account keeps project entry and shares controlled progress recovery', async ({
   page,
   baseURL,
@@ -1594,9 +1597,8 @@ test('owner UX real empty Account keeps project entry and shares controlled prog
       await page.goto('/#/home');
       await expect(page.locator('.creator-module-section')).toHaveCount(4);
       await expect(page.locator('.home-module-empty:not([role])')).toHaveCount(4);
-      await expect(page.getByTestId('profile-full-everPublishedWorks').locator('span')).toHaveText(
-        '0',
-      );
+      await assertHiddenMetrics(page, 'empty');
+      await expect(page.getByTestId('personal-rating-trigger')).toHaveCount(0);
       await expect.poll(reads.settled).toBe(true);
       runs.push({
         scenario: 'empty_account',
@@ -1669,7 +1671,7 @@ test('owner UX real empty Account keeps project entry and shares controlled prog
         await page.setViewportSize({ width: 1440, height: 900 });
         reads.begin();
         await page.goto('/#/learning');
-        const strip = page.getByTestId('profile-metric-strip');
+        const strip = page.getByTestId('profile-metric-retry');
         await expect(strip).toBeVisible();
         await strip.locator('summary').click();
         const sidebarRetry = strip.getByRole('button', {
@@ -1680,12 +1682,7 @@ test('owner UX real empty Account keeps project entry and shares controlled prog
         const summary = page.getByTestId('personal-progress');
         await expect(summary).toBeVisible();
         await expect(summary.getByRole('button')).toHaveCount(1);
-        await expect(strip.getByTestId('profile-full-currentLikes').locator('span')).toHaveText(
-          '—',
-        );
-        await expect(
-          strip.getByTestId('profile-full-everPublishedWorks').locator('span'),
-        ).toHaveText(scenario === 'partial' ? '0' : '—');
+        await assertHiddenMetrics(page, scenario === 'partial' ? 'empty' : 'unavailable');
         await expect.poll(reads.settled).toBe(true);
         const initialAttempts = reads.attempts();
         runs.push({ scenario, phase: 'unavailable', attempts: initialAttempts });
@@ -1726,9 +1723,7 @@ test('owner UX real empty Account keeps project entry and shares controlled prog
           buttons[1]!.click();
           buttons[0]!.click();
         });
-        await expect(
-          strip.getByTestId('profile-full-everPublishedWorks').locator('span'),
-        ).toHaveText('…');
+        await assertHiddenMetrics(page, 'pending');
         await expect
           .poll(
             () => reads.attempts().filter((entry) => entry.path === '/api/progress/summary').length,
@@ -1740,12 +1735,7 @@ test('owner UX real empty Account keeps project entry and shares controlled prog
         pendingReleases.delete(release!);
         held = null;
         release = null;
-        await expect(
-          strip.getByTestId('profile-full-everPublishedWorks').locator('span'),
-        ).toHaveText('0');
-        await expect(strip.getByTestId('profile-full-currentLikes').locator('span')).toHaveText(
-          '0',
-        );
+        await assertHiddenMetrics(page, 'empty');
         await expect(page.locator('.learning-overview-empty')).toBeVisible();
         await expect(sidebarRetry).toHaveCount(0);
         await expect(page.getByTestId('personal-progress')).toHaveCount(0);
@@ -1963,7 +1953,7 @@ test('owner UX real empty Account keeps project entry and shares controlled prog
     reads.begin();
     await page.goto('/#/home');
     const count = page.getByTestId('profile-full-everPublishedWorks').locator('span');
-    await expect(count).toHaveText('0');
+    await assertHiddenMetrics(page, 'empty');
     const card = page.getByTestId('project-card').filter({ hasText: title });
     await expect(card).toBeVisible();
     await card.hover();

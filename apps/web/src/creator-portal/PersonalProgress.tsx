@@ -67,21 +67,26 @@ export function ProfileMetricStrip({
   readonly loading: boolean;
   readonly error: boolean;
   readonly onRetry?: () => void;
-}): JSX.Element {
+}): JSX.Element | null {
+  const works = data?.metrics.everPublishedWorks;
+  const published = works?.availability === 'available' && works.value > 0;
+  const retry = error || data?.availability === 'unavailable' || data?.availability === 'partial';
+  if (!published && !retry) return null;
   const values = metrics.map(([name, label]) => {
     const metric = data?.metrics[name];
-    const available = metric?.availability === 'available';
-    const value = available ? progressNumber(metric.value) : loading ? '…' : '—';
-    return { name, label, value, available, zero: available && metric.value === 0 };
+    const value = metric?.availability === 'available' ? progressNumber(metric.value) : '—';
+    return { name, label, value };
   });
-  const allZero = Boolean(data) && values.every((entry) => entry.zero);
   return (
-    <details className="portal-sidebar-metrics" data-testid="profile-metric-strip">
+    <details
+      className="portal-sidebar-metrics"
+      data-testid={published ? 'profile-metric-strip' : 'profile-metric-retry'}
+    >
       <summary title="О показателях моих работ">
         <span className="sr-only">Показатели моих работ. </span>
-        {allZero ? (
-          <span className="portal-sidebar-metric-help" aria-label="Все три показателя равны нулю">
-            i
+        {!published ? (
+          <span className="portal-sidebar-metric-help" aria-label="Статистика недоступна">
+            !
           </span>
         ) : (
           <span className="portal-sidebar-metric-list">
@@ -90,9 +95,7 @@ export function ProfileMetricStrip({
                 className="portal-sidebar-metric-item"
                 key={name}
                 role="img"
-                aria-label={
-                  label + ': ' + (value === '—' ? 'недоступно' : value === '…' ? 'загрузка' : value)
-                }
+                aria-label={label + ': ' + (value === '—' ? 'недоступно' : value)}
                 data-testid={'progress-' + name}
                 title={label}
               >
@@ -105,24 +108,24 @@ export function ProfileMetricStrip({
       </summary>
       <div className="portal-sidebar-metric-details" role="note">
         <span className="portal-sidebar-metric-title">Показатели моих работ</span>
-        {values.map(({ name, label, value }) => (
-          <p key={name} data-testid={'profile-full-' + name}>
-            {label}: <span>{value}</span>
-          </p>
-        ))}
+        {published &&
+          values.map(({ name, label, value }) => (
+            <p key={name} data-testid={'profile-full-' + name}>
+              {label}: <span>{value}</span>
+            </p>
+          ))}
         {error || data?.availability === 'unavailable' ? (
           <p>Сейчас не удалось получить подтверждённые показатели.</p>
         ) : data?.availability === 'partial' ? (
           <p>Часть статистики недоступна. Неизвестные значения не равны нулю.</p>
         ) : null}
-        <p>Публикации — уникальные опубликованные работы. Нравится — действующие отметки.</p>
-        <p>Добавили к себе — созданные копии публичных работ, а не скачивания.</p>
-        <p>Общий личный рейтинг пока не рассчитывается.</p>
-        {onRetry &&
-        (loading ||
-          error ||
-          data?.availability === 'partial' ||
-          data?.availability === 'unavailable') ? (
+        {published && (
+          <>
+            <p>Публикации — уникальные опубликованные работы. Нравится — действующие отметки.</p>
+            <p>Добавили к себе — созданные копии публичных работ, а не скачивания.</p>
+          </>
+        )}
+        {onRetry && retry ? (
           <button type="button" className="btn-secondary" onClick={onRetry} disabled={loading}>
             Повторить загрузку прогресса
           </button>
@@ -140,13 +143,24 @@ export function SidebarProfileMetrics({
   readonly active: string;
 }): JSX.Element {
   const { summary: metrics } = usePersonalSummary(actor);
+  const works = metrics.data?.metrics.everPublishedWorks;
+  const state =
+    metrics.loading || !metrics.settled
+      ? 'pending'
+      : works?.availability !== 'available'
+        ? 'unavailable'
+        : works.value > 0
+          ? 'published'
+          : 'empty';
   return (
-    <ProfileMetricStrip
-      data={metrics.data}
-      loading={metrics.loading}
-      error={metrics.error !== null}
-      onRetry={metrics.reload}
-    />
+    <div className="portal-sidebar-metric-slot" data-state={state} aria-busy={metrics.loading}>
+      <ProfileMetricStrip
+        data={metrics.data}
+        loading={metrics.loading}
+        error={metrics.error !== null}
+        onRetry={metrics.reload}
+      />
+    </div>
   );
 }
 

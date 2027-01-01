@@ -241,9 +241,21 @@ function changesSession(path: string): boolean {
   );
 }
 
+// Own progress pages carry opaque cursors in the POST body. They are reads,
+// including on the Seat route, whose writes normally invalidate progress.
+function isRatingPage(path: string, init: RequestInit) {
+  return (
+    methodOf(init) === 'POST' && /^\/api\/(?:class-join\/)?progress\/rating$/.test(pathname(path))
+  );
+}
+function isReadOnlyRequest(path: string, init: RequestInit): boolean {
+  const method = methodOf(init);
+  return method === 'GET' || method === 'HEAD' || isTelemetryPath(path) || isRatingPage(path, init);
+}
+
 /** Invalidate synchronously on both sides of a write; never coalesce a mutation. */
 export function beginPortalMutation(path: string, init: RequestInit): () => void {
-  if (['GET', 'HEAD'].includes(methodOf(init)) || isTelemetryPath(path)) return () => undefined;
+  if (isReadOnlyRequest(path, init)) return () => undefined;
   if (changesSession(path)) return pausePersonalReads().resume;
   // Presence heartbeats, moves and number game rounds cannot change any PORTAL_READS.
   // Leave concurrent project and identity reads shared across these frequent POSTs.
@@ -266,7 +278,7 @@ export function onPortalMutation(listener: (path: string) => void): () => void {
   };
 }
 export function portalMutationCompleted(path: string, init: RequestInit): void {
-  if (['GET', 'HEAD'].includes(methodOf(init)) || isTelemetryPath(path)) return;
+  if (isReadOnlyRequest(path, init)) return;
   for (const listener of mutationListeners) {
     try {
       listener(pathname(path));
@@ -357,6 +369,7 @@ function drain(): void {
 function readsBoundedJson(path: string, init: RequestInit): boolean {
   return (
     isPortalRead(path, init) ||
+    isRatingPage(path, init) ||
     (methodOf(init) === 'GET' &&
       /^\/api\/games\/(?:chess|checkers)\/notifications$/.test(pathname(path)))
   );

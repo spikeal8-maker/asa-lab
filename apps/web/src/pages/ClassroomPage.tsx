@@ -36,6 +36,7 @@ import { ClassShareScreen } from '../components/ClassShareScreen';
 import { Dropdown } from '../components/Dropdown';
 import { ClassroomPropertiesModal } from '../components/ClassroomPropertiesModal';
 import { sortClassroomRoster, type ClassroomRosterSort } from '../components/classroom-roster-sort';
+import { participantRatingLeaders } from '../components/classroom-rating-leaders';
 import { classroomStudentNavigation } from '../components/classroom-student-navigation';
 import { ClassroomNavigator } from '../components/ClassroomNavigator';
 import '../modules/classroom-owner-layout.css';
@@ -449,6 +450,14 @@ function ClassroomPageContent({
   );
   const loadScope = useRef({ active: false, request: 0 });
   const [participants, setParticipants] = useState<ParticipantRoster | null>(null);
+  const participantMetrics = useMemo(
+    () => new Map(participants?.items.map((item) => [item.seatId, item])),
+    [participants],
+  );
+  const places = useMemo(
+    () => participantRatingLeaders(participants?.items ?? [], participants?.settings?.periodDays),
+    [participants],
+  );
   const [participantsError, setParticipantsError] = useState<string | null>(null);
   const [staffProfile, setStaffProfile] = useState<string | null>(null);
   const participantGeneration = useRef(0);
@@ -823,13 +832,34 @@ function ClassroomPageContent({
    * отвечают на вопрос «кем заняться сейчас»: кто ждёт ответа, кто сдал больше
    * всех, кто давно не заходил.
    */
-  const participantMetrics = new Map(participants?.items.map((item) => [item.seatId, item]));
   const sortedStudents = sortClassroomRoster(
     visibleStudents,
     rosterSort,
     sortDirection,
     participantMetrics,
   );
+
+  function renderParticipantRating(id: string) {
+    const metric = participantMetrics.get(id);
+    if (!metric) return participantsError ? 'Ошибка' : participants ? 'Недоступен' : '…';
+    if (metric.score == null) return 'Выключен';
+    const place = places.get(id);
+    return (
+      <span className="participant-rating-value">
+        <strong>{metric.score}</strong>
+        {place ? (
+          <span
+            className={`participant-rating-medal participant-rating-medal-${place.rank}`}
+            role="img"
+            title={place.label}
+            aria-label={place.label}
+          >
+            {place.rank}
+          </span>
+        ) : null}
+      </span>
+    );
+  }
 
   // The journal (mode, month, search and filters) must stay mounted while
   // its learner profile is open. Unmounting here used to reset those choices.
@@ -1328,22 +1358,7 @@ function ClassroomPageContent({
                             aria-label={`Рейтинг: ${student.displayLabel}`}
                             title="Рейтинг активности класса, не школьная оценка"
                           >
-                            <small>Рейтинг</small>{' '}
-                            {participantMetrics.get(student.id)?.score == null ? (
-                              participants ? (
-                                participantMetrics.has(student.id) ? (
-                                  'Выключен'
-                                ) : (
-                                  'Недоступен'
-                                )
-                              ) : participantsError ? (
-                                'Ошибка'
-                              ) : (
-                                '…'
-                              )
-                            ) : (
-                              <strong>{participantMetrics.get(student.id)?.score}</strong>
-                            )}
+                            <small>Рейтинг</small> {renderParticipantRating(student.id)}
                           </span>
                         </span>
                         {student.loginMethod === 'account' ? (

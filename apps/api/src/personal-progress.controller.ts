@@ -4,6 +4,7 @@ import {
   Get,
   Header,
   HttpException,
+  HttpCode,
   Inject,
   Param,
   Post,
@@ -22,6 +23,8 @@ import {
   type OwnGroupResultV1,
   type OwnProgressGroupV1,
   type PersonalProgressSummaryV1,
+  type PersonalRatingV2,
+  type PersonalRatingCategoryV2,
   type ProgressAvailabilityV1,
   type ProgressCounterV1,
   type ProgressCoverageV1,
@@ -31,6 +34,7 @@ import {
 import type { FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { SeatContextUseCase, STUDENT_SESSION_COOKIE } from './seat-context.js';
+import { FixedWindowRateLimiter } from './rate-limit.js';
 import { SESSION_COOKIE, TOKENS } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -440,6 +444,87 @@ function summary(value: unknown, scope: ProgressScopeV1): PersonalProgressSummar
   };
 }
 
+const CATEGORIES = ['projects', 'publications', 'reactions', 'learning', 'teaching'] as const;
+function ratingCategory(value: unknown): PersonalRatingCategoryV2 {
+  return CATEGORIES.find((name) => name === value) ?? unavailable();
+}
+
+function ledgerId(value: unknown) {
+  if (
+    typeof value !== 'string' ||
+    !/^[1-9][0-9]{0,18}$/.test(value) ||
+    BigInt(value) > 9223372036854775807n
+  )
+    return unavailable();
+  return value;
+}
+
+/** Rebuild the public shape. Internal keys, proof IDs and actor-wide sequence
+ * numbers must never escape in a page or an unsealed cursor. */
+function personalPage(
+  raw: unknown,
+  scope: ProgressScopeV1,
+  issue: (before: string, head: string) => string,
+): PersonalRatingV2 {
+  const data = object(raw);
+  if (data['stale'] === true)
+    throw failure('rating_changed', 409, 'Рейтинг изменился. Откройте историю заново.');
+  const source = object(data['points']);
+  const points = {} as Record<PersonalRatingCategoryV2, number>;
+  let value = 0;
+  for (const key of CATEGORIES) {
+    const n = source[key];
+    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) return unavailable();
+    points[key] = n;
+    value += n;
+  }
+  const list = data['history'];
+  if (
+    data['version'] !== 'v2' ||
+    !Number.isSafeInteger(value) ||
+    value !== data['value'] ||
+    !Array.isArray(list) ||
+    list.length > 10 ||
+    (data['before'] !== null && list.length !== 10)
+  )
+    return unavailable();
+  const history: PersonalRatingV2['history'] = list.map((line: unknown) => {
+    const row = object(line);
+    const delta = row['delta'],
+      reason = row['reason'],
+      at = timestamp(row['at']);
+    if (
+      !at ||
+      typeof delta !== 'number' ||
+      !Number.isSafeInteger(delta) ||
+      !delta ||
+      !(
+        reason === 'earned' ||
+        reason === 'restored' ||
+        reason === 'corrected' ||
+        reason === 'withdrawn'
+      ) ||
+      (reason !== 'corrected' && (reason === 'withdrawn') !== delta < 0)
+    )
+      return unavailable();
+    return {
+      category: ratingCategory(row['category']),
+      at: new Date(at).toISOString(),
+      delta,
+      reason,
+    };
+  });
+  return {
+    scope,
+    version: 'v2',
+    value,
+    points,
+    history,
+    nextCursor:
+      data['before'] === null ? null : issue(ledgerId(data['before']), ledgerId(data['head'])),
+  };
+}
+
 @Controller('api')
 export class PersonalProgressController {
   constructor(
@@ -788,6 +873,112 @@ export class PersonalProgressController {
       token,
       groupId,
       body,
+    );
+  }
+
+  // Bound competing sessions for the same owner without sharing their data.
+  private readonly ratingReads = new FixedWindowRateLimiter({ limit: 30, windowMs: 60_000 });
+
+  private async personalRead(
+    scope: ProgressScopeV1,
+    principal: string,
+    token: string,
+    body: unknown,
+    query: Record<string, unknown>,
+  ) {
+    const invalid = () => failure('validation_error', 400, 'Некорректный запрос рейтинга.');
+    if (
+      Object.keys(query).length ||
+      !body ||
+      typeof body !== 'object' ||
+      Array.isArray(body) ||
+      Object.keys(body).some((key) => key !== 'cursor')
+    )
+      throw invalid();
+    const cursor = object(body)['cursor'];
+    const owner = scope.kind === 'account' ? scope.accountId : scope.seatId;
+    let before: string | null = null,
+      head: string | null = null;
+    if (cursor !== undefined) {
+      const parts = unsealRatingTicket(token, cursor);
+      if (
+        parts.length !== 7 ||
+        parts[0] !== 2 ||
+        parts[1] !== 'personal' ||
+        parts[2] !== scope.kind ||
+        parts[3] !== owner ||
+        parts[4] !== principal
+      )
+        throw invalid();
+      before = ledgerId(parts[5]);
+      head = ledgerId(parts[6]);
+    }
+    if (!this.ratingReads.consume(principal).allowed)
+      throw failure(
+        'too_many_requests',
+        429,
+        'Слишком много запросов рейтинга. Попробуйте через минуту.',
+      );
+    try {
+      const result = await this.requirePool().query<{ result: unknown }>(
+        'SELECT public.personal_rating_read($1,$2,$3,$4,$5,$6) AS result',
+        [scope.kind, owner, principal, hashSessionToken(token), before, head],
+      );
+      return personalPage(result.rows[0]?.result, scope, (next, revision) =>
+        sealRatingTicket(token, [2, 'personal', scope.kind, owner, principal, next, revision]),
+      );
+    } catch (cause) {
+      if (cause instanceof HttpException) throw cause;
+      const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : null;
+      if (code === 'P6S01') throw failure('unauthorized', 401, 'Войдите заново.');
+      if (code === 'P6S02')
+        throw failure('progress_owner_unavailable', 403, 'Учебный профиль сейчас недоступен.');
+      if (code === 'P6S03') throw invalid();
+      return unavailable();
+    }
+  }
+
+  @Post('progress/rating')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async accountPersonalRating(
+    @Req() request: FastifyRequest,
+    @Body() body: unknown,
+    @Query() query: Record<string, unknown> = {},
+  ) {
+    const token = request.cookies[SESSION_COOKIE];
+    const context = await resolveContext(() => this.accounts.resolve(token));
+    if (!token || !context) throw failure('unauthorized', 401, 'Войдите в аккаунт.');
+    return this.personalRead(
+      { kind: 'account', accountId: context.accountId },
+      context.principalId,
+      token,
+      body,
+      query,
+    );
+  }
+
+  @Post('class-join/progress/rating')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async seatPersonalRating(
+    @Req() request: FastifyRequest,
+    @Body() body: unknown,
+    @Query() query: Record<string, unknown> = {},
+  ) {
+    const token = request.cookies[STUDENT_SESSION_COOKIE];
+    const resolved = await resolveContext(() => this.seats.resolveExistingState(token));
+    if (!token || resolved.state === 'invalid_session')
+      throw failure('unauthorized', 401, 'Войдите в класс заново.');
+    if (resolved.state === 'unavailable_owner')
+      throw failure('progress_owner_unavailable', 403, 'Учебный профиль сейчас недоступен.');
+    const seat = resolved.context;
+    return this.personalRead(
+      { kind: 'seat', seatId: seat.seatId, classroomId: seat.classroomId },
+      seat.principalId,
+      token,
+      body,
+      query,
     );
   }
 

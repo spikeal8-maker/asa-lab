@@ -63,7 +63,7 @@ export function useProgressLifetime(actor: OwnProgressActor | null): ProgressLif
   return useMemo(() => ({ key, current }), [key, current]);
 }
 
-type SharedResource = 'summary' | 'avatar';
+type SharedResource = 'summary' | 'avatar' | 'rating';
 interface SharedSnapshot<T> {
   readonly data: T | null;
   readonly error: { readonly status: number; readonly message: string } | null;
@@ -135,7 +135,7 @@ function replaceSharedRead(entry: SharedRead, data: unknown): void {
   publishRead(entry, { data, error: null, settled: true });
 }
 
-/** Only the two own-profile resources share settled state, while consumers exist.
+/** Only the own-profile resources share settled state, while consumers exist.
  * The key includes the proven actor, trusted workspace/class and session lifetime.
  * Generic section reads and cursor pages retain their independent read contract. */
 export function useSharedPersonalRead<T>(

@@ -668,3 +668,95 @@ test('Every game rechecks the pupil’s rating, opponent circle, nickname and in
     await learner.close();
   }
 });
+
+test('Private points survive reload, do not move an unpublished avatar and never leak to a Seat', async ({
+  page: teacher,
+  browser,
+  baseURL,
+}, testInfo) => {
+  test.setTimeout(150_000);
+  await teacher.setViewportSize({ width: 1440, height: 900 });
+  const { origin, learner, seatId, classId } = await classroom(teacher, browser, baseURL);
+  let reads = 0;
+  teacher.on('request', (req) => {
+    if (new URL(req.url()).pathname === '/api/progress/rating' && req.method() === 'POST') reads++;
+  });
+  const home = async (page: Page, expected: number) => {
+    const path = page === teacher ? '/api/progress/rating' : '/api/class-join/progress/rating';
+    const response = page.waitForResponse(
+      (r) =>
+        new URL(r.url()).pathname === path &&
+        r.request().method() === 'POST' &&
+        !r.request().failure(),
+    );
+    if (new URL(page.url()).hash === '#/home') await page.reload();
+    else await page.goto('/#/home');
+    const result = await response;
+    expect(result.status(), path).toBe(200);
+    const data = await result.json();
+    expect(data.value).toBe(expected);
+    if (page === learner)
+      expect(data.scope).toEqual({ kind: 'seat', seatId, classroomId: classId });
+    else expect(data.scope.kind).toBe('account');
+    const button = page.getByTestId('personal-rating-trigger');
+    if (expected) await expect(button).toContainText(String(expected));
+    else await expect(button).toHaveCount(0);
+  };
+  const avatar = teacher.locator('.portal-sidebar-avatar');
+  const center = () =>
+    avatar.evaluate((element) => {
+      const a = element.getBoundingClientRect();
+      const box = element.parentElement!.getBoundingClientRect();
+      return (a.left + a.right - box.left - box.right) / 2;
+    });
+  try {
+    await home(teacher, 0);
+    await expect(teacher.locator('.portal-sidebar-metric-slot[data-state="empty"]')).toHaveCount(1);
+    await expect(teacher.getByTestId('profile-metric-strip')).toHaveCount(0);
+    await expect(avatar).toBeVisible();
+    expect(Math.abs(await center())).toBeLessThan(2);
+    const project = await work(teacher, origin, 'Первая модель');
+    await home(teacher, 10);
+    await expect(teacher.locator('.portal-sidebar-metric-slot[data-state="empty"]')).toHaveCount(1);
+    expect(Math.abs(await center())).toBeLessThan(2);
+    await checked(
+      await teacher.request.post(project.path + '/publication', {
+        headers: { origin },
+        data: { license: 'public-domain' },
+      }),
+    );
+    await home(teacher, 30);
+    await expect(teacher.getByTestId('profile-metric-strip')).toBeVisible();
+    await expect.poll(center).toBeGreaterThan(5);
+    await home(teacher, 30);
+    const settledReads = reads;
+    for (const width of [1440, 1024, 390, 320]) {
+      await teacher.setViewportSize({ width, height: width < 500 ? 690 : 900 });
+      expect(
+        await teacher.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+      ).toBeLessThanOrEqual(1);
+      const trigger = teacher.getByTestId('personal-rating-trigger');
+      await trigger.click();
+      const dialog = teacher.getByRole('dialog', { name: 'Личный рейтинг', exact: true });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByTestId('personal-rating-total')).toHaveText('30');
+      await expect(dialog.getByTestId('rating-points-projects')).toHaveText('10');
+      await expect(dialog.getByTestId('rating-points-publications')).toHaveText('20');
+      await expect(dialog.getByTestId('personal-rating-history').locator('li')).toHaveCount(2);
+      expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await teacher.screenshot({
+        path: testInfo.outputPath('rating-' + width + '.png'),
+        animations: 'disabled',
+      });
+      await teacher.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    }
+    expect(reads).toBe(settledReads);
+    await home(learner, 0);
+    await expect(learner.locator('.portal-sidebar-metric-slot[data-state="empty"]')).toHaveCount(1);
+    await expect(learner.getByTestId('profile-metric-strip')).toHaveCount(0);
+  } finally {
+    await learner.close();
+  }
+});

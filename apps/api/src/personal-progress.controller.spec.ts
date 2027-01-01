@@ -616,3 +616,95 @@ describe('SP-04 learner-only group rating API', () => {
     },
   );
 });
+
+describe('private personal rating', () => {
+  const line = {
+    category: 'projects',
+    delta: 10,
+    at: '2026-12-01T10:00:00Z',
+    reason: 'earned',
+    evidence: CLASS,
+  };
+  const data = {
+    version: 'v2',
+    value: 100,
+    points: { projects: 100, publications: 0, reactions: 0, teaching: 0, learning: 0 },
+    history: Array.from({ length: 10 }, () => line),
+    before: '9100',
+    head: '9900',
+    principal: PRINCIPAL,
+  };
+  it('seals keyset positions, revalidates the session and strips private fields', async () => {
+    const f = fixture(data);
+    const page = await f.controller.accountPersonalRating(REQUEST, {});
+    expect(page.scope).toEqual(SCOPE);
+    expect(page.history[0]).toEqual({
+      category: 'projects',
+      delta: 10,
+      at: '2026-12-01T10:00:00.000Z',
+      reason: 'earned',
+    });
+    expect(page.nextCursor).toBeTruthy();
+    expect(JSON.stringify(page)).not.toContain(PRINCIPAL);
+    expect(page).not.toHaveProperty('head');
+    expect(page).not.toHaveProperty('before');
+    await f.controller.accountPersonalRating(REQUEST, { cursor: page.nextCursor });
+    expect(f.query).toHaveBeenLastCalledWith(
+      'SELECT public.personal_rating_read($1,$2,$3,$4,$5,$6) AS result',
+      ['account', ACCOUNT, PRINCIPAL, hashSessionToken('account-token'), '9100', '9900'],
+    );
+    await expect(
+      f.controller.seatPersonalRating(REQUEST, { cursor: page.nextCursor }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      f.controller.accountPersonalRating(REQUEST, { cursor: page.nextCursor + '!' }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(f.query).toHaveBeenCalledTimes(2);
+  });
+  it('binds Seat and rejects forged commands before reading', async () => {
+    const f = fixture(data);
+    const page = await f.controller.seatPersonalRating(REQUEST, {});
+    expect(page.scope).toEqual({ kind: 'seat', seatId: SEAT, classroomId: CLASS });
+    expect(f.resolve).not.toHaveBeenCalled();
+    for (const body of [
+      null,
+      [],
+      { delta: 100 },
+      { source: 'learning' },
+      { principal: PRINCIPAL },
+      { cursor: null },
+    ]) {
+      await expect(f.controller.accountPersonalRating(REQUEST, body)).rejects.toMatchObject({
+        status: 400,
+      });
+    }
+    await expect(
+      f.controller.accountPersonalRating(REQUEST, {}, { owner: ACCOUNT }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(f.query).toHaveBeenCalledTimes(1);
+  });
+  it('bounds reconciliations per actor across repeated calls', async () => {
+    const f = fixture(data);
+    for (let i = 0; i < 30; i++) await f.controller.accountPersonalRating(REQUEST, {});
+    await expect(f.controller.accountPersonalRating(REQUEST, {})).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(f.query).toHaveBeenCalledTimes(30);
+  });
+  it('fails closed on malformed data or stale pagination', async () => {
+    for (const change of [
+      { value: 101 },
+      { version: 'v1' },
+      { history: [line] },
+      { points: { ...data.points, teaching: -1 } },
+      { before: null, history: [{ ...line, category: 'x' }] },
+    ]) {
+      await expect(
+        fixture({ ...data, ...change }).controller.accountPersonalRating(REQUEST, {}),
+      ).rejects.toMatchObject({ status: 503 });
+    }
+    await expect(
+      fixture({ stale: true }).controller.accountPersonalRating(REQUEST, {}),
+    ).rejects.toMatchObject({ status: 409 });
+  });
+});

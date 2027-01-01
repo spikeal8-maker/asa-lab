@@ -2123,6 +2123,12 @@ async function sp03Rating(
   );
 }
 
+async function sp03HiddenMetrics(page: Page, state: 'empty' | 'pending' | 'unavailable') {
+  await expect(page.locator('.portal-sidebar-metric-slot')).toHaveAttribute('data-state', state);
+  await expect(page.getByTestId('profile-metric-strip')).toHaveCount(0);
+  await expect(page.locator('.portal-sidebar-metric-value')).toHaveCount(0);
+}
+
 async function sp03Summary(page: Page, kind: 'account' | 'seat' = 'account') {
   const response = await page.request.get(
     kind === 'account' ? '/api/progress/summary' : '/api/class-join/progress/summary',
@@ -2651,8 +2657,8 @@ test('SP-03 school-free Account sees durable publication feedback, complete copy
     expect(empty.groups.items).toEqual([]);
     for (const name of ['everPublishedWorks', 'currentLikes', 'createdCopies'] as const) {
       expect(empty.metrics[name]).toEqual({ availability: 'available', value: 0 });
-      await expect(page.getByTestId(`profile-full-${name}`).locator('span')).toHaveText('0');
     }
+    await sp03HiddenMetrics(page, 'empty');
     await expect(page.getByTestId('own-progress-group')).toHaveCount(0);
     await expect(page.getByTestId('personal-progress')).toHaveCount(0);
     await expect(page.locator('.personal-progress-next')).toHaveCount(0);
@@ -2766,9 +2772,9 @@ test('SP-03 school-free Account sees durable publication feedback, complete copy
     await page.getByTestId('profile-metric-strip').locator('summary').click();
     await expect(page.locator('.portal-sidebar-metric-details')).toBeVisible();
     await expect(page.locator('.portal-sidebar-metric-details')).toContainText('а не скачивания');
-    await expect(page.locator('.portal-sidebar-metric-details')).toContainText(
-      'Общий личный рейтинг пока не рассчитывается.',
-    );
+    const details = await page.locator('.portal-sidebar-metric-details').boundingBox();
+    expect(details!.x).toBeGreaterThanOrEqual(0);
+    expect(details!.x + details!.width).toBeLessThanOrEqual(321);
     await page.screenshot({
       path: `${EVIDENCE}/sp03-real-publication-metrics-320.png`,
       fullPage: true,
@@ -2817,11 +2823,10 @@ test('SP-03 school-free Account sees durable publication feedback, complete copy
     await page.route('**/api/modules', fail);
     await page.route('**/api/projects?*', fail);
     await page.reload();
-    await expect(page.getByTestId('profile-metric-strip')).toContainText(
+    await expect(page.getByTestId('profile-metric-retry')).toContainText(
       'Сейчас не удалось получить подтверждённые показатели.',
     );
-    for (const metric of ['everPublishedWorks', 'currentLikes', 'createdCopies'])
-      await expect(page.getByTestId(`profile-full-${metric}`).locator('span')).toHaveText('—');
+    await sp03HiddenMetrics(page, 'unavailable');
     await sp03Directions(page);
     await expect(page.locator('.creator-module-section .home-module-error')).toHaveCount(4);
     await expect(page.locator('.creator-module-section .home-create-button:disabled')).toHaveCount(
@@ -2861,9 +2866,9 @@ test('SP-03 school-free Account sees durable publication feedback, complete copy
     // Reload closed the mobile drawer and its disclosure; open both before retry.
     await page.getByRole('button', { name: 'Открыть меню', exact: true }).click();
     await expect(page.locator('#portal-sidebar')).toHaveClass(/mobile-open/);
-    await page.getByTestId('profile-metric-strip').locator('summary').click();
+    await page.getByTestId('profile-metric-retry').locator('summary').click();
     await page
-      .getByTestId('profile-metric-strip')
+      .getByTestId('profile-metric-retry')
       .getByRole('button', { name: 'Повторить загрузку прогресса', exact: true })
       .click();
     await expect(page.getByTestId('profile-full-createdCopies').locator('span')).toHaveText('1');
@@ -2954,9 +2959,7 @@ test('SP-03 StudentSeat code login shows only Seat progress and preserves existi
       await page.setViewportSize({ width, height: 900 });
       await page.goto('/#/home');
       await sp03AssertGroup(page, summary.groups.items![0]!);
-      await expect(page.getByTestId('profile-full-everPublishedWorks').locator('span')).toHaveText(
-        '0',
-      );
+      await sp03HiddenMetrics(page, 'empty');
       await expect(page.locator('.creator-module-feed')).not.toContainText(
         'Работа только личного аккаунта',
       );
@@ -3249,10 +3252,8 @@ test('SP-03 private Home clears across workspace, actor and same-ID logout/relog
     pending = await sp03HoldPrivateResponses(page);
     await switchWorkspace(page, 'Рабочая группа SP03');
     await pending.ready();
-    // A pending new-scope request displays loading, never the previous actor's 1.
-    await expect(page.getByTestId('profile-full-everPublishedWorks').locator('span')).toHaveText(
-      '…',
-    );
+    // During the new-scope read the previous actor's count must stay hidden.
+    await sp03HiddenMetrics(page, 'pending');
     await expect(page.locator('.creator-module-feed')).not.toContainText(title);
     await page.screenshot({
       path: `${EVIDENCE}/sp03-workspace-private-pending-1440.png`,
@@ -3276,9 +3277,7 @@ test('SP-03 private Home clears across workspace, actor and same-ID logout/relog
       await page.evaluate(() => (window as Window & { sp03Document?: string }).sp03Document),
     ).toBe(stamp);
     // The same account's new identity lifetime must not display cached data.
-    await expect(page.getByTestId('profile-full-everPublishedWorks').locator('span')).toHaveText(
-      '…',
-    );
+    await sp03HiddenMetrics(page, 'pending');
     await expect(page.locator('.creator-module-feed')).not.toContainText(title);
     await page.screenshot({
       path: `${EVIDENCE}/sp03-same-account-new-lifetime-pending-1440.png`,
@@ -3305,9 +3304,7 @@ test('SP-03 private Home clears across workspace, actor and same-ID logout/relog
     // pass unchanged while those actual old bytes remain paused (or are aborted).
     await sp03Logout(page);
     await sp03SignIn(page, other.account!);
-    await expect(page.getByTestId('profile-full-everPublishedWorks').locator('span')).toHaveText(
-      '0',
-    );
+    await sp03HiddenMetrics(page, 'empty');
     await expect(page.locator('.creator-module-feed')).not.toContainText(title);
     await expect(page.locator('.portal-sidebar-profile-copy strong')).toHaveText(
       'Второй личный автор SP03',
@@ -3327,9 +3324,7 @@ test('SP-03 private Home clears across workspace, actor and same-ID logout/relog
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         ),
     );
-    await expect(page.getByTestId('profile-full-everPublishedWorks').locator('span')).toHaveText(
-      '0',
-    );
+    await sp03HiddenMetrics(page, 'empty');
     await expect(page.locator('.creator-module-feed')).not.toContainText(title);
     await expect(page.locator('.portal-sidebar-profile-copy strong')).toHaveText(
       'Второй личный автор SP03',
