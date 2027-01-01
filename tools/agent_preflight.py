@@ -444,7 +444,7 @@ def _execution_blockers(blockers: list[Any], *, program_action: str | None = Non
     return result
 
 
-def _control_plane(root: Path, *, skip: bool) -> dict[str, Any]:
+def _control_plane(root: Path, *, skip: bool, startup_scope: str | None = None) -> dict[str, Any]:
     if skip:
         try:
             origin = _git_bytes(root, ["remote", "get-url", "origin"]).decode("utf-8", errors="strict").strip()
@@ -477,7 +477,10 @@ def _control_plane(root: Path, *, skip: bool) -> dict[str, Any]:
             "exit_code": 127,
             "output": f"missing {CONTROL_PLANE_SCRIPT}",
         }
-    code, output = _run(root, [sys.executable, str(script)], timeout=180)
+    command = [sys.executable, str(script)]
+    if startup_scope is not None:
+        command.extend(["--startup-scope", startup_scope])
+    code, output = _run(root, command, timeout=180)
     return {
         "status": "PASS" if code == 0 else "FAIL",
         "exit_code": code,
@@ -531,7 +534,8 @@ def build_preflight(
     execution_blockers = _execution_blockers(
         blockers, program_action=program_action if selected_program else None
     )
-    control_plane = _control_plane(root, skip=skip_control_plane)
+    control_plane = _control_plane(root, skip=skip_control_plane,
+                                   startup_scope=None if verify_plan else resolved_scope)
     program_check: dict[str, Any] = {"status": "NOT_APPLICABLE"}
     main_sha = (recovery.get("git") or {}).get("origin_main")
     if remote_refresh["status"] != "FAIL" and isinstance(main_sha, str) and re.fullmatch(r"[0-9a-f]{40}", main_sha):
@@ -639,6 +643,10 @@ def build_preflight(
         "integration_ready": False,
         "release_ready": False,
         "control_plane": control_plane,
+        "context_warnings": [
+            line.removeprefix("note: ") for line in control_plane.get("output", "").splitlines()
+            if line.startswith("note: lane ") and line.endswith("(historical observation note only)")
+        ],
         "program_authorization": program_check,
         "safe_action": safe_action,
         "context": context,
@@ -674,6 +682,7 @@ def render_text(preflight: dict[str, Any]) -> str:
         if plan.get("error"):
             lines.append(f"  error: {plan['error']}")
     lines.append(f"RECOVERY_MODE: {preflight.get('recovery_mode')}")
+    lines.extend(f"WARNING: {item}" for item in preflight.get("context_warnings") or [])
     for overlap in preflight.get("worktree_overlaps") or []:
         lines.append(f"  worktree: {overlap.get('worktree')}")
         lines.append(f"    status: {overlap.get('status')}")
@@ -694,7 +703,7 @@ def render_text(preflight: dict[str, Any]) -> str:
     if "bounded_context" in context:
         lines.append(agent_context.render_targeted_text(context).rstrip())
     else:
-        lines.append(agent_context.render_text(context).rstrip())
+        lines.append(agent_context.render_text(context, compact=preflight.get("operation") == "startup").rstrip())
     return "\n".join(lines) + "\n"
 
 

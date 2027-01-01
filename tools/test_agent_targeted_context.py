@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Regression tests for address-targeted agent context."""
 from __future__ import annotations
+import json
 import subprocess
 import sys
 import tempfile
@@ -167,6 +168,31 @@ def run_cli(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
 def text(result: subprocess.CompletedProcess[bytes]) -> str:
     return result.stdout.decode("utf-8", errors="strict") + result.stderr.decode("utf-8", errors="strict")
 class TargetedAgentContextTests(unittest.TestCase):
+    def test_path_preserves_lane_gate_blocker_authority_and_boundaries(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            fixture(root)
+            state = root / "docs/execution/current.yaml"
+            document = yaml.safe_load(state.read_text(encoding="utf-8"))
+            planned = "apps/web/src/electronics/TestSurface.tsx"
+            document["task"].update(owner_authorization="bounded fixture repair", planned_paths=[planned])
+            document["blocking"] = [
+                {"id": "ELEC-DO-NOT-WRITE", "kind": "execution_blocker", "blocks": ["implementation"]},
+            ]
+            write_yaml(state, document)
+            wide = run_cli(root, "--scope", "electronics", "--json")
+            narrow = run_cli(root, "--path", planned, "--json")
+            narrow_text = run_cli(root, "--path", planned)
+        for result in (wide, narrow, narrow_text):
+            self.assertEqual(result.returncode, 0, text(result))
+        global_data, path_data = (json.loads(item.stdout) for item in (wide, narrow))
+        for field in ("task", "blocking", "gate_commands", "owned_paths", "shared_paths", "recovery"):
+            self.assertEqual(path_data[field], global_data[field], field)
+        self.assertIn("ELEC-DO-NOT-WRITE", text(narrow_text))
+        self.assertIn("pnpm test:electronics", text(narrow_text))
+        self.assertIn("bounded fixture repair", text(narrow_text))
+        self.assertIn("TST-ELECTRONICS-TARGET-001", text(narrow_text))
+
     def test_path_resolves_only_relevant_context(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)

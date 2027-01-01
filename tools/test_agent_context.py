@@ -224,6 +224,29 @@ class AgentContextTests(unittest.TestCase):
             self.assertEqual(errors[1], "lane electronics has no task mapping")
             self.assertEqual(errors[2], "lane last has no gate commands")
 
+    def test_startup_warns_only_for_oversized_historical_notes(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            document = fixture(root)
+            document["primary_lane"]["id"] = "visual-programming"
+            electronics = document["parallel_lanes"][0]
+            electronics["revisions"] = {
+                "kind": "observed_snapshot", "observation_note": "history " * MODULE.MAX_RENDERED_CHARS,
+                "observed_at": "2026-12-10", "main": {"branch": "main", "sha": "a" * 40},
+            }
+            warnings = []
+            with patch.object(MODULE, "_git_status", return_value=available()):
+                self.assertIn("lane electronics context is", MODULE.validate_all(root, document)[0])
+                self.assertEqual(MODULE.validate_all(root, document, startup_scope="visual-programming",
+                                                    warnings=warnings), [])
+                self.assertIn("historical observation note only", warnings[0])
+                electronics["task"]["owner_authorization"] = "required " * MODULE.MAX_RENDERED_CHARS
+                self.assertIn("lane electronics context is", MODULE.validate_all(
+                    root, document, startup_scope="visual-programming")[0])
+                electronics["task"] = None
+                self.assertIn("lane electronics has no task mapping", MODULE.validate_all(
+                    root, document, startup_scope="visual-programming"))
+
     def test_scratch_routes_to_selected_card_without_preloading_master(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
