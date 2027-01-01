@@ -44,6 +44,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 const editor = {
@@ -334,6 +335,10 @@ it('lists moderated entries and confirms withdrawal independently of private pro
   expect(list).toHaveBeenCalledWith(0, expect.any(AbortSignal));
   const rows = document.querySelectorAll('.publication-list li');
   expect(rows[0]?.textContent).toContain('в корзине');
+  expect(rows[0]?.querySelector('.project-card-surface img')?.getAttribute('src')).toBe(
+    '/api/public-projects/published/image?revision=accepted',
+  );
+  expect(rows[1]?.querySelector('.publication-preview')).toBeNull();
   expect(rows[1]?.textContent).toContain('Публикация удалена администратором');
   expect(rows[1]?.textContent).toContain(removed.reason);
   expect(rows[1]?.querySelector('button,a')).toBeNull();
@@ -432,4 +437,86 @@ it('restores a trashed source from its publication without changing the public v
   expect(host.textContent).toContain('Личный проект восстановлен');
   expect(host.textContent).toContain('В каталоге');
   expect(revoke).not.toHaveBeenCalled();
+});
+
+it('shows only the current public revision in the library, including sources in trash', async () => {
+  const hidden = { ...mine, hidden: true, moduleKey: 'three-d', publicationId: 'hidden' };
+  const archived = {
+    ...mine,
+    publicPath: null,
+    moduleKey: 'cad',
+    publicationId: 'archived',
+    sourceStatus: 'archived',
+  };
+  const revoked: MyPublication = { ...mine, state: 'revoked', publicationId: 'revoked' };
+  vi.spyOn(publicProjectsApi, 'mine').mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { items: [mine, hidden, archived, revoked], hasMore: false },
+  });
+  await act(async () => root.render(createElement(MyPublicationList)));
+  const cards = host.querySelectorAll('.publication-list.project-card-grid .project-card');
+  expect(cards).toHaveLength(4);
+  const image = cards[0]!.querySelector<HTMLImageElement>('.publication-preview img')!;
+  expect(image.getAttribute('loading')).toBe('lazy');
+  expect(image.getAttribute('src')).toBe('/api/public-projects/published/image?revision=accepted');
+  expect(image.closest('a')?.getAttribute('href')).toBe('/#/public-projects/published');
+  for (const card of [...cards].slice(1)) {
+    expect(card.querySelector('a, .publication-preview, .three-d-hover-preview')).toBeNull();
+  }
+  await act(async () => {
+    image.dispatchEvent(new Event('error'));
+  });
+  expect(cards[0]!.textContent).toContain('Изображение не загрузилось');
+  expect(cards[0]!.querySelector('.project-card-surface img')).toBeNull();
+  expect(cards[0]!.querySelector('a.project-card-primary')).not.toBeNull();
+});
+
+it('reuses the 3D publication preview and keeps approval-only editing restrictions', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  vi.spyOn(publicProjectsApi, 'mine').mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: {
+      items: [{ ...mine, moduleKey: 'three-d', sourceStatus: 'active', canEdit: false }],
+      hasMore: false,
+    },
+  });
+  await act(async () => root.render(createElement(MyPublicationList)));
+  expect(host.querySelector('.three-d-hover-preview img')?.getAttribute('src')).toBe(
+    '/api/public-projects/published/image?revision=accepted',
+  );
+  expect(findButton('Изменить карточку')).toBeUndefined();
+  await click(findButton('Согласование'));
+  expect(document.querySelector('dialog')?.textContent).toContain(
+    'изменения проходят согласование',
+  );
+});
+
+it('waits for a fresh public path before showing a restored publication', async () => {
+  const list = vi
+    .spyOn(publicProjectsApi, 'mine')
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { items: [{ ...mine, publicPath: null, canEdit: false }], hasMore: false },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { items: [{ ...mine, sourceStatus: 'active' }], hasMore: false },
+    });
+  vi.spyOn(api, 'changeProjectStatus').mockResolvedValueOnce({
+    ok: true,
+    status: 200,
+    data: { project: { id: mine.projectId, status: 'active' } as Project },
+  });
+  await act(async () => root.render(createElement(MyPublicationList)));
+  expect(host.querySelector('.publication-preview')).toBeNull();
+  await click(findButton('Восстановить проект'));
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('.publication-preview img')?.getAttribute('src')).toBe(
+    '/api/public-projects/published/image?revision=accepted',
+  );
+  expect(findButton('Изменить карточку')).toBeDefined();
 });

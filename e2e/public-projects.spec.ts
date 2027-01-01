@@ -1334,6 +1334,18 @@ test('ordinary Account publishes in UI; anonymous V1 survives draft V2 until exp
     await expect(guest.getByTestId('public-project-title')).toHaveText(titleV1);
     await guest.screenshot({ path: `${EVIDENCE}/03-v1-after-private-v2.png`, fullPage: true });
 
+    // The owner should still see the public image and title, not the private V2 draft.
+    await page.goto('/#/projects?kind=publications');
+    const owned = page.getByTestId('my-publication-card').filter({ hasText: titleV1 });
+    await expect(owned.getByRole('heading')).toHaveText(titleV1);
+    const cover = owned.getByTestId('public-project-card-preview');
+    await expect(cover).toHaveAttribute('src', v1.preview.url);
+    await expect
+      .poll(() => cover.evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBeGreaterThan(0);
+    await cover.click();
+    await expect(page.getByTestId('public-project-title')).toHaveText(titleV1);
+
     const updateDialog = await openPublicationDialog(page, titleV2);
     const updateResponse = page.waitForResponse(
       (response) =>

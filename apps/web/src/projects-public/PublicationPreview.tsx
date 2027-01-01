@@ -7,7 +7,16 @@ export function PublicationPreview({
   publication,
   detail = false,
 }: {
-  readonly publication: PublicProject;
+  readonly publication: Pick<
+    PublicProject,
+    'publicationId' | 'moduleKey' | 'revisionId' | 'revisionNo' | 'title'
+  > & {
+    readonly preview: {
+      readonly url: string;
+      readonly width?: number;
+      readonly height?: number;
+    } | null;
+  };
   readonly detail?: boolean;
 }): JSX.Element {
   const [failed, setFailed] = useState(false);

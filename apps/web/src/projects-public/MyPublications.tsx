@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../api';
-import { PortalLink } from '../components/PortalLink';
+import { MyPublicationCard } from './MyPublicationCard';
 import { ProjectLibraryIcon } from '../modules/ProjectLibraryIcon';
 import { ProjectListEnd } from '../modules/ProjectListEnd';
-import { ProjectModuleIcon } from '../modules/ProjectModuleIcon';
 import { publicProjectsApi, publicationError, type MyPublication } from './api';
-import { publicationHref, publicModuleName } from './presentation';
 import { PublicationDialog, PublicationCardEditor } from './PublicationCardEditor';
 
 export function WithdrawPublication({
@@ -104,40 +101,6 @@ export function MyPublications({ onUpdated }: { readonly onUpdated?: () => void 
   );
 }
 
-// A public revision may still exist after the private row leaves the seven-day trash list.
-function RestoreSource({ projectId, onRestored }: { projectId: string; onRestored: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  async function restore() {
-    setBusy(true);
-    setFailed(false);
-    const result = await api.changeProjectStatus(projectId, 'active').catch(() => null);
-    setBusy(false);
-    if (
-      result?.ok &&
-      result.data.project?.id === projectId &&
-      result.data.project.status === 'active'
-    ) {
-      onRestored();
-    } else {
-      setFailed(true);
-    }
-  }
-  return (
-    <>
-      <button
-        type="button"
-        className="publication-restore-source"
-        disabled={busy}
-        onClick={() => void restore()}
-      >
-        {busy ? 'Восстанавливаем…' : 'Восстановить проект'}
-      </button>
-      {failed && <span role="alert"> Не удалось восстановить проект. Повторите попытку.</span>}
-    </>
-  );
-}
-
 /** The catalogue uses a paged dialog. The workspace keeps the list in the page. */
 export function MyPublicationList({
   onClose,
@@ -219,7 +182,6 @@ export function MyPublicationList({
     if (nextOffset !== null) void load(nextOffset, true);
   }, [load, nextOffset]);
   const more = inline && nextOffset !== null;
-  const Title = inline ? 'h2' : 'h3';
   const content = (
     <>
       {!inline && (
@@ -250,95 +212,28 @@ export function MyPublicationList({
           <p>Здесь появятся проекты, которые вы опубликуете в каталоге.</p>
         </div>
       ) : null}
-      <ul className="publication-list">
+      <ul className="publication-list project-card-grid grid">
         {items.map((item) => (
-          <li key={item.publicationId}>
-            {inline && <ProjectModuleIcon moduleKey={item.moduleKey} size={36} />}
-            <div className="publication-list-summary">
-              <div className="publication-list-status">
-                <strong
-                  className={
-                    item.publicPath && !item.hidden && !item.removed ? 'is-visible' : undefined
-                  }
-                >
-                  {item.removed
-                    ? 'Публикация удалена администратором'
-                    : item.hidden
-                      ? 'Скрыта модератором'
-                      : item.publicPath
-                        ? 'В каталоге'
-                        : 'Доступ ограничен'}
-                </strong>
-                <span>
-                  {publicModuleName(item.moduleKey)} · версия {item.versionNo} · публикация{' '}
-                  {item.revisionNo}
-                </span>
-              </div>
-              <Title>{item.title}</Title>
-              {item.reason && <p>Комментарий модератора — {item.reason}</p>}
-              {!item.removed && item.sourceStatus === 'archived' && (
-                <p>
-                  Личный проект в архиве. Чтобы заменить версию, восстановите его в «Моих проектах».
-                </p>
-              )}
-              {!item.removed && item.sourceStatus === 'trashed' && (
-                <p>
-                  Личный проект был в корзине.{' '}
-                  <RestoreSource
-                    projectId={item.projectId}
-                    onRestored={() => {
-                      setItems((previous) =>
-                        previous.map((entry) =>
-                          entry.projectId === item.projectId
-                            ? { ...entry, sourceStatus: 'active' }
-                            : entry,
-                        ),
-                      );
-                      setSuccess('Личный проект восстановлен. Он доступен в разделе «Активные».');
-                      onUpdated?.();
-                    }}
-                  />
-                </p>
-              )}
-              {!item.removed && !item.canEdit && (
-                <p>
-                  Прямое редактирование карточки недоступно. Для ученических работ изменения
-                  проходят согласование.
-                </p>
-              )}
-            </div>
-            {!item.removed && item.state === 'public' && (
-              <div
-                className="publication-dialog-actions"
-                role="group"
-                aria-label={`Действия с публикацией «${item.title}»`}
-              >
-                {item.publicPath && !item.hidden && (
-                  <PortalLink className="btn-secondary" href={publicationHref(item.publicationId)}>
-                    Открыть
-                  </PortalLink>
-                )}
-                {item.canEdit && (
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={loading}
-                    onClick={() => setEditing(item)}
-                  >
-                    Изменить карточку
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={loading}
-                  onClick={() => setRemoving(item)}
-                >
-                  Снять с публикации
-                </button>
-              </div>
-            )}
-          </li>
+          <MyPublicationCard
+            key={item.publicationId}
+            item={item}
+            inline={inline}
+            loading={loading}
+            onEdit={() => setEditing(item)}
+            onWithdraw={() => setRemoving(item)}
+            onRestored={() => {
+              const message = 'Личный проект восстановлен. Он доступен в разделе «Активные».';
+              // Only the server can decide whether returning the original also restores visibility.
+              if (!item.publicPath) return refresh(message);
+              setItems((previous) =>
+                previous.map((entry) =>
+                  entry.projectId === item.projectId ? { ...entry, sourceStatus: 'active' } : entry,
+                ),
+              );
+              setSuccess(message);
+              onUpdated?.();
+            }}
+          />
         ))}
       </ul>
       {more && <ProjectListEnd loading={loading} error={error?.message} onNext={loadMore} />}
