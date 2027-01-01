@@ -26,6 +26,7 @@ import {
 import {
   matchingOpticalValues,
   opticalAssetLeasesReady,
+  createOpticalReadinessQueue,
   recordOpticalAssetReadiness,
   restorableOpticalObservation,
 } from '../native-optical-presentation';
@@ -3168,12 +3169,9 @@ describe('ordinary LED native readiness and the shared host publication barrier'
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
-      [
-        'publishElapsedFrame',
-        'cancelElapsedRetry',
-        'cancelAssetRetry',
-        'requestAfterHeldRefresh',
-      ].includes(node.name.text) &&
+      ['publishElapsedFrame', 'cancelElapsedRetry', 'requestAfterHeldRefresh'].includes(
+        node.name.text,
+      ) &&
       node.initializer
     )
       hostClosures.set(node.name.text, node.initializer.getText(host));
@@ -3186,7 +3184,7 @@ describe('ordinary LED native readiness and the shared host publication barrier'
     ts.forEachChild(node, visitHost);
   };
   visitHost(host);
-  if (hostClosures.size !== 8)
+  if (hostClosures.size !== 7)
     throw new Error('actual host rollback/RAF closure declarations not found');
 
   it.each(['current', 'stopped', 'manual', 'averaged', 'unmounted'])(
@@ -3236,6 +3234,19 @@ describe('ordinary LED native readiness and the shared host publication barrier'
         displayed: {},
         publishing: false,
         pending: null,
+        assetsReady: createOpticalReadinessQueue({
+          active: () => true,
+          pending: () => null,
+          publish: () => {
+            throw new Error('unexpected publication');
+          },
+          clear: () => {
+            throw new Error('unexpected asset cancellation');
+          },
+          resample: () => {
+            throw new Error('unexpected resample');
+          },
+        }),
         latestResultDocument: source,
         runtimeDocumentRef: { current: source },
         nativePreparationSource: source,
@@ -3253,8 +3264,7 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       const cancel = runInNewContext(
         ts.transpileModule(
           `
-        let elapsedRetry=null, elapsedWaitingForWitness=false, waitingForAsset=null;
-        const cancelAssetRetry=${hostClosures.get('cancelAssetRetry')};
+        let elapsedRetry=null, elapsedWaitingForWitness=false;
         const cancelElapsedRetry=${hostClosures.get('cancelElapsedRetry')};
         const publishElapsedFrame=${hostClosures.get('publishElapsedFrame')};
         publishElapsedFrame(); cancelElapsedRetry;
@@ -3310,6 +3320,42 @@ describe('ordinary LED native readiness and the shared host publication barrier'
     }
     return { frame, assets, pending, red: lease('red'), green: lease('green') };
   }
+
+  it.each(['ready', 'changed source', 'cancel'] as const)(
+    'resamples a rejected offer at most once after all assets are current (%s)',
+    async (mode) => {
+      const { pending, red, green } = fixture();
+      const actions: string[] = [];
+      const queue = createOpticalReadinessQueue({
+        active: () => true,
+        pending: () => null,
+        publish: () => actions.push('publish'),
+        clear: () => actions.push('clear'),
+        resample: () => actions.push('resample'),
+      });
+      type Signal = Parameters<typeof queue.accept>[0];
+      const offer = { ...pending, canAcknowledge: () => mode !== 'changed source' };
+      expect(
+        queue.waitForAssets(offer as unknown as Parameters<typeof queue.waitForAssets>[0]),
+      ).toBe(true);
+      queue.accept(red as unknown as Signal);
+      await Promise.resolve();
+      expect(actions).toEqual([]);
+      red.state.current = false;
+      queue.accept(green as unknown as Signal);
+      await Promise.resolve();
+      expect(actions).toEqual([]);
+      red.state.current = true;
+      queue.accept(red as unknown as Signal);
+      queue.accept(green as unknown as Signal);
+      if (mode === 'cancel') queue.cancel();
+      await Promise.resolve();
+      queue.accept(red as unknown as Signal);
+      await Promise.resolve();
+      expect(actions).toEqual(mode === 'ready' ? ['clear', 'resample'] : ['clear']);
+      expect(queue.waiting).toBe(false);
+    },
+  );
 
   it('requires every actual pending asset before preparation and every promoted node before layout ACK', () => {
     const { pending, red, green } = fixture();

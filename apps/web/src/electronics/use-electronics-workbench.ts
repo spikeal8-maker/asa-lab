@@ -73,7 +73,7 @@ import {
   matchingOpticalValues,
   opticalAssetLeasesReady,
   opticalFrameAssets,
-  recordOpticalAssetReadiness,
+  createOpticalReadinessQueue,
   restorableOpticalObservation,
   type NativeOpticalObservation,
   type PendingOpticalObservation,
@@ -709,16 +709,15 @@ function useWorkbenchCore(
     let publishing = false;
     let elapsedWaitingForWitness = false;
     let elapsedRetry: number | null = null;
-    // A cold SVG can finish loading between an elapsed offer and its next RAF.
-    // Keep only its readiness signal, never reserve the rejected display frame.
-    let waitingForAsset: PendingOpticalObservation | null = null;
-    const cancelAssetRetry = () => {
-      if (!waitingForAsset) return;
-      waitingForAsset = null;
-      setLedAssetPreparation(null);
-    };
+    const assetsReady = createOpticalReadinessQueue({
+      active: currentSession,
+      pending: () => pending,
+      publish: (candidate) => publishReady(candidate),
+      clear: () => setLedAssetPreparation(null),
+      resample: () => publishElapsedFrame(false),
+    });
     const cancelElapsedRetry = () => {
-      cancelAssetRetry();
+      assetsReady.cancel();
       if (elapsedRetry !== null) window.clearTimeout(elapsedRetry);
       elapsedRetry = null;
     };
@@ -757,7 +756,7 @@ function useWorkbenchCore(
     };
     simulationPaceCommandRef.current = changePace;
     const cancelNativePreparation = () => {
-      cancelAssetRetry();
+      assetsReady.cancel();
       queuedNativePreparation = null;
       if (nativePreparation) {
         nativePreparation = null;
@@ -791,29 +790,7 @@ function useWorkbenchCore(
       window.performance.clearMarks?.(name);
       window.performance.mark?.(name, { detail: { count } });
     };
-    let queuedReadiness: PendingOpticalObservation | null = null;
-    const acceptAssetReadiness = (event: LedAssetReadiness) => {
-      if (!currentSession()) return;
-      const candidate = pending ?? waitingForAsset;
-      if (!recordOpticalAssetReadiness(candidate, event)) return;
-      if (!candidate || queuedReadiness === candidate) return;
-      queuedReadiness = candidate;
-      // Native readiness can arrive during child render/layout. Leave that
-      // stack before checking the same frame's leases and parent layout ACK.
-      queueMicrotask(() => {
-        if (queuedReadiness !== candidate) return;
-        queuedReadiness = null;
-        if (pending === candidate) publishReady(candidate);
-        else if (waitingForAsset === candidate && opticalAssetLeasesReady(candidate)) {
-          // Re-sample elapsed time and acquire fresh leases. The original source,
-          // shared render witness, Pause and Stop still gate the new proposal.
-          const current = candidate.canAcknowledge?.();
-          cancelAssetRetry();
-          if (current) publishElapsedFrame(false);
-        }
-      });
-    };
-    ledAssetReadinessRef.current = acceptAssetReadiness;
+    ledAssetReadinessRef.current = assetsReady.accept;
     const queueNativePreparation = () => {
       const document = latestResultDocument;
       if (
@@ -845,7 +822,7 @@ function useWorkbenchCore(
           !publishing &&
           opticalPublicationRef.current === null &&
           ledPresentation.preparedFrame === null;
-        if (!current() || !latestResult || waitingForAsset) return;
+        if (!current() || !latestResult || assetsReady.waiting) return;
         const initial = ledPresentation.prepareInitialFrame();
         if (initial) {
           // A resident dark H0 need not consume the first real display RAF.
@@ -1017,11 +994,8 @@ function useWorkbenchCore(
               setLiveObservation(displayed);
             });
           }
-          if (retry && ownsFrame() && !opticalAssetLeasesReady(candidate)) {
-            waitingForAsset = candidate;
-          } else {
+          if (!retry || !ownsFrame() || !assetsReady.waitForAssets(candidate))
             setLedAssetPreparation(null);
-          }
           settlePause();
         }
       }
@@ -1356,8 +1330,7 @@ function useWorkbenchCore(
       pendingCommands.length = 0;
       ledPresentation.reset();
       cancelOpticalPublication();
-      if (ledAssetReadinessRef.current === acceptAssetReadiness)
-        ledAssetReadinessRef.current = null;
+      if (ledAssetReadinessRef.current === assetsReady.accept) ledAssetReadinessRef.current = null;
       if (cancelNativePreparationRef.current === cancelNativePreparation)
         cancelNativePreparationRef.current = null;
       if (simulationCommandRef.current === dispatch) simulationCommandRef.current = null;
