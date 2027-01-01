@@ -410,6 +410,23 @@ for (const sidebar of ['expanded', 'collapsed'] as const) {
   }) => {
     test.setTimeout(90_000);
     const state = await fixture(page, 0, { sidebar });
+    // Home reconciles the signed-in user's score once. Opening the menus
+    // must not repeat this POST, supply an identity or issue other writes.
+    const ratingRequests: { method: string; body: unknown }[] = [];
+    await page.route('/api/progress/rating', (route) => {
+      const request = route.request();
+      ratingRequests.push({ method: request.method(), body: request.postDataJSON() });
+      return route.fulfill({
+        json: {
+          scope: { kind: 'account', accountId: '20000000-0000-4000-8000-000000000001' },
+          version: 'v2',
+          value: 0,
+          points: { projects: 0, publications: 0, reactions: 0, learning: 0, teaching: 0 },
+          history: [],
+          nextCursor: null,
+        },
+      });
+    });
     const sidebarVk = page.locator('#portal-sidebar a.portal-sidebar-vk');
     const menuVk = page.locator('.portal-account-menu a.portal-account-vk');
     const destination = 'https://vk.ru/asalabru';
@@ -417,6 +434,7 @@ for (const sidebar of ['expanded', 'collapsed'] as const) {
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 800 });
       await page.goto('/#/home');
+      await expect.poll(() => ratingRequests.length).toBe(1);
       if (width <= 1023) {
         await page.getByRole('button', { name: 'Открыть меню' }).click();
         await expect(page.locator('#portal-sidebar.mobile-open')).toBeVisible();
@@ -462,6 +480,7 @@ for (const sidebar of ['expanded', 'collapsed'] as const) {
       await expect(menuVk).toBeHidden();
     }
     expect(state.errors).toEqual([]);
+    expect(ratingRequests).toEqual([{ method: 'POST', body: {} }]);
     expect(state.mutations).toEqual([]);
   });
 }
