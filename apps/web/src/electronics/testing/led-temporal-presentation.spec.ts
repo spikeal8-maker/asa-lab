@@ -386,6 +386,39 @@ describe('one early elapsed optical phase', () => {
     expect(presenter.nextNativeAssetFrameAt(1300)?.brightness.get('led')).toBe(70);
   });
 
+  it.each(['reserved', 'direct'])(
+    'uses the first eligible 30 ms refresh after a full %s phase',
+    (mode) => {
+      const presenter = withDarkFrame();
+      const push = (from: number, to: number, level: number, wall: number) => {
+        const observation = accepted(from, to, [point(from, 80 - level), point(to, level)]);
+        presenter.accept(solved(observation), observation, wall);
+      };
+      // A witnessed 29.4 ms HIGH followed by a 14.9 ms LOW. Holding the
+      // successor until 83.9 ms would miss the eligible refresh at 66 ms.
+      push(0, 2, 80, 5800);
+      const high = presenter.prepareElapsedFrame(6000)!;
+      expect(presenter.acknowledgeFrame(high, 7300, true)).toBe(true);
+      expect(presenter.prepareFrame(18800)).toBeNull();
+      presenter.confirmVisiblePulse(high, 21500);
+      drawFrame(presenter, 25500);
+      push(2, 30004, 0, 34900);
+      const low =
+        mode === 'reserved'
+          ? presenter.prepareElapsedFrame(35000)!
+          : presenter.prepareFrame(48500)!;
+      expect(presenter.acknowledgeFrame(low, mode === 'reserved' ? 36100 : 48800, true)).toBe(true);
+      if (mode === 'reserved') expect(presenter.prepareFrame(48500)).toBeNull();
+      presenter.confirmVisiblePulse(low, 50900);
+      push(30004, 60007, 80, 62400);
+      expect(presenter.prepareElapsedFrame(62700)).toBeNull();
+      const lit = presenter.prepareFrame(65800);
+      expect(lit?.brightness.get('led')).toBe(80);
+      expect(presenter.acknowledgeFrame(lit!, 66000)).toBe(true);
+      expect(presenter.arduinoLStates().get('uno')).toBe(true);
+    },
+  );
+
   it('keeps two shortened 30 ms phases from compressing a full cycle', () => {
     const presenter = withDarkFrame();
     const push = (from: number, to: number, level: number) => {
