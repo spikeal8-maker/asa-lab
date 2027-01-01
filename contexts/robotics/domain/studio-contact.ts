@@ -19,6 +19,8 @@ export interface ArmTarget {
   y: number;
   z: number;
   angle: number;
+  /** World orientation of the tool. Older planar targets provide yaw only. */
+  rotation?: readonly [number, number, number, number];
   force: number;
   contact: {
     x: number;
@@ -202,6 +204,7 @@ export function armMechanism(engine: World, objects: Map<string, Body>) {
         held = undefined;
       }
       if (!hand || !body || body.mass === 0) return speed;
+      const rotation = hand.rotation ? new Quaternion(...hand.rotation) : yaw(hand.angle);
       if (!held) {
         tool.position.copy(body.position);
         tool.quaternion.copy(body.quaternion);
@@ -216,13 +219,14 @@ export function armMechanism(engine: World, objects: Map<string, Body>) {
                   center.vadd(yaw(c.axis).vmult(new Vec3((side * c.span) / 2, edge * 0.006))),
                 ),
               );
-        // Preserve the orientation at pickup when the horizontal wrist rotates.
-        const relative = yaw(-hand.angle).mult(body.quaternion);
+        // Preserve the part's local orientation at pickup. Only the tool
+        // follows the target. Forces at the patches turn the actual load.
+        const relative = rotation.conjugate().mult(body.quaternion);
         held = { body, patch: grip(engine, tool, body, points, PAD_GROUP, c.stiffness), relative };
       }
       return Math.max(
         speed,
-        move(tool, new Vec3(hand.x, hand.y, hand.z), yaw(hand.angle).mult(held.relative), dt),
+        move(tool, new Vec3(hand.x, hand.y, hand.z), rotation.mult(held.relative), dt),
       );
     },
     // Accumulate normal reactions on the actual link over a fixed tick.

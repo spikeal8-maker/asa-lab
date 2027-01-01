@@ -70,7 +70,12 @@ export function StudioServo({
   };
   const rover = assembly.rovers?.user;
   const part = rover?.parts?.['servo'];
-  if (assembly.selected !== 'user' || (part !== undefined && part !== 'servo-sg90')) return null;
+  if (
+    assembly.selected !== 'user' ||
+    rover?.liftKit ||
+    (part !== undefined && part !== 'servo-sg90')
+  )
+    return null;
   const commit = (next: number) => {
     const prior = original.current ?? saved;
     cancel();

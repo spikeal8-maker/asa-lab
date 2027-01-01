@@ -1,7 +1,18 @@
 import { useAnchoredMenu } from './studio-code-ui';
-import { connectedPorts, pusherAvailable, type LiveInstruments } from './studio-simple';
+import {
+  connectedPorts,
+  liftAvailable,
+  pusherAvailable,
+  type LiveInstruments,
+} from './studio-simple';
 import { ValuePad } from './StudioCommandBuilder';
-import { shortCommands, commandGroup, commandArguments, argumentRule } from './studio-actions';
+import {
+  liftHint,
+  shortCommands,
+  commandGroup,
+  commandArguments,
+  argumentRule,
+} from './studio-actions';
 
 import type { ArmConfig, ArmPresetId } from './studio-arm-model.js';
 import {
@@ -141,6 +152,7 @@ export const StudioDrivePanel = forwardRef<
     rear,
     ping,
     ev3,
+    lift: liftAvailable(instruments?.assembly),
     tt: model === 'user',
     pusher: !instruments || pusherAvailable(instruments),
     hasSerial,
@@ -149,7 +161,11 @@ export const StudioDrivePanel = forwardRef<
 
   const [more, setMore] = useState(false);
   const reference: ReadonlyArray<readonly [string, string]> =
-    mode === 'blocks' ? blockCommands : quick;
+    mode !== 'blocks'
+      ? quick
+      : hardware.lift || ev3
+        ? [['Подъёмник', liftHint(ev3)], ...blockCommands]
+        : blockCommands;
   const [completion, setCompletion] = useState<ReturnType<typeof studioCompletions>>();
   function completeCode(index: number) {
     const target = editor.current;
@@ -325,6 +341,7 @@ export const StudioDrivePanel = forwardRef<
     hardware.colorSensor,
     hardware.distanceSensor,
     hardware.pusher,
+    hardware.lift,
     hardware.ports?.join(','),
   ].join(':');
   useLayoutEffect(() => {
@@ -780,6 +797,7 @@ export const StudioDrivePanel = forwardRef<
             lineCount={lineCount}
             rear={rear}
             ev3={ev3}
+            lift={hardware.lift}
             tt={hardware.tt && hardware.pusher}
             hasSerial={hasSerial}
             onHistory={onHistory}

@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   createStudioRoboticsProject,
   generateStudioSimple,
+  studioRobotGeometry,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
 import { movableCount } from '@asa-lab/robotics/world-document';
+import { createSpatialPhysics } from '@asa-lab/robotics/runtime';
+import { driveAssembly } from '../studio-dynamics';
 import { toRoboticsWebProject, parseRoboticsProject } from '../robotics-project';
 import {
   parseRoboticsWorldDocument,
@@ -183,4 +186,129 @@ describe('Freight terminal in the Studio library', () => {
     expect(tunnel.course?.passed).toEqual([]);
     expect(lower(6000000).state.pose.xMeters).toBeGreaterThan(7.2);
   }, 40000);
+});
+
+describe('TT terminal lift under load', () => {
+  function stack(
+    options: { massKg?: number; friction?: number; upperKg?: number; ceiling?: boolean } = {},
+  ) {
+    const assembly = {
+      version: 1,
+      selected: 'user',
+      arms: {},
+      rovers: { user: { liftKit: 'gripper' } },
+    } as const;
+    const base = setRoboticsPhysicsMode(createStudioEmptyField(), 'spatial');
+    const template = cargoTerminal().scene.field.bodies!.find((b) => b.id === 'cargo');
+    if (template?.kind !== 'box') throw Error('Missing terminal crate');
+    const cargo = {
+      ...template,
+      xMeters: 1.126,
+      yMeters: 1,
+      massKg: options.massKg ?? template.massKg,
+      contactFrictionCoefficient: options.friction ?? template.contactFrictionCoefficient,
+    };
+    const bodies = [cargo];
+    if (options.upperKg)
+      bodies.push({
+        ...cargo,
+        id: 'upper',
+        massKg: options.upperKg,
+        baseHeightMeters: cargo.heightMeters,
+        // The narrower top can fall between the open pads after a slip.
+        depthMeters: options.upperKg > 0.1 ? 0.024 : cargo.depthMeters,
+      });
+    if (options.ceiling)
+      bodies.push({
+        ...cargo,
+        id: 'ceiling',
+        fixed: true,
+        xMeters: 1.13,
+        baseHeightMeters: 0.058,
+        depthMeters: 0.024,
+        heightMeters: 0.02,
+      });
+    const world = {
+      ...base,
+      robot: studioRobotGeometry(assembly),
+      initialPose: { xMeters: 1, yMeters: 1, headingRadians: 0 },
+      field: {
+        ...base.field,
+        widthMeters: 3,
+        heightMeters: 3,
+        bodies,
+        balls: [],
+        floorMarks: [],
+        obstacles: [],
+      },
+    };
+    const parsed = parseRoboticsWorldDocument(world);
+    if (!parsed.ok) throw Error(parsed.message);
+    const physics = createSpatialPhysics(world, 'user', false, driveAssembly(assembly)!);
+    const tick = () => physics.step(0, 0).drive!.lift!;
+    physics.setLift(0);
+    for (let i = 0; i < 150; i++) tick();
+    expect(physics.read().drive?.lift?.degrees).toBe(0);
+    physics.setLift(70);
+    return {
+      ticks: (n: number) => Array.from({ length: n }, tick),
+      centre: (id: string) =>
+        physics.read().bodies!.find((b) => b.id === id)!.spatial!.centerZMeters,
+      lower: () => physics.setLift(0),
+    };
+  }
+  it('counts both supported crates and raises them slower than one crate', () => {
+    const single = stack();
+    const pair = stack({ upperKg: 0.06 });
+    const solo = single.ticks(60).at(-1)!;
+    const together = pair.ticks(60).at(-1)!;
+    expect(solo.carried).toBe('cargo');
+    expect(solo.loadKg).toBeCloseTo(0.06, 5);
+    expect(together.carried).toBe('cargo');
+    expect(together.loadKg).toBeCloseTo(0.12, 5);
+    expect(together.degrees).toBeGreaterThan(0);
+    expect(together.degrees).toBeLessThan(solo.degrees - 1);
+    expect(pair.ticks(200).at(-1)).toMatchObject({ carried: 'cargo', degrees: 70, blocked: false });
+    expect(pair.centre('cargo')).toBeCloseTo(0.09, 3);
+    expect(pair.centre('upper')).toBeCloseTo(0.13, 3);
+  }, 15000);
+  it.each([{ massKg: 0.3 }, { upperKg: 0.135 }])(
+    'cannot pick up an overload or read its mass before jaw contact %o',
+    (options) => {
+      const rig = stack(options);
+      const cycle = rig.ticks(200);
+      const beforeContact = cycle.filter((step) => step.gapMeters! > 0.0401);
+      expect(beforeContact.length).toBeGreaterThan(0);
+      expect(beforeContact.every((step) => step.loadKg === 0)).toBe(true);
+      expect(cycle.some((step) => step.carried !== undefined)).toBe(false);
+      expect(cycle.at(-1)?.blocked).toBe(true);
+      expect(rig.centre('cargo')).toBeCloseTo(0.02, 3);
+    },
+    15000,
+  );
+  it.each(['slip', 'ceiling'])(
+    'stays blocked after a %s until the next command',
+    (obstruction) => {
+      const rig = stack(obstruction === 'slip' ? { friction: 0.16 } : { ceiling: true });
+      const cycle = rig.ticks(200);
+      const held = cycle.findIndex((step) => step.carried === 'cargo');
+      expect(held).toBeGreaterThan(0);
+      const stopped = cycle.findIndex((step) => step.blocked);
+      expect(stopped).toBeGreaterThan(held);
+      expect(cycle.slice(stopped).every((step) => step.blocked)).toBe(true);
+      expect(cycle.at(-1)!.degrees).toBeLessThan(70);
+      if (obstruction === 'slip') {
+        const lost = cycle.findIndex((step, i) => i > held && !step.carried);
+        expect(lost).toBeGreaterThan(held);
+        expect(cycle.slice(lost).every((step) => !step.carried)).toBe(true);
+      } else {
+        expect(rig.centre('cargo')).toBeLessThan(0.039);
+        expect(rig.centre('ceiling')).toBeCloseTo(0.068, 5);
+      }
+      rig.lower();
+      expect(rig.ticks(130).at(-1)).toMatchObject({ blocked: false, loadKg: 0 });
+      expect(rig.centre('cargo')).toBeCloseTo(0.02, 3);
+    },
+    15000,
+  );
 });

@@ -23,6 +23,7 @@ export interface MassElement extends ContactVolume {
 export interface DriveAssembly {
   /** Only simple Studio commands are normalized motor power. Arduino supplies measured RPM. */
   readonly motorSupplyVolt?: number;
+  liftKit?: 'gripper';
   model: 'round' | 'user';
   mass: number;
   center: LocalPoint;

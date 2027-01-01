@@ -1,6 +1,7 @@
 import { rangeHardware } from './studio-sensors';
 import type { StudioRangeMount } from '@asa-lab/robotics/world-document';
 import { metricScale, type SideMetricScale } from './studio-metric';
+import { poseWarehouseLift } from './studio-warehouse-lift';
 import { kitBalance } from './studio-dynamics';
 import { bindWheelPivots, mountAxles, platformSettings, driveLayout } from './studio-axles';
 import {
@@ -607,6 +608,11 @@ export class StudioAssemblyViewport {
         state.drive.left.turns * 2 * Math.PI,
         state.drive.right.turns * 2 * Math.PI,
       ];
+    const module = this.nativeRover?.parts.get('warehouse-lift');
+    if (module && (state?.drive?.lift || previous?.drive?.lift)) {
+      poseWarehouseLift(module, state?.drive?.lift?.degrees, state?.drive?.lift?.gapMeters);
+      this.render();
+    }
     this.renderRoverWheels();
     if (this.preset === 'ev3' && (state?.drive?.lift || previous?.drive?.lift)) {
       const lift = state?.drive?.lift?.degrees ?? EV3_PARK_ANGLE;
@@ -914,6 +920,13 @@ export class StudioAssemblyViewport {
       this.canvas.dataset.supportTriangle = String(
         centerMass && explode < 0.01 && this.nativeRover?.hasSupportTriangle,
       );
+      const module = this.nativeRover?.parts.get('warehouse-lift');
+      if (module)
+        poseWarehouseLift(
+          module,
+          this.wheelObservation?.drive?.lift?.degrees,
+          this.wheelObservation?.drive?.lift?.gapMeters,
+        );
       this.alignAxles?.();
       this.spinAxles?.(...this.wheelTravel, this.wheelObservation?.drive?.axles);
       delete this.canvas.dataset.armTool;

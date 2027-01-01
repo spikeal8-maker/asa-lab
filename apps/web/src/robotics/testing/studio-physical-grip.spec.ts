@@ -4,9 +4,16 @@ import {
   type StudioGripCalibration,
 } from '@asa-lab/robotics/document';
 import { armTable, defaultGrip } from '../studio-arm-contact';
+import { basis } from '@asa-lab/robotics/world-document';
+import { cargoTerminal } from '../studio-cargo-field';
 import { createManipulatorConfig, getManipulatorPose } from '../studio-arm-model.js';
 import { toRoboticsWebProject } from '../robotics-project';
-import { createRoboticsWorldState, createStudioEmptyField, setRoboticsPhysicsMode } from '../world';
+import {
+  createRoboticsWorldState,
+  createStudioEmptyField,
+  parseRoboticsWorldDocument,
+  setRoboticsPhysicsMode,
+} from '../world';
 
 // On the parallel arm the cup lip is 85 + 135 cos(J2) - 24 - 66 mm above the table.
 const cupTouch = (Math.acos(45 / 135) * 180) / Math.PI;
@@ -406,4 +413,125 @@ describe('Contact at the tool surfaces', () => {
     expect(result.grasp?.id).toBeUndefined();
     expect(Math.abs(result.bodies![0]!.velocityYMetersPerSecond)).toBeGreaterThan(0.001);
   });
+});
+
+// On the terminal, position the articulated base so A1 is between the
+// fingers and turn A2 into the unloading station without fixing it down.
+function loadingBay(tool: 'gripper' | 'suction') {
+  const { scene } = cargoTerminal();
+  const base = setRoboticsPhysicsMode(createStudioEmptyField(), 'spatial');
+  const angle = tool === 'gripper' ? 68 : cupTouch;
+  const arm = createManipulatorConfig('arm-articulated');
+  const pose = (turn: number, shoulder: number, pitch: number, gripper: number, roll = 0) => ({
+    ...arm,
+    tool,
+    toolActive: true,
+    gripper,
+    angles: [turn, shoulder, 90 - shoulder, pitch, roll],
+  });
+  const first = pose(0, angle, 0, 1);
+  const from = getManipulatorPose({ manipulator: first }).tcp;
+  const to = getManipulatorPose({ manipulator: pose(90, 44, 0, 1) }).tcp;
+  const a = scene.field.bodies!.find((b) => b.id === 'A1')!;
+  const initialPose = {
+    xMeters: a.xMeters + from.z,
+    yMeters: a.yMeters + from.x,
+    headingRadians: 0,
+  };
+  const bodies = scene.field.bodies!.map((b) => {
+    if (b.id === 'A2')
+      return { ...b, xMeters: initialPose.xMeters - to.z, yMeters: initialPose.yMeters - to.x };
+    if (tool === 'suction' && b.id === 'A1')
+      return {
+        ...b,
+        contactFrictionCoefficient: 0.2,
+        appearance: { ...b.appearance!, suctionSurface: 'sealed-top' as const },
+      };
+    return b;
+  });
+  const parsed = parseRoboticsWorldDocument({
+    ...base,
+    initialPose,
+    field: { ...scene.field, bodies },
+  });
+  if (!parsed.ok) throw Error(parsed.message);
+  const { world } = parsed;
+  const session = armTable({
+    ...toRoboticsWebProject(createInitialRoboticsProject()),
+    world,
+    studioAssembly: { version: 1, selected: 'arm-articulated', arms: {} },
+  });
+  let state = session(createRoboticsWorldState(world), first, 0);
+  let current = [0, angle, 0, 1, 0];
+  const move = (
+    ticks: number,
+    turn: number,
+    shoulder: number,
+    pitch: number,
+    gripper: number,
+    roll = 0,
+  ) => {
+    const target = [turn, shoulder, pitch, gripper, roll];
+    for (let i = 1; i <= ticks; i++) {
+      const blend = (1 - Math.cos((Math.PI * i) / ticks)) / 2;
+      const at = (n: number) => current[n]! + (target[n]! - current[n]!) * blend;
+      state = session(state, pose(at(0), at(1), at(2), at(3), at(4)), state.atMicroseconds + 5000);
+    }
+    current = target;
+    return state;
+  };
+  return { move, item: (id: string) => state.bodies!.find((b) => b.id === id)! };
+}
+
+describe('Articulated wrist at the cargo terminal', () => {
+  it('tilts A1, turns the base and releases it onto the movable A2 under gravity', () => {
+    const { move, item } = loadingBay('gripper');
+    expect(move(100, 0, 68, 0, 0.56).grasp?.id).toBe('A1');
+    move(180, 0, 20, 0, 0.56);
+    move(145, 0, 20, 40, 0.56);
+    expect(move(70, 0, 20, 40, 0.56).grasp?.id).toBe('A1');
+    const load = item('A1');
+    const up = basis(load.spatial!.rotation)[2];
+    // Compliance allows the clamped part to sag by a few degrees.
+    expect(Math.abs(Math.atan2(-up[0], up[2]) - (40 * Math.PI) / 180)).toBeLessThan(0.06);
+    expect(load.spatial!.centerZMeters).toBeGreaterThan(0.12);
+    // J5 spins about the already tilted flange. A rotation in the field
+    // plane would incorrectly revolve the normal and the offset centre.
+    expect(move(260, 0, 20, 40, 0.56, 70).grasp?.id).toBe('A1');
+    const rolled = item('A1');
+    const [side, , normal] = basis(rolled.spatial!.rotation);
+    expect(side[1]).toBeGreaterThan(0.9);
+    expect(Math.abs(normal[0] - up[0])).toBeLessThan(0.04);
+    expect(Math.abs(rolled.xMeters - load.xMeters)).toBeLessThan(0.001);
+    move(260, 0, 20, 0, 0.56);
+    move(280, 90, 20, 0, 0.56);
+    expect(move(140, 90, 44, 0, 0.56).grasp?.id).toBe('A1');
+    expect(item('A1').headingRadians).toBeCloseTo(Math.PI / 2, 2);
+    expect(item('A1').spatial!.centerZMeters).toBeGreaterThan(0.065);
+    expect(move(1, 90, 44, 0, 0.5725).grasp?.id).toBeUndefined();
+    move(4, 90, 44, 0, 0.62);
+    expect(item('A1').spatial!.velocityZMetersPerSecond).toBeLessThan(-0.2);
+    move(50, 90, 44, 0, 1);
+    move(150, 90, 20, 0, 1);
+    const top = item('A1'),
+      support = item('A2');
+    expect(top.spatial!.centerZMeters).toBeCloseTo(0.06, 3);
+    expect(support.spatial!.centerZMeters).toBeCloseTo(0.02, 3);
+    expect(Math.hypot(top.xMeters - support.xMeters, top.yMeters - support.yMeters)).toBeLessThan(
+      0.003,
+    );
+    expect(item('B3-3').spatial!.centerZMeters).toBeCloseTo(0.3, 3);
+  }, 15000);
+  it('loses the seal on a smooth load when gravity exceeds transverse friction', () => {
+    const { move, item } = loadingBay('suction');
+    expect(move(10, 0, cupTouch, 0, 1).grasp?.id).toBe('A1');
+    expect(move(220, 0, 20, 0, 1).grasp?.id).toBe('A1');
+    expect(item('A1').spatial!.centerZMeters).toBeGreaterThan(0.09);
+    const lost = move(260, 0, 20, 58, 1).grasp!;
+    expect(lost.overload).toBe(true);
+    expect(lost.requiredN).toBeGreaterThan(lost.forceN);
+    expect(lost.id).toBeUndefined();
+    move(110, 0, 20, 58, 1);
+    expect(item('A1').spatial!.centerZMeters).toBeCloseTo(0.02, 3);
+  }, 15000);
 });

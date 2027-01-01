@@ -402,7 +402,7 @@ export function useRoboticsSource(
         const world = resetLayout(authored.world, fieldRef.current.world, live.world, change);
         if (worldForDrivePack(world, authored.studioAssembly) !== world)
           throw Error(
-            'Для нескольких ведущих осей нужна динамика 3D. Сначала выберите одну ось в разделе «Робот».',
+            'Для нескольких ведущих осей и складского захвата нужна динамика 3D. Чтобы сменить режим, оставьте одну ось и снимите захват в разделе «Робот».',
           );
         if (authored.studioDrive?.active) {
           // Studio derives its preview from the published world. Incomplete builds

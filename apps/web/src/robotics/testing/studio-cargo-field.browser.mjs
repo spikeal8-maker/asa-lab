@@ -20,6 +20,9 @@ export async function checkCargoField(page) {
     if (await button('Развернуть компоненты поля').isVisible())
       await press(button('Развернуть компоненты поля'));
     await press(button('Выбрать поле'));
+    await page
+      .getByRole('combobox', { name: 'Задание грузового терминала' })
+      .selectOption('asa-cargo');
     await press(page.locator('[data-fm-lesson=asa-cargo]'));
     await press(button('Загрузить задание'));
     await panel.locator('canvas[data-studio-assembly="ev3"]').first().waitFor();
@@ -47,5 +50,40 @@ export async function checkCargoField(page) {
     assert.equal(await loadX(), before);
     assert.equal(await x(), 1.6);
     console.log('PASS load, drive and reset the cargo lesson', width);
+    if (await button('Развернуть компоненты поля').isVisible())
+      await press(button('Развернуть компоненты поля'));
+    await press(button('Выбрать поле'));
+    const model = mobile ? 'round' : 'user';
+    await page
+      .getByRole('combobox', { name: 'Задание грузового терминала' })
+      .selectOption('asa-stack-' + model);
+    await press(page.locator('[data-fm-lesson=asa-cargo]'));
+    await press(button('Загрузить задание'));
+    await panel
+      .locator('canvas[data-studio-assembly="' + model + '"]')
+      .first()
+      .waitFor();
+    assert.equal(await loadX(), 1.75);
+    await press(button('Запустить'));
+    await page.waitForFunction(
+      () =>
+        Number(
+          document.querySelector('#robotics-panel-field [data-body-id=cargo]')?.dataset.xMeters,
+        ) > 1.86,
+      null,
+      { timeout: 60000 },
+    );
+    await button('Запустить').waitFor({ timeout: 60000 });
+    const base = Number(
+      await panel.locator('[data-body-id=target]').first().getAttribute('data-x-meters'),
+    );
+    assert.ok(
+      Math.abs((await loadX()) - base) < 0.01,
+      'the crate aligns with the free lower crate',
+    );
+    await press(button('Сбросить'));
+    assert.equal(await loadX(), 1.75);
+    assert.equal(await x(), 1.6);
+    console.log('PASS load, stack and reset the warehouse lift', model, width);
   }
 }

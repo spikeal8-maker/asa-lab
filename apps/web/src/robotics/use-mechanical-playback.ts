@@ -431,7 +431,7 @@ export function createMechanicalSession(
             },
           }
         : {}),
-      ...(model === 'ev3' && runtime.setLift
+      ...(runtime.setLift
         ? {
             lift: (degrees: number) => {
               runtime.setLift!(degrees);

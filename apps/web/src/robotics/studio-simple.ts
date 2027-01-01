@@ -17,6 +17,14 @@ export function connectedPorts({ world, assembly }: LiveInstruments) {
   ];
 }
 
+export function liftAvailable(assembly: LiveInstruments['assembly']) {
+  const model = assembly?.selected;
+  return (
+    model === 'ev3' ||
+    ((model === 'user' || model === 'round') && assembly?.rovers?.[model]?.liftKit === 'gripper')
+  );
+}
+
 export function pusherAvailable({ world, assembly }: LiveInstruments) {
   return !!assembly && hasStudioPusher({ world, studioAssembly: assembly });
 }
@@ -35,6 +43,7 @@ export function sampleInstrument(
       ? studioArmConfig(model, assembly?.arms[model])
       : undefined;
   const motor = state.drive?.[field('MOTOR') === 'RIGHT' ? 'right' : 'left'];
+  if (type.startsWith('lesson_lift_') && !liftAvailable(assembly)) return 'Подъёмник не установлен';
   const lift = state.drive?.lift;
   switch (type) {
     case 'lesson_color': {
@@ -99,7 +108,7 @@ export function sampleInstrument(
     case 'lesson_lift_blocked':
       return yes(!!lift?.blocked);
     case 'lesson_lift_angle':
-      return number(lift?.degrees ?? 105) + '°';
+      return number(lift?.degrees ?? 105) + (model === 'ev3' ? '°' : ' мм');
     case 'lesson_lift_load':
       return number((lift?.loadKg ?? 0) * 1000) + ' г';
     default:
