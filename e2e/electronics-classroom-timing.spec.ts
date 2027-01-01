@@ -13,7 +13,7 @@ import type {
   SimulationTimedAdvancePayload,
 } from '../apps/web/src/electronics/simulation-worker-protocol';
 import { collectBrowserFailures } from './browser-failures';
-import { isolateOptionalMaxSdk, loginWithOrganization } from './organization-login';
+import { loginWithOrganization } from './organization-login';
 import { e2eAdminPool, seedTeacher, type SeededTeacher } from './seed';
 
 // This separate classroom contract retains the existing real-time suite unchanged.
@@ -932,7 +932,6 @@ async function openFixture(
   await page.setViewportSize({ width: 1600, height: 1000 });
   await installObserver(page);
   const failures = collectBrowserFailures(page, { allowAnonymousSessionProbe: true });
-  await isolateOptionalMaxSdk(page.context());
   await loginWithOrganization(page, teacher);
   const origin = new URL(page.url()).origin;
   const created = await page.context().request.post('/api/projects', {
@@ -2437,7 +2436,6 @@ test('Classroom D13: failed edit, correction, Reset and cookies-only saved reope
     recordVideo: { dir: artifactRoot },
   });
   try {
-    await isolateOptionalMaxSdk(context);
     await context.addCookies(await page.context().cookies());
     const reopened = await context.newPage();
     await installObserver(reopened);
