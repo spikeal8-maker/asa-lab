@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { configureProductionLibrary } from '../electronics/production-manifest-adapter';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, it, expect, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, it, expect, vi } from 'vitest';
 import { AdminPage } from '../admin/AdminPage';
 import { KnowledgePublications } from '../admin/KnowledgePublications';
 import { Editor } from '../admin/KnowledgeEditor';
@@ -63,13 +63,17 @@ async function startArticle() {
     body.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
-it('edits, previews and saves the existing electronics story without duplicating it', async () => {
+// Prepare the real catalogue and the lazy simulator bundle before timing UI
+// actions. A cold transform can otherwise consume the entire interaction budget.
+beforeAll(async () => {
   configureProductionLibrary(
     JSON.parse(
       readFileSync('apps/web/public/assets/electronics/component-database/catalog.json', 'utf8'),
     ),
   );
   await import('./knowledge-circuit');
+});
+it('edits, previews and saves the existing electronics story without duplicating it', async () => {
   const api = vi
     .spyOn(transport, 'call')
     .mockResolvedValueOnce({
