@@ -1,3 +1,4 @@
+import { openArmStack } from './studio-terminal-stacking';
 import { parseStudioText } from './studio-text';
 import { standardAssembly } from './studio-garage';
 import { assemblyCalibration } from '@asa-lab/robotics/document';
@@ -74,6 +75,9 @@ export type FieldSnapshot = Pick<RoboticsWorldDocument, 'initialPose' | 'field'>
 export function openStudioTask(project: RoboticsProject, id: string, scene: FieldSnapshot) {
   const task = studioTasks.find((t) => t.id === id);
   const freight = id === 'asa-cargo';
+  for (const model of ['arm-parallel', 'arm-articulated', 'arm-articulated-long'] as const) {
+    if (id === 'asa-stack-' + model) return openArmStack(project, model, scene);
+  }
   // Assignments configure the standard robot. Never replace a garage entry
   // with the lesson's selection of chassis, sensors and tool.
   const current = project.studioAssembly
@@ -111,25 +115,7 @@ export function openStudioTask(project: RoboticsProject, id: string, scene: Fiel
               [model]: { liftKit: 'gripper', calibration: { motor: 'kit' } },
             },
           };
-    // Two free crates, no attachment to the floor or to each other.
-    const field = {
-      ...scene.field,
-      bodies: (scene.field.bodies ?? []).map((body) => {
-        if (body.id === 'cargo') return { ...body, xMeters: 1.75 };
-        if (body.id === 'target')
-          return {
-            ...body,
-            label: 'Синий ящик 60 г',
-            fixed: false,
-            xMeters: 1.91,
-            widthMeters: 0.04,
-            depthMeters: 0.04,
-            heightMeters: 0.04,
-            massKg: 0.06,
-          };
-        return body;
-      }),
-    };
+    const field = stackField(scene, 1.75);
     // Encoder cutoffs for the stock wheel diameters, including coast after stop().
     // A custom build can edit these in the same graph as the standard kits.
     const [approach, destination] = model === 'round' ? [60, 490] : [35, 292];
@@ -168,11 +154,36 @@ if (load() > 0 && !stuck() && height() >= 60) {
       },
     });
   }
-  if (freight) {
+  if (freight || id === 'asa-stack-ev3') {
+    const field = freight ? scene.field : stackField(scene, 1.745);
     // All three editors use the same editable graph. The lift and the load
     // are observed from the active session, never scripted field motion.
     const workspace = parseStudioText(
-      `lift(0);
+      !freight
+        ? `lift(0);
+wait(0.35);
+drive(12);
+while (angle(1) < 25 && millis() < 2200) {
+  wait(0.01);
+}
+stop();
+lift(70);
+wait(0.55);
+if (load() > 0 && !stuck() && height() >= 60) {
+  drive(25);
+  while (angle(1) < 337 && millis() < 6400) {
+    wait(0.01);
+  }
+  stop();
+  wait(0.4);
+  lift(0);
+  wait(0.55);
+  drive(-16);
+  wait(0.45);
+  stop();
+  wait(0.4);
+}`
+        : `lift(0);
 wait(0.3);
 drive(12);
 while (angle(1) < 20 && millis() < 1300) {
@@ -203,8 +214,9 @@ if (load() > 0 && !stuck() && height() >= 60) {
       studioAssembly,
       studioDrive: { ...drive, active: true, mode: 'blocks', workspace },
       world: {
-        ...worldForSavedField(project.world, scene.field),
+        ...worldForSavedField(project.world, field),
         ...scene,
+        field,
         robot: studioRobotGeometry(studioAssembly, project.world.robot),
       },
     });
@@ -256,4 +268,26 @@ if (load() > 0 && !stuck() && height() >= 60) {
       robot: studioRobotGeometry(studioAssembly, project.world.robot),
     },
   });
+}
+
+function stackField(scene: FieldSnapshot, cargoX: number) {
+  // Two free crates, no attachment to the floor or to each other.
+  return {
+    ...scene.field,
+    bodies: (scene.field.bodies ?? []).map((body) => {
+      if (body.id === 'cargo') return { ...body, xMeters: cargoX, label: 'Жёлтый ящик 60 г' };
+      if (body.id === 'target')
+        return {
+          ...body,
+          label: 'Синий ящик 60 г',
+          fixed: false,
+          xMeters: 1.91,
+          widthMeters: 0.04,
+          depthMeters: 0.04,
+          heightMeters: 0.04,
+          massKg: 0.06,
+        };
+      return body;
+    }),
+  };
 }

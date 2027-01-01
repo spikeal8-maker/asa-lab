@@ -6,7 +6,12 @@ import {
 import { armTable, defaultGrip } from '../studio-arm-contact';
 import { basis } from '@asa-lab/robotics/world-document';
 import { cargoTerminal } from '../studio-cargo-field';
-import { createManipulatorConfig, getManipulatorPose } from '../studio-arm-model.js';
+import {
+  createManipulatorConfig,
+  getAssemblyParts,
+  getManipulatorPose,
+  MANIPULATOR_PRESETS,
+} from '../studio-arm-model.js';
 import { toRoboticsWebProject } from '../robotics-project';
 import {
   createRoboticsWorldState,
@@ -534,4 +539,105 @@ describe('Articulated wrist at the cargo terminal', () => {
     move(110, 0, 20, 58, 1);
     expect(item('A1').spatial!.centerZMeters).toBeCloseTo(0.02, 3);
   }, 15000);
+});
+
+it.each(MANIPULATOR_PRESETS)(
+  'loads only upstream joints on real $id contacts and leaves the fork openings free',
+  ({ id }) => {
+    const arm = createManipulatorConfig(id);
+    const robot = { manipulator: arm };
+    const parts = getAssemblyParts(robot, getManipulatorPose(robot));
+    const base = setRoboticsPhysicsMode(createStudioEmptyField(), 'spatial');
+    function probe(part: string, lateral = 0, rear = 0) {
+      const [x, y, z] = parts.find((p) => p.id === part)!.center;
+      const cube = {
+        kind: 'box' as const,
+        id: 'sample',
+        xMeters: 0.6 - z - rear,
+        yMeters: 0.5 - x - lateral,
+        baseHeightMeters: y - 0.01,
+        widthMeters: 0.02,
+        depthMeters: 0.02,
+        heightMeters: 0.02,
+        massKg: 0.04,
+        headingRadians: 0,
+        contactFrictionCoefficient: 0.6,
+        slidingFrictionCoefficient: 0.3,
+        restitution: 0,
+      };
+      const world = {
+        ...base,
+        initialPose: { xMeters: 0.6, yMeters: 0.5, headingRadians: 0 },
+        field: { ...base.field, bodies: [cube] },
+      };
+      const session = armTable({ ...toRoboticsWebProject(createInitialRoboticsProject()), world });
+      const result = session(createRoboticsWorldState(world), arm, 5000);
+      const item = result.bodies![0]!;
+      return {
+        delta: Math.hypot(item.xMeters - cube.xMeters, item.yMeters - cube.yMeters),
+        vz: item.spatial!.velocityZMetersPerSecond,
+        torques: result.jointReactionsNm!,
+      };
+    }
+    const [width, , depth] = parts.find((p) => p.id === 'arm-base')!.size;
+    expect(probe('arm-base', 0, depth / 2 + 0.012).delta).toBeLessThan(1e-8);
+    const corner = probe('arm-base', width / 2 - 0.022, depth / 2 + 0.008);
+    expect(corner.delta).toBeGreaterThan(0.0005);
+    expect(corner.torques.every((t) => t === 0)).toBe(true);
+    for (const part of ['arm-upper', 'arm-fore']) {
+      const free = probe(part);
+      expect(free.delta).toBeLessThan(1e-8);
+      expect(free.vz).toBeCloseTo(-9.81 * 0.005, 3);
+      expect(free.torques.every((t) => t === 0)).toBe(true);
+    }
+    const link =
+      arm.kind === 'parallel'
+        ? probe('arm-parallel-upper-left', -0.011)
+        : probe('arm-wrist-roll', 0.025);
+    expect(link.delta).toBeGreaterThan(0.0005);
+    expect(Math.abs(link.torques[0]!)).toBeGreaterThan(0.01);
+    expect(link.torques.slice(arm.kind === 'parallel' ? 2 : 4).every((t) => t === 0)).toBe(true);
+  },
+);
+
+it('reverses the roll torque across the centre of a finger on a tilted wrist', () => {
+  const arm = {
+    ...createManipulatorConfig('arm-articulated'),
+    angles: [0, 46, 44, 55, 0],
+    gripper: 1,
+  };
+  const robot = { manipulator: arm };
+  const pose = getManipulatorPose(robot);
+  const finger = getAssemblyParts(robot, pose).find((p) => p.id === 'arm-finger-right')!;
+  const base = setRoboticsPhysicsMode(createStudioEmptyField(), 'spatial');
+  for (const offset of [-0.0055, 0.0055]) {
+    // The frictionless ball presses normal to the outside of the finger.
+    // J1 and J5 see the same force at different, known moment arms.
+    const pos = pose.tcp
+      .clone()
+      .set(0.012, 0, offset)
+      .applyQuaternion(pose.toolRotation)
+      .add(pose.tcp.clone().fromArray(finger.center));
+    const ball = {
+      id: 'sample',
+      xMeters: 0.6 - pos.z,
+      yMeters: 0.5 - pos.x,
+      baseHeightMeters: pos.y - 0.01,
+      radiusMeters: 0.01,
+      massKg: 0.04,
+      frictionCoefficient: 0,
+      contactFrictionCoefficient: 0,
+      restitution: 0,
+    };
+    const world = {
+      ...base,
+      initialPose: { xMeters: 0.6, yMeters: 0.5, headingRadians: 0 },
+      field: { ...base.field, balls: [ball] },
+    };
+    const session = armTable({ ...toRoboticsWebProject(createInitialRoboticsProject()), world });
+    const result = session(createRoboticsWorldState(world), arm, 5000);
+    const torques = result.jointReactionsNm!;
+    expect(torques[0]).toBeGreaterThan(0.01);
+    expect(torques[4]).toBeCloseTo((offset / pos.z) * torques[0]!, 6);
+  }
 });

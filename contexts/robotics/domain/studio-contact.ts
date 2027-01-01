@@ -36,11 +36,15 @@ export interface ArmTarget {
 }
 export interface ArmPart {
   id: string;
-  size: readonly [number, number, number];
+  solids: readonly {
+    size: readonly [number, number, number];
+    offset: readonly [number, number, number];
+    rotation?: readonly [number, number, number, number];
+    round: boolean;
+  }[];
   center: readonly [number, number, number];
   rotation: readonly [number, number, number, number];
   pad: boolean;
-  round: boolean;
 }
 
 // The patches are material points of the load. A couple at separated
@@ -158,6 +162,8 @@ function move(body: Body, position: Vec3, q: Quaternion, dt: number) {
 export function armMechanism(engine: World, objects: Map<string, Body>) {
   const parts = new Map<string, Body>();
   const names = new Map<Body, string>();
+  let previous: readonly ArmPart[] | undefined;
+  let ordered: Body[] = [];
   const contacts: { part: string; point: number[]; force: number[] }[] = [];
   let held: { body: Body; patch: ReturnType<typeof grip>; relative: Quaternion } | undefined;
   const tool = new Body({ type: Body.KINEMATIC, allowSleep: false, collisionFilterMask: 0 });
@@ -166,37 +172,54 @@ export function armMechanism(engine: World, objects: Map<string, Body>) {
     follow(hand: ArmTarget | undefined, geometry: readonly ArmPart[], dt: number) {
       contacts.length = 0;
       let speed = 0;
-      const active = new Set(geometry.map((p) => p.id));
-      for (const [id, b] of parts)
-        if (!active.has(id)) {
-          names.delete(b);
-          engine.removeBody(b);
-          parts.delete(id);
+      // Reusing an unchanged pose still requires cancelling the velocity
+      // from the previous sweep and correcting any integration error.
+      if (previous !== geometry) {
+        ordered = [];
+        const active = new Set(geometry.map((p) => p.id));
+        for (const [id, b] of parts)
+          if (!active.has(id)) {
+            names.delete(b);
+            engine.removeBody(b);
+            parts.delete(id);
+          }
+        for (const p of geometry) {
+          let part = parts.get(p.id);
+          if (!part) {
+            part = new Body({
+              type: Body.KINEMATIC,
+              allowSleep: false,
+              collisionFilterGroup: 8,
+              collisionFilterMask: 1,
+              position: new Vec3(...p.center),
+              quaternion: new Quaternion(...p.rotation),
+            });
+            for (const solid of p.solids) {
+              const [x, y, z] = solid.size;
+              const shape = solid.round
+                ? new Cylinder(x / 2, x / 2, y, 20)
+                : new Box(new Vec3(x / 2, y / 2, z / 2));
+              if (p.pad) shape.collisionFilterGroup = PAD_GROUP;
+              part.addShape(
+                shape,
+                new Vec3(...solid.offset),
+                solid.rotation ? new Quaternion(...solid.rotation) : undefined,
+              );
+            }
+            engine.addBody(part);
+            parts.set(p.id, part);
+            names.set(part, p.id);
+          }
+          ordered.push(part);
         }
-      for (const p of geometry) {
-        const position = new Vec3(...p.center),
-          q = new Quaternion(...p.rotation);
-        let part = parts.get(p.id);
-        if (!part) {
-          const [x, y, z] = p.size;
-          const shape = p.round
-            ? new Cylinder(x / 2, x / 2, y, 20)
-            : new Box(new Vec3(x / 2, y / 2, z / 2));
-          if (p.pad) shape.collisionFilterGroup = PAD_GROUP;
-          part = new Body({
-            type: Body.KINEMATIC,
-            allowSleep: false,
-            collisionFilterGroup: 8,
-            collisionFilterMask: 1,
-            position,
-            quaternion: q,
-            shape,
-          });
-          engine.addBody(part);
-          parts.set(p.id, part);
-          names.set(part, p.id);
-        }
-        speed = Math.max(speed, move(part, position, q, dt));
+        previous = geometry;
+      }
+      for (let i = 0; i < geometry.length; i++) {
+        const p = geometry[i]!;
+        speed = Math.max(
+          speed,
+          move(ordered[i]!, new Vec3(...p.center), new Quaternion(...p.rotation), dt),
+        );
       }
       const body = hand ? objects.get(hand.id) : undefined;
       if (held && held.body !== body) {

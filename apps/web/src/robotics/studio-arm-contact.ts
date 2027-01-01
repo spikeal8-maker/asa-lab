@@ -14,7 +14,7 @@ import { drawingSurface, isRoboticsWorldV3 } from './world';
 import { STUDIO_ARM_TOOLS, type StudioGripCalibration } from '@asa-lab/robotics/document';
 import type { RoboticsWorldState } from './world';
 import type { RoboticsProject } from './robotics-project';
-import { getAssemblyParts, getManipulatorPose, type ArmConfig } from './studio-arm-model.js';
+import { getManipulatorLinks, getManipulatorPose, type ArmConfig } from './studio-arm-model.js';
 
 // Contact detection uses the same tool centre as the drawing. The original
 // tabletop integrator remains available for earlier project profiles.
@@ -286,6 +286,10 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
   let previousTarget:
     { x: number; y: number; z: number; vx: number; vy: number; vz: number } | undefined;
   const falling = new Map<string, number>();
+  // Only link transforms can be reused while a program waits. The bodies,
+  // contacts, grip pressure and joint reactions are still solved every tick.
+  type Geometry = NonNullable<Parameters<ReturnType<typeof createSpatialPhysics>['step']>[3]>;
+  let cachedLinks: { key: string; parts: Geometry } | undefined;
   let previousGap: number | undefined;
   let unloading: { id: string; span: number; bothAt: number; area: number } | undefined;
   return function update(
@@ -639,44 +643,54 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
     // constraint on the first free step. Leave 0.05 mm per side on the
     // rigid proxy while elastic contact accounts for the real compression.
     const clearance = grip.id || unloading ? 0.0001 : 0;
-    const visible =
-      contactOpening === undefined
-        ? pose
-        : getManipulatorPose({
-            manipulator: { ...arm, gripper: Math.min(1, contactOpening + clearance / 0.06) },
-          });
-    const parts =
-      spatial && dt
-        ? getAssemblyParts({ manipulator: arm }, visible)
-            .filter((p) =>
-              /^arm-(?:base|turret|shoulder|upper|fore|elbow|wrist|tool|finger-left|finger-right|suction-cup|suction-neck|pen-shaft)$/.test(
-                p.id,
-              ),
-            )
-            .map((part) => {
-              const [u, v, w] = part.center;
-              return {
-                id: part.id,
-                size:
-                  part.style === 'suction-cup'
-                    ? ([cup.rim * 2, part.size[1], cup.rim * 2] as const)
-                    : part.size,
-                center: [
-                  x - w * Math.cos(a) + u * Math.sin(a),
-                  y - w * Math.sin(a) - u * Math.cos(a),
-                  v,
-                ] as const,
-                rotation: frame
-                  .clone()
-                  .multiply(toolRotation.clone().fromArray(part.quaternion))
-                  .toArray(),
-                pad: part.style === 'finger' || part.style === 'suction-cup',
-                round: ['base', 'turret', 'suction-cup', 'suction-neck', 'pen-shaft'].includes(
-                  part.style,
-                ),
-              };
-            })
-        : [];
+    const opening =
+      contactOpening === undefined ? arm.gripper : Math.min(1, contactOpening + clearance / 0.06);
+    let parts: Geometry = [];
+    if (spatial && dt) {
+      const key = [
+        arm.kind,
+        arm.profile,
+        arm.tool,
+        arm.sensors.distance,
+        arm.sensors.color,
+        x,
+        y,
+        a,
+        opening,
+        ...arm.angles,
+      ].join('/');
+      if (cachedLinks?.key === key) parts = cachedLinks.parts;
+      else {
+        const visible =
+          opening === arm.gripper
+            ? pose
+            : getManipulatorPose({ manipulator: { ...arm, gripper: opening } });
+        parts = getManipulatorLinks({ manipulator: arm }, visible).map((part) => {
+          const [u, v, w] = part.center;
+          return {
+            id: part.id,
+            solids:
+              part.style === 'suction-cup'
+                ? part.solids.map((s) => ({
+                    ...s,
+                    size: [cup.rim * 2, s.size[1], cup.rim * 2] as const,
+                  }))
+                : part.solids,
+            center: [
+              x - w * Math.cos(a) + u * Math.sin(a),
+              y - w * Math.sin(a) - u * Math.cos(a),
+              v,
+            ] as const,
+            rotation: frame
+              .clone()
+              .multiply(toolRotation.clone().fromArray(part.quaternion))
+              .toArray(),
+            pad: part.style === 'finger' || part.style === 'suction-cup',
+          };
+        });
+        cachedLinks = { key, parts };
+      }
+    }
     const result = spatial ? (dt ? spatial.step(0, 0, hand, parts) : spatial.read()) : undefined;
     // Project each contact onto its upstream axes in the same coordinate
     // system as the rendered links. A parallel carrier does not tilt with
@@ -697,31 +711,33 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
         elbow = toWorld(pose.elbow),
         wrist = toWorld(pose.wrist);
       const up = base.clone().set(0, 0, 1);
-      const pitch = up
-        .clone()
-        .set(-1, 0, 0)
-        .applyQuaternion(pose.rotation)
-        .applyQuaternion(frame.clone().multiply(toolRotation.clone().invert()));
-      const roll = up.clone().set(0, 1, 0).applyQuaternion(frame);
-      for (const { part, point, force } of contacts) {
+      const pitch = up.clone().set(-1, 0, 0).applyQuaternion(pose.rotation).applyQuaternion(frame);
+      const roll = up.clone().set(0, 1, 0).applyQuaternion(toolInWorld);
+      const rodOffset = up.clone().multiplyScalar(pose.dimensions.parallelSeparation);
+      for (const { part: key, point, force } of contacts) {
+        const part = key.split(':', 1)[0]!;
         if (part === 'arm-base') continue;
         const p = base.clone().fromArray(point),
           f = base.clone().fromArray(force);
         const moment = (origin: typeof p, axis: typeof p) =>
           p.clone().sub(origin).cross(f).dot(axis);
         reaction[0]! += moment(base, up);
-        if (part === 'arm-turret' || part === 'arm-shoulder') continue;
-        if (part === 'arm-upper' || part === 'arm-elbow') {
-          reaction[1]! += moment(base, pitch);
-          continue;
-        }
-        const end = part !== 'arm-fore' && part !== 'arm-wrist';
-        reaction[1]! += moment(parallel ? p.clone().sub(elbow).add(base) : base, pitch);
-        reaction[2]! += moment(parallel && end ? p.clone().sub(wrist).add(elbow) : elbow, pitch);
-        if (end) {
-          if (!parallel) reaction[3]! -= moment(wrist, pitch);
+        if (/^arm-(turret|shoulder|axis-shoulder|coupler-base)/.test(part)) continue;
+
+        // A tie rod rotates around the upper pin of its four-bar. The
+        // couplers themselves translate without rotating on a parallel arm.
+        const upper = part === 'arm-upper' || part.startsWith('arm-parallel-upper');
+        const elbowPart = /^arm-(elbow|axis-elbow|coupler-elbow)/.test(part);
+        const fore = part === 'arm-fore' || part.startsWith('arm-parallel-fore');
+        const wristPart = /^arm-(wrist$|axis-wrist|coupler-wrist)/.test(part);
+        if (part.startsWith('arm-parallel-')) p.sub(rodOffset);
+        reaction[1]! += moment(parallel && !upper ? p.clone().sub(elbow).add(base) : base, pitch);
+        if (upper || elbowPart) continue;
+        reaction[2]! += moment(parallel && !fore ? p.clone().sub(wrist).add(elbow) : elbow, pitch);
+        if (fore || wristPart) continue;
+        if (!parallel) reaction[3]! -= moment(wrist, pitch);
+        if (!/^arm-wrist-(yoke|roll)/.test(part))
           reaction[reaction.length - 1]! += moment(wrist, roll);
-        }
       }
     }
     // A blocked part can slip out while the programmed TCP continues.

@@ -234,7 +234,7 @@ describe('Dynamic EV3 chassis and geared fork', () => {
       studioDrive: { active: true, mode: 'python', source },
     });
   }
-  // At spawn there are 9.28 mm between the 112 mm pad front and the cube.
+  // At spawn there are 5.59 mm between the 115.69 mm pad front and the cube.
   // Lower first, then roll up to it instead of grabbing through the gap.
   const approach = 'motors.lift(0)\nwait(0.3)\nmotors.wheels(12, 12)\nwait(0.2)\nmotors.stop()\n';
   const cycle = approach + 'motors.lift(70)\nwait(1)\nmotors.lift(0)\nwait(0.5)';

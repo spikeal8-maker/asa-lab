@@ -97,33 +97,40 @@ describe('Studio spatial contact and storage', () => {
     expect(Math.abs(vertical(upper.spatial!.rotation))).toBeLessThan(0.1);
   });
   it('transfers EV3 impact into a real change of attitude, including pitch or roll', () => {
-    // A rough stack now transmits the load of both upper cubes. Check
-    // that the original glancing blow can carry the full stack sideways.
     const source = tower();
-    const together = run(
-      { ...source, initialPose: { ...source.initialPose, yMeters: 0.58 } },
-      1800,
-      150,
-    );
+    // S3's projecting nose spans 51–59 mm from the axle centreline.
+    // An 80 mm offset clips the corner. At 65 mm it strikes the base
+    // further inside its footprint. Keep both paths as separate checks.
+    const approach = (offset: number) => ({ ...source.initialPose, yMeters: 0.5 + offset });
+    const edge = run({ ...source, initialPose: approach(0.08) }, 1800, 150);
+    expect(edge.bodies![0]!.yMeters).toBeLessThan(0.47);
+    expect(edge.bodies![0]!.yMeters).toBeGreaterThan(0.4);
+    expect(edge.bodies![2]!.spatial!.centerZMeters).toBeCloseTo(0.15, 3);
+
+    const initialPose = approach(0.065);
+    const together = run({ ...source, initialPose }, 1800, 150);
     expect(together.bodies![0]!.yMeters).toBeLessThan(0.35);
     expect(together.bodies![2]!.spatial!.centerZMeters).toBeCloseTo(0.15, 3);
-    // Slip the two polished upper cubes off the lower one with a direct
-    // strike to the sensor housing. Preserve the impact and tipping bounds.
+    // Keep the impact identical. With polished upper crates the top
+    // tumbles through a quarter turn, then lands upside down.
     const bodies = source.field.bodies.map((item, i) =>
-      i === 0 ? item : { ...item, contactFrictionCoefficient: 0.05 },
+      i === 0
+        ? item
+        : { ...item, contactFrictionCoefficient: 0.05, slidingFrictionCoefficient: 0.03 },
     );
-    const impact = run(
-      {
-        ...source,
-        field: { ...source.field, bodies },
-        initialPose: { ...source.initialPose, yMeters: 0.575 },
-      },
-      1800,
-      150,
+    const runImpact = createRoboticsRuntime(
+      { ...source, field: { ...source.field, bodies }, initialPose },
+      'ev3',
     );
+    runImpact.advance(frame(0, 150));
+    const tipping = runImpact.advance(frame(1100, 150));
+    expect(Math.abs(vertical(tipping.bodies![2]!.spatial!.rotation))).toBeLessThan(0.5);
+    const impact = runImpact.advance(frame(1800, 150));
+    expect(impact.haltReason).toBeNull();
     expect(impact.pose.xMeters).toBeGreaterThan(0.6);
     expect(impact.bodies![0]!.xMeters).toBeGreaterThan(0.8);
-    expect(Math.abs(vertical(impact.bodies![2]!.spatial!.rotation))).toBeLessThan(0.5);
+    expect(impact.bodies![2]!.spatial!.centerZMeters).toBeCloseTo(0.03, 3);
+    expect(vertical(impact.bodies![2]!.spatial!.rotation)).toBeLessThan(-0.9);
   });
   it('also resolves a centred impact against the raised tines at the second level', () => {
     const impact = run(tower(), 1800, 150);

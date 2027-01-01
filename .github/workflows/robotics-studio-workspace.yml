@@ -21,7 +21,8 @@ concurrency:
 jobs:
   workspace:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # Full physics and both Chromium suites run sequentially on the same runner.
+    timeout-minutes: 65
     services:
       postgres:
         image: docker.io/library/postgres@sha256:e9243ab06e47223dedeb3c129fa9ece8d37f506bdc6ee943afb9335f98bb4854

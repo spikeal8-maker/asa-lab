@@ -443,6 +443,171 @@ export function getAssemblyParts(robot, pose) {
       );
   return result;
 }
+
+// Local solids share the assembly frames, even when the manipulator is tilted.
+// Keep only rigid load paths. Screws, unlike the guide rail, are decorative.
+const cheekThickness = 0.004;
+function braces(w, span) {
+  return [-1, 1].map((side) => [
+    [w - 0.0004, 0.008, 0.004],
+    [0, side * (span / 2 - 0.04), -0.01],
+  ]);
+}
+function gripperHousing(w, h, d) {
+  return [
+    [[w, 0.01, 0.021], [0, -h / 2 + 0.005, 0], 'lightMetal', 0.002],
+    [[0.035, h - 0.0004, 0.034], [0, 0, 0], 'shell', 0.004],
+    [[0.026, h * 0.67, d], [0, h * 0.08, 0], 'blue', 0.003],
+    ...[-w * 0.37, w * 0.37].map((x) => [[0.008, 0.011, 0.02], [x, -0.009, 0], 'graphite', 0.0012]),
+  ];
+}
+function jointHousing(w, h, d) {
+  return [
+    [[w * 0.57, h * 0.8, d - 0.0004], [w * 0.1, 0, 0], 'graphite', 0.004],
+    [[w * 0.19, h * 0.84, d * 0.82], [-w * 0.28, 0, 0], 'shell', 0.003],
+  ];
+}
+function opticalModule(w, h, d) {
+  return [
+    [[w, 0.0016, d], [0, h / 2 - 0.0008, 0], 'blue', 0.0005],
+    [[0.012, h - 0.0016, 0.006], [0, -0.0008, 0], 'graphite', 0.001],
+  ];
+}
+
+const cylinderX = new THREE.Quaternion().setFromAxisAngle(v(0, 0, 1), Math.PI / 2);
+const belt = { left: -0.0255, right: 0.0345, large: 0.0175, small: 0.0085, thickness: 0.0012 };
+function localContacts(spec) {
+  const [w, h, d] = spec.size,
+    pieces = [];
+  function add(size, offset = [0, 0, 0], axis, orientation) {
+    pieces.push({
+      size,
+      offset,
+      round: !!axis,
+      rotation: (axis === 'x' ? cylinderX : orientation)?.toArray(),
+    });
+  }
+  const pin = (diameter, width, offset) => add([diameter, width, diameter], offset, 'x');
+  const boxes = (items) => items.forEach(([size, offset]) => add(size, offset));
+  switch (spec.style) {
+    case 'base': {
+      // Rounded rectangular base. A single inscribed cylinder misses the corners
+      // and pushes objects away from the straight front and rear edges.
+      const r = 0.009;
+      add([w - 2 * r, h, d]);
+      for (const side of [-1, 1]) {
+        add([r, h, d - 2 * r], [(side * (w - r)) / 2, 0, 0]);
+        for (const end of [-1, 1])
+          add([2 * r, h, 2 * r], [side * (w / 2 - r), 0, end * (d / 2 - r)], 'y');
+      }
+      break;
+    }
+    case 'link': {
+      const end = spec.span / 2,
+        mid = spec.span - 0.08,
+        t = cheekThickness;
+      for (const side of [-1, 1]) {
+        const x = (side * (w - t)) / 2;
+        // Cheeks are pierced along the middle. Preserve the through channel
+        // and the narrower necks near each pivot.
+        for (const sign of [-1, 1]) {
+          add([t, mid, 0.007], [x, 0, sign * 0.0085]);
+          add([t, 0.009, 0.01], [x, sign * (mid / 2 - 0.0045), 0]);
+          add([t, 0.04, 0.008], [x, sign * (end - 0.02), 0]);
+          pin(0.016, t, [x, sign * end, 0]);
+        }
+      }
+      boxes(braces(w, spec.span));
+      break;
+    }
+    case 'joint':
+      boxes(jointHousing(w, h, d));
+      pin(h * 0.3, w);
+      for (const x of [-w / 2 + 0.0017, w / 2 - 0.0017]) pin(h, 0.0034, [x, 0, 0]);
+      break;
+    case 'hinge-pin':
+      pin(h, w);
+      break;
+    case 'tie-rod':
+      add([0.006, h - 0.022, 0.009]);
+      for (const y of [-(h - 0.012) / 2, (h - 0.012) / 2]) pin(0.012, 0.01, [0, y, 0]);
+      break;
+    case 'yaw-wrist':
+      add([w, h * 0.7, d], [0, h * 0.15, 0]);
+      add([w, 0.007, w], [0, -h / 2 + 0.0035, 0], 'y');
+      add([w * 0.76, 0.01, w * 0.76], [0, -h / 2 + 0.005, 0], 'y');
+      break;
+    case 'gripper-body':
+      boxes(gripperHousing(w, h, d));
+      break;
+    case 'pen-holder':
+      add([w, h, d * 0.43], [0, 0, d * 0.285]);
+      for (const y of [-h * 0.32, h * 0.32]) {
+        add([0.0178, 0.0046, 0.0178], [0, y, 0], 'y');
+        add([0.011, 0.006, 0.009], [0.0085, y, 0.002]);
+      }
+      break;
+    case 'optical-module':
+      boxes(opticalModule(w, h, d));
+      break;
+    case 'roll-belt': {
+      // Both belt strands are tangent to the pulleys. Leave the gap open.
+      const { left, right, large, small, thickness } = belt;
+      const span = right - left,
+        tilt = Math.asin((large - small) / span),
+        radius = (large + small - thickness) / 2;
+      for (const [x, r] of [
+        [left, large],
+        [right, small],
+      ])
+        add([2 * r, h, 2 * r], [x, 0, 0], 'y');
+      for (const side of [-1, 1])
+        add(
+          [span * Math.cos(tilt), h, thickness],
+          [(left + right) / 2 + radius * Math.sin(tilt), 0, side * radius * Math.cos(tilt)],
+          undefined,
+          new THREE.Quaternion().setFromAxisAngle(axisY, side * tilt),
+        );
+      break;
+    }
+    case 'turret':
+    case 'roll-bearing':
+    case 'roll-wrist':
+    case 'roll-shaft':
+    case 'roll-output':
+    case 'suction-neck':
+    case 'suction-cup':
+    case 'pen-shaft':
+    case 'pen-tip':
+      add(spec.size, undefined, 'y');
+      break;
+    default:
+      add(spec.size);
+  }
+  return pieces;
+}
+
+// The solver reuses a shape by id. Tool and profile changes must replace it,
+// while angles, jaw opening and sensor switches merely move or remove parts.
+const contactTemplates = new Map();
+// Rigid pieces of a link share one kinematic body. Keep every local solid
+// and offset, including the holes between the cheek plates and belt runs.
+export function getManipulatorLinks(robot, pose = getManipulatorPose(robot)) {
+  if (!pose) return [];
+  const prefix = pose.arm.kind + ':' + pose.arm.profile + ':';
+  return getAssemblyParts(robot, pose).map((spec) => {
+    const key = spec.id + ':' + prefix + spec.style;
+    if (!contactTemplates.has(key)) contactTemplates.set(key, localContacts(spec));
+    return {
+      id: key,
+      part: spec.id,
+      style: spec.style,
+      center: spec.center,
+      quaternion: spec.quaternion,
+      solids: contactTemplates.get(key),
+    };
+  });
+}
 function roundedPlateGeometry(width, height, depth) {
   const shape = new THREE.Shape(),
     w = width / 2 - 0.001,
@@ -570,10 +735,7 @@ function flatRingGeometry(outer, inner, height) {
   return geometry;
 }
 function wristBeltGeometry() {
-  const left = -0.0255,
-    right = 0.0345,
-    large = 0.0175,
-    small = 0.0085,
+  const { left, right, large, small, thickness } = belt,
     alpha = Math.acos((large - small) / (right - left)),
     shape = new THREE.Shape();
   shape.moveTo(left + large * Math.cos(alpha), large * Math.sin(alpha));
@@ -583,8 +745,8 @@ function wristBeltGeometry() {
   shape.absarc(left, 0, large, -alpha, alpha, true);
   shape.closePath();
   const hole = new THREE.Path(),
-    a = large - 0.0012,
-    b = small - 0.0012;
+    a = large - thickness,
+    b = small - thickness;
   hole.moveTo(left + a * Math.cos(alpha), a * Math.sin(alpha));
   hole.absarc(left, 0, a, alpha, Math.PI * 2 - alpha, false);
   hole.lineTo(right + b * Math.cos(alpha), -b * Math.sin(alpha));
@@ -709,6 +871,10 @@ export function createManipulatorModel(config, { decorative = true } = {}) {
     );
   }
   const ledNodes = [];
+  function housing(frame, items) {
+    for (const [size, position, material, radius] of items)
+      box(frame, ...size, mats[material], position, true, radius);
+  }
   function buildPart(spec) {
     const frame = new THREE.Group();
     frame.name = spec.id;
@@ -772,8 +938,7 @@ export function createManipulatorModel(config, { decorative = true } = {}) {
     } else if (spec.style === 'hinge-pin') {
       cylinder(frame, h / 2, w, mats.lightMetal, [0, 0, 0], 'x', true, 16);
     } else if (spec.style === 'joint') {
-      box(frame, w * 0.57, h * 0.8, d - 0.0004, mats.graphite, [w * 0.1, 0, 0], true, 0.004);
-      box(frame, w * 0.19, h * 0.84, d * 0.82, mats.shell, [-w * 0.28, 0, 0], true, 0.003);
+      housing(frame, jointHousing(w, h, d));
       cylinder(frame, h * 0.15, w, mats.metal, [0, 0, 0], 'x', false, 16);
       flange(frame, h * 0.5, -w / 2 + 0.0017, h * 0.3);
       flange(frame, h * 0.5, w / 2 - 0.0017, h * 0.3);
@@ -789,7 +954,7 @@ export function createManipulatorModel(config, { decorative = true } = {}) {
       );
       for (const y of [-h * 0.24, h * 0.24]) screw(frame, [w * 0.23, y, -d / 2 + 0.0006], 'z');
     } else if (spec.style === 'link') {
-      const thickness = 0.004,
+      const thickness = cheekThickness,
         length = spec.span;
       for (const side of [-1, 1])
         mesh(
@@ -800,20 +965,11 @@ export function createManipulatorModel(config, { decorative = true } = {}) {
           true,
           'open-link-side',
         );
-      for (const end of [-1, 1]) {
-        box(
-          frame,
-          w - 0.0004,
-          0.008,
-          0.004,
-          mats.lightMetal,
-          [0, end * (length / 2 - 0.04), -0.01],
-          true,
-          0.001,
-        );
+      for (const [size, position] of braces(w, length)) {
+        box(frame, ...size, mats.lightMetal, position, true, 0.001);
         screwGroup(
           frame,
-          [-1, 1].map((side) => [side * (w / 2 - 0.0006), end * (length / 2 - 0.04), -0.01]),
+          [-1, 1].map((side) => [side * (w / 2 - 0.0006), position[1], position[2]]),
           'x',
           0.0017,
         );
@@ -899,9 +1055,7 @@ export function createManipulatorModel(config, { decorative = true } = {}) {
       }
       box(frame, 0.006, 0.0006, 0.004, mats.blue, [0.01, -h / 2 + 0.0003, 0], false, 0.0002);
     } else if (spec.style === 'gripper-body') {
-      box(frame, w, 0.01, 0.021, mats.lightMetal, [0, -h / 2 + 0.005, 0], true, 0.002);
-      box(frame, 0.035, h - 0.0004, 0.034, mats.shell, [0, 0, 0], true, 0.004);
-      box(frame, 0.026, h * 0.67, d, mats.blue, [0, h * 0.08, 0], true, 0.003);
+      housing(frame, gripperHousing(w, h, d));
       cylinder(frame, 0.016, 0.004, mats.metal, [0, h / 2 - 0.002, 0], 'y', true, 20);
       for (const x of [-w * 0.39, w * 0.39]) screw(frame, [x, -h / 2 + 0.004, 0.01], 'z', 0.0014);
       for (let i = 0; i < 9; i++)
@@ -920,8 +1074,6 @@ export function createManipulatorModel(config, { decorative = true } = {}) {
       for (const z of [-0.008, 0.008])
         cylinder(frame, 0.0018, w * 0.88, mats.lightMetal, [0, -0.012, z], 'x', false, 12).name =
           'gripper-linear-guide';
-      for (const x of [-w * 0.37, w * 0.37])
-        box(frame, 0.008, 0.011, 0.02, mats.graphite, [x, -0.009, 0], true, 0.0012);
       ledNodes.push(
         box(frame, 0.006, 0.003, 0.001, mats.led, [0, 0.006, d / 2 - 0.0005], false, 0.0003),
       );
@@ -1013,8 +1165,7 @@ export function createManipulatorModel(config, { decorative = true } = {}) {
         false,
       );
     else if (spec.style === 'optical-module') {
-      box(frame, w, 0.0016, d, mats.blue, [0, h / 2 - 0.0008, 0], true, 0.0005);
-      box(frame, 0.012, h - 0.0016, 0.006, mats.graphite, [0, -0.0008, 0], true, 0.001);
+      housing(frame, opticalModule(w, h, d));
       for (const x of [-0.003, 0.003])
         cylinder(
           frame,
