@@ -73,7 +73,7 @@ import {
   matchingOpticalValues,
   opticalAssetLeasesReady,
   opticalFrameAssets,
-  recordOpticalAssetReadiness,
+  createOpticalReadinessQueue,
   restorableOpticalObservation,
   type NativeOpticalObservation,
   type PendingOpticalObservation,
@@ -709,7 +709,15 @@ function useWorkbenchCore(
     let publishing = false;
     let elapsedWaitingForWitness = false;
     let elapsedRetry: number | null = null;
+    const assetsReady = createOpticalReadinessQueue({
+      active: currentSession,
+      pending: () => pending,
+      publish: (candidate) => publishReady(candidate),
+      clear: () => setLedAssetPreparation(null),
+      resample: () => publishElapsedFrame(false),
+    });
     const cancelElapsedRetry = () => {
+      assetsReady.cancel();
       if (elapsedRetry !== null) window.clearTimeout(elapsedRetry);
       elapsedRetry = null;
     };
@@ -748,6 +756,7 @@ function useWorkbenchCore(
     };
     simulationPaceCommandRef.current = changePace;
     const cancelNativePreparation = () => {
+      assetsReady.cancel();
       queuedNativePreparation = null;
       if (nativePreparation) {
         nativePreparation = null;
@@ -781,22 +790,7 @@ function useWorkbenchCore(
       window.performance.clearMarks?.(name);
       window.performance.mark?.(name, { detail: { count } });
     };
-    let queuedReadiness: PendingOpticalObservation | null = null;
-    const acceptAssetReadiness = (event: LedAssetReadiness) => {
-      if (!currentSession()) return;
-      if (!recordOpticalAssetReadiness(pending, event)) return;
-      const candidate = pending;
-      if (!candidate || queuedReadiness === candidate) return;
-      queuedReadiness = candidate;
-      // Native readiness can arrive during child render/layout. Leave that
-      // stack before checking the same frame's leases and parent layout ACK.
-      queueMicrotask(() => {
-        if (queuedReadiness !== candidate) return;
-        queuedReadiness = null;
-        if (pending === candidate) publishReady(candidate);
-      });
-    };
-    ledAssetReadinessRef.current = acceptAssetReadiness;
+    ledAssetReadinessRef.current = assetsReady.accept;
     const queueNativePreparation = () => {
       const document = latestResultDocument;
       if (
@@ -828,7 +822,7 @@ function useWorkbenchCore(
           !publishing &&
           opticalPublicationRef.current === null &&
           ledPresentation.preparedFrame === null;
-        if (!current() || !latestResult) return;
+        if (!current() || !latestResult || assetsReady.waiting) return;
         const initial = ledPresentation.prepareInitialFrame();
         if (initial) {
           // A resident dark H0 need not consume the first real display RAF.
@@ -904,22 +898,23 @@ function useWorkbenchCore(
       nativeOpticalPresentation.propose(next, displayed?.ledAssets ?? null);
     };
     const publishReady = (candidate: PendingOpticalObservation, ownsFrame?: () => boolean) => {
-      const ready = () =>
+      const current = () =>
         currentSession() &&
         session?.active === true &&
         nativePreparationSource === nativePreparationSourceRef.current &&
         !publishing &&
         pending === candidate &&
         ledPresentation.preparedFrame === candidate.frame &&
-        ledPresentation.canPublishDistinctFrame &&
-        opticalAssetLeasesReady(candidate) &&
-        (!ownsFrame || ownsFrame());
-      if (!ready()) return;
+        ledPresentation.canPublishDistinctFrame;
+      // Only preflight the inventory here. Reading mounted SVG state twice
+      // in the same turn can force layout twice on the first lit frame.
+      if (!current() || candidate.readiness.size !== candidate.assets.size) return;
       // A flush may also commit a pending Stop/source change or Suspense work.
       // Recheck the exact pending frame and native leases inside publication;
       // the unchanged parent layout effect still owns ACK or whole-vector rollback.
       flushSync(() => {
-        if (ready()) publish(candidate);
+        if (current() && opticalAssetLeasesReady(candidate) && (!ownsFrame || ownsFrame()))
+          publish(candidate);
       });
     };
     const prepareNativeFrame = (
@@ -999,7 +994,8 @@ function useWorkbenchCore(
               setLiveObservation(displayed);
             });
           }
-          setLedAssetPreparation(null);
+          if (!retry || !ownsFrame() || !assetsReady.waitForAssets(candidate))
+            setLedAssetPreparation(null);
           settlePause();
         }
       }
@@ -1334,8 +1330,7 @@ function useWorkbenchCore(
       pendingCommands.length = 0;
       ledPresentation.reset();
       cancelOpticalPublication();
-      if (ledAssetReadinessRef.current === acceptAssetReadiness)
-        ledAssetReadinessRef.current = null;
+      if (ledAssetReadinessRef.current === assetsReady.accept) ledAssetReadinessRef.current = null;
       if (cancelNativePreparationRef.current === cancelNativePreparation)
         cancelNativePreparationRef.current = null;
       if (simulationCommandRef.current === dispatch) simulationCommandRef.current = null;

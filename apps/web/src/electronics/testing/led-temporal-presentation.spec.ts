@@ -26,6 +26,7 @@ import {
 import {
   matchingOpticalValues,
   opticalAssetLeasesReady,
+  createOpticalReadinessQueue,
   recordOpticalAssetReadiness,
   restorableOpticalObservation,
 } from '../native-optical-presentation';
@@ -1465,6 +1466,65 @@ describe('one early elapsed optical phase', () => {
       expect(presenter.reanchorCount).toBe(0);
     },
   );
+
+  it('keeps the first measured period intact when both paint costs are already known', () => {
+    const presenter = withDarkFrame();
+    const transition = (from: number, at: number, level: number) => {
+      const o = accepted(from, at, [point(from, 80 - level), point(at, level)]);
+      presenter.accept(solved(o), o, at);
+    };
+    const paint = (at: number, cost: number) => {
+      const frame = presenter.prepareFrame(at, undefined, true)!;
+      expect(presenter.acknowledgeFrame(frame, at + 2_000, true)).toBe(true);
+      presenter.finishOpticalFrame(at + 2_000);
+      presenter.confirmVisiblePulse(frame, at + cost);
+    };
+    transition(0, 2, 80);
+    paint(24_000, 7_000);
+    drawFrame(presenter, 40_000);
+    transition(2, 5_000_004, 0);
+    paint(5_015_000, 5_000);
+    drawFrame(presenter, 5_032_000);
+    drawFrame(presenter, 9_986_700);
+    transition(5_000_004, 10_000_007, 80);
+    expect(presenter.prepareFrame(10_003_007, 15_000_009)).toBeNull();
+    paint(10_020_000, 7_000);
+    expect(presenter.arduinoLStates().get('uno')).toBe(true);
+    expect(presenter.reanchorCount).toBe(0);
+  });
+
+  it('counts steady exposure from the witnessed LED, including a slow HIGH paint', () => {
+    const presenter = withDarkFrame();
+    const transition = (from: number, at: number, level: number) => {
+      const o = accepted(from, at, [point(from, 80 - level), point(at, level)]);
+      presenter.accept(solved(o), o, at);
+    };
+    // A paint can take longer than the synchronous mount. The next LOW
+    // previously cut 21.5 ms off this HIGH despite an exact MCU history.
+    transition(0, 2, 80);
+    drawFrame(presenter, 24_000);
+    const paint = (at: number, mount: number, cost: number) => {
+      const frame = presenter.prepareFrame(at, undefined, true)!;
+      expect(presenter.acknowledgeFrame(frame, at + mount, true)).toBe(true);
+      presenter.finishOpticalFrame(at + mount);
+      presenter.confirmVisiblePulse(frame, at + cost);
+    };
+    transition(2, 5_000_004, 0);
+    paint(5_020_000, 3_000, 9_100);
+    drawFrame(presenter, 5_038_000);
+    transition(5_000_004, 10_000_007, 80);
+    paint(10_020_400, 6_000, 13_600);
+    drawFrame(presenter, 10_038_000);
+    drawFrame(presenter, 14_986_700);
+    transition(10_000_007, 15_000_009, 0);
+    expect(presenter.prepareElapsedFrame(15_002_400)).toBeNull();
+    expect(presenter.prepareFrame(15_003_400, 20_000_011)).toBeNull();
+    expect(presenter.arduinoLStates().get('uno')).toBe(true);
+    paint(15_021_200, 3_000, 9_100);
+    expect(presenter.arduinoLStates().get('uno')).toBe(false);
+    expect(presenter.presentedMicroseconds).toBe(15_000_009);
+    expect(presenter.reanchorCount).toBe(0);
+  });
 
   it('avoids shortening a steady five-second phase by two refreshes after a late commit', () => {
     const presenter = withDarkFrame();
@@ -3174,6 +3234,19 @@ describe('ordinary LED native readiness and the shared host publication barrier'
         displayed: {},
         publishing: false,
         pending: null,
+        assetsReady: createOpticalReadinessQueue({
+          active: () => true,
+          pending: () => null,
+          publish: () => {
+            throw new Error('unexpected publication');
+          },
+          clear: () => {
+            throw new Error('unexpected asset cancellation');
+          },
+          resample: () => {
+            throw new Error('unexpected resample');
+          },
+        }),
         latestResultDocument: source,
         runtimeDocumentRef: { current: source },
         nativePreparationSource: source,
@@ -3247,6 +3320,42 @@ describe('ordinary LED native readiness and the shared host publication barrier'
     }
     return { frame, assets, pending, red: lease('red'), green: lease('green') };
   }
+
+  it.each(['ready', 'changed source', 'cancel'] as const)(
+    'resamples a rejected offer at most once after all assets are current (%s)',
+    async (mode) => {
+      const { pending, red, green } = fixture();
+      const actions: string[] = [];
+      const queue = createOpticalReadinessQueue({
+        active: () => true,
+        pending: () => null,
+        publish: () => actions.push('publish'),
+        clear: () => actions.push('clear'),
+        resample: () => actions.push('resample'),
+      });
+      type Signal = Parameters<typeof queue.accept>[0];
+      const offer = { ...pending, canAcknowledge: () => mode !== 'changed source' };
+      expect(
+        queue.waitForAssets(offer as unknown as Parameters<typeof queue.waitForAssets>[0]),
+      ).toBe(true);
+      queue.accept(red as unknown as Signal);
+      await Promise.resolve();
+      expect(actions).toEqual([]);
+      red.state.current = false;
+      queue.accept(green as unknown as Signal);
+      await Promise.resolve();
+      expect(actions).toEqual([]);
+      red.state.current = true;
+      queue.accept(red as unknown as Signal);
+      queue.accept(green as unknown as Signal);
+      if (mode === 'cancel') queue.cancel();
+      await Promise.resolve();
+      queue.accept(red as unknown as Signal);
+      await Promise.resolve();
+      expect(actions).toEqual(mode === 'ready' ? ['clear', 'resample'] : ['clear']);
+      expect(queue.waiting).toBe(false);
+    },
+  );
 
   it('requires every actual pending asset before preparation and every promoted node before layout ACK', () => {
     const { pending, red, green } = fixture();
