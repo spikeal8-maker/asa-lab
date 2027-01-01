@@ -1,0 +1,1023 @@
+{
+  "sourceSha": "71b6cb00b77cf7760d6010f14e00f3ae01b3a1fc",
+  "reference": "https://github.com/spikeal8-maker/asa-lab/actions/runs/53171299978/job/164653827113",
+  "environment": "GitHub Actions ubuntu-24.04, Node 24, PostgreSQL 17.7, isolated MinIO, no production route",
+  "scope": "Functional calibration. Results extracted from the three reports in the referenced run. Generator partitions run in one process.",
+  "results": [
+    {
+      "runId": "c59ee7ce-3c3d-4e41-bdc5-2826aa2f4074",
+      "sourceSha": "71b6cb00b77cf7760d6010f14e00f3ae01b3a1fc",
+      "epoch": 1798823579140,
+      "config": {
+        "mix": "smoke",
+        "users": 6,
+        "shards": 1,
+        "seed": 20261016,
+        "arrival": "burst",
+        "admission": "fresh",
+        "seconds": 20,
+        "pace": "sync",
+        "scale": 1
+      },
+      "planHash": "13214c0d1f4e541cb56547bedcd69b297c8fa8cf07a54792d6d79f5905697db3",
+      "counts": [
+        {
+          "blocks": 1,
+          "electronics": 1,
+          "three-d": 1,
+          "robotics": 1,
+          "learning": 1,
+          "games": 1
+        }
+      ],
+      "identities": 6,
+      "complete": 6,
+      "ticks": 6,
+      "expectedTicks": 6,
+      "writes": 16,
+      "writeErrors": 0,
+      "failures": {},
+      "exceeded": [],
+      "generators": [
+        {
+          "clock": {
+            "rtt": 0,
+            "offset": 0
+          },
+          "shard": 0,
+          "lagP99Ms": 20.81,
+          "peakInFlight": 6,
+          "rssMaxBytes": 269647872
+        }
+      ],
+      "problems": [],
+      "apiTrial": "WITHIN_OBSERVED_LIMITS",
+      "capacityAcceptance": "NOT_ASSESSED",
+      "metrics": {
+        "p0.three-d.drift": {
+          "count": 3,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 3
+          },
+          "p50": 0,
+          "p95": 0,
+          "p99": 0,
+          "max": 0
+        },
+        "p0.three-d.login.seat": {
+          "count": 1,
+          "errors": 0,
+          "sent": 45,
+          "received": 295,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 11,
+          "p95": 11,
+          "p99": 11,
+          "max": 11
+        },
+        "p0.three-d.read.identity": {
+          "count": 2,
+          "errors": 0,
+          "sent": 0,
+          "received": 590,
+          "statuses": {
+            "200": 2
+          },
+          "p50": 3,
+          "p95": 4,
+          "p99": 4,
+          "max": 4
+        },
+        "p0.three-d.write.project-create": {
+          "count": 1,
+          "errors": 0,
+          "sent": 65,
+          "received": 480,
+          "statuses": {
+            "201": 1
+          },
+          "p50": 13,
+          "p95": 13,
+          "p99": 13,
+          "max": 13
+        },
+        "p0.three-d.read.project": {
+          "count": 3,
+          "errors": 0,
+          "sent": 0,
+          "received": 5838,
+          "statuses": {
+            "200": 3
+          },
+          "p50": 33,
+          "p95": 37,
+          "p99": 37,
+          "max": 37
+        },
+        "p0.three-d.opened": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 1
+          },
+          "p50": 42,
+          "p95": 42,
+          "p99": 42,
+          "max": 42
+        },
+        "p0.games.drift": {
+          "count": 3,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 3
+          },
+          "p50": 1,
+          "p95": 1,
+          "p99": 1,
+          "max": 1
+        },
+        "p0.games.login.seat": {
+          "count": 1,
+          "errors": 0,
+          "sent": 45,
+          "received": 295,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 6,
+          "p95": 6,
+          "p99": 6,
+          "max": 6
+        },
+        "p0.games.read.identity": {
+          "count": 2,
+          "errors": 0,
+          "sent": 0,
+          "received": 590,
+          "statuses": {
+            "200": 2
+          },
+          "p50": 2,
+          "p95": 5,
+          "p99": 5,
+          "max": 5
+        },
+        "p0.games.read.memory-modules": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 5464,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 11,
+          "p95": 11,
+          "p99": 11,
+          "max": 11
+        },
+        "p0.games.read.memory-catalog": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 251,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 14,
+          "p95": 14,
+          "p99": 14,
+          "max": 14
+        },
+        "p0.games.read.memory-admission": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 52,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 5,
+          "p95": 5,
+          "p99": 5,
+          "max": 5
+        },
+        "p0.games.read.memory-scope": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 59,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 12,
+          "p95": 12,
+          "p99": 12,
+          "max": 12
+        },
+        "p0.games.read.memory-standings": {
+          "count": 2,
+          "errors": 0,
+          "sent": 0,
+          "received": 714,
+          "statuses": {
+            "200": 2
+          },
+          "p50": 16,
+          "p95": 34,
+          "p99": 34,
+          "max": 34
+        },
+        "p0.games.opened": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 1
+          },
+          "p50": 53,
+          "p95": 53,
+          "p99": 53,
+          "max": 53
+        },
+        "p0.robotics.drift": {
+          "count": 3,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 3
+          },
+          "p50": 1,
+          "p95": 3,
+          "p99": 3,
+          "max": 3
+        },
+        "p0.robotics.login.seat": {
+          "count": 1,
+          "errors": 0,
+          "sent": 45,
+          "received": 295,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 11,
+          "p95": 11,
+          "p99": 11,
+          "max": 11
+        },
+        "p0.robotics.read.identity": {
+          "count": 2,
+          "errors": 0,
+          "sent": 0,
+          "received": 590,
+          "statuses": {
+            "200": 2
+          },
+          "p50": 2,
+          "p95": 9,
+          "p99": 9,
+          "max": 9
+        },
+        "p0.robotics.write.project-create": {
+          "count": 1,
+          "errors": 0,
+          "sent": 67,
+          "received": 3554,
+          "statuses": {
+            "201": 1
+          },
+          "p50": 11,
+          "p95": 11,
+          "p99": 11,
+          "max": 11
+        },
+        "p0.robotics.read.project": {
+          "count": 3,
+          "errors": 0,
+          "sent": 0,
+          "received": 79396,
+          "statuses": {
+            "200": 3
+          },
+          "p50": 15,
+          "p95": 30,
+          "p99": 30,
+          "max": 30
+        },
+        "p0.robotics.opened": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 1
+          },
+          "p50": 34,
+          "p95": 34,
+          "p99": 34,
+          "max": 34
+        },
+        "p0.learning.drift": {
+          "count": 3,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 3
+          },
+          "p50": 1,
+          "p95": 3,
+          "p99": 3,
+          "max": 3
+        },
+        "p0.learning.login.seat": {
+          "count": 1,
+          "errors": 0,
+          "sent": 45,
+          "received": 295,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 6,
+          "p95": 6,
+          "p99": 6,
+          "max": 6
+        },
+        "p0.learning.read.identity": {
+          "count": 2,
+          "errors": 0,
+          "sent": 0,
+          "received": 590,
+          "statuses": {
+            "200": 2
+          },
+          "p50": 2,
+          "p95": 4,
+          "p99": 4,
+          "max": 4
+        },
+        "p0.learning.read.course-list": {
+          "count": 2,
+          "errors": 0,
+          "sent": 0,
+          "received": 2894,
+          "statuses": {
+            "200": 2
+          },
+          "p50": 22,
+          "p95": 42,
+          "p99": 42,
+          "max": 42
+        },
+        "p0.learning.write.course-study": {
+          "count": 2,
+          "errors": 0,
+          "sent": 165,
+          "received": 64,
+          "statuses": {
+            "200": 2
+          },
+          "p50": 6,
+          "p95": 17,
+          "p99": 17,
+          "max": 17
+        },
+        "p0.learning.read.course-help": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 30,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 5,
+          "p95": 5,
+          "p99": 5,
+          "max": 5
+        },
+        "p0.learning.opened": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 1
+          },
+          "p50": 39,
+          "p95": 39,
+          "p99": 39,
+          "max": 39
+        },
+        "p0.electronics.drift": {
+          "count": 3,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 3
+          },
+          "p50": 1,
+          "p95": 1,
+          "p99": 1,
+          "max": 1
+        },
+        "p0.electronics.login.seat": {
+          "count": 1,
+          "errors": 0,
+          "sent": 45,
+          "received": 295,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 10,
+          "p95": 10,
+          "p99": 10,
+          "max": 10
+        },
+        "p0.electronics.read.identity": {
+          "count": 2,
+          "errors": 0,
+          "sent": 0,
+          "received": 590,
+          "statuses": {
+            "200": 2
+          },
+          "p50": 2,
+          "p95": 22,
+          "p99": 22,
+          "max": 22
+        },
+        "p0.electronics.write.project-create": {
+          "count": 1,
+          "errors": 0,
+          "sent": 73,
+          "received": 483,
+          "statuses": {
+            "201": 1
+          },
+          "p50": 8,
+          "p95": 8,
+          "p99": 8,
+          "max": 8
+        },
+        "p0.electronics.read.project": {
+          "count": 3,
+          "errors": 0,
+          "sent": 0,
+          "received": 17241,
+          "statuses": {
+            "200": 3
+          },
+          "p50": 14,
+          "p95": 28,
+          "p99": 28,
+          "max": 28
+        },
+        "p0.electronics.opened": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 1
+          },
+          "p50": 31,
+          "p95": 31,
+          "p99": 31,
+          "max": 31
+        },
+        "p0.blocks.drift": {
+          "count": 3,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 3
+          },
+          "p50": 1,
+          "p95": 3,
+          "p99": 3,
+          "max": 3
+        },
+        "p0.blocks.login.seat": {
+          "count": 1,
+          "errors": 0,
+          "sent": 45,
+          "received": 295,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 6,
+          "p95": 6,
+          "p99": 6,
+          "max": 6
+        },
+        "p0.blocks.read.identity": {
+          "count": 2,
+          "errors": 0,
+          "sent": 0,
+          "received": 590,
+          "statuses": {
+            "200": 2
+          },
+          "p50": 3,
+          "p95": 23,
+          "p99": 23,
+          "max": 23
+        },
+        "p0.blocks.write.project-create": {
+          "count": 1,
+          "errors": 0,
+          "sent": 63,
+          "received": 487,
+          "statuses": {
+            "201": 1
+          },
+          "p50": 5,
+          "p95": 5,
+          "p99": 5,
+          "max": 5
+        },
+        "p0.blocks.read.project": {
+          "count": 3,
+          "errors": 0,
+          "sent": 0,
+          "received": 3983,
+          "statuses": {
+            "200": 3
+          },
+          "p50": 13,
+          "p95": 24,
+          "p99": 24,
+          "max": 24
+        },
+        "p0.blocks.read.scratch-session": {
+          "count": 1,
+          "errors": 0,
+          "sent": 2,
+          "received": 864,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 13,
+          "p95": 13,
+          "p99": 13,
+          "max": 13
+        },
+        "p0.blocks.write.scratch-asset": {
+          "count": 1,
+          "errors": 0,
+          "sent": 68,
+          "received": 180,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 45,
+          "p95": 45,
+          "p99": 45,
+          "max": 45
+        },
+        "p0.blocks.opened": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 1
+          },
+          "p50": 76,
+          "p95": 76,
+          "p99": 76,
+          "max": 76
+        },
+        "p0.games.write.memory-start": {
+          "count": 1,
+          "errors": 0,
+          "sent": 20,
+          "received": 63,
+          "statuses": {
+            "201": 1
+          },
+          "p50": 26,
+          "p95": 26,
+          "p99": 26,
+          "max": 26
+        },
+        "p0.three-d.write.project-draft": {
+          "count": 1,
+          "errors": 0,
+          "sent": 1207,
+          "received": 1694,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 77,
+          "p95": 77,
+          "p99": 77,
+          "max": 77
+        },
+        "p0.blocks.write.scratch-draft": {
+          "count": 1,
+          "errors": 0,
+          "sent": 855,
+          "received": 28,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 97,
+          "p95": 97,
+          "p99": 97,
+          "max": 97
+        },
+        "p0.electronics.write.project-draft": {
+          "count": 1,
+          "errors": 0,
+          "sent": 1766,
+          "received": 6217,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 103,
+          "p95": 103,
+          "p99": 103,
+          "max": 103
+        },
+        "p0.robotics.write.project-draft": {
+          "count": 1,
+          "errors": 0,
+          "sent": 19592,
+          "received": 22894,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 103,
+          "p95": 103,
+          "p99": 103,
+          "max": 103
+        },
+        "p0.blocks.read.scratch-asset": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 68,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 16,
+          "p95": 16,
+          "p99": 16,
+          "max": 16
+        },
+        "p0.games.write.memory-answer": {
+          "count": 3,
+          "errors": 0,
+          "sent": 249,
+          "received": 251,
+          "statuses": {
+            "201": 3
+          },
+          "p50": 10,
+          "p95": 13,
+          "p99": 13,
+          "max": 13
+        },
+        "p0.learning.write.course-progress": {
+          "count": 1,
+          "errors": 0,
+          "sent": 18,
+          "received": 42,
+          "statuses": {
+            "200": 1
+          },
+          "p50": 10,
+          "p95": 10,
+          "p99": 10,
+          "max": 10
+        },
+        "p0.robotics.verified": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 1
+          },
+          "p50": 39,
+          "p95": 39,
+          "p99": 39,
+          "max": 39
+        },
+        "p0.games.verified": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 1
+          },
+          "p50": 40,
+          "p95": 40,
+          "p99": 40,
+          "max": 40
+        },
+        "p0.three-d.verified": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 1
+          },
+          "p50": 41,
+          "p95": 41,
+          "p99": 41,
+          "max": 41
+        },
+        "p0.blocks.verified": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 1
+          },
+          "p50": 47,
+          "p95": 47,
+          "p99": 47,
+          "max": 47
+        },
+        "p0.electronics.verified": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 1
+          },
+          "p50": 49,
+          "p95": 49,
+          "p99": 49,
+          "max": 49
+        },
+        "p0.learning.verified": {
+          "count": 1,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 1
+          },
+          "p50": 58,
+          "p95": 58,
+          "p99": 58,
+          "max": 58
+        }
+      }
+    },
+    {
+      "runId": "47d78177-5bac-460f-8e24-cea10da97ef6",
+      "sourceSha": "71b6cb00b77cf7760d6010f14e00f3ae01b3a1fc",
+      "epoch": 1798823618238,
+      "config": {
+        "mix": "games",
+        "users": 30,
+        "shards": 2,
+        "seed": 20261016,
+        "arrival": "burst",
+        "admission": "fresh",
+        "seconds": 60,
+        "pace": "sync",
+        "scale": 1
+      },
+      "planHash": "7e37cbb5b35fa5a6828151d8a459325370ff2e793199a6b114478452d202f8fc",
+      "counts": [
+        {
+          "blocks": 0,
+          "electronics": 0,
+          "three-d": 0,
+          "robotics": 0,
+          "learning": 0,
+          "games": 30
+        }
+      ],
+      "identities": 30,
+      "complete": 30,
+      "ticks": 30,
+      "expectedTicks": 30,
+      "writes": 171,
+      "writeErrors": 0,
+      "failures": {},
+      "exceeded": [],
+      "generators": [
+        {
+          "clock": {
+            "rtt": 1,
+            "offset": 1
+          },
+          "shard": 0,
+          "lagP99Ms": 21.45,
+          "peakInFlight": 15,
+          "rssMaxBytes": 320802816
+        },
+        {
+          "clock": {
+            "rtt": 3,
+            "offset": 1
+          },
+          "shard": 1,
+          "lagP99Ms": 21.45,
+          "peakInFlight": 15,
+          "rssMaxBytes": 320802816
+        }
+      ],
+      "problems": [],
+      "apiTrial": "WITHIN_OBSERVED_LIMITS",
+      "capacityAcceptance": "NOT_ASSESSED",
+      "metrics": {
+        "p0.games.drift": {
+          "count": 90,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 90
+          },
+          "p50": 1,
+          "p95": 6,
+          "p99": 7,
+          "max": 7
+        },
+        "p0.games.login.seat": {
+          "count": 30,
+          "errors": 0,
+          "sent": 1350,
+          "received": 8871,
+          "statuses": {
+            "200": 30
+          },
+          "p50": 4,
+          "p95": 13,
+          "p99": 14,
+          "max": 14
+        },
+        "p0.games.read.identity": {
+          "count": 60,
+          "errors": 0,
+          "sent": 0,
+          "received": 17742,
+          "statuses": {
+            "200": 60
+          },
+          "p50": 2,
+          "p95": 3,
+          "p99": 3,
+          "max": 3
+        },
+        "p0.games.read.memory-modules": {
+          "count": 60,
+          "errors": 0,
+          "sent": 0,
+          "received": 327840,
+          "statuses": {
+            "200": 60
+          },
+          "p50": 8,
+          "p95": 17,
+          "p99": 20,
+          "max": 20
+        },
+        "p0.games.read.memory-catalog": {
+          "count": 60,
+          "errors": 0,
+          "sent": 0,
+          "received": 15060,
+          "statuses": {
+            "200": 60
+          },
+          "p50": 6,
+          "p95": 14,
+          "p99": 15,
+          "max": 15
+        },
+        "p0.games.read.memory-admission": {
+          "count": 30,
+          "errors": 0,
+          "sent": 0,
+          "received": 1560,
+          "statuses": {
+            "200": 30
+          },
+          "p50": 2,
+          "p95": 6,
+          "p99": 7,
+          "max": 7
+        },
+        "p0.games.read.memory-scope": {
+          "count": 30,
+          "errors": 0,
+          "sent": 0,
+          "received": 1770,
+          "statuses": {
+            "200": 30
+          },
+          "p50": 5,
+          "p95": 15,
+          "p99": 15,
+          "max": 15
+        },
+        "p0.games.read.memory-standings": {
+          "count": 60,
+          "errors": 0,
+          "sent": 0,
+          "received": 70782,
+          "statuses": {
+            "200": 60
+          },
+          "p50": 22,
+          "p95": 281,
+          "p99": 314,
+          "max": 314
+        },
+        "p0.games.opened": {
+          "count": 30,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 30
+          },
+          "p50": 21,
+          "p95": 52,
+          "p99": 72,
+          "max": 72
+        },
+        "p0.games.write.memory-start": {
+          "count": 30,
+          "errors": 0,
+          "sent": 600,
+          "received": 1890,
+          "statuses": {
+            "201": 30
+          },
+          "p50": 76,
+          "p95": 96,
+          "p99": 98,
+          "max": 98
+        },
+        "p0.games.write.memory-answer": {
+          "count": 141,
+          "errors": 0,
+          "sent": 11869,
+          "received": 13153,
+          "statuses": {
+            "201": 141
+          },
+          "p50": 9,
+          "p95": 50,
+          "p99": 61,
+          "max": 69
+        },
+        "p0.games.verified": {
+          "count": 30,
+          "errors": 0,
+          "sent": 0,
+          "received": 0,
+          "statuses": {
+            "0": 30
+          },
+          "p50": 169,
+          "p95": 304,
+          "p99": 316,
+          "max": 316
+        }
+      }
+    },
+    {
+      "ok": true,
+      "runId": "d5f0747d-3752-4df3-b1f1-bfb61e4433d2",
+      "scenario": "memory-ui",
+      "browsers": 1,
+      "score": 3,
+      "ms": {
+        "open": 153,
+        "loginToNavigation": 99,
+        "gamesToReady": 218,
+        "openToReady": 476,
+        "clickToNumber": 57,
+        "submitToConfirmation": 54,
+        "reloadToStandings": 248
+      },
+      "capacity": "NOT_MEASURED"
+    }
+  ]
+}
