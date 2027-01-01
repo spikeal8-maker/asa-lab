@@ -277,6 +277,7 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
         heading: number;
         height: number;
         gripYaw: number;
+        centreInTool?: Patch;
         ax: number;
         ay: number;
         az: number;
@@ -298,6 +299,11 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
     const { headingRadians: a, xMeters: x, yMeters: y } = state.pose;
     const px = x - tcp.z * Math.cos(a) + tcp.x * Math.sin(a);
     const py = y - tcp.z * Math.sin(a) - tcp.x * Math.cos(a);
+    const frame = toolRotation
+      .clone()
+      .setFromAxisAngle(tcp.clone().set(0, 0, 1), a)
+      .multiply(toolRotation.clone().set(0.5, -0.5, -0.5, 0.5));
+    const toolInWorld = frame.clone().multiply(toolRotation);
     const lateral = tcp.clone().set(1, 0, 0).applyQuaternion(toolRotation);
     const yaw = a + Math.atan2(-lateral.x, -lateral.z);
     const suction = arm.tool === 'suction';
@@ -434,6 +440,17 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
             heading: body.headingRadians,
             height: face.height,
             gripYaw: yaw,
+            // The payload centre sweeps an arc as the wrist tilts.
+            // Retain the measured offset in the same frame as the finger meshes.
+            ...(spatial
+              ? {
+                  centreInTool: tcp
+                    .clone()
+                    .set(dx, dy, z + face.height / 2 - tcp.y)
+                    .applyQuaternion(toolInWorld.clone().invert())
+                    .toArray(),
+                }
+              : {}),
             ax: 0,
             ay: 0,
             az: 0,
@@ -442,9 +459,14 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
       if (held?.id === body.id) {
         if (held.tool === arm.tool && (suction ? vacuum : gap <= held.opening + 0.0001)) {
           const turn = yaw - held.gripYaw;
-          const nx = px + held.dx * Math.cos(turn) - held.dy * Math.sin(turn);
-          const ny = py + held.dx * Math.sin(turn) + held.dy * Math.cos(turn);
-          const nz = Math.max(0, tcp.y + held.dz);
+          const offset = held.centreInTool
+            ? tcp.clone().fromArray(held.centreInTool).applyQuaternion(toolInWorld)
+            : undefined;
+          const nx = px + (offset?.x ?? held.dx * Math.cos(turn) - held.dy * Math.sin(turn));
+          const ny = py + (offset?.y ?? held.dx * Math.sin(turn) + held.dy * Math.cos(turn));
+          // The spatial solver enforces the ground and support contacts.
+          // Keep the pickup height as the reference when the top face changes.
+          const nz = offset ? tcp.y + offset.z - held.height / 2 : Math.max(0, tcp.y + held.dz);
           const vx = dt ? (nx - (previousTarget?.x ?? body.xMeters)) / dt : 0,
             vy = dt ? (ny - (previousTarget?.y ?? body.yMeters)) / dt : 0;
           const vz = dt ? (nz - (previousTarget?.z ?? z)) / dt : 0;
@@ -461,8 +483,15 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
           }
           // The cup resists transverse acceleration through friction from
           // the pressure difference. Peel and shear share the same seal.
-          const shear = shape.massKg * Math.hypot(held.ax, held.ay);
-          const normal = shape.massKg * (gravity + held.az);
+          const along = held.ax * up[0] + held.ay * up[1] + (gravity + held.az) * up[2];
+          const shear =
+            shape.massKg *
+            Math.hypot(
+              held.ax - along * up[0],
+              held.ay - along * up[1],
+              gravity + held.az - along * up[2],
+            );
+          const normal = shape.massKg * along;
           const requiredN = suction
             ? Math.hypot(
                 Math.max(0, normal),
@@ -475,7 +504,7 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
             Math.hypot(
               previousTarget.x - body.xMeters,
               previousTarget.y - body.yMeters,
-              previousTarget.z - z,
+              previousTarget.z + held.height / 2 - (z + face.height / 2),
             ) > 0.014;
           if ((suction || opposed) && requiredN <= support && !blocked) {
             previousTarget = { x: nx, y: ny, z: nz, vx, vy, vz };
@@ -583,6 +612,7 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
             y: goal.yMeters,
             z: (goal.elevationMeters ?? 0) + held.height / 2,
             angle: goal.headingRadians,
+            rotation: toolInWorld.toArray(),
             force: grip.forceN,
             contact: {
               x: px,
@@ -596,10 +626,6 @@ export function armTable({ world, studioAssembly }: RoboticsProject) {
             },
           }
         : undefined;
-    const frame = toolRotation
-      .clone()
-      .setFromAxisAngle(tcp.clone().set(0, 0, 1), a)
-      .multiply(toolRotation.clone().set(0.5, -0.5, -0.5, 0.5));
     // Compression is internal to the elastic contact, while the collision
     // mesh stays rigid. Keep the solver's pad faces at the undeformed skin
     // to avoid a spurious impulse when pad collisions resume on release.

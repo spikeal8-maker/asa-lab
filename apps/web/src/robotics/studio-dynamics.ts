@@ -11,6 +11,7 @@ import { isRoboticsWorldV3, setRoboticsPhysicsMode, type RoboticsWorldDocument }
 import * as studio from './assets/studio-constructor/native.js';
 
 import { fittingDimensions, roverBalance } from './studio-fittings';
+import { withWarehouseLift } from './studio-warehouse-lift';
 
 type CatalogueContact = { slot: string; x: number; y: number; z: number };
 // Use the very same catalogue entry as the constructor. This also resolves
@@ -72,6 +73,49 @@ function contactAt(anchor: Anchor, yaw: number, sign = 1) {
 
 // Keep the gap between the two ultrasonic cans, also when the bracket is
 // inverted. The face is 12.5 mm ahead of the PCB. The guard mesh adds 0.15 mm.
+function controllerContacts(anchor: Anchor, yaw: number, sign: number, bolts: boolean): Volume[] {
+  // Axle-frame measurements of the constructor mesh, expressed in the
+  // board frame. The board top is 7.7 mm above the mounting deck.
+
+  const mount = contactAt(anchor, yaw, sign);
+  const pin = (
+    x: number,
+    y: number,
+    z: number,
+    l: number,
+    w: number,
+    h: number,
+    surface: Volume['surface'] = 'box',
+  ) => mount(x, sign * y, z, l, w, h, surface);
+  const posts = [
+    [-17.15, -24.15],
+    [-17.15, 24.15],
+    [34.9, 8.85],
+    [34.9, -19.05],
+  ] as const;
+  return [
+    pin(3.2, 0, 6.85, 68.6, 53.34, 1.7),
+    pin(-24.95, -20.2, 13.43, 15.9, 11.2, 11.06516),
+    pin(-29.25, 11.65, 13.15, 16.43, 13.7, 10.9),
+    pin(5.8, -24.3, 12.1, 20.4, 2.4, 8.8),
+    pin(-12.7, 19.4, 12.1, 7.6, 5, 8.8),
+    pin(23.55, 24, 12.1, 20.3, 2.4, 8.8),
+    pin(26.1, -24.3, 12.1, 15.2, 2.4, 8.8),
+    pin(33.9, 1.1, 12.1, 5, 7.6, 8.8),
+    pin(-0.8, 24, 12.1, 25.4, 2.4, 8.8),
+    pin(15.25, -10.25, 11.9, 35, 6.3, 8.4),
+    pin(-9.05, -16.95, 10.5, 12.7, 6.3, 5.6),
+    pin(-24.7, 22.6, 9.4, 9.6, 6.2, 3.4),
+    pin(-23.25, -9.45, 8.65, 8.3, 6.5, 1.9),
+    ...posts.flatMap(([x, y]) => [
+      pin(x, y, 3, 6.35, 5.5, 6, 'hex'),
+      ...(bolts
+        ? [pin(x, y, -4.25, 5.5, 5.5, 2.9, 'disc'), pin(x, y, -1.4, 2.82, 2.82, 2.8, 'disc')]
+        : []),
+    ]),
+  ];
+}
+
 function sonarContacts(anchor: Anchor, yaw: number, sign: number, ping: boolean) {
   const part = contactAt(anchor, yaw, sign);
   const height = ping ? 21.34 : 20;
@@ -96,6 +140,63 @@ function deckContacts(element: MassElement) {
     part(77, 0, 0, 8, 128, 4),
     part(86, 0, 0, 10, 104, 4),
     part(95.5, 0, 0, 9, 64, 4),
+  ];
+}
+
+// Measured from the L298N CAD mounting plane. Only the heatsink fins reach
+// 30.6 mm from the plate. A single box across the board catches low kerbs
+// under the connectors. On an inverted mount the two lateral sides swap.
+function driverContacts(anchor: Anchor, yaw: number, sign: number, round: boolean, bolts: boolean) {
+  const part = contactAt(anchor, yaw, sign);
+  const contacts = [
+    part(0, 0, 4.8, 43, 43, 1.6),
+    part(9.5, 0, 18.1, 16, 23, 25),
+    part(-1, 0, 15.95, 5, 20, 10.7),
+    part(0.7, 0, 24.55, 1.6, 20, 6.5),
+    part(-17.2, 10.38 * sign, 10.6, 7.6, 15.24, 10),
+    part(-16.2, -7.1 * sign, 11.35, 3.2, 14.6, 11.5),
+  ];
+  for (const side of [-1, 1]) {
+    contacts.push(
+      part(-3.42, 17.2 * side, 10.6, 10.16, 7.6, 10),
+      part(-8, 8.5 * side, 11.1, 8, 8, 11, 'disc'),
+    );
+    for (const x of [-18.5, 18.5]) {
+      contacts.push(part(x, side * 18.5, 2, 7, 7, 4, 'hex'));
+      if (bolts && round)
+        contacts.push(
+          part(x, side * 18.5, -5.45, 5.5, 5.5, 2.9, 'hex'),
+          part(x, side * 18.5, -8.4, 2.82, 2.82, 3, 'disc'),
+        );
+    }
+  }
+  return contacts;
+}
+
+// The encoder carrier and the optical pair are attached to the fixed
+// wheel mount. They follow each duplicated axle, but never spin with it.
+function n20EncoderContacts(element: MassElement, yaw: number, side: number, deck: number) {
+  const part = contactAt(element, yaw);
+  const mounting = contactAt({ ...element, z: deck }, yaw);
+  return [
+    part(16, -12.8 * side, -0.3, 12, 1.6, 10),
+    part(9, -12 * side, 0, 5.2, 2.5, 7),
+    mounting(23.5, -16.5 * side, -0.8, 14, 5, 1.6),
+    ...[19.5, 27.5].map((x) => mounting(x, -16.5 * side, -2.4, 4, 4.62, 1.6, 'hex')),
+  ];
+}
+
+function ttEncoderContacts(element: MassElement, yaw: number, side: number, deck: number) {
+  const part = contactAt(element, yaw);
+  const mounting = contactAt({ ...element, z: deck }, yaw);
+  const disk = part(0, -40.8 * side, 0, 1, 22, 22, 'barrel');
+  disk.yaw += Math.PI / 2;
+  return [
+    disk,
+    part(8.36, -40.8 * side, 0, 6, 5.4, 5),
+    part(13.2, -40.8 * side, 3.2, 3, 5.4, 11.4),
+    mounting(14.15, -40.8 * side, -0.8, 5.5, 5.5, 1.6),
+    mounting(17.65, -46.6 * side, -0.8, 12.5, 6, 1.6),
   ];
 }
 
@@ -162,6 +263,15 @@ export function driveAssembly(assembly?: StudioAssemblyDocument): DriveAssembly 
   const local = (p: { x: number; y: number; z: number }) => ({ x: az - p.z, y: ax - p.x, z: p.y });
   const elements: MassElement[] = [];
   const wheelInertia: [number, number] = [0, 0];
+  const deck = parts.find((p) => p.slot === 'chassis');
+  if (!deck) return;
+  const deckBottom = deck.y - 0.002;
+  const round = id === 'round';
+  const bolts = !!config.parts.fasteners;
+  const postCenters = [-1, 1].flatMap((side) => [
+    [round ? 49 : 52, (round ? 44 : 40) * side] as const,
+    [round ? -49 : -86, (round ? 44 : 39) * side] as const,
+  ]);
   for (const part of parts) {
     const key = config.parts[part.slot];
     const spec = key ? studio.PART_CATALOG[key] : undefined;
@@ -184,6 +294,86 @@ export function driveAssembly(assembly?: StudioAssemblyDocument): DriveAssembly 
       ...(solid ? { surface: id === 'round' && plate ? ('disc' as const) : ('box' as const) } : {}),
     };
     if (plate && id === 'user') element.contacts = deckContacts(element);
+    if (pose && key === 'controller-uno')
+      element.contacts = controllerContacts(
+        local(pose),
+        pose.rotation,
+        underside(pose.deck) ? -1 : 1,
+        bolts,
+      );
+    if (pose && key === 'driver-l298n')
+      element.contacts = driverContacts(
+        local(pose),
+        pose.rotation,
+        underside(pose.deck) ? -1 : 1,
+        round,
+        bolts,
+      );
+    if (pose && key === 'caster-swivel-21') {
+      const mount = contactAt(local(pose), pose.rotation);
+      element.contacts = [
+        mount(0, 0, 32.4, 32, 38, 1.2),
+        mount(0, 0, 28.8, 20, 20, 6, 'disc'),
+        ...[-1, 1].map((side) => mount(-2.5, 8.5 * side, 17.25, 16, 2, 21.5)),
+      ];
+    }
+    if (pose && key === 'caster-riser-user') {
+      const mount = contactAt(local(pose), pose.rotation);
+      element.contacts = [-15, 15].flatMap((side) =>
+        [-11.5, 11.5].map((x) => mount(x, side, 5, 6.9, 7.96744, 10, 'hex')),
+      );
+    }
+    if (pose && part.slot === 'battery' && round && bolts) {
+      const long = key === 'battery-2x18650-longmount';
+      const mount = contactAt(local(pose), pose.rotation, underside(pose.deck) ? -1 : 1);
+      element.contacts = [
+        { ...element },
+        ...[-1, 1].flatMap((side) => {
+          const x = (long ? 27.625 : 18) * side;
+          const z = long ? 3.43 : 0;
+          return [
+            mount(
+              x,
+              0,
+              z - (long ? 5.45 : 5.05),
+              long ? 5.5 : 4,
+              long ? 6.35 : 4.62,
+              long ? 2.9 : 2.1,
+              'hex',
+            ),
+            mount(
+              x,
+              0,
+              z - (long ? 7.3 : 7.15),
+              long ? 2.82 : 1.88,
+              long ? 2.82 : 1.88,
+              long ? 0.8 : 2.1,
+              'disc',
+            ),
+          ];
+        }),
+      ];
+    }
+    if (part.slot === 'encoderLeft' || part.slot === 'encoderRight') {
+      const side = part.slot === 'encoderLeft' ? 1 : -1;
+      const motor = studio.resolvedPlacement(config, side === 1 ? 'motorLeft' : 'motorRight');
+      const reader = round ? n20EncoderContacts : ttEncoderContacts;
+      element.contacts = reader(element, motor?.rotation ?? 0, side, deckBottom);
+    }
+    if (pose && key === 'motor-tt') {
+      const mount = contactAt(local(pose), pose.rotation);
+      const side = part.slot === 'motorLeft' ? 1 : -1;
+      // The 36.6 mm catalogue width is the shaft, not the gear housing.
+      element.contacts = [
+        mount(-14.9, 0, 0, 43.8, 18.6, 22.4),
+        mount(9, 0, 0, 4, 18.6, 20.4),
+        mount(-44.7, 0.6 * side, 0, 15.8, 9.5, 19.9),
+        ...[-1, 1].map((s) => mount(-44.7, 0.6 * side + 6.125 * s, 0, 15.8, 2.75, 16)),
+        mount(-53.6, 0, 0, 2, 2, 2),
+        mount(13.5, 0, 0, 5, 3, 5),
+        ...[-1, 1].map((s) => mount(0, s * 13.8, 0, 5.4, 9, 5.4)),
+      ];
+    }
     if (pose && part.slot === 'sensor')
       element.contacts = sonarContacts(
         local(pose),
@@ -195,25 +385,58 @@ export function driveAssembly(assembly?: StudioAssemblyDocument): DriveAssembly 
       const mount = contactAt(local(pose), pose.rotation);
       const h = height * 1000;
       // Centres of the four M3 spacers in the constructor mounting frame.
-      const round = id === 'round';
-      element.contacts = [-1, 1].flatMap((side) => [
-        mount(round ? 49 : 52, (round ? 44 : 40) * side, h / 2, 6.35, 5.5, h),
-        mount(round ? -49 : -86, (round ? 44 : 39) * side, h / 2, 6.35, 5.5, h),
-      ]);
+      element.contacts = postCenters.map(([x, y]) => mount(x, y, h / 2, 6.35, 5.5, h));
+    }
+    if (part.slot === 'fasteners') {
+      const posts = studio.resolvedPlacement(config, 'standoffs');
+      const mount = contactAt(
+        posts ? local(posts) : { ...local(deck), z: deckBottom + 0.004 },
+        posts?.rotation ?? 0,
+      );
+      const upper = parts.find((p) => p.slot === 'topPlate');
+      element.contacts = postCenters.flatMap(([x, y]) => {
+        const lower = mount(x, y, -5.4, 5.5, 5.5, 2.8, 'disc');
+        return upper
+          ? [lower, mount(x, y, (upper.y - deck.y) * 1000 + 1.4, 5.5, 5.5, 2.8, 'disc')]
+          : [lower];
+      });
+      if (!round && config.parts.motorMounts) {
+        const fixed = studio.resolvedPlacement(config, 'motorMounts');
+        if (fixed) {
+          const plate = contactAt(local(fixed), fixed.rotation);
+          const hardware = [-1, 1].flatMap((side) => {
+            const motor = studio.resolvedPlacement(config, side === 1 ? 'motorLeft' : 'motorRight');
+            if (!motor) return [];
+            const pivot = plate(-1000 * motor.z, -1000 * motor.x, 1000 * motor.y, 0, 0, 0);
+            const screw = contactAt(pivot, fixed.rotation + motor.rotation);
+            return [-8.8, 8.8].flatMap((z) => [
+              screw(-20.6, -16 * side, z, 6.35, 2.4, 5.5),
+              screw(-20.6, 13.7 * side, z, 5.5, 2.8, 5.5),
+            ]);
+          });
+          element.contacts = [...element.contacts, ...hardware];
+        }
+      }
     }
     if (pose && part.slot === 'motorMounts') {
       const mount = contactAt(local(pose), pose.rotation);
       element.contacts = [-1, 1].flatMap((side) => {
         const motor = studio.resolvedPlacement(config, side === 1 ? 'motorLeft' : 'motorRight');
         if (!motor) return [];
-        const x = -1000 * motor.z,
-          y = -1000 * motor.x;
-        return id === 'round'
-          ? [mount(x, y - 5.26 * side, 20.2, 30, 12.52, 12)]
-          : [
-              mount(x - 20.6, y - 12.8 * side, 35.5, 17, 3, 31),
-              mount(x - 20.6, y + 10.8 * side, 35.5, 17, 3, 31),
-            ];
+        const pivot = mount(-1000 * motor.z, -1000 * motor.x, 1000 * motor.y, 0, 0, 0);
+        const bracket = contactAt(pivot, pose.rotation + motor.rotation);
+        if (round) {
+          // The two screw flanges are only 1.8 mm thick. The closed
+          // bottom of the clamp extends down to 14.2 mm in the middle.
+          return [
+            bracket(0, -5.26 * side, -1.7, 16, 12.52, 10.2),
+            bracket(0, -5.26 * side, 4.3, 30, 12.52, 1.8),
+          ];
+        }
+        return [
+          bracket(-20.6, -12.8 * side, 3, 17, 3, 31),
+          bracket(-20.6, 10.8 * side, 3, 17, 3, 31),
+        ];
       });
     }
     elements.push(element);
@@ -272,6 +495,13 @@ export function driveAssembly(assembly?: StudioAssemblyDocument): DriveAssembly 
           const anchor = { ...local(hole), z: lineMount.y };
           const [pcb, optical, connector] = lineContacts(anchor, angle, qtr, smart);
           boards.push(pcb, optical, connector);
+          if (smart) {
+            const clip = contactAt(anchor, angle);
+            boards.push(
+              clip(-5, 0, 0.6, 18, 15.2, 1.2),
+              ...[-1, 1].map((s) => clip(-5, 6.6 * s, -1.175, 14, 1.2, 2.35)),
+            );
+          }
           const gap = 2 * (hole.y - lineMount.y);
           if (gap > 0)
             boards.push({
@@ -336,8 +566,9 @@ export function driveAssembly(assembly?: StudioAssemblyDocument): DriveAssembly 
         }
       : {}),
   };
-  cache.set(assembly, result);
-  return result;
+  const build = settings?.liftKit === 'gripper' ? withWarehouseLift(result) : result;
+  cache.set(assembly, build);
+  return build;
 }
 
 // Convert the simulated centre and support polygon back to Studio CAD axes.
@@ -413,6 +644,9 @@ export function fittedDrive(assembly: StudioAssemblyDocument | undefined, robot:
     height: v.height * z,
   });
   const elements = build.elements.map((e) => {
+    // The rack is a fixed-size accessory in the axle frame. Scaling it
+    // would move the frame away from the solver's carriage and jaw pads.
+    if (build.liftKit && e.slot.startsWith('gripper-')) return e;
     const side = e.slot.endsWith('Left') ? 1 : -1;
     if (e.slot === 'wheelLeft' || e.slot === 'wheelRight')
       return {
@@ -446,7 +680,27 @@ export function fittedDrive(assembly: StudioAssemblyDocument | undefined, robot:
     }
     const part = fit(e);
     if (e.contacts) part.contacts = e.contacts.map(fit);
-    if (e.slot === 'motorLeft' || e.slot === 'motorRight') part.y += side * inner;
+    if (e.slot === 'encoderLeft' || e.slot === 'encoderRight') {
+      // The reader is a child of the wheel mount in fitRover, so its
+      // offsets follow the tyre dimensions, not the chassis scale.
+      const width = robot.wheelWidthMeters / nominal.wheelWidthMeters;
+      part.y = (side * robot.wheelTrackMeters) / 2;
+      if (e.contacts)
+        part.contacts = e.contacts.map((c) => ({
+          ...c,
+          x: part.x + (c.x - e.x) * z,
+          y: part.y + (c.y - e.y) * width,
+          z: c.z * z,
+          length: c.length * (c.surface === 'barrel' ? width : z),
+          width: c.width * (c.surface === 'barrel' ? z : width),
+          height: c.height * z,
+        }));
+    }
+    if (e.slot === 'motorLeft' || e.slot === 'motorRight') {
+      part.y += side * inner;
+      if (part.contacts)
+        part.contacts = part.contacts.map((p) => ({ ...p, y: p.y + side * inner }));
+    }
     return part;
   });
   const center = { x: 0, y: 0, z: 0 };
@@ -483,12 +737,12 @@ export function worldForDrivePack(world: RoboticsWorldDocument, assembly?: Studi
   const id = assembly?.selected;
   if (
     (id !== 'user' && id !== 'round') ||
-    !assembly?.rovers?.[id]?.parts?.drivePack ||
+    (!assembly?.rovers?.[id]?.parts?.drivePack && !assembly?.rovers?.[id]?.liftKit) ||
     world.physicsProfile === 'rigid-body-3d-v1'
   )
     return world;
   if (!isRoboticsWorldV3(world))
-    throw Error('Сначала включите расширенное поле для многоосного шасси.');
+    throw Error('Сначала включите расширенное поле для многоосного шасси или подъёмника.');
   return setRoboticsPhysicsMode(world, 'spatial');
 }
 

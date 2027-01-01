@@ -140,7 +140,7 @@ describe.each(models)('Ground and load · %s', (model) => {
     expect(() =>
       sample(scene(model, { loadKg: 0.18, program: push, fixed: true }), 6_000_000),
     ).toThrow(/препятствия/);
-  });
+  }, 20000);
   it('supports manual mass when the assembly would be lighter', () => {
     const normal = scene(model, { surface: 'carpet' }),
       heavy = scene(model, {

@@ -230,8 +230,10 @@ export function StudioRoverCatalog({
   const [category, setCategory] = useState<string>('chassis');
   const assembly = useMemo(() => {
     const info = roverInspector(model, platformSettings(settings));
-    if (!settings?.parts?.drivePack) return info;
-    const compatible = ({ id }: { id: string }) => id !== 'caster' && id !== 'casterRiser';
+    if (!settings?.parts?.drivePack && !settings?.liftKit) return info;
+    const compatible = ({ id }: { id: string }) =>
+      (!settings.parts?.drivePack || (id !== 'caster' && id !== 'casterRiser')) &&
+      (!settings.liftKit || id !== 'servo');
     return {
       ...info,
       slots: info.slots.filter(compatible),
@@ -644,6 +646,30 @@ export function StudioRoverCatalog({
           </select>
           {balance && (
             <small>Динамика 3D · поворот бортами · шаг {model === 'round' ? 50 : 74} мм</small>
+          )}
+        </label>
+      )}
+      {view === 'assembly' && !slot && (
+        <label className="studio-axle-select">
+          Передний механизм
+          <select
+            aria-label="Передний механизм"
+            value={settings?.liftKit ?? ''}
+            onChange={(event) => {
+              const next = { ...settings };
+              if (event.currentTarget.value) next.liftKit = 'gripper';
+              else delete next.liftKit;
+              onChange(next);
+            }}
+          >
+            <option value="">{model === 'user' ? 'Штатная сборка' : 'Без захвата'}</option>
+            <option value="gripper">Складской захват</option>
+          </select>
+          {settings?.liftKit && (
+            <small>
+              Динамика 3D · ход 105 мм. Опустите губки, подведите к ящику и поднимите. При опоре
+              груз освобождается.
+            </small>
           )}
         </label>
       )}

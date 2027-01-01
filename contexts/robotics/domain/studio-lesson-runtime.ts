@@ -737,7 +737,9 @@ function checkProgram(first?: Block, inside = false, inSwitch = false) {
     if (node.type === 'lesson_lift') {
       const angle = literal('ANGLE');
       if (angle !== undefined && (angle < 0 || angle > 105))
-        throw Error('Для подъёмника EV3 задайте угол от 0 до 105°.');
+        throw Error(
+          'Задайте положение от 0 до 105. Для EV3 это градусы, для складского захвата — миллиметры.',
+        );
     }
     if (node.type === 'asa_wait') checkSeconds((literal('TIME') ?? 0) / unit(node));
     if (
@@ -1020,7 +1022,7 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
       case 'lesson_lift_angle':
       case 'lesson_lift_load':
       case 'lesson_lift_blocked': {
-        if (!obs.lift) throw Error('Для этой команды нужен подъёмник EV3.');
+        if (!obs.lift) throw Error('Выберите EV3 или установите захват на TT или N20.');
         const lift = obs.drive?.()?.lift;
         if (child.type === 'lesson_lift_load') return (lift?.loadKg ?? 0) * 1000;
         if (child.type === 'lesson_lift_blocked') return Number(lift?.blocked ?? false);
@@ -1337,7 +1339,7 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           break;
         }
         case 'lesson_lift': {
-          if (!obs.lift) throw Error('Для этой команды нужен подъёмник EV3.');
+          if (!obs.lift) throw Error('Выберите EV3 или установите захват на TT или N20.');
           obs.lift(v('ANGLE'));
           break;
         }
