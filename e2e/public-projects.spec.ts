@@ -3038,10 +3038,13 @@ test('SP-03 StudentSeat code login shows only Seat progress and preserves existi
 });
 
 async function sp03SignIn(page: Page, account: Sp03Account) {
-  // Hash navigation preserves the mounted document and its retired caches.
-  await page.evaluate(() => {
-    location.hash = '#/sign-in';
-  });
+  // The learning page already lacks the home feed. Its absence cannot signal
+  // completed logout. Wait for the guest action and keep this document alive
+  // so the prior actor's paused response is still exercised after sign-in.
+  await page
+    .locator('.public-home-header-actions')
+    .getByRole('button', { name: 'Войти', exact: true })
+    .click();
   await page.getByLabel('Почта или логин').fill(account.email);
   await page.getByLabel('Пароль', { exact: true }).fill(account.password);
   await page.getByRole('checkbox', { name: 'Я не робот' }).press('Space');
