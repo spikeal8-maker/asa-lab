@@ -88,6 +88,86 @@ export function openStudioTask(project: RoboticsProject, id: string, scene: Fiel
     source: '',
     pythonEdited: false,
   };
+  if (id === 'asa-stack-user' || id === 'asa-stack-round' || id === 'asa-stack-current') {
+    const own = id === 'asa-stack-current';
+    const model = own
+      ? project.studioAssembly?.selected
+      : id === 'asa-stack-user'
+        ? 'user'
+        : 'round';
+    if (
+      (model !== 'user' && model !== 'round') ||
+      (own && project.studioAssembly?.rovers?.[model]?.liftKit !== 'gripper')
+    )
+      throw Error('Выберите TT или N20 со складским захватом.');
+    const studioAssembly: StudioAssemblyDocument =
+      own && project.studioAssembly
+        ? project.studioAssembly
+        : {
+            ...current,
+            selected: model,
+            rovers: {
+              ...current.rovers,
+              [model]: { liftKit: 'gripper', calibration: { motor: 'kit' } },
+            },
+          };
+    // Two free crates, no attachment to the floor or to each other.
+    const field = {
+      ...scene.field,
+      bodies: (scene.field.bodies ?? []).map((body) => {
+        if (body.id === 'cargo') return { ...body, xMeters: 1.75 };
+        if (body.id === 'target')
+          return {
+            ...body,
+            label: 'Синий ящик 60 г',
+            fixed: false,
+            xMeters: 1.91,
+            widthMeters: 0.04,
+            depthMeters: 0.04,
+            heightMeters: 0.04,
+            massKg: 0.06,
+          };
+        return body;
+      }),
+    };
+    // Encoder cutoffs for the stock wheel diameters, including coast after stop().
+    // A custom build can edit these in the same graph as the standard kits.
+    const [approach, destination] = model === 'round' ? [60, 490] : [35, 292];
+    const workspace = parseStudioText(
+      `lift(0);
+wait(0.65);
+drive(12);
+while (angle(1) < ${approach} && millis() < 2800) {
+  wait(0.01);
+}
+stop();
+wait(0.2);
+lift(70);
+wait(0.7);
+if (load() > 0 && !stuck() && height() >= 60) {
+  drive(25);
+  while (angle(1) < ${destination} && millis() < 7500) {
+    wait(0.01);
+  }
+  stop();
+  wait(0.3);
+  lift(0);
+  wait(0.6);
+}`,
+      true,
+    );
+    return parseRoboticsProject({
+      ...project,
+      studioAssembly,
+      studioDrive: { ...drive, active: true, mode: 'blocks', workspace },
+      world: {
+        ...worldForSavedField(project.world, field),
+        initialPose: scene.initialPose,
+        field,
+        robot: studioRobotGeometry(studioAssembly, project.world.robot),
+      },
+    });
+  }
   if (freight) {
     // All three editors use the same editable graph. The lift and the load
     // are observed from the active session, never scripted field motion.

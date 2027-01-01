@@ -4452,6 +4452,10 @@ export function RobotFieldEditor({
                   world={savedWorld ?? world}
                   startSaving={gallery === 'save'}
                   currentLabel={currentFieldLabel}
+                  canStackWithCurrent={
+                    (studioAssembly?.selected === 'user' || studioAssembly?.selected === 'round') &&
+                    studioAssembly.rovers?.[studioAssembly.selected]?.liftKit === 'gripper'
+                  }
                   close={() => setGallery(false)}
                   upload={() => jsonInputRef.current?.click()}
                   download={allowExport ? exportFieldFile : undefined}
@@ -4477,7 +4481,7 @@ export function RobotFieldEditor({
                     setPan(false);
                     setTool('select');
                     setDockTab('objects');
-                    if (task === 'asa-cargo') {
+                    if (task === 'asa-cargo' || task?.startsWith('asa-stack-')) {
                       setFitTemplate(false);
                       lookAtRobot();
                       mobileDock?.setCollapsed(true);

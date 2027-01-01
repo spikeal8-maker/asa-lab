@@ -1,4 +1,11 @@
-import { rearLineCount, rangeSockets, socketReading } from '@asa-lab/robotics/document';
+import {
+  rearLineCount,
+  rangeSockets,
+  socketReading,
+  studioRobotGeometry,
+  liftTravel,
+  openGap,
+} from '@asa-lab/robotics/document';
 import { readArmSensor } from './studio-arm-sensors';
 import { fittedDrive, rangeMount } from './studio-dynamics';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -8,6 +15,7 @@ import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { RobotField } from './RobotField';
 import { RoboticsNumberField } from './RobotFieldEditor';
+import { liftAvailable } from './studio-simple';
 import { lineInstrument } from './use-mechanical-playback';
 import { manipulatorJointLabels } from './studio-arm-model.js';
 import { studioArmConfig } from './studio-arm-config';
@@ -128,7 +136,20 @@ export function StudioInstruments({
   const hasRange = !arm && rover?.parts?.sensor !== null;
   const range =
     distance.status === 'ok' ? motorValue(distance.distanceMeters * 100, 1) + ' см' : '—';
-  const lift = state.drive?.lift;
+  const showLift = liftAvailable(assembly);
+  const lift = showLift ? state.drive?.lift : undefined;
+  const liftLoad = Number(((lift?.loadKg ?? 0) * 1000).toFixed(1)).toLocaleString('ru') + ' г';
+  const rackReadings: [string, string, string][] =
+    rover?.liftKit === 'gripper'
+      ? [
+          [
+            'lift-travel',
+            'Ход захвата',
+            motorValue(liftTravel(lift?.degrees ?? 105) * 1000, 1) + ' мм',
+          ],
+          ['lift-gap', 'Зазор губок', motorValue((lift?.gapMeters ?? openGap) * 1000, 1) + ' мм'],
+        ]
+      : [];
   const grip = state.grasp;
   const pairs = state.drive?.axles ?? [state.drive];
   const labels = arm ? manipulatorJointLabels(arm.kind) : [];
@@ -197,8 +218,20 @@ export function StudioInstruments({
         'Правое колесо',
         motorValue(state.drive?.right.rpm ?? state.rightRpm) + ' об/мин',
       ]);
-    if (id === 'ev3')
-      options.push(['fork', 'A · Вилка', motorValue(lift?.degrees ?? 105, 1) + '°']);
+    if (showLift)
+      options.push(
+        ...(id === 'ev3'
+          ? [
+              ['fork', 'A · Вилка', motorValue(lift?.degrees ?? 105, 1) + '°'] as [
+                string,
+                string,
+                string,
+              ],
+            ]
+          : rackReadings),
+        ['lift-load', 'Груз', liftLoad],
+        ['lift-blocked', 'Перегрузка', lift?.blocked ? 'Да' : 'Нет'],
+      );
   }
   if (inline)
     return (
@@ -225,13 +258,17 @@ export function StudioInstruments({
         state.drive?.left.derated ||
         state.drive?.right.derated
       ? 'Перегрузка'
-      : lift?.carried || grip?.id
-        ? motorValue((lift?.loadKg ?? grip?.massKg ?? 0) * 1000) + ' г'
-        : state.drive?.left.lateralSliding || state.drive?.right.lateralSliding
-          ? 'Боковое скольжение'
-          : state.drive?.left.slipping || state.drive?.right.slipping
-            ? 'Пробуксовка'
-            : '';
+      : lift?.carried
+        ? pinned?.[0] === 'lift-load'
+          ? ''
+          : liftLoad
+        : grip?.id
+          ? motorValue(grip.massKg * 1000) + ' г'
+          : state.drive?.left.lateralSliding || state.drive?.right.lateralSliding
+            ? 'Боковое скольжение'
+            : state.drive?.left.slipping || state.drive?.right.slipping
+              ? 'Пробуксовка'
+              : '';
   return (
     <>
       <button
@@ -536,19 +573,32 @@ export function StudioInstruments({
                   );
                 }),
               )}
-              {id === 'ev3' && (
+              {showLift && (
                 <section>
-                  <p>
-                    A · Подъёмник<b>{motorValue(lift?.degrees ?? 105)}°</b>
-                  </p>
+                  {id === 'ev3' && (
+                    <p>
+                      A · Подъёмник
+                      <b>{motorValue(lift?.degrees ?? 105)}°</b>
+                    </p>
+                  )}
+                  {rackReadings.map(([key, label, reading]) => (
+                    <p key={key}>
+                      {label}
+                      <b>{reading}</b>
+                    </p>
+                  ))}
                   {lift && (
                     <p>
                       Момент удержания<b>{motorValue(lift.torqueNm * 1000, 1)} мН·м</b>
                     </p>
                   )}
                   <p>
-                    {lift?.blocked ? 'Перегрузка' : 'Груз на вилке'}
-                    <b>{motorValue((lift?.loadKg ?? 0) * 1000)} г</b>
+                    {lift?.blocked
+                      ? 'Перегрузка'
+                      : id === 'ev3'
+                        ? 'Груз на вилке'
+                        : 'Груз в захвате'}
+                    <b>{liftLoad}</b>
                   </p>
                 </section>
               )}
@@ -716,6 +766,12 @@ function LabRobotAssemblyPanel({
   onOpenElectronics,
 }: RobotAssemblyPanelProps) {
   const world = project.world;
+  const rackDimensions =
+    studioAssembly &&
+    (studioAssembly.selected === 'user' || studioAssembly.selected === 'round') &&
+    studioAssembly.rovers?.[studioAssembly.selected]?.liftKit
+      ? studioRobotGeometry(studioAssembly)
+      : undefined;
   const [visited, setVisited] = useState(active);
   const [view, setView] = useState<FieldView>('orbit');
   const [ready, setReady] = useState(false);
@@ -1030,6 +1086,28 @@ function LabRobotAssemblyPanel({
           </section>
           <section className="robotics-settings-group">
             <h3>Шасси и колёса</h3>
+            {rackDimensions && (
+              <small>
+                Для складского захвата нужны штатные размеры. Чтобы изменить их, снимите захват в
+                сборке.
+              </small>
+            )}
+            {rackDimensions &&
+              DIMENSIONS.some(
+                (d) => Math.abs(world.robot[d.key] - rackDimensions[d.key]) > 1e-6,
+              ) && (
+                <button
+                  type="button"
+                  disabled={running}
+                  onClick={() => {
+                    const robot = { ...world.robot };
+                    for (const { key } of DIMENSIONS) robot[key] = rackDimensions[key];
+                    commit({ ...world, robot });
+                  }}
+                >
+                  Восстановить размеры под захват
+                </button>
+              )}
             <div className="robotics-form-grid">
               {DIMENSIONS.map((dimension) => (
                 <RoboticsNumberField
@@ -1040,7 +1118,7 @@ function LabRobotAssemblyPanel({
                   max={dimension.max * 1000}
                   step={1}
                   unit="мм"
-                  disabled={running}
+                  disabled={running || !!rackDimensions}
                   onCommit={(value) =>
                     commit({ ...world, robot: { ...world.robot, [dimension.key]: value / 1000 } })
                   }

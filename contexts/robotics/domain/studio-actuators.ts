@@ -44,6 +44,7 @@ export interface DriveSample {
     torqueNm: number;
     blocked: boolean;
     carried?: string;
+    gapMeters?: number;
   };
 }
 

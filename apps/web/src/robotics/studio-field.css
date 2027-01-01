@@ -1579,6 +1579,39 @@
   padding: 0 10px 10px;
   text-align: center;
 }
+.fm-gallery .fm-lesson-tools:has(.fm-cargo-task) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.fm-gallery .fm-cargo-task {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 5px 8px;
+  font: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  color: #28479e;
+  background-color: #f1f5ff;
+  border: 1px solid #c8d6f7;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.fm-gallery .fm-cargo-task:focus-visible {
+  outline: 2px solid #5270ca;
+  outline-offset: 2px;
+}
+@media (max-width: 500px) {
+  .fm-gallery .fm-field-card:has(.fm-cargo-task) {
+    grid-column: 1 / -1;
+  }
+  .fm-gallery .fm-cargo-task {
+    min-height: 42px;
+    font-size: 16px;
+  }
+  .fm-gallery .fm-lesson-tools:has(.fm-cargo-task) .button {
+    min-height: 42px;
+  }
+}
 .fm-gallery .fm-lesson-tools .button {
   display: flex;
   align-items: center;

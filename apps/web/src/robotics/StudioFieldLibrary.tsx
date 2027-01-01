@@ -8,8 +8,15 @@ import { StudioFieldThumbnail } from './StudioFieldThumbnail';
 import { FieldPanelIcon } from './FieldPanelIcon';
 
 type Snapshot = Pick<RoboticsWorldDocument, 'field' | 'initialPose'>;
+const stackTasks = [
+  { id: 'asa-stack-user', label: 'Штабель · TT' },
+  { id: 'asa-stack-round', label: 'Штабель · N20' },
+  { id: 'asa-stack-current', label: 'Штабель · моя сборка' },
+];
+const stackGoal = 'В зоне A1 поставьте жёлтый ящик на синий. Оба ящика подвижные, с ребром 40 мм.';
 type Props = {
   world: RoboticsWorldDocument;
+  canStackWithCurrent?: boolean;
   apply: (scene: Snapshot, task?: string) => boolean;
   savedFields?: readonly Snapshot[] | undefined;
   save?: ((fields: readonly Snapshot[]) => boolean) | undefined;
@@ -24,6 +31,7 @@ export default function StudioFieldLibrary({
   world,
   currentLabel: current,
   startSaving = false,
+  canStackWithCurrent = false,
   apply,
   close,
   upload,
@@ -35,6 +43,11 @@ export default function StudioFieldLibrary({
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState<string>();
+  const [cargoChoice, setCargoChoice] = useState('asa-cargo');
+  const availableStacks = stackTasks.filter(
+    (task) => task.id !== 'asa-stack-current' || canStackWithCurrent,
+  );
+  const stack = availableStacks.find((task) => task.id === cargoChoice);
   const fields = useMemo(
     () => [
       cargoTerminal(),
@@ -121,15 +134,26 @@ export default function StudioFieldLibrary({
   }
   function open(scene: Snapshot, id?: string) {
     const label = scene.field.templateLabel;
+    const loadingStack = stack && id === stack.id;
     ask({
       title: id ? 'Загрузить задание целиком?' : 'Открыть поле?',
-      description:
-        '«' +
-        label +
-        '». ' +
-        (id
-          ? 'Поле, сборка и её блоки заменятся. Текстовые черновики сохранятся.'
-          : 'Размеры, предметы и старт заменятся. Робот и программы сохранятся.'),
+      description: loadingStack
+        ? '«' +
+          label +
+          '». ' +
+          stack.label +
+          '. ' +
+          stackGoal +
+          ' ' +
+          (id === 'asa-stack-current'
+            ? 'Поле и блоки заменятся. Настройки вашей сборки и текстовые черновики сохранятся.'
+            : 'Загрузим стандартного робота и заменим поле и блоки. Сборки в гараже и текстовые черновики сохранятся.')
+        : '«' +
+          label +
+          '». ' +
+          (id
+            ? 'Поле, сборка и её блоки заменятся. Текстовые черновики сохранятся.'
+            : 'Размеры, предметы и старт заменятся. Робот и программы сохранятся.'),
       submit: id ? 'Загрузить задание' : 'Открыть поле',
       action: () => {
         dismiss();
@@ -251,60 +275,82 @@ export default function StudioFieldLibrary({
           )
         ) : (
           <div className="fm-field-grid">
-            {fields.map((item) => (
-              <article key={item.id} className="fm-field-card">
-                <button
-                  type="button"
-                  data-fm-preset={item.id}
-                  aria-label={'Открыть поле: ' + item.label}
-                  onClick={() => open(item.scene)}
-                >
-                  <span className="fm-field-image">
-                    <StudioFieldThumbnail {...item.scene} />
-                  </span>
-                  <span className="fm-field-description">
-                    <span className="fm-field-title">
-                      <strong>{item.label}</strong>
-                      <span className="fm-field-size">{item.size}</span>
-                    </span>
-                    <small
-                      id={'description-' + item.id}
-                      className={expanded === item.id ? '' : 'fm-summary'}
-                      title={item.description}
-                    >
-                      {item.description}
-                    </small>
-                  </span>
-                </button>
-                {item.description && (
+            {fields.map((item) => {
+              const cargo = item.id === 'asa-cargo';
+              const description = cargo && stack ? stackGoal : item.description;
+              return (
+                <article key={item.id} className="fm-field-card">
                   <button
                     type="button"
-                    className="fm-details-toggle"
-                    aria-expanded={expanded === item.id}
-                    aria-controls={'description-' + item.id}
-                    onClick={() => setExpanded(expanded === item.id ? undefined : item.id)}
+                    data-fm-preset={item.id}
+                    aria-label={'Открыть поле: ' + item.label}
+                    onClick={() => open(item.scene)}
                   >
-                    {expanded === item.id ? 'Свернуть' : 'Подробнее'}
+                    <span className="fm-field-image">
+                      <StudioFieldThumbnail {...item.scene} />
+                    </span>
+                    <span className="fm-field-description">
+                      <span className="fm-field-title">
+                        <strong>{item.label}</strong>
+                        <span className="fm-field-size">{item.size}</span>
+                      </span>
+                      <small
+                        id={'description-' + item.id}
+                        className={expanded === item.id ? '' : 'fm-summary'}
+                        title={description}
+                      >
+                        {description}
+                      </small>
+                    </span>
                   </button>
-                )}
-                {item.id !== 'empty' &&
-                  (!item.id.startsWith('asa-') || item.id === 'asa-cargo') && (
+                  {description && (
+                    <button
+                      type="button"
+                      className="fm-details-toggle"
+                      aria-expanded={expanded === item.id}
+                      aria-controls={'description-' + item.id}
+                      onClick={() => setExpanded(expanded === item.id ? undefined : item.id)}
+                    >
+                      {expanded === item.id ? 'Свернуть' : 'Подробнее'}
+                    </button>
+                  )}
+                  {item.id !== 'empty' && (!item.id.startsWith('asa-') || cargo) && (
                     <div className="fm-entry-tools fm-lesson-tools">
+                      {cargo && (
+                        <select
+                          className="fm-cargo-task"
+                          aria-label="Задание грузового терминала"
+                          value={stack?.id ?? item.id}
+                          onChange={(event) => setCargoChoice(event.currentTarget.value)}
+                        >
+                          <option value={item.id}>Подставка · EV3</option>
+                          {availableStacks.map((task) => (
+                            <option key={task.id} value={task.id}>
+                              {task.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <button
                         type="button"
                         className="button"
                         data-fm-lesson={item.id}
                         aria-label={'Загрузить задание целиком: ' + item.label}
-                        onClick={() => open(item.scene, item.id)}
+                        onClick={() => open(item.scene, cargo && stack ? stack.id : item.id)}
                       >
                         <FieldPanelIcon name="perspective" />
                         <span>Загрузить задание целиком</span>
                       </button>
-                      <small>Поле, сборка и программа</small>
+                      <small>
+                        {cargo && stack?.id === 'asa-stack-current'
+                          ? 'Поле и блоки для вашей сборки'
+                          : 'Поле, сборка и программа'}
+                      </small>
                     </div>
                   )}
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         )}
       </div>
