@@ -1,5 +1,76 @@
 # Linux Docker deployment
 
+## Первая установка на чистую Ubuntu одной командой
+
+В проверенной копии репозитория запустите из корня
+
+```bash
+sudo bash tools/install-linux.sh --apply
+```
+
+Для проверки хоста без изменений замените `--apply` на `--plan`. Если на целевом
+сервере нет Git, достаточно передать ему один файл [install-linux.sh](../../tools/install-linux.sh).
+На компьютере с доверенной копией репозитория закрепите полный SHA проверенного
+коммита установщика и выгрузите файл из Git, исключая местные правки.
+
+```bash
+revision=$(git rev-parse --verify 'HEAD^{commit}') &&
+git show "$revision:tools/install-linux.sh" > install-linux.sh &&
+printf 'Коммит установщика %s\n' "$revision" && sha256sum install-linux.sh
+```
+
+После публикации этого коммита можно получить файл по HTTPS на новом сервере.
+Укажите полный SHA коммита и контрольную сумму из доверенной копии. Этот вариант
+требует `curl` и доступа к исходному файлу на GitHub.
+
+```bash
+revision='ВСТАВЬТЕ_40_СИМВОЛОВ_SHA_КОММИТА'
+checksum='ВСТАВЬТЕ_64_СИМВОЛА_SHA256_ФАЙЛА'
+(
+  set -eu
+  dir=$(mktemp -d)
+  cd "$dir"
+  curl -fsS "https://raw.githubusercontent.com/spikeal8-maker/asa-lab/$revision/tools/install-linux.sh" -o install-linux.sh
+  printf '%s  install-linux.sh\n' "$checksum" | sha256sum -c -
+  sudo bash install-linux.sh --apply
+)
+```
+
+**Границы поддержки.** Выделенный чистый сервер Ubuntu Server 24.04 LTS amd64
+с systemd, правами sudo и штатными репозиториями Ubuntu, включая universe.
+Нужны доступ к GitHub, GitHub API, GHCR и Docker Hub, актуальные часы и DNS.
+Для первой проверки заложите хотя бы 8 ГиБ RAM и 30 ГиБ свободного места на
+SSD, затем добавьте место для данных и резервных копий. Ёмкость под класс
+проверяют отдельно. Для входа используйте современный Chrome или Edge.
+Установщик откажется работать при обнаружении существующего Docker, ASA Lab
+или занятых портов. Не запускайте его на действующих узлах и в контейнере.
+
+**Что будет установлено.** Скрипт ставит Git, Python 3.11+, Docker Engine 28+
+и Compose v2 из пакетов Ubuntu, включает автозапуск Docker. Docker создаёт свои
+локальные сети и правила маршрутизации. Скрипт фиксирует digest готового
+`deployment:stable`, проверяет SHA в истории `origin/main` и результаты CI,
+устанавливает production без демонстрационных данных. Коммит установщика и выпуск
+приложения могут различаться. В конце проверьте напечатанный SHA и `sudo asa status`.
+
+- Приложение находится в `/srv/asa-lab`, закреплённый менеджер в `/opt/asa-approved-tools`.
+  Секреты генерируются автоматически в закрытом `.env`. Сборщик журналов использует
+  systemd и отдельную группу `asa-log-readers`. Планировщик обновлений отключён.
+- Вход на самом сервере через <http://127.0.0.1:4610>. Scratch использует тот же
+  адрес входа. Порты 4613 и 4615 привязаны к loopback, 4611 зарезервирован.
+  Скрипт не настраивает публичный домен, TLS, 1Panel и школьные профили.
+  Для проверки с ноутбука через уже работающий SSH откройте
+  `ssh -N -L 127.0.0.1:4610:127.0.0.1:4610 пользователь@сервер`.
+  Проверьте вход, сохранение проекта и повторное открытие в браузере.
+- Во время установки держите терминал открытым. При ошибке сохраните код и
+  этап, каталог установки, `.env`, `.asa` и тома. Повторный запуск блокируется
+  при обнаружении уже созданной установки или Docker. Для диагностики прерванного
+  переключения используйте `sudo asa repair-plan`, если команда уже подключена.
+  Для штатных обновлений используйте `sudo asa check` и `sudo asa update`.
+  См. [эксплуатацию](PORTABLE_OPERATIONS.md) и [резервные копии](DOCKER_BACKUP_RESTORE.md).
+
+Далее приведены отдельные сценарии ручного развёртывания. После автоматической
+установки переходить к ним не требуется.
+
 The same Compose model used through WSL2 is portable to a regular x86-64 Linux
 Docker host. The production profile serves the Web build through Caddy; it does
 not run the Vite development server or publish PostgreSQL and API host ports.
