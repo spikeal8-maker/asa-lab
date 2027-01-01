@@ -946,12 +946,17 @@ export class LedTemporalPresentation {
       wall - this.firstRafAfterCommit < FAST_PHASE_MICROSECONDS &&
       to - from >= 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS &&
       sinceCommit < 2 * FAST_PHASE_MICROSECONDS &&
-      this.distinctCommitWallMicroseconds - (this.e.w + from - this.e.m) >
-        2 * FAST_PHASE_MICROSECONDS &&
-      lateBy >= 0 &&
-      lateBy + slotCost < FAST_PHASE_MICROSECONDS
-    )
-      return true;
+      this.firstRafAfterCommit - (this.e.w + from - this.e.m) > 2 * FAST_PHASE_MICROSECONDS &&
+      lateBy >= 0
+    ) {
+      // The outgoing paint may include a delayed callback. Use the measured
+      // incoming polarity when available, including staggered writes to several LEDs.
+      const hold =
+        this.pulse?.paintTail !== undefined
+          ? this.layout.holdLongPhase(this.pulse, this.c.values().next().value!, to, wall, lateBy)
+          : undefined;
+      if (hold ?? lateBy + slotCost < FAST_PHASE_MICROSECONDS) return true;
+    }
     // When the first visible edge missed a refresh, recovering the entire
     // delay at once can clip both the next phase and its period. Spend at
     // most one slot and only when the successor is known to outlast it.
