@@ -130,6 +130,8 @@ const schoolPendingFiles = [
   '0396_editor_activity_precision.sql',
   '0397_platform_rating_projects.sql',
   '0398_personal_rating.sql',
+  '0399_knowledge_media.sql',
+  '0400_knowledge_editorial_rights.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.

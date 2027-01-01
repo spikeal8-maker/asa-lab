@@ -872,6 +872,18 @@ const upgradeArtifacts = [
     '0398_personal_rating.sql',
     'cd51ec172a23c7d9d1751e78b3af6484e9f666c2b56cc931eb0bf5d131e19b6e',
   ],
+
+  [
+    '0399',
+    '0399_knowledge_media.sql',
+    'df5e7e612c90ee3e8f8ff95a491058e9980eb9d5fb9e4b147c59606a4431da78',
+  ],
+
+  [
+    '0400',
+    '0400_knowledge_editorial_rights.sql',
+    '3032950b89655c35f1b42a50edddef4619a4ebfe46c8972c6dd036a580f37701',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

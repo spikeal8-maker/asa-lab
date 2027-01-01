@@ -179,7 +179,8 @@ export class GalleryController {
     const skip = offset && /^\d{1,6}$/.test(offset) ? Number(offset) : 0;
     const take = limit === '10' ? 10 : 24;
     const result = await this.requirePool().query(
-      `SELECT id, title, summary, author_name, created_at, item_count, is_author, enrollment_open, knowledge_pick(id) AS featured
+      `SELECT id, title, summary, author_name, created_at, item_count, is_author, enrollment_open, knowledge_pick(id) AS featured,
+              knowledge_course_cover(id, $1) AS cover
          FROM knowledge_catalogue($1, NULL)
         ORDER BY featured DESC, created_at DESC, id DESC LIMIT $2 OFFSET $3`,
       [viewer.principalId, take + 1, skip],
@@ -194,6 +195,7 @@ export class GalleryController {
       is_author: boolean;
       enrollment_open: boolean;
       featured?: boolean;
+      cover?: string | null;
     }>;
     return {
       items: rows.slice(0, take).map((row) => ({
@@ -206,6 +208,7 @@ export class GalleryController {
         isAuthor: row.is_author,
         enrollmentOpen: row.enrollment_open,
         ...(row.featured ? { featured: true } : {}),
+        ...(row.cover ? { cover: row.cover } : {}),
       })),
       nextOffset: rows.length > take ? skip + take : null,
     };

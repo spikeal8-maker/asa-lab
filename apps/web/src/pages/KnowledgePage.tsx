@@ -1,10 +1,13 @@
 import { requestPortalNavigation } from '../creator-portal/portal-navigation-guard';
-import { Editorial, PostPage, Report, type Shelf } from '../learning/knowledge-editorial';
+import { Notifications, PostPage, Report } from '../learning/knowledge-editorial';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { api, type PublicKnowledgeItem } from '../api';
 import { KnowledgeReader } from '../components/SelfStudyCourses';
 import type { ReadingPreview } from '../learning/self-study';
 import { PortalLink } from '../components/PortalLink';
+import { desk, type Card } from '../learning/knowledge-desk';
+import { KnowledgeIcon } from '../learning/KnowledgeCover';
+import { KnowledgeTile } from '../learning/KnowledgeTile';
 import './knowledge-page.css';
 
 const OwnPublications = lazy(() =>
@@ -56,7 +59,6 @@ function CourseEntry({
   onOpen: (id: string) => void;
 }) {
   const [detail, setDetail] = useState<ReadingPreview | null>(null);
-  const [failedImage, setFailedImage] = useState('');
   useEffect(() => {
     // At most one preview per page. The catalogue itself stays usable while it loads.
     if (!featured) return;
@@ -81,39 +83,24 @@ function CourseEntry({
         ? 'Бесплатно'
         : null;
   return (
-    <li className={featured ? 'knowledge-feature' : undefined}>
-      <PortalLink
-        className="knowledge-entry"
-        href={'/#/knowledge/' + encodeURIComponent(item.id)}
-        onNavigate={() => onOpen(item.id)}
-      >
-        {featured && (
-          <div className="knowledge-art" aria-hidden="true">
-            {cover && cover !== failedImage ? (
-              <img alt="" src={cover} onError={() => setFailedImage(cover)} />
-            ) : (
-              <svg viewBox="0 0 280 172" fill="none" strokeLinecap="round" strokeLinejoin="round">
-                <path
-                  d="M37 50Q89 40 140 65Q191 40 243 50V140Q190 132 140 155Q90 132 37 140Z"
-                  fill="#227588"
-                />
-                <path d="M46 35Q95 29 140 55V145Q90 119 46 126Z" fill="#fff" />
-                <path d="M234 35Q185 29 140 55V145Q190 119 234 126Z" fill="#c6e8ed" />
-                <path
-                  d="M64 60L113 69M64 78L104 86M64 96L111 105M163 110L184 83L194 95L219 61"
-                  stroke="#286183"
-                  strokeWidth="6"
-                />
-                <path d="M182 16V76L197 62L212 71V9Z" fill="#ffb452" />
-              </svg>
-            )}
-          </div>
-        )}
-        <div className="knowledge-copy">
-          <div className="knowledge-meta">
-            {(item as PublicKnowledgeItem & { featured?: boolean }).featured && (
-              <span>Рекомендуем</span>
-            )}
+    <PortalLink
+      className="kt-card"
+      href={'/#/knowledge/' + encodeURIComponent(item.id)}
+      onNavigate={() => onOpen(item.id)}
+    >
+      <KnowledgeTile
+        item={{
+          kind: 'course',
+          title: item.title,
+          summary: item.summary,
+          authorName: item.isAuthor ? 'Ваш курс' : item.authorName,
+          date: item.publishedAt,
+          featured: item.featured,
+          cover: item.cover ?? null,
+        }}
+        src={cover || undefined}
+        meta={
+          <>
             {status && <span>{status}</span>}
             <span>{lessonCount(item.lessonCount)}</span>
             {!!minutes && study?.latestNumber === preview?.versionNumber && (
@@ -121,16 +108,214 @@ function CourseEntry({
                 {lessons?.every((l) => l.estimatedMinutes) ? 'Около' : 'От'} {minutes} мин
               </span>
             )}
-          </div>
-          <h2>{item.title}</h2>
-          {item.summary && <p>{item.summary}</p>}
-          <div className="knowledge-byline">
-            <span>{item.isAuthor ? 'Ваш курс' : item.authorName}</span>
-            <strong>{study?.enrolled ? 'Продолжить' : 'Открыть курс'} →</strong>
-          </div>
+          </>
+        }
+        action={study?.enrolled ? 'Продолжить' : 'Открыть курс'}
+      />
+    </PortalLink>
+  );
+}
+
+const sections = { all: 'Все', course: 'Курсы', article: 'Статьи', news: 'Новости' };
+type Shelf = keyof typeof sections;
+type Create = 'article' | 'news';
+type Page = Shelf | 'mine' | 'messages';
+type Offset = { courses: number; posts: number };
+const first: Offset = { courses: 0, posts: 0 };
+type Item = PublicKnowledgeItem | Card;
+function changed(item: Item) {
+  return Date.parse('kind' in item ? (item.orderDate ?? item.date) : item.publishedAt);
+}
+type Batch = {
+  items: Item[];
+  next: Offset | null;
+  error: string;
+  canWrite: boolean;
+  canNews: boolean;
+};
+
+// Merge two bounded, already ordered lists. Advance each offset only by what
+// readers saw, so an entire page of new posts never skips an older course.
+async function readPage(shelf: Shelf, at: Offset): Promise<Batch> {
+  const [courses, posts] = await Promise.all([
+    shelf === 'course' || shelf === 'all' ? api.publicKnowledge(at.courses) : null,
+    shelf === 'course'
+      ? null
+      : desk<{ items: Card[]; canWrite: boolean; canNews: boolean }>('feed', {
+          filter: shelf,
+          skip: String(at.posts),
+        }),
+  ]);
+  const error = [courses && !courses.ok ? 'курсы' : '', posts && !posts.ok ? 'публикации' : '']
+    .filter(Boolean)
+    .join(' и ');
+  const rows: Item[] = [
+    ...(courses?.ok ? courses.data.items : []),
+    ...(posts?.ok ? posts.data.items : []),
+  ];
+  rows.sort((a, b) => Number(!!b.featured) - Number(!!a.featured) || changed(b) - changed(a));
+  const items = rows.slice(0, 20);
+  const count = items.filter((item) => 'kind' in item).length;
+  return {
+    items,
+    error,
+    canWrite: !!(posts?.ok && posts.data.canWrite),
+    canNews: !!(posts?.ok && posts.data.canNews),
+    next:
+      !error && rows.length > items.length
+        ? { courses: at.courses + items.length - count, posts: at.posts + count }
+        : null,
+  };
+}
+
+function Feed({
+  shelf,
+  history,
+  paginate,
+  onOpen,
+  onCreate,
+}: {
+  shelf: Shelf;
+  history: Offset[];
+  paginate: (next: Offset[]) => void;
+  onOpen: (id: string) => void;
+  onCreate: (kind: Create) => void;
+}) {
+  const [data, show] = useState<Batch>(),
+    [reload, retry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    show(undefined);
+    void readPage(shelf, history[history.length - 1]!).then((result) => {
+      if (active) show(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, [history, reload, shelf]);
+  if (!data) return <p role="status">Загружаем материалы…</p>;
+  const { items, next } = data;
+  const lead = items.find((item) => !('kind' in item));
+  return (
+    <>
+      {(data.canWrite || data.canNews) && (
+        <div className="kn-create kd-bar">
+          {data.canWrite && shelf !== 'news' && (
+            <button className="kd-primary" type="button" onClick={() => onCreate('article')}>
+              Написать статью
+            </button>
+          )}
+          {data.canNews && shelf !== 'article' && (
+            <button
+              className={shelf === 'news' ? 'kd-primary' : ''}
+              type="button"
+              onClick={() => onCreate('news')}
+            >
+              Добавить новость
+            </button>
+          )}
         </div>
+      )}
+      {data.error && (
+        <div role="alert" className="kd-bar">
+          Не удалось загрузить {data.error}.{' '}
+          <button onClick={() => retry((n) => n + 1)}>Повторить</button>
+        </div>
+      )}
+      {!items.length && !data.error && (
+        <p role="status">
+          {
+            {
+              course: 'Публичных курсов пока нет.',
+              article: 'Статей пока нет.',
+              news: 'Новостей пока нет.',
+              all: 'Публикаций пока нет.',
+            }[shelf]
+          }
+        </p>
+      )}
+      {items.length > 0 && (
+        <ul className="knowledge-catalogue">
+          {items.map((item) => (
+            <li key={item.id}>
+              {'kind' in item ? (
+                <PortalLink
+                  className="kt-card"
+                  href={'/#/knowledge/post-' + item.id}
+                  onNavigate={() => onOpen('post-' + item.id)}
+                >
+                  <KnowledgeTile item={item} action="Читать" />
+                </PortalLink>
+              ) : (
+                <CourseEntry item={item} featured={item === lead} onOpen={onOpen} />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {(history.length > 1 || next) && (
+        <div className="knowledge-pagination kd-bar">
+          {history.length > 1 && (
+            <button type="button" onClick={() => paginate(history.slice(0, -1))}>
+              Предыдущие
+            </button>
+          )}
+          {next && (
+            <button type="button" onClick={() => paginate([...history, next])}>
+              Следующие
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function CoursePage({ id, onBack }: { id: string; onBack: () => void }) {
+  const [course, setCourse] = useState<ReadingPreview>(),
+    [error, setError] = useState(''),
+    [reload, setReload] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setCourse(undefined);
+    setError('');
+    void api.publicKnowledgeCourse(id).then((r) => {
+      if (!active) return;
+      if (r.ok) setCourse(r.data);
+      else
+        setError(
+          r.status === 404
+            ? 'Курс больше не опубликован или недоступен.'
+            : 'Не удалось загрузить курс.',
+        );
+    });
+    return () => {
+      active = false;
+    };
+  }, [id, reload]);
+  return (
+    <main className="portal-content knowledge-page" id="main-content" tabIndex={-1}>
+      <PortalLink href="/#/knowledge" onNavigate={onBack}>
+        ‹ Все знания
       </PortalLink>
-    </li>
+      {error ? (
+        <div role="alert" className="kd-bar">
+          {error}
+          <button onClick={() => setReload((n) => n + 1)}>Повторить</button>
+        </div>
+      ) : !course ? (
+        <p role="status">Загружаем…</p>
+      ) : (
+        <>
+          <div className="knowledge-title">
+            <h1>{course.title}</h1>
+          </div>
+          {course.summary && <p className="knowledge-intro">{course.summary}</p>}
+          <KnowledgeReader course={course} courseId={id} onReload={() => setReload((n) => n + 1)} />
+          <Report id={id} />
+        </>
+      )}
+    </main>
   );
 }
 
@@ -143,160 +328,79 @@ export function KnowledgePage({
   onOpen: (id: string) => void;
   onBack: () => void;
 }): JSX.Element {
-  const [shelf, setShelf] = useState<Shelf | 'mine'>('all');
-  const [openId, setOpenId] = useState<string>();
-  const post = courseId?.startsWith('post-');
-  const showCourses = !!courseId || shelf === 'all' || shelf === 'course';
-  const [items, setItems] = useState<PublicKnowledgeItem[]>([]);
-  const [course, setCourse] = useState<ReadingPreview | null>(null);
-  const [offset, setOffset] = useState(0);
-  const [nextOffset, setNextOffset] = useState<number | null>(null);
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [reload, setReload] = useState(0);
+  const [page, setPage] = useState<Page>('all');
+  const [history, paginate] = useState<Offset[]>([first]);
+  const [openId, setOpenId] = useState<string>(),
+    [create, setCreate] = useState<Create>();
   useEffect(() => {
-    if (post || !showCourses) return;
-    let current = true;
-    setBusy(true);
-    setError(null);
-    setCourse(null);
     if (courseId) {
-      void api.publicKnowledgeCourse(courseId).then((result) => {
-        if (!current) return;
-        setBusy(false);
-        if (result.ok) setCourse(result.data);
-        else
-          setError(
-            result.status === 404
-              ? 'Курс больше не опубликован или недоступен.'
-              : 'Не удалось загрузить курс.',
-          );
-      });
-    } else {
-      void api.publicKnowledge(offset).then((result) => {
-        if (!current) return;
-        setBusy(false);
-        if (result.ok) {
-          setItems(result.data.items);
-          setNextOffset(result.data.nextOffset);
-        } else setError('Не удалось загрузить знания.');
-      });
+      setOpenId(undefined);
+      setCreate(undefined);
     }
-    return () => {
-      current = false;
-    };
-  }, [courseId, offset, reload, post, showCourses]);
-  if (post && courseId) return <PostPage key={courseId} id={courseId.slice(5)} onBack={onBack} />;
+  }, [courseId]);
+  function select(next: Page, id?: string, kind?: Create) {
+    if (next === page) return;
+    requestPortalNavigation(
+      () => true,
+      () => {
+        setPage(next);
+        paginate([first]);
+        setOpenId(id);
+        setCreate(kind);
+      },
+    );
+  }
+  if (courseId)
+    return courseId.startsWith('post-') ? (
+      <PostPage key={courseId} id={courseId.slice(5)} onBack={onBack} />
+    ) : (
+      <CoursePage key={courseId} id={courseId} onBack={onBack} />
+    );
   return (
     <main className="portal-content knowledge-page" id="main-content" tabIndex={-1}>
-      {courseId ? (
-        <PortalLink href="/#/knowledge" onNavigate={onBack}>
-          ‹ Все знания
-        </PortalLink>
-      ) : null}
       <div className="knowledge-title">
-        <h1>{course?.title ?? 'Знания'}</h1>
-        {!courseId && <PortalLink href="/#/learning?view=self">Моё обучение →</PortalLink>}
-      </div>
-      {!courseId && (
-        <>
-          <nav className="kd-bar kd-tabs" aria-label="Разделы знаний">
-            {(
-              [
-                ['all', 'Все'],
-                ['course', 'Курсы'],
-                ['article', 'Статьи'],
-                ['news', 'Новости'],
-                ['mine', 'Мои публикации'],
-                ['messages', 'Уведомления'],
-              ] as const
-            ).map(([id, title]) => (
-              <button
-                key={id}
-                aria-pressed={shelf === id}
-                onClick={() => {
-                  if (id !== shelf)
-                    requestPortalNavigation(
-                      () => true,
-                      () => {
-                        setOpenId(undefined);
-                        setOffset(0);
-                        setShelf(id);
-                      },
-                    );
-                }}
-              >
-                {title}
-              </button>
-            ))}
-          </nav>
-          {shelf === 'mine' ? (
-            <Suspense fallback={<p role="status">Загружаем публикации…</p>}>
-              <OwnPublications openId={openId} />
-            </Suspense>
-          ) : (
-            shelf !== 'course' && (
-              <Editorial
-                key={shelf}
-                filter={shelf}
-                onOpen={onOpen}
-                onManage={(id) => {
-                  setOpenId(id);
-                  setShelf('mine');
-                }}
-              />
-            )
-          )}
-        </>
-      )}
-      {courseId && course?.summary && <p className="knowledge-intro">{course.summary}</p>}
-      {showCourses && error ? (
-        <p role="alert">
-          {error}{' '}
-          <button type="button" onClick={() => setReload((n) => n + 1)}>
-            Повторить
+        <h1>Знания</h1>
+        <nav className="kn-personal" aria-label="Личный раздел">
+          <PortalLink href="/#/learning?view=self">
+            <KnowledgeIcon name="course" />
+            Моё обучение
+          </PortalLink>
+          <button aria-pressed={page === 'mine'} onClick={() => select('mine')}>
+            <KnowledgeIcon name="mine" />
+            Мои публикации
           </button>
-        </p>
-      ) : null}
-      {!showCourses ? null : busy ? (
-        <p role="status">Загружаем…</p>
-      ) : !error && !courseId ? (
-        <>
-          {items.length ? (
-            <ul className="knowledge-catalogue">
-              {items.map((item, index) => (
-                <CourseEntry key={item.id} item={item} featured={index === 0} onOpen={onOpen} />
-              ))}
-            </ul>
-          ) : (
-            <p role="status">Публичных курсов пока нет.</p>
-          )}
-          <div className="knowledge-pagination">
-            {offset > 0 ? (
-              <button type="button" onClick={() => setOffset(Math.max(0, offset - 24))}>
-                Предыдущие
-              </button>
-            ) : null}
-            {nextOffset !== null ? (
-              <button type="button" onClick={() => setOffset(nextOffset)}>
-                Следующие
-              </button>
-            ) : null}
-          </div>
-        </>
-      ) : null}
-      {!busy && !error && course && courseId ? (
-        <>
-          {' '}
-          <KnowledgeReader
-            key={courseId}
-            course={course}
-            courseId={courseId}
-            onReload={() => setReload((n) => n + 1)}
-          />{' '}
-          <Report key={courseId} id={courseId} />
-        </>
-      ) : null}
+          <button aria-pressed={page === 'messages'} onClick={() => select('messages')}>
+            <KnowledgeIcon name="messages" />
+            Уведомления
+          </button>
+        </nav>
+      </div>
+      <div className="kn-layout">
+        <nav className="kn-tabs" aria-label="Разделы знаний">
+          {(Object.keys(sections) as Shelf[]).map((id) => (
+            <button type="button" key={id} aria-pressed={page === id} onClick={() => select(id)}>
+              <KnowledgeIcon name={id} />
+              {sections[id]}
+            </button>
+          ))}
+        </nav>
+        {page === 'mine' ? (
+          <Suspense fallback={<p role="status">Загружаем публикации…</p>}>
+            <OwnPublications openId={openId} create={create} />
+          </Suspense>
+        ) : page === 'messages' ? (
+          <Notifications onManage={(id) => select('mine', id)} />
+        ) : (
+          <Feed
+            key={page}
+            shelf={page}
+            history={history}
+            paginate={paginate}
+            onOpen={onOpen}
+            onCreate={(kind) => select('mine', undefined, kind)}
+          />
+        )}
+      </div>
     </main>
   );
 }

@@ -73,7 +73,7 @@
 	# The enforced policy above still covers the entire CAD mount.
 	@portalReports not path /internal/blocks/* /api/* /health/* /guest-lab/* /cad/*
 	header @portalReports {
-		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://st.max.ru; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' blob:; frame-src 'self' blob: https://rutube.ru/play/embed/ https://vkvideo.ru/video_ext.php; report-uri /csp-report; report-to asa-csp"
+		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://st.max.ru; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' blob:; frame-src 'self' blob: https://rutube.ru/play/embed/ https://vkvideo.ru/video_ext.php https://www.youtube-nocookie.com/embed/; report-uri /csp-report; report-to asa-csp"
 		Reporting-Endpoints `asa-csp="/csp-report"`
 	}
 	# Count only the POST in the existing access log. Reports can include

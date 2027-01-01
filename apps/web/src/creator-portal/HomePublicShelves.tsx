@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type PublicKnowledgeItem } from '../api';
 import { PortalLink } from '../components/PortalLink';
-import { LearningGlyph } from '../components/portal-icons';
+import { KnowledgeCover } from '../learning/KnowledgeCover';
 import { publicProjectsApi, type PublicProject } from '../projects-public/api';
 import { PublicProjectCard } from '../projects-public/PublicProjectCard';
 import { HomeShelf } from './HomeShelf';
@@ -9,7 +9,7 @@ import { desk, kinds, type Card } from '../learning/knowledge-desk';
 
 type HomeItem = (PublicKnowledgeItem & { featured?: boolean }) | Card;
 function timestamp(item: HomeItem) {
-  return Date.parse('date' in item ? item.date : item.publishedAt);
+  return Date.parse('date' in item ? (item.orderDate ?? item.date) : item.publishedAt);
 }
 
 export function KnowledgeCard({
@@ -27,7 +27,11 @@ export function KnowledgeCard({
     <li className="home-public-card">
       <PortalLink href={`/#/knowledge/${encodeURIComponent(id)}`} onNavigate={() => onOpen(id)}>
         <span className="home-knowledge-cover" aria-hidden="true">
-          <LearningGlyph />
+          <KnowledgeCover
+            kind={post ? item.kind : 'course'}
+            cover={item.cover}
+            circuit={post && item.circuit}
+          />
           <span>
             {post ? (
               kinds[item.kind]
