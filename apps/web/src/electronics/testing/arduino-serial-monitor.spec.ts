@@ -68,6 +68,24 @@ describe('Arduino real Serial Monitor', () => {
     act(() => store.publish({}));
     expect(output()).not.toContain('later');
   });
+  it('defers measuring the output until the monitor opens and scrolls the existing stream', () => {
+    const serial = projection('a', ['one\n', 'two\n']);
+    renderMonitor({ open: false, serial });
+    const output = host!.querySelector<HTMLDivElement>('.arduino-serial-output')!;
+    const height = vi.fn(() => 320);
+    Object.defineProperty(output, 'scrollHeight', { get: height, configurable: true });
+    const updated = projection('a', ['one\n', 'two\n', 'three\n']);
+    renderMonitor({ open: false, serial: updated });
+    expect(height).not.toHaveBeenCalled();
+    renderMonitor({ open: true, serial: updated });
+    expect(output.textContent).toBe('one\ntwo\nthree\n');
+    expect(output.scrollTop).toBe(320);
+    renderMonitor({ open: false, serial: updated });
+    height.mockClear();
+    renderMonitor({ open: false, serial: projection('a', ['four\n']) });
+    expect(height).not.toHaveBeenCalled();
+  });
+
   it('shows real TX in runtime order and actual runtime baud', () => {
     renderMonitor();
     const output = host!.querySelector('.arduino-serial-output')!;

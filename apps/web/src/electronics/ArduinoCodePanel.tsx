@@ -23,7 +23,6 @@ import {
 } from 'react';
 import {
   analyseArduinoSourceSupport,
-  arduinoSourceHasUnsupportedFeatures,
   type ArduinoSourceSupportDiagnostic,
 } from '@asa-lab/electronics';
 import type { ProductionStateValue, SchematicComponent } from '../api';
@@ -63,8 +62,18 @@ function loadBlocksEditor(): Promise<BlocksEditor> {
 
 export async function warmArduinoBlocks(
   properties: SchematicComponent['stateProperties'],
+  canPrimeSource?: () => boolean,
 ): Promise<void> {
-  if (readArduinoProgramState(properties).mode !== 'text') await loadBlocksEditor();
+  const program = readArduinoProgramState(properties);
+  if (program.mode !== 'text') {
+    await loadBlocksEditor();
+    return;
+  }
+  // Prime the compiler's bounded, exact-source cache outside the open gesture.
+  // Never reuse diagnostics here: Serial and Servo consult the live command table.
+  if (!canPrimeSource?.() || typeof window.requestIdleCallback !== 'function') return;
+  await new Promise<void>((resolve) => window.requestIdleCallback(() => resolve()));
+  if (canPrimeSource()) analyseArduinoSourceSupport(program.source);
 }
 
 const CATEGORY_ITEMS: readonly {
@@ -309,7 +318,7 @@ function ArduinoSourceEditor({
   readOnly,
   fontSize,
   completionEnabled,
-  diagnosticsOpen,
+  diagnosticsOpen: requestedDiagnosticsOpen,
   onChange,
   insertExampleRef,
   onDiagnosticsOpenChange,
@@ -318,7 +327,7 @@ function ArduinoSourceEditor({
   readOnly: boolean;
   fontSize: number;
   completionEnabled: boolean;
-  diagnosticsOpen: boolean;
+  diagnosticsOpen: boolean | undefined;
   onChange: (source: string) => void;
   insertExampleRef: Ref<(snippet: string) => void>;
   onDiagnosticsOpenChange: (open: boolean) => void;
@@ -328,25 +337,45 @@ function ArduinoSourceEditor({
   const pendingInsertion = useRef<{ source: string; cursor: number } | null>(null);
   const highlightRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
+  const [scroll, setScroll] = useState({ left: 0, top: 0 });
+  const [screenHeight, setScreenHeight] = useState(() => window.innerHeight);
+  useEffect(() => {
+    const resize = () => setScreenHeight(window.innerHeight);
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+  // Keep the entire sketch and all line boxes, including long lines outside
+  // the viewport. Only colour tokens near the scroll position. The screen is
+  // an upper bound even when the drawer or Serial monitor changes height.
+  const lines = useMemo(() => tokenizeArduinoSource(source), [source]);
+  const lineHeight = fontSize * 1.45;
+  const firstLine = Math.floor(scroll.top / lineHeight) - 8;
+  const lastLine = Math.ceil((scroll.top + screenHeight) / lineHeight) + 8;
   const highlightedLines = useMemo(
-    () => tokenizeArduinoSource(source).map(highlightedLine),
-    [source],
+    () =>
+      lines.map((tokens, index) =>
+        index >= firstLine && index <= lastLine ? (
+          highlightedLine(tokens, index)
+        ) : (
+          <span className="arduino-code-line" key={index}>
+            {tokens.map((token) => token.text).join('') + '\n'}
+          </span>
+        ),
+      ),
+    [lines, firstLine, lastLine],
   );
   const lineNumbers = useMemo(
-    () =>
-      Array.from({ length: highlightedLines.length }, (_, index) => (
-        <span key={index}>{index + 1}</span>
-      )),
-    [highlightedLines.length],
+    () => Array.from({ length: lines.length }, (_, index) => index + 1).join('\n'),
+    [lines.length],
   );
   const supportDiagnostics = useMemo(() => analyseArduinoSourceSupport(source), [source]);
   const unsupportedCount = supportDiagnostics.filter(
     (diagnostic) => diagnostic.status === 'unsupported',
   ).length;
   const limitedCount = supportDiagnostics.length - unsupportedCount;
+  const diagnosticsOpen = requestedDiagnosticsOpen ?? unsupportedCount > 0;
   const previousUnsupportedCountRef = useRef(unsupportedCount);
   const [cursor, setCursor] = useState(0);
-  const [scroll, setScroll] = useState({ left: 0, top: 0 });
   const [completionIndex, setCompletionIndex] = useState(0);
   const [completionDismissed, setCompletionDismissed] = useState(false);
   const [snippetDropTarget, setSnippetDropTarget] = useState<ArduinoSnippetDropTarget | null>(null);
@@ -366,8 +395,9 @@ function ArduinoSourceEditor({
   const beforeCursor = source.slice(0, cursor);
   const cursorLine = beforeCursor.split('\n').length - 1;
   const cursorColumn = beforeCursor.length - (beforeCursor.lastIndexOf('\n') + 1);
-  const editorWidth = editorRef.current?.clientWidth ?? 600;
-  const editorHeight = editorRef.current?.clientHeight ?? 400;
+  const editor = completion ? editorRef.current : null;
+  const editorWidth = editor?.clientWidth ?? 600;
+  const editorHeight = editor?.clientHeight ?? 400;
   const inset = editorWidth < 480 ? 6 : 52;
   const suggestionWidth = Math.min(680, Math.max(0, editorWidth - inset - 8));
   const suggestionPosition = {
@@ -498,7 +528,12 @@ function ArduinoSourceEditor({
       style={{ '--arduino-code-size': `${fontSize}px` } as React.CSSProperties}
       ref={editorRef}
     >
-      <div className="arduino-code-gutter" ref={gutterRef} aria-hidden="true">
+      <div
+        className="arduino-code-gutter"
+        style={{ whiteSpace: 'pre', paddingBottom: 60 }}
+        ref={gutterRef}
+        aria-hidden="true"
+      >
         {lineNumbers}
       </div>
       <pre className="arduino-code-highlight" ref={highlightRef} aria-hidden="true">
@@ -764,9 +799,9 @@ export function ArduinoCodePanel({
   const [category, setCategory] = useState<ArduinoBlockCategory>('output');
   const [fontSize, setFontSize] = useState(initialArduinoFontSize);
   const [autocompleteEnabled, setAutocompleteEnabled] = useState(initialArduinoAutocomplete);
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(() =>
-    arduinoSourceHasUnsupportedFeatures(program.source),
-  );
+  // The text editor already checks the current source, including on board switch.
+  // An unset preference means it should expand when that check finds a blocker.
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState<boolean>();
   const [commandReferenceOpen, setCommandReferenceOpen] = useState(false);
   const [pendingMode, setPendingMode] = useState<ArduinoCodeMode | null>(null);
   const [blocks, setBlocks] = useState(() => loadedBlocks);
@@ -823,7 +858,7 @@ export function ArduinoCodePanel({
     setBoardId(board.id);
     setPendingMode(null);
     setInputSettings(null);
-    setDiagnosticsOpen(arduinoSourceHasUnsupportedFeatures(nextProgram.source));
+    setDiagnosticsOpen(undefined);
   }, []);
 
   useEffect(() => {
@@ -1357,7 +1392,7 @@ export function ArduinoCodePanel({
         ) : null}
       </div>
       <ArduinoSerialMonitor
-        open={program.serialOpen}
+        open={open && program.serialOpen}
         running={c.simulationRunning}
         boardId={selectedBoard.id}
         store={c.serialStore}
