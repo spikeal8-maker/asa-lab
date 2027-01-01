@@ -21,7 +21,7 @@ async function serveBuiltApp(page: Page) {
       return route.abort();
     const file = resolve(
       dist,
-      `.${decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname)}`,
+      `.${decodeURIComponent(['/', '/max-login', '/max-login/', '/confirm-email'].includes(url.pathname) ? '/index.html' : url.pathname)}`,
     );
     if (!file.startsWith(`${dist}${sep}`) || !existsSync(file)) return route.abort();
     return route.fulfill({ path: file });
@@ -940,6 +940,7 @@ for (const width of [1440, 1024, 390, 320])
 async function fixture(
   page: Page,
   options: {
+    maxSession?: boolean;
     profileFailure?: boolean;
     secondaryFailure?: boolean;
     educator?: boolean;
@@ -1255,7 +1256,10 @@ async function fixture(
       return reply({ timeZone });
     }
     if (path === '/api/auth/me' && options.seat) return reply({ authenticated: false });
-    if (path === '/api/auth/me')
+    if (
+      path === '/api/auth/me' ||
+      (options.maxSession && method === 'POST' && path === '/api/auth/max/session')
+    )
       return reply({
         authenticated: true,
         user: {
@@ -2363,10 +2367,10 @@ for (const destination of ['home', 'learning'] as const)
     const originalDocument = await page.evaluateHandle(() => document);
     const publicationCount = page.getByTestId('profile-full-everPublishedWorks').locator('span');
     await expect(publicationCount).toHaveText('3');
-    await expect.poll(() => counts().avatar).toBe(1);
+    // Native load no longer waits for MAX. The lazy Home page can start its
+    // rating read after the header has already rendered the avatar and summary.
+    await expect.poll(counts).toMatchObject({ avatar: 1, summary: 1, rating: 1 });
     const initial = counts();
-    expect(initial.summary).toBe(1);
-    expect(initial.rating).toBe(1);
     await openAccountSettings(page);
     await panel(page, 'Материалы и классы').click();
     await expect(page.getByRole('button', { name: 'Подключить', exact: true })).toBeEnabled();
@@ -4970,6 +4974,216 @@ async function anonymousStartup(page: Page) {
   await fixture(page);
   await page.route('**/api/auth/me', (route) => route.fulfill({ json: { authenticated: false } }));
 }
+test.describe('MAX Bridge', () => {
+  const sdk = 'https://st.max.ru/js/max-web-app.js';
+  const bridge = 'query_id=bridge&hash=signed';
+  const legacy = 'query_id=old&hash=legacy';
+  const url = '/max-login/#WebAppData=' + encodeURIComponent(legacy);
+  const loaded = {
+    contentType: 'application/javascript',
+    body: 'window.WebApp = { initData: ' + JSON.stringify(bridge) + ' };',
+  };
+
+  function observe(page: Page) {
+    const scripts: string[] = [];
+    const sessions: unknown[] = [];
+    const links: unknown[] = [];
+    page.on('request', (request) => {
+      const target = new URL(request.url());
+      if (target.host === 'st.max.ru') scripts.push(request.url());
+      if (target.pathname === '/api/auth/max/session') sessions.push(request.postDataJSON());
+      if (target.pathname === '/api/auth/max/link') links.push(request.postDataJSON());
+    });
+    return { scripts, sessions, links };
+  }
+
+  test('ordinary sign-in, email verification and recovery never contact MAX', async ({ page }) => {
+    await anonymousStartup(page);
+    const seen = observe(page);
+    await page.goto('/#/sign-in');
+    await expect(page.locator('#password')).toBeVisible();
+    await page.goto('/confirm-email#' + 'a'.repeat(43));
+    await expect(page.getByRole('button', { name: 'Подтвердить адрес' })).toBeVisible();
+    expect(new URL(page.url()).hash).toBe('');
+    await page.goto('/?recover-account#' + 'b'.repeat(43));
+    await expect(page.getByRole('button', { name: 'Сохранить новый пароль' })).toBeVisible();
+    expect(new URL(page.url()).hash).toBe('');
+    expect(seen).toEqual({ scripts: [], sessions: [], links: [] });
+  });
+
+  test('an ordinary account can reload with a stalled provider and no launch requests', async ({
+    page,
+  }) => {
+    await fixture(page);
+    const seen = observe(page);
+    await page.route(sdk, () => {
+      /* Keep any unexpected request pending until teardown. */
+    });
+    await page.goto('/#WebAppData=ignored');
+    await expect(page.locator('#portal-sidebar')).toBeVisible();
+    await page.reload();
+    await expect(page.locator('#portal-sidebar')).toBeVisible();
+    expect(seen).toEqual({ scripts: [], sessions: [], links: [] });
+  });
+
+  for (const mode of ['injected', 'download', 'fragment', 'failed', 'held'] as const) {
+    test(
+      mode + ' sends one value for server verification and clears the fragment',
+      async ({ page }) => {
+        await fixture(page, { maxSession: true });
+        const seen = observe(page);
+        let release!: () => void;
+        const gate = new Promise<void>((done) => {
+          release = done;
+        });
+        if (mode === 'injected') await page.addInitScript({ content: loaded.body });
+        await page.route(sdk, async (route) => {
+          if (mode === 'held') await gate;
+          if (mode === 'failed') return route.abort();
+          if (mode === 'fragment') return route.fulfill({ ...loaded, body: 'window.WebApp = {};' });
+          return route.fulfill(loaded);
+        });
+        await page.goto(url);
+        if (mode === 'held') {
+          await expect.poll(() => seen.scripts.length).toBe(1);
+          expect(seen.sessions).toEqual([]);
+          expect(
+            await page.evaluate(() =>
+              performance
+                .getEntriesByType('navigation')
+                .some((e) => (e as PerformanceNavigationTiming).loadEventEnd > 0),
+            ),
+          ).toBe(true);
+        }
+        await expect(page.locator('#portal-sidebar')).toBeVisible({ timeout: 8000 });
+        await expect(page).toHaveURL('/#/');
+        if (mode === 'held') {
+          const late = page.waitForEvent('requestfinished', (request) => request.url() === sdk);
+          release();
+          await late;
+          await page.evaluate(
+            () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+          );
+        }
+        expect(seen).toEqual({
+          scripts: mode === 'injected' ? [] : [sdk],
+          sessions: [{ initData: mode === 'injected' || mode === 'download' ? bridge : legacy }],
+          links: [],
+        });
+      },
+    );
+  }
+
+  for (const stage of ['sdk', 'session'] as const) {
+    test('logout from another tab cancels the pending MAX ' + stage, async ({ page }) => {
+      await fixture(page, { maxSession: true });
+      const seen = observe(page);
+      let release!: () => void;
+      const gate = new Promise<void>((done) => {
+        release = done;
+      });
+      const pending = stage === 'sdk' ? sdk : '**/api/auth/max/session';
+      const other = await page.context().newPage();
+      await serveBuiltApp(other);
+      await other.goto('/asa-lab-mark.svg');
+      await page.route(sdk, (route) => route.fulfill(loaded));
+      await page.route(pending, async (route) => {
+        await gate;
+        await route.fallback();
+      });
+      const requested = page.waitForRequest(pending);
+      await page.goto(url);
+      const inFlight = await requested;
+      await other.evaluate(() => {
+        const channel = new BroadcastChannel('asa-lab-session');
+        channel.postMessage({ type: 'logged-out' });
+        channel.close();
+      });
+      await expect(page).toHaveURL('/#/');
+      const count = stage === 'sdk' ? 0 : 1;
+      expect(seen.sessions).toHaveLength(count);
+      release();
+      const response = await inFlight.response();
+      if (stage === 'session') expect(response).toBeNull();
+      else await response?.finished();
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+      await expect(page.getByRole('button', { name: 'Войти', exact: true }).first()).toBeVisible();
+      await expect(page.locator('#portal-sidebar')).toHaveCount(0);
+      expect(seen.sessions).toHaveLength(count);
+    });
+  }
+
+  test('unavailable SDK without data leaves an ordinary login form', async ({ page }) => {
+    await anonymousStartup(page);
+    const seen = observe(page);
+    await page.route(sdk, (route) => route.abort());
+    await page.goto('/max-login');
+    await expect(page.locator('#password')).toBeVisible();
+    await expect(page.getByText(/Вернитесь на страницу входа ASA Lab/)).toBeVisible();
+    expect(seen).toEqual({ scripts: [sdk], sessions: [], links: [] });
+  });
+
+  for (const [code, message] of [
+    ['max_auth_disabled', 'Вход через MAX пока не подключён'],
+    ['max_init_data_expired', 'Ссылка MAX устарела'],
+    ['max_init_data_invalid', 'MAX не смог подтвердить вход'],
+    ['max_link_required', 'Войдите в существующий аккаунт'],
+  ] as const) {
+    test(
+      code + ' leaves a usable sign-in and never retries a second assertion',
+      async ({ page }) => {
+        await anonymousStartup(page);
+        const seen = observe(page);
+        await page.route(sdk, (route) => route.fulfill(loaded));
+        await page.route('**/api/auth/max/session', (route) =>
+          route.fulfill({
+            status: code === 'max_link_required' ? 409 : 400,
+            json: { error: { code, message: 'unavailable' } },
+          }),
+        );
+        await page.goto(url);
+        await expect(page.getByText(message, { exact: false })).toBeVisible();
+        await expect(page.locator('#password')).toBeVisible();
+        expect(seen).toEqual({ scripts: [sdk], sessions: [{ initData: bridge }], links: [] });
+      },
+    );
+  }
+
+  for (const link of [false, true]) {
+    test(
+      'an authenticated user must explicitly ' + (link ? 'confirm' : 'cancel') + ' account linking',
+      async ({ page }) => {
+        await fixture(page);
+        const seen = observe(page);
+        await page.route(sdk, (route) => route.fulfill(loaded));
+        await page.route('**/api/auth/max/session', (route) =>
+          route.fulfill({
+            status: 409,
+            json: { error: { code: 'max_link_required', message: 'confirm' } },
+          }),
+        );
+        await page.route('**/api/auth/max/link', (route) =>
+          route.fulfill({ json: { linked: true } }),
+        );
+        await page.goto(url);
+        const button = page.getByRole('button', {
+          name: link ? 'Связать и продолжить' : 'Не сейчас',
+        });
+        await expect(button).toBeVisible();
+        expect(seen.links).toEqual([]);
+        await button.click();
+        await expect(page).toHaveURL('/#/home');
+        await expect(page.locator('#portal-sidebar')).toBeVisible();
+        expect(seen).toEqual({
+          scripts: [sdk],
+          sessions: [{ initData: bridge }],
+          links: link ? [{ initData: bridge }] : [],
+        });
+      },
+    );
+  }
+});
+
 async function holdStartupChunk(page: Page, chunk: string) {
   let release!: () => void;
   const gate = new Promise<void>((done) => {
