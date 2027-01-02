@@ -614,7 +614,7 @@ function powerSource(component: DriveComponent, pack: string): DriveComponent {
 export function prepareStudioDriveProject(
   project: RoboticsProject,
   rangeHeight?: number,
-  purpose: 'arduino' | 'diagram' = 'arduino',
+  purpose: 'arduino' | 'diagram' | 'legacy-diagram' = 'arduino',
 ):
   | { ok: true; project: RoboticsProject }
   | { ok: false; project: RoboticsProject; message: string } {
@@ -637,7 +637,7 @@ export function prepareStudioDriveProject(
     ([key, id]) => project.world.bindings[key as keyof typeof bindings] === id,
   );
   const compiled =
-    purpose === 'diagram'
+    purpose !== 'arduino'
       ? { ok: true as const, sketch: stoppedSketch }
       : compileSelectedProgram(project.studioDrive, ping);
   const measurement = startReading(project, rangeHeight);
@@ -800,7 +800,7 @@ export function prepareStudioDriveProject(
   };
   const circuit =
     model && parts?.powerSwitch !== null
-      ? withStudioSwitch(wired, rover?.powerSwitchOn !== false)
+      ? withStudioSwitch(wired, rover?.powerSwitchOn !== false, purpose === 'legacy-diagram')
       : wired;
   if (hardwareError) {
     // The disabled preview must not redraw a deleted motor or leave a dangling wire.

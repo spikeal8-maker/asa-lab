@@ -1,5 +1,6 @@
 import { rearLineCount } from '@asa-lab/robotics/document';
 import { rangeMount, projectDrive } from './studio-dynamics';
+import { driveSwitchOpen } from './studio-arduino-wiring';
 import { AsaLabWordmark } from '../brand/AsaLabBrand';
 import { openStudioTask } from './studio-lessons';
 import {
@@ -128,6 +129,7 @@ const ROBOTICS_OBSERVATION_MIN = 200;
 const ROBOTICS_OBSERVATION_MAX = 360;
 const ROBOTICS_EDITOR_MIN = 320;
 const ROBOTICS_FIELD_MIN = 260;
+const DRIVE_OFF = 'Привод выключен. Замкните выключатель на схеме, чтобы снова управлять моторами.';
 const ROBOTICS_SIDE_MIN = 180;
 const ROBOTICS_SIDE_MAX = 960;
 function roboticsSideWidth(value: number, available: number): number {
@@ -422,6 +424,7 @@ export function RoboticsHeader({
       <div
         className="robotics-header-notice"
         data-testid="robotics-notice"
+        data-drive-off={notices.length === 1 && notices[0] === DRIVE_OFF}
         role="status"
         aria-live="polite"
         hidden={notices.length === 0}
@@ -430,7 +433,7 @@ export function RoboticsHeader({
           <details className="robotics-header-notice-details">
             <summary title={notices.join(' · ')} aria-label="Уведомления робототехники">
               <span className="robotics-header-notice-icon" aria-hidden="true">
-                !
+                {notices.length === 1 && notices[0] === DRIVE_OFF ? 'i' : '!'}
               </span>
               <span className="robotics-header-notice-caption">{notices[0]}</span>
             </summary>
@@ -1362,11 +1365,16 @@ export function RoboticsWorkspace({
           }
         }
       : undefined;
+  const driveOff = !simple && driveSwitchOpen(controller);
   const messages = [
     ...new Set(
-      [controller.simulationMessage?.text, haltReason, bindingError, controller.notice].filter(
-        (message): message is string => Boolean(message),
-      ),
+      [
+        driveOff ? null : controller.simulationMessage?.text,
+        haltReason,
+        bindingError,
+        controller.notice,
+        driveOff ? DRIVE_OFF : null,
+      ].filter((message): message is string => Boolean(message)),
     ),
   ];
   if (

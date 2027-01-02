@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SchematicDocument } from '../../api';
 import { configureProductionLibrary } from '../../electronics/production-manifest-adapter';
 import { createDefaultRoboticsProject } from '../robotics-project';
+import { layoutStudioCircuit } from '../studio-circuit-layout';
 import { sweepEditorRobot } from '@asa-lab/robotics/world-authoring';
 import { createRoboticsBall, createRoboticsBody } from '@asa-lab/robotics/world-document';
 import { bareChassis, createCopy, discardCopy, openCopy } from '../studio-garage';
@@ -85,6 +86,53 @@ afterEach(() => {
 });
 
 describe('robotics local project host', () => {
+  it('updates only the old stock switch on open and retains the sketch and undo history', () => {
+    mount();
+    act(() => {
+      expect(local.setStudioDrive({ active: true, source: 'motors.stop()' })).toBe(true);
+      expect(local.setStudioAssembly({ version: 1, selected: 'round', arms: {} })).toBe(true);
+      expect(local.setStudioDrive({ active: false, source: 'motors.stop()' })).toBe(true);
+    });
+    const project = local.getCurrentProject();
+    const source = 'void setup(){} void loop(){ delay(27); }';
+    const current = editProgram(project.circuit, source);
+    const [feed, logic, input] = ['studio-wire-+12V', 'studio-wire-+5V', 'studio-wire-switch'].map(
+      (id) => current.connections.find((w) => w.id === id)!,
+    );
+    const old = layoutStudioCircuit({
+      ...current,
+      components: current.components.map((p) =>
+        p.id === 'studio-power-switch' ? { ...p, name: 'Питание двигателей' } : p,
+      ),
+      connections: current.connections.flatMap((w) => {
+        if (w === input) return [];
+        if (w === logic) return [{ ...logic!, from: input!.from }];
+        if (w === feed)
+          return [
+            { ...input!, from: feed!.from },
+            { ...feed!, from: logic!.from },
+          ];
+        return [w];
+      }),
+    });
+    const open = (circuit: SchematicDocument) => {
+      const saved = JSON.stringify({ ...project, circuit });
+      localStorage.setItem(ROBOTICS_LOCAL_PROJECT_KEY, saved);
+      act(() => expect(local.openSavedProject()).toBe(true));
+      expect(localStorage.getItem(ROBOTICS_LOCAL_PROJECT_KEY)).toBe(saved);
+    };
+    open(old);
+    expect(currentDocument()).toEqual(current);
+    expect(local.hasUnsavedChanges()).toBe(true);
+    act(() => expect(local.host.undo()).toBe(true));
+    expect(currentDocument()).toEqual(old);
+    act(() => expect(local.host.redo()).toBe(true));
+    expect(currentDocument()).toEqual(current);
+    old.connections.find((w) => w.id === 'studio-wire-switch')!.color = '#aa1122';
+    open(old);
+    expect(currentDocument()).toEqual(old);
+    expect(local.hasUnsavedChanges()).toBe(false);
+  });
   it.each(['user', 'round', 'ev3'] as const)(
     'edits and reopens the %s Studio field without a bound Arduino sensor',
     async (selected) => {

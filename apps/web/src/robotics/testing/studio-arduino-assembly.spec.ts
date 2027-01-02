@@ -7,6 +7,7 @@ import {
 } from '@asa-lab/electronics/engine';
 import {
   createStudioRoboticsProject,
+  prepareStudioDriveProject,
   studioRobotGeometry,
   type StudioAssemblyDocument as Assembly,
 } from '@asa-lab/robotics/document';
@@ -14,6 +15,8 @@ import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
 import { ROBOTICS_MODULE } from '@asa-lab/robotics';
 import { configureProductionLibrary } from '../../electronics/production-manifest-adapter';
 import { changeArduinoAssembly, switchStudioMode } from '../studio-arduino-mode';
+import { updateFactorySwitch } from '../studio-arduino-wiring';
+import { layoutStudioCircuit } from '../studio-circuit-layout';
 import { projectDrive } from '../studio-dynamics';
 import { createCopy, standardAssembly, updateRover } from '../studio-garage';
 import {
@@ -78,6 +81,34 @@ function choose(project: RoboticsProject, selected: 'user' | 'round') {
 }
 
 describe('saved Studio and Arduino projects', () => {
+  it.each(['battery', 'controller', 'driver'] as const)(
+    'can finish a legacy assembly opened without its %s',
+    (slot) => {
+      const base = mode(start(), false);
+      const build = updateRover(
+        createCopy(base.studioAssembly!, 'Конструктор', 'user', false),
+        'user',
+        { parts: { [slot]: null } },
+      );
+      const project = open(parseRoboticsProject(changeArduinoAssembly(base, build, canonical)));
+      const original = prepareStudioDriveProject(
+        { ...project, studioDrive: { active: true, source: '' } },
+        undefined,
+        'legacy-diagram',
+      );
+      const legacy = layoutStudioCircuit(toRoboticsWebProject(original.project).circuit);
+      // The drawing generator supplies a stopped sketch. Arduino projects
+      // store the actual user's board program separately from the drawing.
+      legacy.components = legacy.components.map((p) =>
+        p.id === 'uno' ? project.circuit.components.find((c) => c.id === p.id)! : p,
+      );
+      const migrated = updateFactorySwitch({ ...project, circuit: legacy }, canonical);
+      expect(migrated.circuit).toEqual(project.circuit);
+      const restored = choose(migrated, 'user');
+      expect(restored.circuit.connections).toEqual(base.circuit.connections);
+      expect(validateRoboticsBindings(restored)).toBeNull();
+    },
+  );
   it('passes account replacement and preserves board metadata, annotations and assembly choices after reload', () => {
     const provider = ROBOTICS_MODULE.provider!;
     const original = provider.createEmptyProject();
@@ -217,6 +248,72 @@ describe('saved Studio and Arduino projects', () => {
       expect(other.circuit).toEqual(saved);
       expect(mode(mode(other, true), false).circuit).toEqual(saved);
     },
+  );
+  it.each(['user', 'round'] as const)(
+    'opens under load and restarts %s without resetting Uno',
+    (model) => {
+      const { circuit } = mode(start(model), false);
+      const board = circuit.components.find((p) => p.id === 'uno')!;
+      board.stateProperties = {
+        arduinoCodeMode: 'text',
+        arduinoSource: [
+          'void setup() {',
+          ...[4, 5, 6, 7, 8, 12].map((pin) => 'pinMode(' + pin + ', OUTPUT);'),
+          ...[4, 5, 6, 8].map((pin) => 'digitalWrite(' + pin + ', HIGH);'),
+          '} void loop() { delay(1); }',
+        ].join('\n'),
+      };
+      let state = resetElectronicsTimedState();
+      const advance = (at: number, open?: boolean) => {
+        const inputEvents =
+          open === undefined
+            ? []
+            : [
+                {
+                  atMicroseconds: at,
+                  targetId: 'studio-power-switch',
+                  operation: 'state' as const,
+                  payload: open,
+                },
+              ];
+        const request = { requestedHorizonMicroseconds: at, inputEvents, maxEvents: 1024 };
+        let step = advanceElectronicsToHorizon(circuit, { ...request, state });
+        for (let n = 0; step.executionStatus === 'yielded' && n < 20; n++)
+          step = advanceElectronicsToHorizon(circuit, { ...request, state: step.state });
+        if (step.executionStatus !== 'ready')
+          throw Error(at + ' ' + JSON.stringify(step.diagnostics).slice(0, 800));
+        expect(step.committedHorizonMicroseconds).toBe(at);
+        expect(step.observation.quality.passed).toBe(true);
+
+        state = step.state;
+        const motors = step.observation.components.filter((p) => p.componentId.endsWith('-motor'));
+        expect(motors).toHaveLength(2);
+        // The inductive transient can exceed the nominal TT voltage. It must
+        // not trip a source short, stop the clock, or erase winding current.
+        expect(step.observation.diagnostics.map((d) => d.code)).not.toContain('short_circuit');
+        const bridge = step.observation.components.find((p) => p.componentId === 'studio-l298n')!;
+        expect(bridge.terminalVoltages['+12V']! - bridge.terminalVoltages.GND!).toBeGreaterThan(
+          4.5,
+        );
+        expect(bridge.lit).toBe(at < 50_001 || at > 155_000);
+        return motors;
+      };
+      advance(0);
+      const moving = advance(50_000);
+      const opened = advance(50_001, true);
+      const off = advance(155_000);
+      advance(155_001, false);
+      const resumed = advance(230_000);
+      for (const [i, m] of moving.entries()) {
+        expect(m.current).toBeGreaterThan(0.01);
+        expect(opened[i]!.current).toBeCloseTo(m.current, 3);
+        expect(opened[i]!.outputRpm).toBeGreaterThan(0);
+        expect(off[i]!.outputRpm).toBeLessThan(m.outputRpm!);
+        expect(off[i]!.current).toBeCloseTo(0, 4);
+        expect(resumed[i]!.outputRpm).toBeGreaterThan(off[i]!.outputRpm!);
+      }
+    },
+    15000,
   );
   it('keeps Uno live with an open SPST and lets a real contact start the wheels', () => {
     const base = start();

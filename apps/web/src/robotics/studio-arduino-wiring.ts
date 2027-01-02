@@ -5,6 +5,7 @@ import {
   type StudioAssemblyDocument as Assembly,
 } from '@asa-lab/robotics/document';
 import type { SchematicDocument } from '../api';
+import type { ElectronicsWorkbenchController } from '../electronics/use-electronics-workbench';
 import { createRoboticsProgramPreset } from './robotics-program-presets';
 import {
   ROBOTICS_ARDUINO_SOURCE,
@@ -40,13 +41,17 @@ function recipe(board: Assembly): Assembly {
   };
 }
 
-function starter(project: RoboticsProject, studioAssembly: Assembly): SchematicDocument {
+function starter(
+  project: RoboticsProject,
+  studioAssembly: Assembly,
+  legacy = false,
+): SchematicDocument {
   // Only request the physical diagram. A simple sketch is a separate document,
   // and must never be compiled over the Arduino board's saved program.
   const diagram = prepareStudioDriveProject(
     { ...project, studioAssembly, studioDrive: { active: true, source: '' } },
     projectDrive(project)?.rangeHeight,
-    'diagram',
+    legacy ? 'legacy-diagram' : 'diagram',
   );
   const circuit = layoutStudioCircuit(toRoboticsWebProject(diagram.project).circuit);
   const board = circuit.components.find((part) => part.id === 'uno');
@@ -84,6 +89,93 @@ function comparable(circuit: SchematicDocument, carryBoard: boolean, carrySwitch
       return { ...part, stateProperties };
     }),
   };
+}
+
+// A deliberately open contact is a control state. Do not mask an actual
+// supply error, a disconnected cable, or a fault on another driver.
+export function driveSwitchOpen(
+  controller: Pick<
+    ElectronicsWorkbenchController,
+    'simulationMessage' | 'document' | 'result' | 'simulationRunning'
+  >,
+): boolean {
+  if (!controller.simulationRunning || controller.simulationMessage?.code !== 'l298n_logic_supply')
+    return false;
+  const { document, result } = controller;
+  const driver = 'studio-l298n',
+    contact = 'studio-power-switch';
+  if (
+    !document ||
+    !result?.solved ||
+    !document.components.some(
+      (p) => p.id === contact && p.componentTypeId === 'switch-spst' && p.state === true,
+    )
+  )
+    return false;
+  const issues = result.diagnostics.filter((d) => d.code === 'l298n_logic_supply');
+  if (
+    issues.length !== 1 ||
+    issues[0]?.componentIds?.[0] !== driver ||
+    result.diagnostics.some((d) => d.severity === 'error')
+  )
+    return false;
+  const feeds = document.connections.filter((w) =>
+    [w.from, w.to].some(
+      (p) => p.componentId === contact || (p.componentId === driver && p.terminal === '+5V'),
+    ),
+  );
+  if (
+    feeds.length !== 2 ||
+    !feeds.some(
+      ({ from, to }) =>
+        from.componentId === 'uno' &&
+        from.terminal === 'power-5v' &&
+        to.componentId === contact &&
+        to.terminal === 'common',
+    ) ||
+    !feeds.some(
+      ({ from, to }) =>
+        from.componentId === contact &&
+        from.terminal === 'throw-left' &&
+        to.componentId === driver &&
+        to.terminal === '+5V',
+    )
+  )
+    return false;
+  const pins = result.components.find((p) => p.componentId === driver)?.terminalVoltages;
+  const ground = Number(pins?.GND);
+  const supply = Number(pins?.['+12V']) - ground;
+  return supply >= 4.5 && supply <= 35 && Math.abs(Number(pins?.['+5V']) - ground) < 0.01;
+}
+
+// Only upgrade the exact former factory wiring. Rebuild its ordered leads
+// and routes from the saved recipe, never from a user's edited diagram.
+export function updateFactorySwitch(
+  project: RoboticsProject,
+  canonical: (value: unknown) => string,
+): RoboticsProject {
+  const { circuit, arduinoPreset } = project;
+  const id = 'studio-power-switch';
+  if (
+    !arduinoPreset ||
+    !circuit.components.some((part) => part.id === id && part.name === 'Питание двигателей')
+  )
+    return project;
+  if (
+    canonical(project.world.bindings) !== canonical(createInitialRoboticsProject().world.bindings)
+  )
+    return project;
+  const previous = starter(project, arduinoPreset, true);
+  const signature = (input: SchematicDocument) => canonical(comparable(input, true, true));
+  if (signature(circuit) !== signature(previous)) return project;
+  const stock = starter(project, arduinoPreset);
+  const updated = stock.components.find((part) => part.id === id);
+  if (!updated?.name || updated.rotation === undefined) return project;
+  const { position, rotation, name } = updated;
+  const components = circuit.components.map((part) =>
+    part.id === id ? { ...part, position, rotation, name } : part,
+  );
+  return { ...project, circuit: { ...circuit, components, connections: stock.connections } };
 }
 
 export function withArduinoCircuit(

@@ -46,6 +46,18 @@ function diagram(
   expect(layout.components.some((p) => p.componentTypeId === 'switch-spst')).toBe(
     powerSwitch !== null,
   );
+  if (powerSwitch) {
+    expect(layout.connections.find((wire) => wire.id === 'studio-wire-switch')).toMatchObject({
+      from: { componentId: 'uno', terminal: 'power-5v' },
+      to: { componentId: 'studio-power-switch', terminal: 'common' },
+      color: '#d95b19',
+    });
+    expect(layout.connections.find((wire) => wire.id === 'studio-wire-+5V')).toMatchObject({
+      from: { componentId: 'studio-power-switch', terminal: 'throw-left' },
+      to: { componentId: 'studio-l298n', terminal: '+5V' },
+      color: '#d95b19',
+    });
+  }
   return layout;
 }
 
@@ -69,6 +81,9 @@ function check(doc: SchematicDocument) {
       return {
         id: wire.id,
         wire,
+        switchLead:
+          (i === 0 && wire.from.componentId === 'studio-power-switch') ||
+          (i === points.length - 2 && wire.to.componentId === 'studio-power-switch'),
         x: Math.min(a.x, b.x),
         y: Math.min(a.y, b.y),
         right: Math.max(a.x, b.x),
@@ -85,6 +100,9 @@ function check(doc: SchematicDocument) {
   );
   const issues: string[] = [];
   const crossings: string[] = [];
+  const logicSwitch = doc.connections.some(
+    (wire) => wire.to.componentId === 'studio-power-switch' && wire.from.componentId === 'uno',
+  );
   for (const [i, a] of bounds.entries()) {
     for (const b of bounds.slice(i + 1)) {
       if (a.x <= b.right && a.right >= b.x && a.y <= b.bottom && a.bottom >= b.y)
@@ -110,6 +128,12 @@ function check(doc: SchematicDocument) {
         issues.push(a.id + ' too close to ' + componentId + '.' + terminal);
     }
     for (const b of bounds) {
+      if (logicSwitch && b.id === 'studio-power-switch' && !a.switchLead) {
+        const x = (b.x + b.right) / 2;
+        const y = (b.y + b.bottom) / 2;
+        if (Math.hypot(Math.max(a.x - x, x - a.right, 0), Math.max(a.y - y, y - a.bottom, 0)) < 55)
+          issues.push(a.id + ' too close to the switch actuator');
+      }
       if (a.wire.from.componentId === b.id || a.wire.to.componentId === b.id) continue;
       if (a.x <= b.right && a.right >= b.x && a.y <= b.bottom && a.bottom >= b.y)
         issues.push('part ' + a.id + '/' + b.id);
@@ -145,6 +169,34 @@ const packs = [
   ['round', 'battery-holder-9v-open'],
   ['round', 'battery-2x18650-longmount'],
 ] as const;
+it.each(packs)('preserves legacy battery-side switch routing on %s %s', (model, battery) => {
+  const doc = diagram(model, battery, 'sensor-hcsr04', 'power-switch');
+  const feed = doc.connections.find((wire) => wire.id === 'studio-wire-+12V')!;
+  const logic = doc.connections.find((wire) => wire.id === 'studio-wire-+5V')!;
+  const input = doc.connections.find((wire) => wire.id === 'studio-wire-switch')!;
+  const legacy = layoutStudioCircuit({
+    ...doc,
+    connections: doc.connections.map((wire) => {
+      if (wire === input) return { ...wire, from: feed.from };
+      if (wire === feed) return { ...wire, from: logic.from };
+      if (wire === logic) return { ...wire, from: input.from };
+      return wire;
+    }),
+  });
+  expect(legacy.components.find((p) => p.id === 'studio-power-switch')).toMatchObject({
+    position: { x: 879, y: 351 },
+    rotation: 180,
+  });
+  expect(legacy.connections.find((wire) => wire.id === feed.id)).toMatchObject({
+    color: '#cf263e',
+    vertices: [
+      { x: expect.any(Number), y: 290 },
+      { x: 938, y: 290 },
+      { x: 938, y: expect.any(Number) },
+    ],
+  });
+  expect(check(legacy)).toEqual({ issues: [], crossings: [] });
+});
 for (const sensor of ['sensor-hcsr04', 'sensor-ping3']) {
   for (const powerSwitch of ['power-switch', null] as const) {
     it.each(packs)(

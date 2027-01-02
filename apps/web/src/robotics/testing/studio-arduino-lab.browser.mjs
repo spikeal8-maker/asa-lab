@@ -94,6 +94,47 @@ export async function checkArduinoLab(page) {
     await expect(part).toBeVisible();
     await expect(part).toBeInViewport({ ratio: 0.98 });
   }
+  // Open the contact while the wheels are rotating. The Uno and the
+  // field clock must keep running through both edges, including on touch.
+  const lever = scheme.locator(
+    '[data-component-id="studio-power-switch"] [data-testid="spdt-actuator"]',
+  );
+  const wheels = scheme.locator('[data-motor-rpm]');
+  const rpm = () =>
+    wheels.evaluateAll((nodes) =>
+      nodes.map((n) => Math.abs(Number(n.getAttribute('data-motor-rpm')))),
+    );
+  const time = async () =>
+    Number(await page.getByTestId('robotics-time').getAttribute('data-microseconds'));
+  const rotating = async () => (await rpm()).filter((v) => v > 7000).length === 2;
+  await press(button('Запустить'));
+  await expect.poll(rotating, { timeout: 20000 }).toBe(true);
+  const actuatorBox = await lever.boundingBox();
+  assert(actuatorBox && actuatorBox.height >= 24);
+  await press(lever);
+  const contact = scheme.locator(
+    '[data-component-id="studio-power-switch"].workbench-component-actuator-active',
+  );
+  await expect(contact).toHaveCount(1);
+  const openedAt = await time();
+  await expect
+    .poll(
+      async () =>
+        (await time()) > openedAt + 160000 && (await rpm()).filter((v) => v < 5000).length === 2,
+      { timeout: 30000 },
+    )
+    .toBe(true);
+  await expect(button('Остановить')).toBeVisible();
+  await expect(page.getByTestId('robotics-notice')).toContainText('Привод выключен');
+  const switchedAt = await time();
+  await press(lever);
+  await expect(contact).toHaveCount(0);
+  await expect(page.getByTestId('robotics-notice')).not.toContainText('Привод выключен');
+  await expect
+    .poll(async () => (await time()) > switchedAt + 80000 && (await rotating()), { timeout: 30000 })
+    .toBe(true);
+  await press(button('Остановить'));
+  await press(button('Сбросить'));
   if (phone) {
     await press(button('Наблюдение'));
     await expect(scheme).toBeHidden();
