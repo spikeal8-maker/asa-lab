@@ -34,6 +34,7 @@ import { clientAddress, clientConnection } from './client-address.js';
 import { ProductAnalyticsService } from './product-analytics.service.js';
 import { requestReceivedAt } from './request-receipt.js';
 import { FixedWindowRateLimiter } from './rate-limit.js';
+import { noteAuthoritativeMutationSession } from './mutation-session-proof.js';
 import { requestAdmissionDiagnostics, type AdmissionDiagnostics } from './server-diagnostics.js';
 import {
   loadStudentCodeProtectionConfig,
@@ -1126,7 +1127,10 @@ export class ClassroomJoinController {
   }
 
   /** The seat behind the current session, or 401. */
-  private async currentSeat(request: FastifyRequest): Promise<StudentSessionRow> {
+  private async currentSeat(
+    request: FastifyRequest,
+    purpose?: 'course',
+  ): Promise<StudentSessionRow> {
     const token = request.cookies[STUDENT_SESSION_COOKIE];
     if (!token) throw new HttpException(error('unauthorized', 'no active seat session'), 401);
     const result = await this.requirePool().query(
@@ -1135,6 +1139,9 @@ export class ClassroomJoinController {
     );
     const row = result.rows[0] as StudentSessionRow | undefined;
     if (!row) throw new HttpException(error('unauthorized', 'no active seat session'), 401);
+    // Admission can reuse a verified course read before the first write behind
+    // a school's shared address. Every request still resolves the active seat.
+    if (purpose === 'course') noteAuthoritativeMutationSession(request, 'seat-legacy', token);
     return row;
   }
 
@@ -1501,11 +1508,18 @@ export class ClassroomJoinController {
     return { items: learningResults(result.rows as Array<Record<string, unknown>>, projections) };
   }
 
+  private async courseAccount(request: FastifyRequest) {
+    const token = request.cookies[SESSION_COOKIE];
+    const context = await this.activeContext.resolve(token);
+    if (!context) throw new HttpException(error('unauthorized', 'no active session'), 401);
+    noteAuthoritativeMutationSession(request, 'account', token);
+    return context;
+  }
+
   /** Published course runs across every class this signed-in account attends. */
   @Get('account/course-runs')
   async accountCourseRuns(@Req() request: FastifyRequest) {
-    const context = await this.activeContext.resolve(request.cookies[SESSION_COOKIE]);
-    if (!context) throw new HttpException(error('unauthorized', 'no active session'), 401);
+    const context = await this.courseAccount(request);
     const [result, canonicalSnapshot, occurrences, origins] = await Promise.all([
       this.requirePool().query(ACCOUNT_COURSE_LESSON_LIST_SQL, [
         context.accountId,
@@ -1557,11 +1571,10 @@ export class ClassroomJoinController {
   }
 
   private async helpActor(request: FastifyRequest, scope: string) {
-    if (scope === 'me') return { seatId: (await this.currentSeat(request)).seat_id };
-    const context = await this.activeContext.resolve(request.cookies[SESSION_COOKIE]);
-    if (scope !== 'account' || !context)
+    if (scope === 'me') return { seatId: (await this.currentSeat(request, 'course')).seat_id };
+    if (scope !== 'account')
       throw new HttpException(error('unauthorized', 'no active session'), 401);
-    return { accountId: context.accountId };
+    return { accountId: (await this.courseAccount(request)).accountId };
   }
 
   @Get(':scope(account|me)/course-runs/:runId/lessons/:lessonId/help')
@@ -1597,8 +1610,7 @@ export class ClassroomJoinController {
     @Param('lessonId') lessonId: string,
     @Body() body: unknown,
   ) {
-    const context = await this.activeContext.resolve(request.cookies[SESSION_COOKIE]);
-    if (!context) throw new HttpException(error('unauthorized', 'no active session'), 401);
+    const context = await this.courseAccount(request);
     return recordStudy(this.requirePool(), { accountId: context.accountId }, runId, lessonId, body);
   }
 
@@ -1610,7 +1622,7 @@ export class ClassroomJoinController {
     @Param('lessonId') lessonId: string,
     @Body() body: unknown,
   ) {
-    const seat = await this.currentSeat(request);
+    const seat = await this.currentSeat(request, 'course');
     return recordStudy(this.requirePool(), { seatId: seat.seat_id }, runId, lessonId, body);
   }
 
@@ -1631,8 +1643,7 @@ export class ClassroomJoinController {
     ) {
       throw new HttpException(error('validation_error', 'completed must be boolean'), 400);
     }
-    const context = await this.activeContext.resolve(request.cookies[SESSION_COOKIE]);
-    if (!context) throw new HttpException(error('unauthorized', 'no active session'), 401);
+    const context = await this.courseAccount(request);
     const result = await this.requirePool().query(
       `SELECT result_code, completed_at
          FROM classroom_course_material_progress_set_for_account($1, $2, $3, $4)`,
@@ -1796,7 +1807,7 @@ export class ClassroomJoinController {
   /** Published courses assigned to the learner's current class. */
   @Get('me/course-runs')
   async courseRuns(@Req() request: FastifyRequest) {
-    const seat = await this.currentSeat(request);
+    const seat = await this.currentSeat(request, 'course');
     const [result, canonicalSnapshot, occurrences, origins] = await Promise.all([
       this.requirePool().query(SEAT_COURSE_LESSON_LIST_SQL, [seat.seat_id]),
       this.canonical().forSeatCourseRuns(seat.seat_id),
@@ -1863,7 +1874,7 @@ export class ClassroomJoinController {
     ) {
       throw new HttpException(error('validation_error', 'completed must be boolean'), 400);
     }
-    const seat = await this.currentSeat(request);
+    const seat = await this.currentSeat(request, 'course');
     const result = await this.requirePool().query(
       `SELECT result_code, completed_at
          FROM classroom_course_material_progress_set($1, $2, $3, $4)`,
