@@ -179,18 +179,36 @@ function disposeTemplate({ model, release }: Template) {
 
 type Robot = ReturnType<typeof studioRobotGeometry>;
 
-/** Arduino can override the constructor's calibration. Only transform the clone,
- * never the cached CAD or the authored assembly. Studio parts still use X across,
- * Y up and -Z forward inside the root that converts them to field coordinates. */
-function fitRover(instance: Group, assembly: StudioAssemblyDocument, robot: Robot) {
+/** Arduino can override the constructor's calibration. The field positions a
+ * private clone about the axle, whereas the inspector edits a live chassis in
+ * native axes (X across, Y up, −Z forward). Restore its transforms before the
+ * next native edit, or repeated selections would apply the calibration twice. */
+export function fitRover(
+  instance: Group,
+  assembly: StudioAssemblyDocument,
+  robot: Robot,
+  inspectorAxle?: { x: number; z: number },
+) {
   const nominal = studioRobotGeometry(assembly);
   if ((Object.keys(nominal) as (keyof Robot)[]).every((key) => nominal[key] === robot[key])) return;
   const width = robot.bodyWidthMeters / nominal.bodyWidthMeters;
   const length = robot.bodyLengthMeters / nominal.bodyLengthMeters;
   const radius = robot.wheelRadiusMeters / nominal.wheelRadiusMeters;
   const scale = new Vector3(width, radius, length);
-  instance.position.x *= length;
-  instance.position.y *= width;
+  const saved = inspectorAxle
+    ? instance.children.map((part) => ({
+        part,
+        position: part.position.clone(),
+        scale: part.scale.clone(),
+        rotation: part.quaternion.clone(),
+      }))
+    : undefined;
+  const axleX = (inspectorAxle?.x ?? instance.position.y) * width;
+  const axleZ = (inspectorAxle?.z ?? instance.position.x) * length;
+  if (!inspectorAxle) {
+    instance.position.x = axleZ;
+    instance.position.y = axleX;
+  }
   for (const part of instance.children) {
     const slot = part.userData.slot;
     part.position.multiply(scale);
@@ -199,15 +217,15 @@ function fitRover(instance: Group, assembly: StudioAssemblyDocument, robot: Robo
     if (slot === 'warehouse-lift') continue;
     if (slot === 'wheelLeft' || slot === 'wheelRight') {
       const side = slot === 'wheelLeft' ? -1 : 1;
-      part.position.x = instance.position.y + (side * robot.wheelTrackMeters) / 2;
+      part.position.x = axleX + (side * robot.wheelTrackMeters) / 2;
       part.scale.set(robot.wheelWidthMeters / nominal.wheelWidthMeters, radius, radius);
     } else if (slot === 'sensor') {
       // Optical face sits 12.5 mm ahead of the bracket pivot. Preserve the
       // physical transducer dimensions, even for a non-uniform chassis resize.
       const yaw = robot.sensorHeadingRadians;
       part.rotation.y = yaw;
-      part.position.x = instance.position.y - robot.sensorLateralMeters + 0.0125 * Math.sin(yaw);
-      part.position.z = instance.position.x - robot.sensorForwardMeters + 0.0125 * Math.cos(yaw);
+      part.position.x = axleX - robot.sensorLateralMeters + 0.0125 * Math.sin(yaw);
+      part.position.z = axleZ - robot.sensorForwardMeters + 0.0125 * Math.cos(yaw);
     } else {
       if (slot === 'motorLeft' || slot === 'motorRight') {
         const side = slot === 'motorLeft' ? -1 : 1;
@@ -218,6 +236,14 @@ function fitRover(instance: Group, assembly: StudioAssemblyDocument, robot: Robo
       part.scale.multiply(scale);
     }
   }
+  if (!saved) return;
+  return () => {
+    for (const { part, position, scale, rotation } of saved) {
+      part.position.copy(position);
+      part.scale.copy(scale);
+      part.quaternion.copy(rotation);
+    }
+  };
 }
 
 type Entry = { template: Promise<Template>; users: number; retired: boolean };

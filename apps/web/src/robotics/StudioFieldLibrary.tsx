@@ -30,6 +30,7 @@ function stackGoal(id: string) {
 type Props = {
   world: RoboticsWorldDocument;
   canStackWithCurrent?: boolean;
+  lessons?: boolean;
   apply: (scene: Snapshot, task?: string) => boolean;
   savedFields?: readonly Snapshot[] | undefined;
   save?: ((fields: readonly Snapshot[]) => boolean) | undefined;
@@ -45,6 +46,7 @@ export default function StudioFieldLibrary({
   currentLabel: current,
   startSaving = false,
   canStackWithCurrent = false,
+  lessons = true,
   apply,
   close,
   upload,
@@ -327,7 +329,7 @@ export default function StudioFieldLibrary({
                       {expanded === item.id ? 'Свернуть' : 'Подробнее'}
                     </button>
                   )}
-                  {item.id !== 'empty' && (!item.id.startsWith('asa-') || cargo) && (
+                  {lessons && item.id !== 'empty' && (!item.id.startsWith('asa-') || cargo) && (
                     <div className="fm-entry-tools fm-lesson-tools">
                       {cargo && (
                         <select

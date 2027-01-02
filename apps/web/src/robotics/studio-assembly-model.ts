@@ -3,6 +3,7 @@ import type { StudioRangeMount } from '@asa-lab/robotics/world-document';
 import { metricScale, type SideMetricScale } from './studio-metric';
 import { poseWarehouseLift } from './studio-warehouse-lift';
 import { kitBalance } from './studio-dynamics';
+import { fitRover } from './studio-field-assembly';
 import { bindWheelPivots, mountAxles, platformSettings, driveLayout } from './studio-axles';
 import {
   studioRenderer,
@@ -12,7 +13,7 @@ import {
 } from './studio-3d-renderer';
 import { EV3_PARK_ANGLE } from './studio-ev3-preview';
 import * as THREE from 'three';
-import type { RoboticsWorldState } from './world';
+import type { RoboticsWorldDocument, RoboticsWorldState } from './world';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import {
   bakeStudioRover,
@@ -44,7 +45,7 @@ import {
 import markings from './assets/studio-inspector-markings.json';
 
 export type StudioAssemblyId = StudioAssemblyDocument['selected'];
-export type StudioAssemblyView = 'perspective' | 'top' | 'front';
+export type StudioAssemblyView = 'perspective' | 'top' | 'front' | 'side';
 export type StudioPartView = 'perspective' | 'top' | 'bottom';
 type RoverPresetId = Exclude<StudioAssemblyId, ArmPresetId>;
 const roverUrls = { user: userUrl, round: roundUrl };
@@ -186,7 +187,9 @@ function placeCamera(
         ? new THREE.Vector3(0, -1, 0.001)
         : view === 'front'
           ? new THREE.Vector3(0, 0.12, -1)
-          : new THREE.Vector3(0.8, 0.62, -1);
+          : view === 'side'
+            ? new THREE.Vector3(1, 0, 0)
+            : new THREE.Vector3(0.8, 0.62, -1);
   direction.applyAxisAngle(wheelAxis, yaw).normalize();
   const right = new THREE.Vector3().crossVectors(wheelAxis, direction).normalize();
   const up = new THREE.Vector3().crossVectors(direction, right);
@@ -243,6 +246,7 @@ export class StudioAssemblyViewport {
   private arm: ReturnType<typeof createManipulatorModel> | undefined;
   private kitSupport: THREE.Group | undefined;
   private alignAxles: (() => void) | undefined;
+  private undoFitting: (() => void) | undefined;
   private spinAxles: ReturnType<typeof bindWheelPivots> | undefined;
   private nativeRover: Awaited<ReturnType<typeof createStudioRover>> | undefined;
   private roverKey = '';
@@ -268,6 +272,7 @@ export class StudioAssemblyViewport {
   private readonly center = new THREE.Vector3();
   private readonly viewOffset = new THREE.Vector2();
   private frame = 0;
+  private draws = 0;
   private buildingContours = false;
   private contourTask: number | undefined;
   private cancelContours() {
@@ -396,6 +401,16 @@ export class StudioAssemblyViewport {
         this.canvas.dataset.projectedCenter = projected.toArray().join(',');
       }
       this.canvas.dataset.assemblyReady = 'true';
+      this.canvas.dataset.renderCount = String(++this.draws);
+      this.canvas.dataset.cameraDistance = String(
+        this.camera.position.distanceTo(this.controls.target),
+      );
+      this.canvas.dataset.cameraDirection = this.camera.position
+        .clone()
+        .sub(this.controls.target)
+        .normalize()
+        .toArray()
+        .join(',');
       this.canvas.dataset.building = String(this.buildingContours);
     }
     if (this.onScale && this.current) {
@@ -533,6 +548,8 @@ export class StudioAssemblyViewport {
     this.nativeRover = undefined;
     this.kitSupport = undefined;
     this.alignAxles = undefined;
+    this.undoFitting = undefined;
+    delete this.canvas.dataset.wheelTrackMeters;
     this.spinAxles = undefined;
     delete this.canvas.dataset.axles;
     this.roverKey = '';
@@ -771,6 +788,7 @@ export class StudioAssemblyViewport {
     ev3S2 = true,
     mounts: readonly StudioRangeMount[] = [],
     rear = 0,
+    calibration?: RoboticsWorldDocument['robot'],
   ) {
     if (this.disposed) return;
     const serial = ++this.sequence;
@@ -783,6 +801,7 @@ export class StudioAssemblyViewport {
       ev3S2,
       mounts,
       rear,
+      calibration,
     ]);
     if (
       this.current &&
@@ -893,6 +912,8 @@ export class StudioAssemblyViewport {
         this.sensors = devices;
         this.scene.add(devices);
       }
+      this.undoFitting?.();
+      this.undoFitting = undefined;
       const changed = this.nativeRover?.updateFittings(fittings);
       if (changed && this.kitSupport) {
         const balance = kitBalance(id, roverSettings);
@@ -928,6 +949,30 @@ export class StudioAssemblyViewport {
           this.wheelObservation?.drive?.lift?.gapMeters,
         );
       this.alignAxles?.();
+      if (this.nativeRover) {
+        const { parts, group } = this.nativeRover;
+        const left = parts.get('wheelLeft')?.position;
+        const right = parts.get('wheelRight')?.position;
+        if (calibration && !explode) {
+          this.undoFitting = fitRover(
+            group,
+            {
+              version: 1,
+              selected: id,
+              arms: {},
+              ...(roverSettings ? { rovers: { [id]: roverSettings } } : {}),
+            },
+            calibration,
+            {
+              x: left && right ? (left.x + right.x) / 2 : 0,
+              z: left && right ? (left.z + right.z) / 2 : 0,
+            },
+          );
+        }
+        if (left && right && !explode)
+          this.canvas.dataset.wheelTrackMeters = String(right.x - left.x);
+        else delete this.canvas.dataset.wheelTrackMeters;
+      }
       this.spinAxles?.(...this.wheelTravel, this.wheelObservation?.drive?.axles);
       delete this.canvas.dataset.armTool;
     } else if (id === 'ev3' && !this.current) {

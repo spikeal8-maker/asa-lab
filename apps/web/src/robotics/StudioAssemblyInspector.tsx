@@ -153,10 +153,12 @@ const cameraModes = [
   ['perspective', '3D', 'Перспектива'],
   ['top', 'Сверху', 'Вид сверху'],
   ['front', 'Спереди', 'Вид спереди'],
+  ['side', 'Сбоку', 'Вид сбоку'],
 ] as const;
 
 export function StudioAssemblyInspector({
   active,
+  arduinoSettings,
   toolbarHost,
   value = empty,
   onWorld,
@@ -167,6 +169,7 @@ export function StudioAssemblyInspector({
   onCommit,
 }: {
   active: boolean;
+  arduinoSettings?: React.ReactNode;
   toolbarHost?: HTMLElement | null;
   value: StudioAssemblyDocument | undefined;
   onWorld?: (world: RoboticsWorldDocument) => boolean;
@@ -177,6 +180,7 @@ export function StudioAssemblyInspector({
   onCommit: (value: StudioAssemblyDocument) => boolean;
 }) {
   const id = value.selected;
+  const arduino = Boolean(arduinoSettings);
   const copy = currentCopy(value);
   const mounts = useMemo(() => (world ? rangeSockets(world, value) : []), [world, value]);
   const rear = rearLineCount(world, value);
@@ -321,13 +325,14 @@ export function StudioAssemblyInspector({
   );
   const choices = useMemo(
     () =>
-      all.filter(
-        (item) =>
-          item.id !== 'arm-articulated-long' ||
-          id === item.id ||
-          value.arms['arm-articulated-long'],
+      all.filter((item) =>
+        arduino
+          ? item.id !== 'ev3' && item.id !== 'arm-articulated-long'
+          : item.id !== 'arm-articulated-long' ||
+            id === item.id ||
+            value.arms['arm-articulated-long'],
       ),
-    [id, value.arms],
+    [arduino, id, value.arms],
   );
   const query = showSearch ? librarySearch.trim().toLocaleLowerCase('ru') : '';
   const shownChoices = useMemo(
@@ -460,6 +465,7 @@ export function StudioAssemblyInspector({
             value.ev3S2,
             mounts,
             rear,
+            arduino ? world?.robot : undefined,
           )
         : viewer.display(id, arm, roverSettings, roverSlot ?? undefined, centerMass);
     void showing.catch(() => {
@@ -480,6 +486,8 @@ export function StudioAssemblyInspector({
     value.ev3S2,
     mounts,
     rear,
+    arduino,
+    world?.robot,
   ]);
 
   useEffect(() => {
@@ -595,7 +603,7 @@ export function StudioAssemblyInspector({
     if (!running) setDialog({ action, model });
   }
   function changeRobot(next: StudioAssemblyDocument) {
-    if (running) return false;
+    if (running || (arduino && next.selected !== 'user' && next.selected !== 'round')) return false;
     const arms =
       id === 'arm-articulated-long' && !savedPose && persisted
         ? { ...value.arms, [id]: armSettings(persisted) }
@@ -822,7 +830,7 @@ export function StudioAssemblyInspector({
           onChange={(event) => choose(event.target.value)}
         >
           {choices.map((preset) => (
-            <option key={preset.id} value={preset.id}>
+            <option key={preset.id} value={preset.id} disabled={arduino && isArm(preset.id)}>
               {'optionLabel' in preset
                 ? preset.optionLabel
                 : 'Манипулятор · ' + preset.label.toLowerCase()}
@@ -1201,57 +1209,72 @@ export function StudioAssemblyInspector({
           {libraryView === 'catalog' ? (
             <section aria-label="Готовые роботы" hidden={!dock}>
               <div className="studio-assembly-cards">
-                {shownChoices.map((preset) => (
-                  <button
-                    type="button"
-                    key={preset.id}
-                    data-model={preset.id}
-                    title={preset.label + ' · ' + preset.description}
-                    aria-label={'Рассмотреть: ' + preset.label}
-                    disabled={running}
-                    aria-pressed={!copy && id === preset.id}
-                    onClick={() => choose(preset.id)}
-                    onPointerEnter={(event) => {
-                      if (event.pointerType === 'mouse')
-                        setFocusCard({ id: preset.id, keyboard: false });
-                    }}
-                    onPointerDown={() => setFocusCard(null)}
-                    onPointerLeave={() => setFocusCard(null)}
-                    onFocus={(event) => {
-                      if (event.currentTarget.matches(':focus-visible'))
-                        setFocusCard({ id: preset.id, keyboard: true });
-                    }}
-                    onBlur={() => setFocusCard(null)}
-                  >
-                    <span className="studio-assembly-card-preview">
-                      <span
-                        className="studio-preview-still"
-                        aria-hidden="true"
-                        style={{ backgroundPositionX: viewOrder.indexOf(preset.id) * 25 + '%' }}
-                      />
-                      <canvas
-                        aria-hidden="true"
-                        data-preset={preset.id}
-                        ref={(node) => {
-                          if (node) previews.current.set(preset.id, node);
-                          else previews.current.delete(preset.id);
-                        }}
-                      />
-                    </span>
-                    {!copy && id === preset.id && (
-                      <CheckIcon
-                        className="studio-assembly-current-preset"
-                        width={16}
-                        height={16}
-                      />
-                    )}
-                    <strong>{preset.label}</strong>
-                    <span className="studio-assembly-short-name" aria-hidden="true">
-                      {shortName[preset.id]}
-                    </span>
-                    <small>{preset.description}</small>
-                  </button>
-                ))}
+                {shownChoices.map((preset) => {
+                  const unavailable = arduino && isArm(preset.id);
+                  const note = unavailable ? 'Пока недоступен в Arduino' : preset.description;
+                  return (
+                    <button
+                      type="button"
+                      key={preset.id}
+                      data-model={preset.id}
+                      data-unavailable={unavailable || undefined}
+                      title={preset.label + ' · ' + note}
+                      aria-label={
+                        unavailable ? preset.label + ' · ' + note : 'Рассмотреть: ' + preset.label
+                      }
+                      disabled={running || unavailable}
+                      aria-pressed={!copy && id === preset.id}
+                      onClick={() => choose(preset.id)}
+                      onPointerEnter={(event) => {
+                        if (!unavailable && event.pointerType === 'mouse')
+                          setFocusCard({ id: preset.id, keyboard: false });
+                      }}
+                      onPointerDown={() => setFocusCard(null)}
+                      onPointerLeave={() => setFocusCard(null)}
+                      onFocus={(event) => {
+                        if (event.currentTarget.matches(':focus-visible'))
+                          setFocusCard({ id: preset.id, keyboard: true });
+                      }}
+                      onBlur={() => setFocusCard(null)}
+                    >
+                      <span className="studio-assembly-card-preview">
+                        <span
+                          className="studio-preview-still"
+                          aria-hidden="true"
+                          style={{ backgroundPositionX: viewOrder.indexOf(preset.id) * 25 + '%' }}
+                        />
+                        <canvas
+                          aria-hidden="true"
+                          data-preset={preset.id}
+                          ref={(node) => {
+                            if (node) previews.current.set(preset.id, node);
+                            else previews.current.delete(preset.id);
+                          }}
+                        />
+                      </span>
+                      {unavailable && (
+                        <StudioIcon
+                          name="lock"
+                          className="studio-assembly-current-preset"
+                          width={16}
+                          height={16}
+                        />
+                      )}
+                      {!unavailable && !copy && id === preset.id && (
+                        <CheckIcon
+                          className="studio-assembly-current-preset"
+                          width={16}
+                          height={16}
+                        />
+                      )}
+                      <strong>{preset.label}</strong>
+                      <span className="studio-assembly-short-name" aria-hidden="true">
+                        {shortName[preset.id]}
+                      </span>
+                      <small>{note}</small>
+                    </button>
+                  );
+                })}
                 {!query && (
                   <button
                     type="button"
@@ -1274,6 +1297,12 @@ export function StudioAssemblyInspector({
               </div>
             </section>
           ) : null}
+          {arduino && (
+            <details className="studio-arduino-bindings">
+              <summary>Подключения и размеры</summary>
+              {arduinoSettings}
+            </details>
+          )}
           {rover && (
             <div className="studio-rover-files">
               <button

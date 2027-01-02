@@ -14,11 +14,12 @@ import {
 import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
 import { ROBOTICS_MODULE } from '@asa-lab/robotics';
 import { configureProductionLibrary } from '../../electronics/production-manifest-adapter';
+import { createRoboticsProgramPreset, roboticsPresetVariant } from '../robotics-program-presets';
 import { changeArduinoAssembly, switchStudioMode } from '../studio-arduino-mode';
 import { updateFactorySwitch } from '../studio-arduino-wiring';
 import { layoutStudioCircuit } from '../studio-circuit-layout';
 import { projectDrive } from '../studio-dynamics';
-import { createCopy, standardAssembly, updateRover } from '../studio-garage';
+import { createCopy, discardCopy, standardAssembly, updateRover } from '../studio-garage';
 import {
   parseRoboticsProject,
   toRoboticsWebProject,
@@ -65,6 +66,22 @@ function start(selected: Assembly['selected'] = 'user', ping = false) {
 function mode(project: RoboticsProject, active: boolean) {
   return open(switchStudioMode(project, { ...project.studioDrive!, active }, canonical));
 }
+
+function installDriveExample({ circuit, world }: RoboticsProject) {
+  const board = circuit.components.find((p) => p.id === world.bindings.boardId)!;
+  const example = createRoboticsProgramPreset(
+    'safe-rover',
+    roboticsPresetVariant(circuit, world.bindings.distanceSensorId),
+  );
+  Object.assign(board.stateProperties!, {
+    arduinoCodeMode: example.mode,
+    arduinoSource: example.source,
+    arduinoWorkspace: example.workspaceJson,
+    arduinoInputPins: example.inputPins,
+  });
+  return board;
+}
+
 function choose(project: RoboticsProject, selected: 'user' | 'round') {
   return open(
     parseRoboticsProject(
@@ -81,6 +98,34 @@ function choose(project: RoboticsProject, selected: 'user' | 'round') {
 }
 
 describe('saved Studio and Arduino projects', () => {
+  it.each(['user', 'round'] as const)(
+    'starts %s with no motion and retains a saved driving example after switching modes',
+    (model) => {
+      const project = mode(start(model, model === 'round'), false);
+      const board = project.circuit.components.find((part) => part.id === 'uno')!;
+      expect(board.stateProperties?.arduinoCodeMode).toBe('blocks');
+      expect(board.stateProperties?.arduinoSource).not.toMatch(/digitalWrite|pulseIn|Serial/);
+      const step = advanceElectronicsToHorizon(project.circuit, {
+        state: resetElectronicsTimedState(),
+        // A no-op Arduino loop still costs one MCU instruction per iteration.
+        // Observe the initialized board well inside this first clock budget.
+        requestedHorizonMicroseconds: 750,
+        inputEvents: [],
+        maxEvents: 1024,
+      });
+      if (step.executionStatus !== 'ready') throw Error(JSON.stringify(step.diagnostics));
+      expect(step.observation.quality.passed).toBe(true);
+      const motors = step.observation.components.filter((p) => p.componentId.endsWith('-motor'));
+      expect(motors).toHaveLength(2);
+      for (const motor of motors) expect(motor.outputRpm).toBeCloseTo(0, 3);
+
+      const original = structuredClone(installDriveExample(project));
+      const saved = open(parseRoboticsProject(JSON.parse(JSON.stringify(mode(project, true)))));
+      const restored = mode(saved, false);
+      expect(restored.circuit.components.find((part) => part.id === 'uno')).toEqual(original);
+    },
+  );
+
   it.each(['battery', 'controller', 'driver'] as const)(
     'can finish a legacy assembly opened without its %s',
     (slot) => {
@@ -168,6 +213,74 @@ describe('saved Studio and Arduino projects', () => {
       expect(different.arduinoSelection).toBeUndefined();
     },
   );
+  it.each(['user', 'round'] as const)(
+    'tracks the edited %s axle and sonar without losing individual measurements',
+    (model) => {
+      const project = mode(start(model), false);
+      const robot = { ...project.world.robot, bodyWidthMeters: 0.175, wheelRadiusMeters: 0.034 };
+      const moved = updateRover(project.studioAssembly!, model, {
+        placements: {
+          motorLeft: {
+            x: -0.048,
+            y: 0,
+            z: model === 'round' ? -0.0085 : -0.01410570562,
+            rotation: 0,
+          },
+          sensor: { x: 0.012, y: 0, z: -0.07, rotation: 0.2 },
+        },
+      });
+      const updated = open(
+        parseRoboticsProject(
+          changeArduinoAssembly(
+            { ...project, world: { ...project.world, robot } },
+            moved,
+            canonical,
+          ),
+        ),
+      );
+      const geometry = studioRobotGeometry(moved);
+      expect(geometry.wheelTrackMeters).not.toBe(robot.wheelTrackMeters);
+      expect(geometry.sensorLateralMeters).not.toBe(robot.sensorLateralMeters);
+      expect(updated.world.robot).toEqual({
+        ...geometry,
+        bodyWidthMeters: 0.175,
+        wheelRadiusMeters: 0.034,
+      });
+      expect(mode(mode(updated, true), false).world.robot).toEqual(updated.world.robot);
+    },
+  );
+  it('removes just the deleted Arduino chassis sensors before reusing its garage ID', () => {
+    const base = mode(start(), false);
+    const copy = createCopy(base.studioAssembly!, 'Первый', 'user', false);
+    const project = open(parseRoboticsProject(changeArduinoAssembly(base, copy, canonical)));
+    const owners = ['user', copy.garage!.active!];
+    const world = {
+      ...project.world,
+      rearLines: owners.map((owner) => ({ owner, count: 2 as const })),
+      rangeMounts: owners.map((owner) => ({
+        owner,
+        port: 2 as const,
+        sensor: 'hc-sr04' as const,
+        enabled: true,
+        forward: 0,
+        left: 0.08,
+        height: 0.07,
+        angle: Math.PI / 2,
+      })),
+    };
+    const removed = open(
+      parseRoboticsProject(
+        changeArduinoAssembly({ ...project, world }, discardCopy(copy), canonical),
+      ),
+    );
+    const replacement = createCopy(removed.studioAssembly!, 'Второй', 'round', false);
+    expect(replacement.garage!.active).toEqual(copy.garage!.active);
+    const updated = open(
+      parseRoboticsProject(changeArduinoAssembly(removed, replacement, canonical)),
+    );
+    expect(updated.world.rearLines).toEqual([world.rearLines[0]]);
+    expect(updated.world.rangeMounts).toEqual([world.rangeMounts[0]]);
+  });
   it('restores a custom rover and retains separate wheel measurements across mode changes', () => {
     const project = start('round');
     const studioAssembly = createCopy(project.studioAssembly!, 'Перевозчик', 'round', false);
@@ -194,7 +307,8 @@ describe('saved Studio and Arduino projects', () => {
       p.circuit.components.find((part) => part.id === id);
     expect(get(custom, 'battery')?.componentTypeId).toBe('battery-9v');
     expect(get(custom, 'sonar')?.componentTypeId).toBe('ultrasonic-sensor');
-    expect(get(custom, 'uno')?.stateProperties?.arduinoCodeMode).toBe('text');
+    expect(get(custom, 'uno')?.stateProperties?.arduinoCodeMode).toBe('blocks');
+    expect(get(custom, 'uno')?.stateProperties?.arduinoSource).not.toContain('pulseIn');
     const simple = mode(custom, true);
     expect(simple.studioAssembly?.selected).toBe('ev3');
     const saved = open(parseRoboticsProject(JSON.parse(JSON.stringify(simple))));
@@ -325,6 +439,7 @@ describe('saved Studio and Arduino projects', () => {
       false,
     );
     expect(validateRoboticsBindings(arduino)).toBeNull();
+    installDriveExample(arduino);
     const contact = arduino.circuit.components.find((p) => p.id === 'studio-power-switch')!;
     expect(contact.state).toBe(true);
     let state = resetElectronicsTimedState();
@@ -357,7 +472,7 @@ describe('saved Studio and Arduino projects', () => {
       const project = mode(start(model, model === 'round'), false);
       expect(validateRoboticsBindings(project)).toBeNull();
       const { circuit } = project;
-      const board = circuit.components.find((part) => part.id === 'uno')!;
+      const board = installDriveExample(project);
       if (model === 'round') {
         expect(board.stateProperties?.arduinoSource).toContain('pulseIn(13, HIGH');
         expect(

@@ -165,8 +165,12 @@ export function StudioWindows({
   hide,
   visible,
   projectId,
+  restoreLayout,
+  precision,
 }: {
   projectId: string;
+  precision?: { active: boolean; toggle: () => void } | undefined;
+  restoreLayout?: (() => void) | undefined;
   anchor: RefObject<HTMLButtonElement | null>;
   data: Content;
   open: boolean;
@@ -245,6 +249,26 @@ export function StudioWindows({
                 {names[kind]}
               </button>
             ))}
+            {precision && (
+              <button
+                type="button"
+                aria-pressed={precision.active}
+                title="Координаты, строгая привязка к сетке и инструменты для разметки поля"
+                onClick={() => {
+                  precision.toggle();
+                  hide();
+                }}
+              >
+                <StudioIcon name="tune" />
+                Точная разметка
+              </button>
+            )}
+            {restoreLayout && (
+              <button type="button" onClick={restoreLayout}>
+                <StudioIcon name="fit" />
+                Восстановить расположение панелей
+              </button>
+            )}
             {items.length > 0 && (
               <button
                 type="button"

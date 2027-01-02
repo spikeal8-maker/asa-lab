@@ -170,6 +170,25 @@ function serialEchoes(result: Ready): number[] {
 }
 
 describe('Robotics presets use the shared editable Arduino workspace', () => {
+  it('starts with just two empty entries, with the echo pin protected and no example actions', () => {
+    const empty = createRoboticsProgramPreset('empty');
+    expect(empty.mode).toBe('blocks');
+    withWorkspace(empty, (workspace) => {
+      expect(
+        workspace
+          .getAllBlocks(false)
+          .map((block) => block.type)
+          .sort(),
+      ).toEqual(['asa_loop', 'asa_setup']);
+      expect(workspace.getVariableMap().getAllVariables()).toHaveLength(0);
+      expect(generateArduinoCode(workspace, empty.inputPins, true)).toBe(empty.source);
+      expect(generateArduinoCode(workspace, empty.inputPins)).toMatch(/void loop\(\)\s*\{\s*\}/);
+    });
+    expect(empty.source).toContain('pinMode(2, INPUT);');
+    expect(empty.source).toMatch(/void loop\(\)\s*\{\s*delay\(20\);[^\n]*\s*\}/);
+    expect(empty.source).not.toMatch(/digitalWrite|analogWrite|pulseIn|Serial/);
+  });
+
   it.each(ROBOTICS_PROGRAM_PRESETS)(
     'round-trips $id through real blocks and the canonical generator',
     ({ id }) => {

@@ -11,6 +11,21 @@ import { worldForDrivePack } from './studio-dynamics';
 const key = (assembly: Assembly) => assembly.garage?.active ?? assembly.selected;
 const rover = (assembly: Assembly) => assembly.selected === 'user' || assembly.selected === 'round';
 
+function retainMeasurements(
+  previous: Assembly,
+  assembly: Assembly,
+  measured: RoboticsProject['world']['robot'],
+) {
+  const before = studioRobotGeometry(previous);
+  const next = { ...studioRobotGeometry(assembly) };
+  // Follow moved parts in the constructor, keeping any individual dimensions
+  // which were explicitly calibrated on the physical chassis.
+  for (const key of Object.keys(before) as (keyof typeof before)[]) {
+    if (measured[key] !== before[key]) next[key] = measured[key];
+  }
+  return next;
+}
+
 // Manual wheel and sonar settings belong to one physical build. In particular
 // an N20 should never inherit a TT calibration after a Studio round trip.
 export function changeArduinoAssembly(
@@ -33,13 +48,27 @@ export function changeArduinoAssembly(
     previous?.selected === assembly.selected &&
     !previous.garage?.entries.some((entry) => entry.id === assembly.garage?.active);
   const robot =
-    (same || copied) && !current.studioDrive?.active
-      ? current.world.robot
+    previous && (same || copied) && !current.studioDrive?.active
+      ? retainMeasurements(previous, assembly, current.world.robot)
       : (calibrations[key(assembly)] ?? studioRobotGeometry(assembly, current.world.robot));
+  // The shared garage reuses free IDs. A deleted copy's sensors must not
+  // silently reappear on a different chassis with that ID.
+  const world = worldForDrivePack(current.world, assembly);
+  const removed = previous?.garage?.active;
+  const deleted = removed && !assembly.garage?.entries.some((entry) => entry.id === removed);
   const updated = {
     ...current,
     studioAssembly: assembly,
-    world: { ...worldForDrivePack(current.world, assembly), robot },
+    world: {
+      ...world,
+      robot,
+      ...(deleted && world.rangeMounts
+        ? { rangeMounts: world.rangeMounts.filter((m) => m.owner !== removed) }
+        : {}),
+      ...(deleted && world.rearLines
+        ? { rearLines: world.rearLines.filter((m) => m.owner !== removed) }
+        : {}),
+    },
     arduinoCalibrations: calibrations,
   };
   return withArduinoCircuit(current, updated, canonical);

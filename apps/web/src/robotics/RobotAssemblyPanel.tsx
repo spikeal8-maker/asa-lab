@@ -7,14 +7,7 @@ import {
   openGap,
 } from '@asa-lab/robotics/document';
 import { roboticsPresetVariant } from './robotics-program-presets';
-import {
-  createCopy,
-  customName,
-  currentCopy,
-  openCopy,
-  standardAssembly,
-  updateRover,
-} from './studio-garage';
+import { currentCopy, updateRover } from './studio-garage';
 import { readArmSensor } from './studio-arm-sensors';
 import { fittedDrive, rangeMount } from './studio-dynamics';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -740,6 +733,13 @@ export function RobotAssemblyPanel({
             allowExport={props.allowExport ?? false}
             active={Boolean(showInspector && props.active)}
             toolbarHost={toolbarHost}
+            arduinoSettings={
+              !props.project.studioDrive?.active ? (
+                <div className="robotics-assembly-settings">
+                  <ArduinoAssemblySettings {...props} />
+                </div>
+              ) : null
+            }
             value={props.studioAssembly ?? props.project.studioAssembly}
             world={props.project.world}
             liveState={props.liveState}
@@ -750,7 +750,11 @@ export function RobotAssemblyPanel({
         </Suspense>
       )}
       {/* Keep the observation renderer alive while the construction editor owns this panel. */}
-      <LabRobotAssemblyPanel {...props} active={Boolean(props.active && !showInspector)} />
+      <LabRobotAssemblyPanel
+        {...props}
+        observation={showInspector || !!props.observation}
+        active={Boolean(props.active && !showInspector)}
+      />
     </>
   );
 }
@@ -775,14 +779,6 @@ function LabRobotAssemblyPanel({
   onOpenElectronics,
 }: RobotAssemblyPanelProps) {
   const world = project.world;
-  const custom = studioAssembly && currentCopy(studioAssembly);
-  const canCopy = (studioAssembly?.garage?.entries.length ?? 0) < 32;
-  const rackDimensions =
-    studioAssembly &&
-    (studioAssembly.selected === 'user' || studioAssembly.selected === 'round') &&
-    studioAssembly.rovers?.[studioAssembly.selected]?.liftKit
-      ? studioRobotGeometry(studioAssembly)
-      : undefined;
   const [visited, setVisited] = useState(active);
   const [view, setView] = useState<FieldView>('orbit');
   const [ready, setReady] = useState(false);
@@ -794,27 +790,6 @@ function LabRobotAssemblyPanel({
   useEffect(() => {
     if (active) setVisited(true);
   }, [active]);
-  const [error, setError] = useState<string | null>(null);
-  const bindingError = useMemo(
-    () => (observation ? null : validateRoboticsBindings(project)),
-    [observation, project],
-  );
-  function commit(next: RoboticsWorldDocument) {
-    if (running || observation) return false;
-    const parsed = parseRoboticsWorldDocument(next);
-    if (!parsed.ok) {
-      setError(parsed.message);
-      return false;
-    }
-    if (!onCommit(parsed.world)) {
-      setError(
-        'Назначение не принято. Выберите HC-SR04 или PING))) и проверьте положение датчика.',
-      );
-      return false;
-    }
-    setError(null);
-    return true;
-  }
   const state = useMemo(() => liveState ?? createRoboticsWorldState(world), [liveState, world]);
   const distance = useMemo(
     () =>
@@ -830,9 +805,6 @@ function LabRobotAssemblyPanel({
       ),
     [liveDistance, world, state.pose, state.balls, state.bodies, studioAssembly, state.chassis],
   );
-  const preset = roboticsPresetVariant(project.circuit, world.bindings.distanceSensorId);
-  const labelOf = (component: SchematicDocument['components'][number]) =>
-    component.name ? `${component.name} · ${component.id}` : component.id;
   return (
     <>
       <div
@@ -846,7 +818,7 @@ function LabRobotAssemblyPanel({
           </button>
         </div>
       </div>
-      {running && !observation ? (
+      {running && active && !observation ? (
         <p className="robotics-edit-hint">
           Остановите моделирование, чтобы изменить конструкцию или назначение компонентов.
         </p>
@@ -1024,315 +996,312 @@ function LabRobotAssemblyPanel({
           </div>
         </div>
         <div className="robotics-assembly-settings" hidden={observation || !active}>
-          {!observation && studioAssembly && (
-            <section className="robotics-settings-group studio-arduino-chassis">
-              <h3>Шасси Arduino</h3>
-              <div role="group" aria-label="Стандартное шасси">
-                {(['user', 'round'] as const).map((model) => (
-                  <button
-                    type="button"
-                    className="robotics-button"
-                    key={model}
-                    aria-pressed={!currentCopy(studioAssembly) && studioAssembly.selected === model}
-                    disabled={running}
-                    onClick={() => {
-                      if (!currentCopy(studioAssembly) && studioAssembly.selected === model) return;
-                      onStudioAssemblyChange({
-                        ...standardAssembly(studioAssembly),
-                        selected: model,
-                      });
-                    }}
-                  >
-                    {model === 'user' ? 'TT' : 'N20'}
-                  </button>
-                ))}
-              </div>
-              {(studioAssembly.selected === 'user' || studioAssembly.selected === 'round') && (
-                <button
-                  type="button"
-                  className="robotics-button studio-copy-arduino"
-                  disabled={running || !canCopy}
-                  onClick={() => {
-                    const model = studioAssembly.selected;
-                    if (model === 'user' || model === 'round')
-                      onStudioAssemblyChange(
-                        createCopy(studioAssembly, customName(studioAssembly), model, false),
-                      );
-                  }}
-                >
-                  {canCopy ? 'Создать свою сборку' : 'Сохранено 32 сборки'}
-                </button>
-              )}
-              {!!studioAssembly.garage?.entries.length && (
-                <label className="robotics-select-field">
-                  Мои сборки
-                  <select
-                    disabled={running}
-                    value={currentCopy(studioAssembly)?.id ?? ''}
-                    onChange={(event) =>
-                      onStudioAssemblyChange(openCopy(studioAssembly, event.target.value))
-                    }
-                  >
-                    <option disabled value="">
-                      Выберите сборку
-                    </option>
-                    {studioAssembly.garage.entries
-                      .filter((item) => item.model === 'user' || item.model === 'round')
-                      .map((entry) => (
-                        <option key={entry.id} value={entry.id}>
-                          {entry.name} · {entry.model === 'user' ? 'TT' : 'N20'}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-              )}
-              {custom &&
-                (['sensor', 'battery'] as const).map((slot) => {
-                  const round = custom.model === 'round';
-                  const choices =
-                    slot === 'sensor'
-                      ? [
-                          ['sensor-hcsr04', 'HC-SR04'],
-                          ['sensor-ping3', 'PING)))'],
-                        ]
-                      : round
-                        ? [
-                            ['battery-2x18650-longmount', '2 × 18650'],
-                            ['battery-holder-9v-open', 'Крона 9 В'],
-                          ]
-                        : [
-                            ['battery-2x18650', '2 × 18650'],
-                            ...[3, 4, 6, 8].map((n) => ['battery-' + n + 'aa', n + ' × AA']),
-                          ];
-                  const installed = custom.settings.parts?.[slot];
-                  return (
-                    <label className="robotics-select-field" key={slot}>
-                      {slot === 'sensor' ? 'Дальномер сборки' : 'Питание сборки'}
-                      <select
-                        disabled={running}
-                        value={installed === null ? '' : (installed ?? choices[0]![0])}
-                        onChange={(event) =>
-                          onStudioAssemblyChange(
-                            updateRover(studioAssembly, custom.model, {
-                              ...custom.settings,
-                              parts: { ...custom.settings.parts, [slot]: event.target.value },
-                            }),
-                          )
-                        }
-                      >
-                        {installed === null && (
-                          <option disabled value="">
-                            Не установлен
-                          </option>
-                        )}
-                        {choices.map(([id, label]) => (
-                          <option key={id} value={id}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  );
-                })}
-              <p className="robotics-help">
-                {custom
-                  ? 'Стандартная схема обновляется вместе со сборкой. Если меняли схему вручную, проверьте подключения в разделе «Электроника».'
-                  : 'Создайте копию, чтобы изменить дальномер и питание. Подключения настраиваются в разделе «Электроника».'}
-              </p>
-            </section>
+          {!observation && active && (
+            <ArduinoAssemblySettings
+              project={project}
+              running={running}
+              onStudioAssemblyChange={onStudioAssemblyChange}
+              onOpenElectronics={onOpenElectronics}
+              onCommit={onCommit}
+            />
           )}
-          {error || bindingError ? (
-            <p role="alert" className="robotics-field-error robotics-scene-error">
-              {error ?? bindingError}
-            </p>
-          ) : null}
-          <section className="robotics-settings-group">
-            <h3>Компоненты робота</h3>
-            <p className="robotics-help">
-              Выберите конкретные детали схемы. Добавленная деталь назначается только здесь.
-            </p>
-            {ROLES.map((role) => {
-              const candidates = project.circuit.components.filter(
-                (component) =>
-                  component.componentTypeId === role.type ||
-                  (role.key === 'distanceSensorId' &&
-                    component.componentTypeId === 'ultrasonic-sensor'),
-              );
-              const selected = candidates.find(
-                (component) => component.id === world.bindings[role.key],
-              );
-              const label =
-                role.key === 'distanceSensorId' &&
-                candidates.some((c) => c.componentTypeId === 'ultrasonic-sensor')
-                  ? 'Дальномер HC-SR04 или PING)))'
-                  : role.label;
+        </div>
+      </div>
+    </>
+  );
+}
+
+function ArduinoAssemblySettings({
+  project,
+  studioAssembly = project.studioAssembly,
+  running,
+  onCommit,
+  onStudioAssemblyChange,
+  onOpenElectronics,
+}: RobotAssemblyPanelProps) {
+  const world = project.world;
+  const custom = studioAssembly && currentCopy(studioAssembly);
+  const rackDimensions =
+    studioAssembly &&
+    (studioAssembly.selected === 'user' || studioAssembly.selected === 'round') &&
+    studioAssembly.rovers?.[studioAssembly.selected]?.liftKit
+      ? studioRobotGeometry(studioAssembly)
+      : undefined;
+  const [error, setError] = useState<string | null>(null);
+  const bindingError = useMemo(() => validateRoboticsBindings(project), [project]);
+  function commit(next: RoboticsWorldDocument) {
+    if (running) return false;
+    const parsed = parseRoboticsWorldDocument(next);
+    if (!parsed.ok) {
+      setError(parsed.message);
+      return false;
+    }
+    if (!onCommit(parsed.world)) {
+      setError(
+        'Назначение не принято. Выберите HC-SR04 или PING))) и проверьте положение датчика.',
+      );
+      return false;
+    }
+    setError(null);
+    return true;
+  }
+  const preset = roboticsPresetVariant(project.circuit, world.bindings.distanceSensorId);
+  const labelOf = (component: SchematicDocument['components'][number]) =>
+    component.name ? `${component.name} · ${component.id}` : component.id;
+  return (
+    <>
+      {studioAssembly && (
+        <section className="robotics-settings-group studio-arduino-chassis">
+          <button
+            type="button"
+            className="robotics-button"
+            disabled={running}
+            onClick={onOpenElectronics}
+          >
+            <StudioIcon name="electronics" width={16} height={16} />
+            Добавить компонент
+          </button>
+          {custom &&
+            (['sensor', 'battery'] as const).map((slot) => {
+              const round = custom.model === 'round';
+              const choices =
+                slot === 'sensor'
+                  ? [
+                      ['sensor-hcsr04', 'HC-SR04'],
+                      ['sensor-ping3', 'PING)))'],
+                    ]
+                  : round
+                    ? [
+                        ['battery-2x18650-longmount', '2 × 18650'],
+                        ['battery-holder-9v-open', 'Крона 9 В'],
+                      ]
+                    : [
+                        ['battery-2x18650', '2 × 18650'],
+                        ...[3, 4, 6, 8].map((n) => ['battery-' + n + 'aa', n + ' × AA']),
+                      ];
+              const installed = custom.settings.parts?.[slot];
               return (
-                <label className="robotics-select-field" key={role.key}>
-                  {label}
+                <label className="robotics-select-field" key={slot}>
+                  {slot === 'sensor' ? 'Дальномер сборки' : 'Питание сборки'}
                   <select
-                    aria-label={label}
-                    aria-invalid={!selected}
                     disabled={running}
-                    value={world.bindings[role.key]}
+                    value={installed === null ? '' : (installed ?? choices[0]![0])}
                     onChange={(event) =>
-                      commit({
-                        ...world,
-                        bindings: { ...world.bindings, [role.key]: event.target.value },
-                      })
+                      onStudioAssemblyChange(
+                        updateRover(studioAssembly, custom.model, {
+                          ...custom.settings,
+                          parts: { ...custom.settings.parts, [slot]: event.target.value },
+                        }),
+                      )
                     }
                   >
-                    {!selected ? (
-                      <option value={world.bindings[role.key]}>
-                        Не найден: {world.bindings[role.key]}
+                    {installed === null && (
+                      <option disabled value="">
+                        Не установлен
                       </option>
-                    ) : null}
-                    {candidates.map((component) => (
-                      <option key={component.id} value={component.id}>
-                        {labelOf(component)}
+                    )}
+                    {choices.map(([id, label]) => (
+                      <option key={id} value={id}>
+                        {label}
                       </option>
                     ))}
                   </select>
                 </label>
               );
             })}
-            <button
-              type="button"
-              className="robotics-button"
-              disabled={running}
-              onClick={() =>
-                commit({
-                  ...world,
-                  bindings: {
-                    ...world.bindings,
-                    leftMotorId: world.bindings.rightMotorId,
-                    rightMotorId: world.bindings.leftMotorId,
-                  },
-                })
-              }
-            >
-              Поменять моторы местами
-            </button>
-          </section>
-          <section className="robotics-settings-group">
-            <h3>Шасси и колёса</h3>
-            {rackDimensions && (
-              <small>
-                Для складского захвата нужны штатные размеры. Чтобы изменить их, снимите захват в
-                сборке.
-              </small>
-            )}
-            {rackDimensions &&
-              DIMENSIONS.some(
-                (d) => Math.abs(world.robot[d.key] - rackDimensions[d.key]) > 1e-6,
-              ) && (
-                <button
-                  type="button"
-                  disabled={running}
-                  onClick={() => {
-                    const robot = { ...world.robot };
-                    for (const { key } of DIMENSIONS) robot[key] = rackDimensions[key];
-                    commit({ ...world, robot });
-                  }}
-                >
-                  Восстановить размеры под захват
-                </button>
-              )}
-            <div className="robotics-form-grid">
-              {DIMENSIONS.map((dimension) => (
-                <RoboticsNumberField
-                  key={dimension.key}
-                  label={dimension.label}
-                  value={world.robot[dimension.key] * 1000}
-                  min={dimension.min * 1000}
-                  max={dimension.max * 1000}
-                  step={1}
-                  unit="мм"
-                  disabled={running || !!rackDimensions}
-                  onCommit={(value) =>
-                    commit({ ...world, robot: { ...world.robot, [dimension.key]: value / 1000 } })
-                  }
-                />
-              ))}
-            </div>
-          </section>
-          <section className="robotics-settings-group">
-            <h3>
-              Крепление{' '}
-              {project.circuit.components.some(
-                (c) =>
-                  c.id === world.bindings.distanceSensorId &&
-                  c.componentTypeId === 'ultrasonic-sensor',
-              )
-                ? 'PING)))'
-                : 'HC-SR04'}
-            </h3>
-            <div className="robotics-form-grid">
-              <RoboticsNumberField
-                label="Датчик: вперёд от центра"
-                value={world.robot.sensorForwardMeters * 1000}
-                min={-300}
-                max={300}
-                step={1}
-                unit="мм"
+          <p className="robotics-help">
+            {custom
+              ? 'Стандартная схема обновляется вместе со сборкой. Если меняли схему вручную, проверьте подключения в разделе «Электроника».'
+              : 'Сменить детали можно в каталоге. Соедините их в разделе «Электроника».'}
+          </p>
+        </section>
+      )}
+      {error || bindingError ? (
+        <p role="alert" className="robotics-field-error robotics-scene-error">
+          {error ?? bindingError}
+        </p>
+      ) : null}
+      <section className="robotics-settings-group">
+        <h3>Компоненты робота</h3>
+        <p className="robotics-help">
+          Выберите конкретные детали схемы. Добавленная деталь назначается только здесь.
+        </p>
+        {ROLES.map((role) => {
+          const candidates = project.circuit.components.filter(
+            (component) =>
+              component.componentTypeId === role.type ||
+              (role.key === 'distanceSensorId' &&
+                component.componentTypeId === 'ultrasonic-sensor'),
+          );
+          const selected = candidates.find(
+            (component) => component.id === world.bindings[role.key],
+          );
+          const label =
+            role.key === 'distanceSensorId' &&
+            candidates.some((c) => c.componentTypeId === 'ultrasonic-sensor')
+              ? 'Дальномер HC-SR04 или PING)))'
+              : role.label;
+          return (
+            <label className="robotics-select-field" key={role.key}>
+              {label}
+              <select
+                aria-label={label}
+                aria-invalid={!selected}
                 disabled={running}
-                onCommit={(value) =>
-                  commit({ ...world, robot: { ...world.robot, sensorForwardMeters: value / 1000 } })
-                }
-              />
-              <RoboticsNumberField
-                label="Датчик: влево от центра"
-                value={world.robot.sensorLateralMeters * 1000}
-                min={-300}
-                max={300}
-                step={1}
-                unit="мм"
-                disabled={running}
-                onCommit={(value) =>
-                  commit({ ...world, robot: { ...world.robot, sensorLateralMeters: value / 1000 } })
-                }
-              />
-              <RoboticsNumberField
-                label="Направление датчика"
-                value={(world.robot.sensorHeadingRadians * 180) / Math.PI}
-                min={-180}
-                max={180}
-                step={1}
-                unit="°"
-                disabled={running}
-                onCommit={(value) =>
+                value={world.bindings[role.key]}
+                onChange={(event) =>
                   commit({
                     ...world,
-                    robot: { ...world.robot, sensorHeadingRadians: (value * Math.PI) / 180 },
+                    bindings: { ...world.bindings, [role.key]: event.target.value },
                   })
                 }
-              />
-            </div>
-          </section>
-          <details className="robotics-settings-group">
-            <summary>Выводы учебных примеров</summary>
-            <p className="robotics-help">
-              D5 управляет левым мотором, D6 — правым. Чтобы отключить привод, подайте LOW на его
-              вывод.
-            </p>
-            {preset !== 'fet' && (
-              <p className="robotics-help">
-                На L298N направление слева задают D4 и D7, справа — D8 и D12. Для реверса поменяйте
-                HIGH и LOW местами в соответствующей паре.
-              </p>
-            )}
-            <p className="robotics-help">
-              {preset === 'l298n-ping'
-                ? 'У PING))) сигнал и эхо идут через D13. В примере плата меняет режим вывода перед приёмом эха.'
-                : 'У HC-SR04 импульс идёт через D13 (Trig), эхо возвращается на D2 (Echo).'}
-            </p>
-          </details>
-          {studioAssembly?.selected !== 'round' && (
-            <a href={studioCadCredits} target="_blank" rel="noreferrer">
-              Источники 3D-модели TT
-            </a>
+              >
+                {!selected ? (
+                  <option value={world.bindings[role.key]}>
+                    Не найден: {world.bindings[role.key]}
+                  </option>
+                ) : null}
+                {candidates.map((component) => (
+                  <option key={component.id} value={component.id}>
+                    {labelOf(component)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          );
+        })}
+        <button
+          type="button"
+          className="robotics-button"
+          disabled={running}
+          onClick={() =>
+            commit({
+              ...world,
+              bindings: {
+                ...world.bindings,
+                leftMotorId: world.bindings.rightMotorId,
+                rightMotorId: world.bindings.leftMotorId,
+              },
+            })
+          }
+        >
+          Поменять моторы местами
+        </button>
+      </section>
+      <section className="robotics-settings-group">
+        <h3>Шасси и колёса</h3>
+        {rackDimensions && (
+          <small>
+            Для складского захвата нужны штатные размеры. Чтобы изменить их, снимите захват в
+            сборке.
+          </small>
+        )}
+        {rackDimensions &&
+          DIMENSIONS.some((d) => Math.abs(world.robot[d.key] - rackDimensions[d.key]) > 1e-6) && (
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => {
+                const robot = { ...world.robot };
+                for (const { key } of DIMENSIONS) robot[key] = rackDimensions[key];
+                commit({ ...world, robot });
+              }}
+            >
+              Восстановить размеры под захват
+            </button>
           )}
+        <div className="robotics-form-grid">
+          {DIMENSIONS.map((dimension) => (
+            <RoboticsNumberField
+              key={dimension.key}
+              label={dimension.label}
+              value={world.robot[dimension.key] * 1000}
+              min={dimension.min * 1000}
+              max={dimension.max * 1000}
+              step={1}
+              unit="мм"
+              disabled={running || !!rackDimensions}
+              onCommit={(value) =>
+                commit({ ...world, robot: { ...world.robot, [dimension.key]: value / 1000 } })
+              }
+            />
+          ))}
         </div>
-      </div>
+      </section>
+      <section className="robotics-settings-group">
+        <h3>
+          Крепление{' '}
+          {project.circuit.components.some(
+            (c) =>
+              c.id === world.bindings.distanceSensorId && c.componentTypeId === 'ultrasonic-sensor',
+          )
+            ? 'PING)))'
+            : 'HC-SR04'}
+        </h3>
+        <div className="robotics-form-grid">
+          <RoboticsNumberField
+            label="Датчик: вперёд от центра"
+            value={world.robot.sensorForwardMeters * 1000}
+            min={-300}
+            max={300}
+            step={1}
+            unit="мм"
+            disabled={running}
+            onCommit={(value) =>
+              commit({ ...world, robot: { ...world.robot, sensorForwardMeters: value / 1000 } })
+            }
+          />
+          <RoboticsNumberField
+            label="Датчик: влево от центра"
+            value={world.robot.sensorLateralMeters * 1000}
+            min={-300}
+            max={300}
+            step={1}
+            unit="мм"
+            disabled={running}
+            onCommit={(value) =>
+              commit({ ...world, robot: { ...world.robot, sensorLateralMeters: value / 1000 } })
+            }
+          />
+          <RoboticsNumberField
+            label="Направление датчика"
+            value={(world.robot.sensorHeadingRadians * 180) / Math.PI}
+            min={-180}
+            max={180}
+            step={1}
+            unit="°"
+            disabled={running}
+            onCommit={(value) =>
+              commit({
+                ...world,
+                robot: { ...world.robot, sensorHeadingRadians: (value * Math.PI) / 180 },
+              })
+            }
+          />
+        </div>
+      </section>
+      <details className="robotics-settings-group">
+        <summary>Выводы учебных примеров</summary>
+        <p className="robotics-help">
+          D5 управляет левым мотором, D6 — правым. Чтобы отключить привод, подайте LOW на его вывод.
+        </p>
+        {preset !== 'fet' && (
+          <p className="robotics-help">
+            На L298N направление слева задают D4 и D7, справа — D8 и D12. Для реверса поменяйте HIGH
+            и LOW местами в соответствующей паре.
+          </p>
+        )}
+        <p className="robotics-help">
+          {preset === 'l298n-ping'
+            ? 'У PING))) сигнал и эхо идут через D13. В примере плата меняет режим вывода перед приёмом эха.'
+            : 'У HC-SR04 импульс идёт через D13 (Trig), эхо возвращается на D2 (Echo).'}
+        </p>
+      </details>
+      {studioAssembly?.selected !== 'round' && (
+        <a href={studioCadCredits} target="_blank" rel="noreferrer">
+          Источники 3D-модели TT
+        </a>
+      )}
     </>
   );
 }

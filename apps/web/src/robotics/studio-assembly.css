@@ -187,6 +187,59 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
+.studio-assembly-inspector .studio-assembly-cards button[data-unavailable] {
+  cursor: not-allowed;
+  color: #647084;
+  background: #f5f7fa;
+  border-color: #e1e6ee;
+}
+.studio-assembly-cards button[data-unavailable] .studio-assembly-card-preview {
+  filter: grayscale(1);
+  opacity: 0.46;
+}
+.studio-assembly-cards button[data-unavailable] .studio-assembly-current-preset {
+  color: #52657b;
+  background: #eef1f6;
+}
+.studio-arduino-bindings {
+  margin-block: 6px;
+  border: 1px solid #cde2e4;
+  border-radius: 7px;
+  font-size: 12px;
+  color: #145d63;
+}
+.studio-arduino-bindings > summary {
+  padding: 8px;
+  border-radius: inherit;
+  cursor: pointer;
+  font-weight: 600;
+  background: #eff8f8;
+}
+.studio-arduino-bindings .robotics-assembly-settings {
+  overflow: visible;
+  padding: 0 8px 10px;
+  border: 0;
+  color: #34435c;
+}
+.studio-arduino-bindings .robotics-select-field select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.studio-arduino-bindings .robotics-assembly-settings .robotics-button {
+  width: 100%;
+  gap: 6px;
+  margin-block: 8px;
+  white-space: normal;
+}
+.studio-arduino-bindings .robotics-number-field > span {
+  flex-wrap: wrap;
+  gap: 2px;
+}
+@media (pointer: coarse) {
+  .studio-arduino-bindings :is(summary, button, select, input) {
+    min-height: 40px;
+  }
+}
 .studio-assembly-library-switch {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -758,6 +811,22 @@
 
 .studio-assembly-tool-scroll > * {
   flex-shrink: 0;
+}
+
+/* Keep the four views together even when the tool groups wrap into a
+   horizontally scrolling row. */
+.studio-v29[data-studio='true'][data-section='robot']
+  .studio-assembly-tool-scroll
+  .studio-assembly-views
+  > button:nth-child(4) {
+  order: 0;
+}
+.studio-v29[data-studio='true'][data-section='robot']
+  .studio-assembly-tool-scroll
+  .studio-assembly-views
+  > button:is(:nth-child(5), :nth-child(6)) {
+  display: inline-flex;
+  order: 4;
 }
 
 .studio-assembly-tools .studio-assembly-dock-toggle {

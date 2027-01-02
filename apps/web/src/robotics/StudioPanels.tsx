@@ -1030,7 +1030,7 @@ function Connections({ title, rows }: { title: string; rows: string[][] }) {
         {rows.map(([name, value]) => (
           <div key={name}>
             <dt>{name}</dt>
-            <dd>{value}</dd>
+            <dd data-missing={value === '—'}>{value === '—' ? 'Нет подключения' : value}</dd>
           </div>
         ))}
       </dl>
@@ -1075,12 +1075,21 @@ export function StudioWiringInspector({
     );
   };
   const attached = (id: string) => component(id)?.name ?? '—';
-  const arm = model === 'arm-parallel' || model === 'arm-articulated';
+  const arm = model.startsWith('arm-');
   const ev3 = model === 'ev3';
+  const singleSignal = component(distanceSensorId)?.pinIds?.includes('signal');
   return (
     <div className="studio-wiring-inspector" id="studio-wiring-inspector">
       <header>
-        <h2>Схема робота</h2>
+        <h2>
+          {arm
+            ? 'Приводы манипулятора'
+            : ev3
+              ? 'Порты EV3'
+              : model === 'round'
+                ? 'Компактный · N20'
+                : 'Авторский · TT'}
+        </h2>
         <button
           type="button"
           aria-label="К конструкции робота"
@@ -1094,19 +1103,25 @@ export function StudioWiringInspector({
         <p>
           {arm
             ? 'Команды программы задают углы суставов. Основание закреплено.'
-            : ev3 || model === 'round'
-              ? 'Программа управляет приводами и считывает показания датчиков.'
-              : 'Готовая схема связывает команды программы с установленными модулями.'}
+            : ev3
+              ? 'Буквами отмечены моторы, цифрами — входы датчиков.'
+              : 'Схема собирается автоматически. Чтобы изменить провода или добавить компоненты, выберите Arduino.'}
         </p>
       </section>
       {(model === 'user' || model === 'round') && (
         <Connections
           title="Подключения Arduino"
           rows={[
-            ['Скорость колёс · PWM', pin(driver?.id, 'ENA', 'ENB')],
-            ['Направление слева', pin(driver?.id, 'IN1', 'IN2')],
-            ['Направление справа', pin(driver?.id, 'IN3', 'IN4')],
-            ['Дальномер', pin(distanceSensorId, 'trig', 'trigger', 'signal', 'echo')],
+            ['Скорость слева · ENA', pin(driver?.id, 'ENA')],
+            ['Направление · IN1, IN2', pin(driver?.id, 'IN1', 'IN2')],
+            ['Скорость справа · ENB', pin(driver?.id, 'ENB')],
+            ['Направление · IN3, IN4', pin(driver?.id, 'IN3', 'IN4')],
+            ...(singleSignal
+              ? [['Дальномер · SIG', pin(distanceSensorId, 'signal')]]
+              : [
+                  ['Импульс · TRIG', pin(distanceSensorId, 'trig', 'trigger')],
+                  ['Отклик · ECHO', pin(distanceSensorId, 'echo')],
+                ]),
           ]}
         />
       )}
@@ -1122,7 +1137,8 @@ export function StudioWiringInspector({
                   ['Захват', 'A'],
                   ['Левое колесо', 'B'],
                   ['Правое колесо', 'C'],
-                  ['Цвет', 'S3'],
+                  ...(studioAssembly?.ev3S2 === false ? [] : [['Цвет слева', 'S2']]),
+                  ['Цвет справа', 'S3'],
                   ['Дальномер', 'S4'],
                 ]
               : [
