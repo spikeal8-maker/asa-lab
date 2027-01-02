@@ -32,14 +32,17 @@ export function busy(reason: 'queue_full' | 'slot_timeout' | 'statement_timeout'
 // An offer lasts only until the synchronous grant below. No idle connection
 // or transaction is retained in the queue, including when a waiter expires.
 type Checkout = { client: pg.PoolClient; acquiredAt: number; transactions: number };
-export type GameSlot = { inbox?: Checkout };
+export type GameSlot = { inbox?: Checkout; tryJoin?: (key: string) => boolean };
 
 const NORMAL_BATCH = 4;
 const NORMAL_WINDOW_MS = 250;
 const MAX_BATCH = 12;
 const MAX_WINDOW_MS = 500;
+// A shared ranking calculation occupies one slot but excludes every
+// participating session until commit. Acquire all keys or none.
+type Sessions = string | readonly string[];
 type Waiter = {
-  session: string | undefined;
+  session: Sessions | undefined;
   background: boolean;
   inbox: boolean;
   grant: (slot: GameSlot) => void;
@@ -60,20 +63,24 @@ export class GameSlots {
     private readonly queueLimit = 32,
     private readonly waitMs = 1200,
   ) {}
-  private eligible(session: string | undefined, background: boolean) {
+  private eligible(session: Sessions | undefined, background: boolean) {
     return (
       this.active < this.max &&
       (!background || this.backgroundActive < Math.max(1, this.max - 1)) &&
-      (session === undefined || !this.sessions.has(session))
+      (session === undefined ||
+        (typeof session === 'string'
+          ? !this.sessions.has(session)
+          : session.every((key) => !this.sessions.has(key))))
     );
   }
-  private claim(session: string | undefined, background: boolean) {
+  private claim(session: Sessions | undefined, background: boolean) {
     this.active++;
     if (background) this.backgroundActive++;
-    if (session !== undefined) this.sessions.add(session);
+    if (typeof session === 'string') this.sessions.add(session);
+    else if (session) for (const key of session) this.sessions.add(key);
   }
   private async enter(
-    session: string | undefined,
+    session: Sessions | undefined,
     background: boolean,
     inbox: boolean,
   ): Promise<GameSlot> {
@@ -117,16 +124,39 @@ export class GameSlots {
   }
   async run<T>(
     operation: (slot: GameSlot) => Promise<T>,
-    session?: string,
+    session?: Sessions,
     background = false,
     inbox = false,
   ): Promise<T> {
     const slot = await this.enter(session, background, inbox);
+    // A standings reader may arrive during checkout or BEGIN. It may
+    // join only if its session can be claimed synchronously on this slot.
+    const extra: string[] = [];
+    if (Array.isArray(session)) {
+      slot.tryJoin = (key) => {
+        if (this.sessions.has(key)) return false;
+        // A foreground move queued on a saturated pool already has priority.
+        for (const waiter of this.waiting) {
+          if (
+            !waiter.background &&
+            (waiter.session === key ||
+              (Array.isArray(waiter.session) && waiter.session.includes(key)))
+          )
+            return false;
+        }
+        this.sessions.add(key);
+        extra.push(key);
+        return true;
+      };
+    }
     try {
       return await operation(slot);
     } finally {
+      delete slot.tryJoin;
+      for (const key of extra) this.sessions.delete(key);
       if (this.rotating === slot) this.rotating = undefined;
-      if (session !== undefined) this.sessions.delete(session);
+      if (typeof session === 'string') this.sessions.delete(session);
+      else if (session) for (const key of session) this.sessions.delete(key);
       this.active--;
       if (background) this.backgroundActive--;
       // Releasing one session can unblock both its waiting command and a

@@ -3,6 +3,7 @@ import type pg from 'pg';
 import { expect, it } from 'vitest';
 import { hashSessionToken } from '../../contexts/identity/dist/index.js';
 import { ChessNetworkService } from '../../contexts/games/application/chess-network';
+import { platformStandingsContract } from './standings-contract';
 import { PgChessNetworkRepository } from '../../contexts/games/infrastructure/pg-chess-network';
 import { seedTeacher } from '../portal/helpers';
 export interface NetworkSql {
@@ -126,6 +127,31 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     expect(board.leaders[1]).toMatchObject({ rank: 2, honors: ['checkers'] });
     expect(board.leaders[3]).toMatchObject({ rank: 4, honors: ['checkers-10'] });
     expect((await f.service.avatarHonors(b.source)).self.sort()).toEqual(['checkers', 'chess']);
+    // The same leader is visible to both, but the first pupil cannot
+    // see chess awards on another discipline's board.
+    await f.service.policy(
+      f.source,
+      f.classroomId,
+      { enabled: true, scope: 'platform', expectedVersion: 1 },
+      randomUUID(),
+    );
+    await f.admin.query(
+      "UPDATE games.bot_wins SET circles=ARRAY['classroom','platform'] WHERE player_id=ANY($1::uuid[])",
+      [players],
+    );
+    const readPlatform = (seat: typeof a) =>
+      f.service.champions(seat.source, 'checkers-bots', 'platform');
+    const [restricted, full] = await Promise.all([readPlatform(a), readPlatform(b)]);
+    expect(restricted).toEqual(await readPlatform(a));
+    expect(full).toEqual(await readPlatform(b));
+    expect(restricted.leaders[1]!.honors).toEqual(['checkers']);
+    expect(full.leaders[1]!.honors).toContain('chess');
+    await f.service.policy(
+      f.source,
+      f.classroomId,
+      { enabled: true, scope: 'classroom', expectedVersion: 2 },
+      randomUUID(),
+    );
     await set(4, 'checkers');
     expect((await f.service.avatarHonors(a.source)).self).toEqual(['chess']);
     expect((await f.service.avatarHonors(f.source, f.classroomId)).seats[a.id]).toEqual(['chess']);
@@ -814,6 +840,8 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     await expect(board()).rejects.toMatchObject({ code: 'POLICY_DENIED' });
   }, 30000);
   type MemoryPrompt = { token: string; number: string };
+  platformStandingsContract(fixture);
+
   it('issues 3 through 18 digits and binds each memory receipt to the exact admitted answer', async () => {
     const f = await fixture();
     const a = await f.seat('Memory A');

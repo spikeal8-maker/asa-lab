@@ -889,6 +889,11 @@ const upgradeArtifacts = [
     '0401_knowledge_community.sql',
     'f88d7a652e2c3bfd1ff88b1a51f3166c7a15e7801325afe7fee77057d653db81',
   ],
+  [
+    '0402',
+    '0402_games_platform_standings.sql',
+    '710a741f110420186834483b1ba7030bede127baa4e6b75865265ccf075e6ea8',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

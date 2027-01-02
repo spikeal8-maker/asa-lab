@@ -225,16 +225,24 @@ export class ChessNetworkService {
     classroom?: string,
   ) {
     if (classroom !== undefined) networkId(classroom);
-    return this.repository.perform(source, 'standings', async (tx) => {
-      this.consumeRead(tx.actorId);
-      const board = await tx.query<{ self: RawCard; leaders: RawCard[] }>(
-        scope === 'classroom'
-          ? 'SELECT games.class_board($1,$2,$3,$4) data'
-          : 'SELECT games.champions($1,$2,$3,$4) data',
-        scope === 'classroom' ? [game, size, days, classroom ?? null] : [game, scope, size, days],
-      );
-      return { ...board, self: publicCard(board.self), leaders: board.leaders.map(publicCard) };
-    });
+    type Board = { self: RawCard; leaders: RawCard[] };
+    const board =
+      scope === 'platform'
+        ? await this.repository.platformStandings<Board>(source, game, size, days, (actor) =>
+            this.consumeRead(actor),
+          )
+        : await this.repository.perform(source, 'standings', async (tx) => {
+            this.consumeRead(tx.actorId);
+            return tx.query<Board>(
+              scope === 'classroom'
+                ? 'SELECT games.class_board($1,$2,$3,$4) data'
+                : 'SELECT games.champions($1,$2,$3,$4) data',
+              scope === 'classroom'
+                ? [game, size, days, classroom ?? null]
+                : [game, scope, size, days],
+            );
+          });
+    return { ...board, self: publicCard(board.self), leaders: board.leaders.map(publicCard) };
   }
   async memory(source: ChessNetworkSource, scope: string, token?: string, answer?: string) {
     if (token !== undefined) networkId(token);
