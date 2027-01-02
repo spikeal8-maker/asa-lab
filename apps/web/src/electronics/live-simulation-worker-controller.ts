@@ -53,6 +53,11 @@ export interface ElectronicsSimulationWorkerExecutor {
     horizon: number,
   ): string | null;
   discardPreparedAdvance?(generationId: number, preparedRequestId: string): void;
+  reviseUnclaimedWindows?(
+    generationId: number,
+    event?: ElectronicsTimedInputEvent,
+    elapsed?: number,
+  ): void;
   cancelActiveGeneration(): void;
   dispose(): void;
 }
@@ -230,7 +235,12 @@ export class ElectronicsLiveSimulationWorkerController {
       // Preserve the timestamp of the gesture, not the later React commit.
       // Already confirmed history and earlier inputs are immutable.
       if (sample !== undefined && Number.isSafeInteger(sample) && sample > eventAtMicroseconds)
-        events = [{ ...events[0]!, atMicroseconds: this.gestureTime(sample, events[0]!.targetId) }];
+        events = [
+          {
+            ...events[0]!,
+            atMicroseconds: this.gestureTime(sample, events[0]!.targetId, events[0]!.payload),
+          },
+        ];
       events = this.pointerTiming.place(
         previousDocument,
         document,
@@ -261,7 +271,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.pump();
   }
 
-  private gestureTime(at: number, id: string) {
+  private gestureTime(at: number, id: string, position: unknown) {
     return (
       this.gestures?.place(
         at,
@@ -269,6 +279,7 @@ export class ElectronicsLiveSimulationWorkerController {
         this.committedHorizonMicroseconds,
         this.observation.observationWindowMicroseconds,
         this.lastInputEventAtMicroseconds + 1,
+        position,
       ) ?? at
     );
   }
@@ -308,7 +319,7 @@ export class ElectronicsLiveSimulationWorkerController {
         targetId: id,
         operation: 'wiperPosition',
         payload: position,
-        atMicroseconds: this.gestureTime(at, id),
+        atMicroseconds: this.gestureTime(at, id, position),
       },
       horizon,
     );
@@ -478,6 +489,14 @@ export class ElectronicsLiveSimulationWorkerController {
     }
     this.balancedWakeDeadline = null;
     this.refreshOnReceipt = null;
+    // While the granted pair is in flight, the worker can already apply
+    // the first queued sample to its unclaimed successor.
+    if (this.inFlight && generationId !== null && !this.pendingInputEvents.length)
+      this.executor.reviseUnclaimedWindows?.(
+        generationId,
+        events.length === 1 ? events[0] : undefined,
+        canonicalHorizonMicroseconds,
+      );
     this.pendingInputEvents.push(...events);
     const lastAt = events[events.length - 1]!.atMicroseconds;
     this.lastInputEventAtMicroseconds = Math.max(this.lastInputEventAtMicroseconds, lastAt);

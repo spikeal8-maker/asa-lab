@@ -2061,6 +2061,7 @@ describe('mounted workbench host demand clock', () => {
 
   it('retains pending normal-paced demand without rendering and publishes ready only on a shared frame', async () => {
     await mount();
+    const prepare = vi.spyOn(workbench.nativeOpticalPresentation, 'setPreparation');
     await act(async () => workbench.toggleSimulation());
     await frame();
     const before = renders;
@@ -2089,6 +2090,7 @@ describe('mounted workbench host demand clock', () => {
     expect(workbench.simulationTimeMs).toBe(25);
     expect(workbench.committedSimulationTimeMs).toBe(25);
     expect(host.textContent).toBe('25:2');
+    expect(prepare.mock.calls.some(([request]) => request?.assets.size === 0)).toBe(false);
     await tick(10);
     expect(worker().update.mock.calls.at(-1)![1]).toBe(110_000);
     expect(api.saveDraft).not.toHaveBeenCalled();

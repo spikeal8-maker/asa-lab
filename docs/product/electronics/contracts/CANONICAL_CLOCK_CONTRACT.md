@@ -324,10 +324,14 @@ For normal-speed pointer input, two successive movements of one potentiometer
 can arrive during the same outstanding calculation, while the presentation
 clock stays still. When the direction reverses, the editor uses the elapsed
 input arrival time to place the return after the turning point. This applies
-only to unsent samples. The gap is capped at half one observation window and
-the spacing adjustment cannot extend beyond the pending window. The ordered
-trace remains authoritative. Replay, explicit pacing and simultaneous edits
-retain their original ordering. A pause or clock reanchor clears the interval.
+only to unsent samples. The pointer fallback bounds the spacing adjustment
+by the pending window. For a live display scan, the initial lead is bounded
+by the current pair. Each subsequent interval on the same control retains
+up to half an observation window of actual separation. At a physical stop,
+up to one elapsed pair can be preserved so that a full scan can complete.
+The spacing adjustment never exceeds the sampled interval. Equal-time samples retain their order.
+Replay, explicit pacing and simultaneous edits retain their original ordering.
+A pause or clock reanchor clears the interval.
 
 During a continuous potentiometer drag, a contiguous seven-segment observation
 may be published at its committed time if every queued input is a later wiper
@@ -336,6 +340,21 @@ the controller can refresh the editor's demand at dispatch, within the existing
 50 ms presentation limit and 25 ms input observation bound. It must preserve
 the event timestamps and order, recheck the generation after sampling the host,
 and never use the host reading as proof of completed simulation time.
+
+The first queued wiper sample may replace an unclaimed pair of elapsed
+observations while the previous reply is in transit. A claim requires the
+same generation, immutable document and checkpoint, both time boundaries,
+and exactly the same single input after retiming at that checkpoint. On any
+mismatch the ordinary request carries the full queue. Already claimed work
+is never revoked by a new input. Once all granted private pairs have been claimed,
+the final checkpoint can serve one new wiper request only if the incoming
+host time already covers that entire pair. No poll extends the grant.
+
+A display scan with one Arduino and no discrete LEDs can offer its measured
+vector between refreshes after a post-frame task verifies the prior mounted
+vector. The proposal still needs joint layout of the board and every digit.
+Acceptance reserves the next real refresh. Failed or stale proposals leave
+the cursor unchanged. Mixed LED and display frames stay on the common path.
 
 For other pending inputs, up to five completed display windows can accompany
 the next contiguous ready observation in the same generation.

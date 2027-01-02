@@ -2525,6 +2525,7 @@ describe('Electronics canonical Worker controller', () => {
     'gesture',
     'equal-time',
     'backlog',
+    'turns',
     'manual',
   ] as const)(
     'grants at most two elapsed intervals and rechecks the second before acceptance (%s)',
@@ -2568,6 +2569,26 @@ describe('Electronics canonical Worker controller', () => {
       controller.update(start, host);
       executor.advances[1]!.deferred.resolve(step(host));
       await flush();
+      if (mode === 'turns') {
+        // A busy worker holds the same pair across several direction changes.
+        // Each sampled interval must survive, even after the initial lead is exhausted.
+        host = 1_000_000;
+        controller.update(start, host);
+        const samples = [0, 0.819, 1, 0.309, 0.053, 0];
+        const times = [700_000, 780_000, 800_000, 900_000, 904_000, 950_000];
+        samples.forEach((value, i) =>
+          controller.sampleWiper(start, 'pot', value, times[i]!, i + 1),
+        );
+        executor.advances[2]!.deferred.resolve({ ...step(26000), following: step(51000) });
+        await flush();
+        const sent = executor.advances[3]!.inputEvents;
+        expect(sent.map((e) => e.payload)).toEqual(samples);
+        expect(sent.map((e) => e.atMicroseconds)).toEqual([
+          51_001, 101_001, 113_501, 163_501, 167_501, 180_001,
+        ]);
+        controller.stop();
+        return;
+      }
       host = mode === 'backlog' ? 1_000_000 : 51_000;
       if (mode === 'backlog') {
         controller.sampleWiper(start, 'pot', 1, 995000, 1);

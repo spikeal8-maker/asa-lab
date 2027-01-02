@@ -53,6 +53,8 @@ export interface SimulationPrepareRequest extends Omit<
 export interface SimulationDiscardPreparation extends SimulationWorkerRequestBase {
   readonly kind: 'discard-preparation';
   readonly preparedRequestId: string;
+  /** Re-evaluate only this private pair under requestId with a queued wiper sample. */
+  readonly replacementInput?: ElectronicsTimedInputEvent;
 }
 
 export interface SimulationCancelRequest extends SimulationWorkerRequestBase {

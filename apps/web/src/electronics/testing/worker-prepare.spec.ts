@@ -373,6 +373,119 @@ it('streams only elapsed pairs and revokes them on a changed input, state or gen
     );
     expect(elapsedPairs(sent.at(-1) as SimulationAdvanceRequest)).toBe(2);
     expect(pause.following?.committedHorizonMicroseconds).toBe(175_000);
+
+    // Revoke while an explicit pair is still in flight, then admit a
+    // different value. Neither a stale generation nor a second input
+    // can cancel the claimed window or wait on its private suffix.
+    const real = client.advance(
+      gen,
+      display,
+      structuredClone(pause.following!.state),
+      200_000,
+      [],
+      undefined,
+      325_000,
+      225_000,
+    );
+    const root = sent.at(-1)!.requestId;
+    const count = sent.length;
+    client.reviseUnclaimedWindows(gen - 1);
+    expect(sent).toHaveLength(count);
+    client.reviseUnclaimedWindows(gen);
+    client.reviseUnclaimedWindows(gen);
+    expect(sent).toHaveLength(count + 1);
+    expect(sent.at(-1)).toMatchObject({
+      kind: 'discard-preparation',
+      preparedRequestId: root + '/next',
+    });
+    const accepted = await real;
+    expect(accepted.following?.committedHorizonMicroseconds).toBe(225_000);
+    expect(replies.find((reply) => reply.requestId === root)).not.toHaveProperty('nextWindow');
+    const highAgain = await turn(accepted.following!.state, 250_000, 1);
+    expect(replies.some((reply) => reply.requestId.startsWith(root + '/next'))).toBe(false);
+
+    for (const timing of ['early', 'buffered', 'changed', 'second', 'more', 'tail', 'future']) {
+      const pair = client.advance(
+        gen,
+        display,
+        structuredClone(highAgain),
+        300_000,
+        [],
+        undefined,
+        425_000,
+        325_000,
+      );
+      const parent = sent.at(-1)!.requestId;
+      if (timing === 'buffered')
+        await vi.waitFor(() =>
+          expect(replies.some((r) => r.requestId === parent + '/next/next')).toBe(true),
+        );
+      const input = {
+        targetId: 'pot',
+        operation: 'wiperPosition',
+        payload: 0,
+        atMicroseconds: 300_001,
+      };
+      const tail = timing === 'tail' || timing === 'future';
+      const second = timing === 'second' || tail;
+      const boundary = tail ? 425_000 : second ? 375_000 : 325_000;
+      let prior = second
+        ? client.advance(
+            gen,
+            display,
+            (await pair).following!.state,
+            350_000,
+            [],
+            undefined,
+            undefined,
+            375_000,
+          )
+        : pair;
+      if (tail)
+        prior = client.advance(
+          gen,
+          display,
+          (await prior).following!.state,
+          400_000,
+          [],
+          undefined,
+          undefined,
+          boundary,
+        );
+      client.reviseUnclaimedWindows(gen, input, timing === 'future' ? 474_999 : 475_000);
+      const beforeClaim = sent.length;
+      const previous = await prior;
+      const state = previous.following!.state;
+      const value = timing === 'changed' ? 0.4 : 0;
+      const events = [{ ...input, payload: value, atMicroseconds: boundary + 1 }];
+      if (timing === 'more')
+        events.push({ ...input, payload: 0.6, atMicroseconds: boundary + 6_000 });
+      const result = await client.advance(
+        gen,
+        display,
+        state,
+        boundary + 25_000,
+        events,
+        undefined,
+        undefined,
+        boundary + 50_000,
+      );
+      expect(sent.length - beforeClaim).toBe(
+        timing === 'changed' || timing === 'more' || timing === 'future' ? 1 : 0,
+      );
+      const reference = await client.advance(
+        gen,
+        display,
+        structuredClone(state),
+        boundary + 25_000,
+        events,
+        undefined,
+        undefined,
+        boundary + 50_000,
+      );
+      expect(result).toStrictEqual(reference);
+      expect(result.following?.committedHorizonMicroseconds).toBe(boundary + 50_000);
+    }
   } finally {
     client.dispose();
     vi.unstubAllGlobals();

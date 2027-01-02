@@ -239,6 +239,11 @@ export class NativeOpticalPresentation {
       observation === committed &&
       expected.ledAssets.size === committed.ledAssets.size &&
       sameOpticalFrame(expected.frame, committed.frame) &&
+      (!committed.frame.sevenSegmentBrightness?.size ||
+        [
+          ...committed.frame.sevenSegmentBrightness.keys(),
+          ...committed.frame.arduinoLStates.keys(),
+        ].every((id) => this.layouts.get(id) === this.snapshot)) &&
       [...expected.ledAssets].every(
         ([id, lease]) =>
           committed.ledAssets.get(id) === lease && lease.isCurrent() && lease.isActive(),
@@ -310,9 +315,11 @@ export class NativeOpticalPresentation {
     if (this.hasRenderWitness()) return;
     const previous = this.snapshot.committed;
     if (
-      !previous?.ledAssets.size ||
+      !previous ||
       previous.frame.arduinoLStates.size !== 1 ||
-      previous.frame.sevenSegmentBrightness?.size ||
+      // Only a pure display scan or a discrete LED vector has a separate
+      // between-refresh path. A mixed circuit must wait for joint RAF.
+      Boolean(previous.ledAssets.size) === Boolean(previous.frame.sevenSegmentBrightness?.size) ||
       window.document.visibilityState !== 'visible'
     )
       return;

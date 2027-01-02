@@ -428,6 +428,46 @@ describe('mounted vector render witness', () => {
     expect(port.hasMountedDarkOrigin()).toBe(false);
   });
 
+  it('requires the Arduino and every mounted digit before replacing a witnessed scan', () => {
+    vi.useFakeTimers();
+    try {
+      const port = new NativeOpticalPresentation();
+      const original = observation();
+      const digits = ['d1', 'd2', 'd3', 'd4'];
+      const value = {
+        ...original,
+        ledAssets: new Map(),
+        frame: {
+          ...original.frame,
+          brightness: new Map(),
+          sevenSegmentBrightness: new Map(
+            digits.map((id) => [id, { a: 70, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, dp: 0 }]),
+          ),
+        },
+      };
+      const ack = vi.fn();
+      port.setBarrier(ack);
+      port.propose(value, null);
+      const proposal = port.getSnapshot();
+      for (const id of ['uno', ...digits.slice(0, 3)]) port.rendered(id, proposal);
+      port.afterLayout(proposal);
+      expect(ack).not.toHaveBeenCalled();
+      port.rendered('d4', proposal);
+      port.afterLayout(proposal);
+      expect(ack).toHaveBeenCalledExactlyOnceWith(proposal);
+      port.commit(value);
+      const mounted = port.getSnapshot();
+      const [remove] = ['uno', ...digits].map((id) => port.rendered(id, mounted));
+      port.witnessAfterAnimationFrame();
+      expect(port.hasRenderWitness()).toBe(false);
+      vi.advanceTimersByTime(0);
+      expect(port.hasRenderWitness()).toBe(true);
+      remove!();
+      expect(port.hasRenderWitness()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('requires a post-RAF task and the same active mounted vector', () => {
     vi.useFakeTimers();
     try {
