@@ -1487,7 +1487,7 @@ function* iterateArduinoCircuitClock(
     !usesPwm &&
     !trackSquareWave &&
     originalOwnedProducers()
-      ? sleepingDriveProbe
+      ? sleepingDriveProbe.accepts
       : undefined;
   // Keep the validated instruction cursor only inside this private batch.
   // Serial, servo edges and program changes replace its state or source.
@@ -1999,9 +1999,30 @@ function* iterateArduinoCircuitClock(
       time === inputs[nextInputIndex]?.atMicroseconds
     )
       driveAdvance = undefined;
+    const sleeping =
+      sleepingDriveProbe &&
+      physicsDue &&
+      !failureDue &&
+      !sensorOutputChanged &&
+      !pwmDue &&
+      time < targetMicroseconds &&
+      time < (inputs[nextInputIndex]?.atMicroseconds ?? Number.POSITIVE_INFINITY) &&
+      currentRuntime &&
+      !pendingProgramLoads.size &&
+      !currentRuntime.pulseWait &&
+      !currentRuntime.interrupts &&
+      !currentRuntime.ultrasonicAdapter &&
+      Math.round(currentRuntime.resumeAtMs * 1000) > time &&
+      nextToneTime() > time &&
+      arduinoServoNextDueMicroseconds(currentRuntime.servo) > time;
+    // The public observation still runs the full solver at the requested horizon.
     let driveSample =
-      driveAdvance && physicalState && time < targetMicroseconds
-        ? driveAdvance.advance(physicalState, time / 1000)
+      driveAdvance && physicalState
+        ? driveAdvance.advance(
+            physicalState,
+            time / 1000,
+            sleeping ? sleepingDriveProbe.stableSignals : undefined,
+          )
         : undefined;
     let heldPoint: ReturnType<typeof passiveSample>;
     let toneSample: Pick<SolveResult, 'components'> | undefined;
@@ -2010,6 +2031,12 @@ function* iterateArduinoCircuitClock(
     } else if (driveSample) {
       physicalState = driveSample.state;
       cachedFrame = undefined;
+      if (driveSample.sleeping) {
+        if (observeSensors(driveSample, time)) driveAdvance = undefined;
+        reachedMicroseconds = time;
+        clockEvents++;
+        continue;
+      }
     } else if (hasPhysics && !winding) {
       heldPoint = passiveSample(time);
       if (heldPoint) {
@@ -2045,23 +2072,7 @@ function* iterateArduinoCircuitClock(
         }
         // A sleeping CPU cannot consume ADC, pulse or interrupt inputs on
         // this tick. Still observe all peripherals at their normal timestamp.
-        if (
-          sleepingDriveProbe &&
-          physicsDue &&
-          !failureDue &&
-          !sensorOutputChanged &&
-          !pwmDue &&
-          time < targetMicroseconds &&
-          time < (inputs[nextInputIndex]?.atMicroseconds ?? Number.POSITIVE_INFINITY) &&
-          currentRuntime &&
-          !pendingProgramLoads.size &&
-          !currentRuntime.pulseWait &&
-          !currentRuntime.interrupts &&
-          !currentRuntime.ultrasonicAdapter &&
-          Math.round(currentRuntime.resumeAtMs * 1000) > time &&
-          nextToneTime() > time &&
-          sleepingDriveProbe(advanced)
-        ) {
+        if (sleeping && sleepingDriveProbe.accepts(advanced)) {
           if (observeSensors(advanced, time)) driveAdvance = undefined;
           cachedFrame = undefined;
           reachedMicroseconds = time;
