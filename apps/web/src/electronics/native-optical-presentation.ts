@@ -239,6 +239,11 @@ export class NativeOpticalPresentation {
       observation === committed &&
       expected.ledAssets.size === committed.ledAssets.size &&
       sameOpticalFrame(expected.frame, committed.frame) &&
+      (!committed.frame.sevenSegmentBrightness?.size ||
+        [
+          ...committed.frame.sevenSegmentBrightness.keys(),
+          ...committed.frame.arduinoLStates.keys(),
+        ].every((id) => this.layouts.get(id) === this.snapshot)) &&
       [...expected.ledAssets].every(
         ([id, lease]) =>
           committed.ledAssets.get(id) === lease && lease.isCurrent() && lease.isActive(),
@@ -310,9 +315,11 @@ export class NativeOpticalPresentation {
     if (this.hasRenderWitness()) return;
     const previous = this.snapshot.committed;
     if (
-      !previous?.ledAssets.size ||
+      !previous ||
       previous.frame.arduinoLStates.size !== 1 ||
-      previous.frame.sevenSegmentBrightness?.size ||
+      // Only a pure display scan or a discrete LED vector has a separate
+      // between-refresh path. A mixed circuit must wait for joint RAF.
+      Boolean(previous.ledAssets.size) === Boolean(previous.frame.sevenSegmentBrightness?.size) ||
       window.document.visibilityState !== 'visible'
     )
       return;
@@ -374,8 +381,53 @@ export class NativeOpticalPresentation {
     if (previous.committed !== next.committed && this.snapshot.committed === next.committed)
       for (const listener of [...this.committedListeners]) listener();
   }
-  propose(observation: NativeOpticalObservation, rollback: NativeOpticalSnapshot['rollback']) {
-    this.update({ observation, rollback });
+  propose(
+    observation: NativeOpticalObservation,
+    rollback: NativeOpticalSnapshot['rollback'],
+    assets?: ReadonlyMap<string, string>,
+  ) {
+    const { token } = observation.frame;
+    const { preparation } = this.snapshot;
+    this.update({
+      observation,
+      rollback,
+      preparation: assets?.size && preparation?.token !== token ? { token, assets } : preparation,
+    });
+  }
+  /** Skip a separate preparation render only for a complete resident vector. */
+  withResidentAssets(candidate: PendingOpticalObservation, publish: () => void): boolean {
+    const { committed, observation, rollback } = this.snapshot;
+    const { assets, frame, readiness } = candidate;
+    // A normal RAF may keep its preparation through a later load or a
+    // suspended layout. Only a synchronous elapsed offer can borrow slots.
+    if (
+      !candidate.canAcknowledge ||
+      !committed ||
+      committed !== observation ||
+      rollback ||
+      !assets.size ||
+      assets.size !== committed.ledAssets.size ||
+      readiness.size
+    )
+      return false;
+    const finish: (() => void)[] = [];
+    let complete = false;
+    try {
+      for (const [id, asset] of assets) {
+        const owner = committed.ledAssets.get(id);
+        if (!owner || owner.componentId !== id || owner.status !== 'ready') return false;
+        const held = owner.reserve?.({ token: frame.token, asset });
+        if (!held) return false;
+        finish.push(held.finish);
+        readiness.set(id, held.lease);
+      }
+      complete = true;
+      publish();
+      return true;
+    } finally {
+      for (const release of finish) release();
+      if (!complete) readiness.clear();
+    }
   }
   setObservation(observation: NativeOpticalObservation | null, proposed = false) {
     if (!observation) this.clearRenderWitness();

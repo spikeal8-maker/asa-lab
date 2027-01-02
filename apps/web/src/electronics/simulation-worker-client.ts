@@ -10,6 +10,7 @@ import {
   completeClockObservation,
   liveDocumentSender,
   elapsedPairs,
+  revisableEnd,
   nextWindowId,
   type ElectronicsSimulationWorkerRequest,
   type SimulationPrepareRequest,
@@ -64,6 +65,8 @@ export class ElectronicsSimulationWorkerClient {
         document: SchematicDocument;
         generationId: number;
         pending: Map<string, ElectronicsSimulationWorkerResponse | null>;
+        tail: { id: string; through: number };
+        revision?: { id: string; source: string; input: ElectronicsTimedInputEvent };
         next?: { id: string; state: ElectronicsTimedState; scan: boolean; from: number };
       }
     | undefined;
@@ -172,6 +175,40 @@ export class ElectronicsSimulationWorkerClient {
     }
   }
 
+  reviseUnclaimedWindows(
+    generationId: number,
+    event?: ElectronicsTimedInputEvent,
+    elapsed = 0,
+  ): void {
+    const stream = this.stream;
+    if (!stream || stream.generationId !== generationId || stream.revision) return;
+    // Claims remove their own slot before waiting for a reply.
+    const queued = stream.pending.keys().next().value;
+    if (!this.worker?.postPreparation) return;
+    if (event?.operation !== 'wiperPosition' || typeof event.payload !== 'number') {
+      this.stream = undefined;
+      if (queued) this.discardPreparedAdvance(generationId, queued);
+      return;
+    }
+    // A turn can reach the last claimed pair before its reply reaches
+    // the UI. Only new host time can fund work beyond the original grant.
+    if (!queued && (!Number.isSafeInteger(elapsed) || elapsed < stream.tail.through)) return;
+    const id = queued ?? stream.tail.id;
+    try {
+      const base = this.requestBase(generationId);
+      stream.revision = { id: base.requestId, source: id, input: { ...event } };
+      stream.pending.set(base.requestId, null);
+      this.worker.postPreparation({
+        ...base,
+        kind: 'discard-preparation',
+        preparedRequestId: id,
+        replacementInput: event,
+      });
+    } catch {
+      this.stream = undefined;
+    }
+  }
+
   discardPreparedAdvance(generationId: number, preparedRequestId: string): void {
     if (!this.worker?.postPreparation || !this.isCurrent(generationId)) return;
     try {
@@ -199,17 +236,30 @@ export class ElectronicsSimulationWorkerClient {
       const base = this.requestBase(generationId);
       const stream = this.stream;
       const next = stream?.next;
+      const revision = stream?.revision;
+      const event = inputEvents[0];
+      // The controller may have retimed the queued sample, or admitted
+      // additional input. A revision may never stand in for either case.
+      const matching =
+        revision &&
+        event &&
+        inputEvents.length === 1 &&
+        next &&
+        event.operation === revision.input.operation &&
+        event.targetId === revision.input.targetId &&
+        Object.is(event.payload, revision.input.payload) &&
+        event.atMicroseconds === Math.max(revision.input.atMicroseconds, next.from + 1);
       const claim =
         stream &&
         next &&
         stream.generationId === generationId &&
         next.state === state &&
         stream.document === document &&
-        !inputEvents.length &&
+        (revision ? matching : !inputEvents.length) &&
         preparedRequestId === undefined &&
         requestedHorizonMicroseconds === next.from + 25_000 &&
         clockThroughMicroseconds === next.from + 50_000
-          ? next.id
+          ? (revision?.id ?? next.id)
           : undefined;
       // A new wiper sample invalidates a prepared scan. Keep the granted
       // pair intact but bound the unclaimed work during a drag to one pair.
@@ -242,14 +292,20 @@ export class ElectronicsSimulationWorkerClient {
       if (!claim) {
         this.stream = undefined;
         let left = elapsedPairs(request);
-        if (left) {
+        const end = this.streamEnabled ? revisableEnd(request, left) : undefined;
+        if (end !== undefined) {
           const pending = new Map<string, ElectronicsSimulationWorkerResponse | null>();
           let id = request.requestId;
           while (left-- > 0) {
             id = nextWindowId(id);
             pending.set(id, null);
           }
-          this.stream = { document, generationId, pending };
+          this.stream = {
+            document,
+            generationId,
+            pending,
+            tail: { id: nextWindowId(id), through: end + 50_000 },
+          };
         }
       }
       const active = this.stream;
@@ -257,6 +313,7 @@ export class ElectronicsSimulationWorkerClient {
       if (claim && active) {
         delete active.next;
         active.pending.delete(claim);
+        if (revision) this.stream = undefined;
       }
       return this.send(request, claim !== undefined, buffered).then((response) => {
         if (response.kind !== 'advance') {
@@ -310,7 +367,11 @@ export class ElectronicsSimulationWorkerClient {
         }
         if (active && this.stream === active) {
           const id = nextWindowId(request.requestId);
-          if (response.nextWindow && response.advance.following && active.pending.has(id)) {
+          if (
+            response.advance.following &&
+            ((response.nextWindow && active.pending.has(id)) ||
+              (active.tail.id === id && active.revision?.source === id))
+          ) {
             // A checkpoint consists of two readonly records with scalar fields.
             // Its identity is a valid key only while both stay immutable.
             Object.freeze(response.advance.following.state.continuation);

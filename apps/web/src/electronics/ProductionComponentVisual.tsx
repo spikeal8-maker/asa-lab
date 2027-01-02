@@ -70,6 +70,11 @@ export interface LedAssetReadiness extends LedAssetPreparation {
   readonly status: 'ready' | 'error' | 'invalidated';
   /** Hidden resources on this owner can skip warmup, never a timed frame lease. */
   readonly isResident?: ((asset: string) => boolean) | undefined;
+  /** Valid only through the synchronous proposal, unless adopted by layout. */
+  readonly reserve?: (request: LedAssetPreparation) => {
+    lease: LedAssetReadiness;
+    finish: () => void;
+  } | null;
   readonly isCurrent: () => boolean;
   readonly isActive: () => boolean;
 }
@@ -878,6 +883,52 @@ function OwnerPreparedLedImage({
     },
     [offAsset, offReady],
   );
+  // A mounted owner can issue a fresh lease without a preparation render.
+  // Never reuse a previous token or keep a provisional request past layout.
+  const issue = useCallback(
+    function issue(
+      request: LedAssetPreparation,
+      binding: MountedLedAssetBinding,
+      pending?: { owner: typeof current.current | null },
+    ): LedAssetReadiness | null {
+      const bound = binding.lease(
+        request,
+        componentId,
+        () =>
+          issued.current.get(request.token) === lease &&
+          (requestIsCurrent(request, componentId, binding) ||
+            (pending?.owner === current.current && offReady())),
+        isResident,
+      );
+      if (!bound) return null;
+      const lease: LedAssetReadiness = {
+        ...bound,
+        reserve(next) {
+          const owner = current.current;
+          if (owner.committed !== lease || issued.current.has(next.token) || !lease.isCurrent())
+            return null;
+          const slot = [...bindings.current.values()].find((b) => b.state()?.asset === next.asset);
+          if (!slot) return null;
+          const reservation: { owner: typeof current.current | null } = { owner };
+          const fresh = issue(next, slot, reservation);
+          if (!fresh) return null;
+          return {
+            lease: fresh,
+            finish() {
+              reservation.owner = null;
+              if (issued.current.get(next.token) === fresh && !fresh.isCurrent())
+                issued.current.delete(next.token);
+            },
+          };
+        },
+      };
+      issued.current.set(request.token, lease);
+      if (lease.isCurrent()) return lease;
+      issued.current.delete(request.token);
+      return null;
+    },
+    [componentId, isResident, offReady, requestIsCurrent],
+  );
   const currentLeaseSlot = (lease: LedAssetReadiness | undefined): number | undefined => {
     const issuedLease = lease ? issued.current.get(lease.token) : undefined;
     if (
@@ -1009,21 +1060,8 @@ function OwnerPreparedLedImage({
           previous.isCurrent()
         )
           return;
-        const ownerBinding = binding;
-        const lease: LedAssetReadiness | null = ownerBinding.lease(
-          request,
-          live.componentId,
-          () =>
-            issued.current.get(request.token) === lease &&
-            requestIsCurrent(request, componentId, ownerBinding),
-          isResident,
-        );
+        const lease = issue(request, binding);
         if (!lease) return;
-        issued.current.set(request.token, lease);
-        if (!lease.isCurrent()) {
-          issued.current.delete(request.token);
-          return;
-        }
         reportedErrors.current.delete(request.token);
         live.onReadiness(lease);
       } finally {
@@ -1051,12 +1089,10 @@ function OwnerPreparedLedImage({
     asset,
     committed,
     componentId,
-    isResident,
-    offAsset,
+    issue,
     offReady,
     onReadiness,
     prepared,
-    requestIsCurrent,
     rollback,
     rollbackSlot,
     running,

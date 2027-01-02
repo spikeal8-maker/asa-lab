@@ -834,18 +834,7 @@ function useWorkbenchCore(
           const candidate = createPendingOpticalObservation(initial, latestResult, assets);
           pending = candidate;
           nativePreparation = null;
-          flushSync(() => {
-            if (
-              currentSession() &&
-              session?.active &&
-              runtimeDocumentRef.current === document &&
-              nativePreparationSource === nativePreparationSourceRef.current &&
-              pending === candidate &&
-              ledPresentation.preparedFrame === initial
-            )
-              setLedAssetPreparation({ token: initial.token, assets });
-          });
-          publishReady(candidate);
+          prepareNativeFrame(candidate, () => runtimeDocumentRef.current === document);
           return;
         }
         const frame = ledPresentation.nextNativeAssetFrameAt(
@@ -898,7 +887,7 @@ function useWorkbenchCore(
         },
       };
       // Keep exactly the prior complete native vector alive until parent ACK.
-      nativeOpticalPresentation.propose(next, displayed?.ledAssets ?? null);
+      nativeOpticalPresentation.propose(next, displayed?.ledAssets ?? null, candidate.assets);
     };
     const publishReady = (candidate: PendingOpticalObservation, ownsFrame?: () => boolean) => {
       const current = () =>
@@ -925,16 +914,20 @@ function useWorkbenchCore(
       ownsFrame?: () => boolean,
     ) => {
       const { frame, assets } = candidate;
-      flushSync(() => {
-        if (
-          currentSession() &&
-          session?.active &&
-          pending === candidate &&
-          ledPresentation.preparedFrame === frame &&
-          (!ownsFrame || ownsFrame())
-        )
-          setLedAssetPreparation({ token: frame.token, assets });
-      });
+      // Scans and motor frames have no LED images to mount. Their joint
+      // layout still has to acknowledge the proposal in publishReady.
+      if (assets.size || nativeOpticalPresentation.getSnapshot().preparation)
+        flushSync(() => {
+          if (
+            currentSession() &&
+            session?.active &&
+            pending === candidate &&
+            ledPresentation.preparedFrame === frame &&
+            nativePreparationSource === nativePreparationSourceRef.current &&
+            (!ownsFrame || ownsFrame())
+          )
+            setLedAssetPreparation(assets.size ? { token: frame.token, assets } : null);
+        });
       publishReady(candidate, ownsFrame);
     };
     const publishElapsedFrame = (retry = true) => {
@@ -983,7 +976,9 @@ function useWorkbenchCore(
       pending = candidate;
       nativePreparation = null;
       try {
-        prepareNativeFrame(candidate, ownsFrame);
+        const publishNow = () => publishReady(candidate, ownsFrame);
+        if (!nativeOpticalPresentation.withResidentAssets(candidate, publishNow))
+          prepareNativeFrame(candidate, ownsFrame);
       } finally {
         if (pending === candidate) {
           pending = null;
@@ -1080,7 +1075,7 @@ function useWorkbenchCore(
         pending = candidate;
         nativePreparation = null;
         if (assets.size === 0) {
-          setLedAssetPreparation({ token: frame.token, assets });
+          if (nativeOpticalPresentation.getSnapshot().preparation) setLedAssetPreparation(null);
           publish(candidate);
           return;
         }

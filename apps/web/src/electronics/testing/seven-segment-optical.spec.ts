@@ -46,7 +46,7 @@ function create(input = result, history = observation) {
   p.acknowledgeFrame(initial!, 0);
   return p;
 }
-beforeAll(() => {
+function scanFixture(withBoard = false) {
   const saved = JSON.parse(
     gunzipSync(
       readFileSync(
@@ -62,7 +62,7 @@ beforeAll(() => {
   const session = createElectronicsAdvanceSession(
     parsed.document,
     { requestedHorizonMicroseconds: 30000 },
-    { observeSevenSegmentTemporal: true },
+    { observeSevenSegmentTemporal: true, observeLedTemporal: withBoard },
   );
   try {
     let value;
@@ -70,11 +70,16 @@ beforeAll(() => {
       value = session.step();
     } while (!value);
     if (value.executionStatus !== 'ready') throw new Error(JSON.stringify(value.diagnostics));
-    result = { ...value.observation, status: 'solved' } as unknown as SolveResult;
-    observation = value.observation.ledTemporal!;
+    return {
+      result: { ...value.observation, status: 'solved' } as unknown as SolveResult,
+      observation: value.observation.ledTemporal!,
+    };
   } finally {
     session.dispose();
   }
+}
+beforeAll(() => {
+  ({ result, observation } = scanFixture());
 });
 
 describe('raw display optical admission and joint native cursor', () => {
@@ -85,6 +90,21 @@ describe('raw display optical admission and joint native cursor', () => {
     expect(p.prepareFrame(30000)?.sevenSegmentBrightness?.size).toBe(4);
   });
 
+  it('offers the same complete scan between refreshes and reserves only one real refresh', () => {
+    const { result, observation } = scanFixture(true);
+    const p = create(result, observation);
+    const expected = create(result, observation).prepareFrame(30000)!;
+    const early = p.prepareElapsedFrame(30000);
+    expect(early?.sevenSegmentBrightness).toEqual(expected.sevenSegmentBrightness);
+    expect(p.presentedMicroseconds).toBe(0);
+    p.cancelElapsedFrame(early!);
+    expect(p.acknowledgeFrame(early!, 30000)).toBe(false);
+    const retry = p.prepareElapsedFrame(30000)!;
+    expect(p.acknowledgeFrame(retry, 30000)).toBe(true);
+    expect(p.presentedMicroseconds).toBe(30000);
+    expect(p.prepareFrame(31000)).toBeNull();
+    expect(p.prepareFrame(32000)?.sevenSegmentBrightness).toEqual(expected.sevenSegmentBrightness);
+  });
   it('projects all four physical glyphs at measured duty without altering electrical results', () => {
     const bytes = JSON.stringify(result);
     const p = create();
