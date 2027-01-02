@@ -3217,9 +3217,26 @@ describe('mounted workbench LED temporal display', () => {
     await requestedHorizon(1_000);
     expect(port.hasRenderWitness()).toBe(false);
     const before = frameSequence;
+    const baseline = port.getSnapshot().committed!;
+    const preparations: string[] = [];
+    const unsubscribe = port.subscribe(() => {
+      const { observation, preparation } = port.getSnapshot();
+      if (preparation && observation === baseline && preparation.token !== baseline.frame.token)
+        preparations.push(preparation.token);
+    });
     await receive(high);
+    unsubscribe();
+    expect(preparations).toEqual([]);
     expect(frameSequence).toBe(before);
     assertCommitted(80, 'lit');
+    const active = port.getSnapshot().committed!;
+    expect(active.ledAssets.size).toBeGreaterThan(0);
+    for (const [id, lease] of active.ledAssets) {
+      expect(lease.token).toBe(active.frame.token);
+      expect(lease.token).not.toBe(baseline.ledAssets.get(id)?.token);
+      expect(baseline.ledAssets.get(id)?.isCurrent()).toBe(false);
+      expect(lease.isActive()).toBe(true);
+    }
     expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(true);
     expect(port.hasRenderWitness()).toBe(false);
     expect(workbench.simulationTimeMs).toBe(1);

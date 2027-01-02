@@ -887,7 +887,7 @@ function useWorkbenchCore(
         },
       };
       // Keep exactly the prior complete native vector alive until parent ACK.
-      nativeOpticalPresentation.propose(next, displayed?.ledAssets ?? null);
+      nativeOpticalPresentation.propose(next, displayed?.ledAssets ?? null, candidate.assets);
     };
     const publishReady = (candidate: PendingOpticalObservation, ownsFrame?: () => boolean) => {
       const current = () =>
@@ -976,7 +976,9 @@ function useWorkbenchCore(
       pending = candidate;
       nativePreparation = null;
       try {
-        prepareNativeFrame(candidate, ownsFrame);
+        const publishNow = () => publishReady(candidate, ownsFrame);
+        if (!nativeOpticalPresentation.withResidentAssets(candidate, publishNow))
+          prepareNativeFrame(candidate, ownsFrame);
       } finally {
         if (pending === candidate) {
           pending = null;

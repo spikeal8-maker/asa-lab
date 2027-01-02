@@ -355,6 +355,27 @@ describe('speculative LED warmup', () => {
     expect(resident).toHaveBeenCalledTimes(1);
   });
 
+  it('releases the first mounted slot when a sibling needs the full preparation', () => {
+    const { port, assets, dark } = fixture();
+    const red = dark.ledAssets.get('red')!;
+    const finish = vi.fn();
+    const publish = vi.fn();
+    const reserve = vi.fn(() => ({ lease: { ...red, token: 'edge', asset: 'red-lit' }, finish }));
+    Object.assign(red, { reserve });
+    const candidate = {
+      ...observation('edge'),
+      assets,
+      readiness: new Map(),
+      canAcknowledge: () => true,
+    };
+    expect(port.withResidentAssets(candidate, publish)).toBe(false);
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(finish).toHaveBeenCalledOnce();
+    expect(candidate.readiness.size).toBe(0);
+    expect(publish).not.toHaveBeenCalled();
+    expect(port.getSnapshot().committed).toBe(dark);
+  });
+
   it('retires a pending warmup even when its replacement is already loaded', () => {
     const { port, assets } = fixture();
     const previous = { token: 'native:1:1', assets: new Map(assets).set('green', 'green-lit') };
