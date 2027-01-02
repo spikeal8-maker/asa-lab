@@ -827,11 +827,11 @@
   border-radius: 5px;
 }
 
-.studio-v29[data-studio='true']
+.studio-v29[data-linked-views='true']
   .robotics-field-viewport
   .robotics-field-spatial[data-field-view]
   .robotics-side-scale,
-.studio-v29[data-studio='true'] .studio-assembly-stage > .robotics-side-scale {
+.studio-v29[data-linked-views='true'] .studio-assembly-stage > .robotics-side-scale {
   inset: auto 10px 9px auto;
   display: flex;
   flex-direction: column-reverse;
@@ -851,7 +851,7 @@
   font-weight: 600;
   z-index: 2;
 }
-.studio-v29[data-studio='true']
+.studio-v29[data-linked-views='true']
   :is(.studio-assembly-stage, .robotics-field-viewport)
   .robotics-side-scale
   .robotics-side-scale-bar {

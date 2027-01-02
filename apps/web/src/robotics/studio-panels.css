@@ -268,19 +268,28 @@
   .studio-inspector-grip {
     display: none;
   }
-  .studio-v29[data-studio='true'][data-section='electronics'] .robotics-workspace {
+  .studio-v29.robotics-lab[data-linked-views='true'][data-section='electronics']
+    .robotics-workspace {
     padding: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas: none;
     gap: 0;
   }
-  .studio-v29[data-studio='true'][data-section='electronics']
+  .studio-v29.robotics-lab[data-linked-views='true'][data-section='electronics']
     .robotics-workspace
-    > .robotics-schematic.editing {
+    > #robotics-scheme.editing {
     grid-area: 1/1;
     margin: 0;
+    border: 0;
     border-radius: 0;
+  }
+  .studio-v29.robotics-lab[data-linked-views='true'][data-section='electronics']
+    .robotics-workspace
+    > .robotics-program-panel[data-drawer-open='true'] {
+    grid-area: auto;
+    inset: 0;
   }
   .studio-v29[data-studio='true'][data-section='electronics']
     .robotics-workspace
@@ -766,15 +775,11 @@
   }
 }
 @media (max-width: 760px) {
-  .studio-v29[data-studio='true']:not([data-section='program'])
-    .robotics-run-bar
-    .robotics-run-readout {
+  .studio-v29[data-linked-views='true'] .robotics-run-bar .robotics-run-readout {
     order: 0;
     margin: 0 auto 0 0;
   }
-  .studio-v29[data-studio='true']:not([data-section='program'])
-    .robotics-run-bar
-    .robotics-run-buttons {
+  .studio-v29[data-linked-views='true'] .robotics-run-bar .robotics-run-buttons {
     order: 1;
   }
   .studio-v29[data-studio='true'][data-section='field']
@@ -2181,45 +2186,41 @@
   }
 }
 @media (max-width: 760px) {
-  .studio-v29.robotics-lab[data-studio='true'][data-section]
+  .studio-v29.robotics-lab[data-linked-views='true'][data-section]
     .robotics-unified-header.workbench-header {
-    grid-template: 40px 32px 42px / minmax(0, 1fr) auto auto 30px 26px;
-    height: 115px;
-    min-height: 115px;
-    max-height: 115px;
+    grid-template: 46px 30px 42px / minmax(0, 1fr) auto auto 30px 26px;
+    height: 119px;
+    min-height: 119px;
+    max-height: 119px;
     gap: 0 3px;
     padding-inline: 4px;
   }
-  .studio-v29.robotics-lab[data-studio='true'][data-section]
+  .studio-v29.robotics-lab[data-linked-views='true'][data-section]
     .robotics-unified-header
     > .robotics-run-bar {
     grid-area: 1/2;
     width: auto;
-    height: 38px;
+    height: 46px;
     padding: 0;
     gap: 2px;
   }
-  .studio-v29.robotics-lab[data-studio='true'][data-section]
+  .studio-v29.robotics-lab[data-linked-views='true'][data-section]
     .robotics-unified-header
     .robotics-run-bar
     .robotics-run-buttons
     .robotics-button {
-    height: 36px;
-    min-height: 36px;
-    width: 32px;
-    min-width: 32px;
-    flex: 0 0 32px;
     padding: 0;
   }
-  .studio-v29.robotics-lab[data-studio='true'][data-section]
+  .studio-v29.robotics-lab[data-linked-views='true'][data-section]
     .robotics-unified-header
     .studio-context-toolbar {
     margin: 0;
     height: 41px;
+    padding-block: 0;
     grid-area: 3/1/4/-1;
   }
   .studio-v29.robotics-lab[data-studio='true'] .robotics-unified-header::before {
-    inset-block-start: 72px;
+    inset-block-start: 76px;
   }
   .studio-v29 .robotics-unified-header .robotics-header-save {
     width: 30px;
@@ -2658,12 +2659,7 @@
   .studio-v29
     [data-mobile-program-preview='true']
     #robotics-panel-field
-    :is(
-      .robotics-field-zoom,
-      .robotics-field-toolbar button span,
-      .robotics-field-stage-status,
-      .robotics-side-scale
-    ) {
+    :is(.robotics-field-zoom, .robotics-field-toolbar button span, .robotics-field-stage-status) {
     display: none;
   }
   .studio-v29

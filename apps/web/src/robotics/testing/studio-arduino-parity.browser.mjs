@@ -27,6 +27,31 @@ export async function checkArduinoParity(page) {
     await press(reset);
   };
   const reference = await fieldControls();
+  const fieldLibrary = async () => {
+    await press(button('Выбрать поле'));
+    const gallery = page.locator('dialog.fm-gallery');
+    await expect(gallery).toBeVisible();
+    const entries = await gallery
+      .locator('[data-fm-lesson],[data-fm-preset]')
+      .evaluateAll((nodes) => nodes.map((n) => [n.dataset.fmLesson, n.dataset.fmPreset]));
+    assert(entries.some(([lesson]) => lesson === 'asa-cargo'));
+    await press(button('Закрыть окно', gallery));
+    return entries;
+  };
+  const sharedLibrary = await fieldLibrary();
+  const projection = field.getByTestId('robotics-field-spatial');
+  const nativeCanvas = await projection.locator('canvas').elementHandle();
+  await press(button('Сверху', tools));
+  await press(button('Показать поле целиком', tools));
+  await press(catalog.locator('[data-robotics-palette-tool="ball-table-tennis"]'));
+  await press(field.getByRole('button', { name: /Поставить на поле/ }).first());
+  const ball = field.locator('[data-scene-key^="ball:"][data-ball-id]').first();
+  const sampleBall = async () =>
+    ball.evaluate((n) => [n.dataset.ballId, n.dataset.xMeters, n.dataset.yMeters]);
+  const placed = await sampleBall();
+  assert(placed[0] && placed.slice(1).every((n) => Number.isFinite(Number(n))));
+  await tab('Робот');
+  await tab('Поле');
   assert(reference.includes('Выбирать предметы') && reference.includes('Следовать за роботом'));
   await tab('Электроника');
   const wiring = page.locator('#studio-wiring-inspector');
@@ -45,6 +70,12 @@ export async function checkArduinoParity(page) {
   await press(button('Arduino', tools));
   await tab('Поле');
   await expect(catalog).toBeVisible();
+  await expect(projection).toHaveAttribute('data-field-view', 'top');
+  assert(
+    await projection.locator('canvas').evaluate((node, initial) => node === initial, nativeCanvas),
+  );
+  assert.deepEqual(await sampleBall(), placed);
+  assert.deepEqual(await fieldLibrary(), sharedLibrary);
   assert.deepEqual(await fieldControls(), reference);
   if (!phone) {
     await press(left);
@@ -67,7 +98,17 @@ export async function checkArduinoParity(page) {
     .toBeGreaterThan(200000);
   await press(button('Остановить'));
   await press(button('Сбросить'));
+  await tab('Код');
+  await press(button('Упрощённый', tools));
+  await tab('Поле');
+  await expect(page.getByTestId('robotics-lab')).toHaveAttribute('data-linked-views', 'false');
+  assert.deepEqual(await sampleBall(), placed);
   await restore();
+  await tab('Код');
+  await press(button('Arduino', tools));
+  await tab('Поле');
+  await expect(page.getByTestId('robotics-lab')).toHaveAttribute('data-linked-views', 'true');
+  assert.deepEqual(await sampleBall(), placed);
   assert.deepEqual(await fieldControls(), reference);
 
   await tab('Робот');

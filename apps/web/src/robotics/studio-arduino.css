@@ -247,10 +247,54 @@
   > .robotics-observation-switch {
   justify-content: center;
 }
-.studio-v29.robotics-lab[data-studio='false']
-  .robotics-workspace[data-compact-split='false']
-  > .robotics-program-panel[data-drawer-open='true'] {
-  top: 6px;
+/* In the coordinate view the inspector is still a panel, not the
+   electronics toolbar. Do not let its implicit grid track collapse the SVG. */
+.studio-v29.robotics-lab[data-studio='false'][data-arduino='false'][data-section='electronics']
+  .robotics-workspace[data-compact-split='true'][data-pane='editor'] {
+  grid-template-areas: 'editor' 'wiring';
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.studio-v29.robotics-lab[data-studio='false'][data-arduino='false'][data-section='electronics']
+  .robotics-workspace[data-compact-split='true'][data-pane='editor']
+  > #robotics-scheme.editing {
+  grid-area: editor;
+  position: relative;
+}
+.studio-v29.robotics-lab[data-studio='false'][data-arduino='false'][data-section='electronics']
+  .robotics-workspace[data-compact-split='true']
+  > .robotics-electronics-panel:not([hidden]) {
+  grid-area: wiring;
+  height: min(192px, 32dvh);
+}
+.studio-v29.robotics-lab[data-studio='false'][data-arduino='false'][data-section='electronics']
+  .robotics-electronics-panel
+  > .robotics-electronics-toolbar {
+  display: block;
+  height: 100%;
+  max-height: 100%;
+  overflow: auto;
+}
+@media (min-width: 901px) {
+  .studio-v29.robotics-lab[data-studio='false']
+    .robotics-workspace[data-compact-split='false']
+    > .robotics-program-panel[data-drawer-open='true'] {
+    top: 6px;
+  }
+}
+@media (max-width: 900px) {
+  /* The toolbar opens the shelf and dismisses the linked views together.
+     The native bottom tab would open the shelf on top of both previews. */
+  .studio-v29.robotics-lab[data-linked-views='true'][data-section='electronics']
+    .robotics-workspace[data-observation-compact='true']
+    .robotics-workbench.library-collapsed {
+    --wb-library-closed-height: 0px;
+  }
+  .studio-v29.robotics-lab[data-linked-views='true'][data-section='electronics']
+    .robotics-workspace[data-observation-compact='true']
+    .workbench-library.collapsed {
+    display: none;
+  }
 }
 .studio-v29.robotics-lab[data-section='electronics']
   .robotics-unified-header
@@ -561,8 +605,7 @@
   }
 }
 
-/* The touch clock and transport buttons are taller than Studio's compact
-   toolbar. Reserve their full row on every Arduino tab, including Robot. */
+/* Use the same touch targets for both programming modes. */
 @media (max-width: 760px) {
   .studio-v29.robotics-lab[data-studio='false'] .robotics-unified-header.workbench-header {
     grid-template-rows: 46px 30px 42px;
@@ -574,23 +617,7 @@
   .studio-v29.robotics-lab[data-studio='false'] .robotics-unified-header::before {
     inset-block-start: 76px;
   }
-  .studio-v29.robotics-lab[data-arduino='true'][data-studio='true'][data-section]
-    .robotics-unified-header.workbench-header {
-    grid-template-rows: 46px 30px 42px;
-    height: 119px;
-    min-height: 119px;
-    max-height: 119px;
-  }
-  .studio-v29.robotics-lab[data-arduino='true'][data-studio='true']
-    .robotics-unified-header::before {
-    inset-block-start: 76px;
-  }
-  .studio-v29.robotics-lab[data-arduino='true'][data-studio='true'][data-section]
-    .robotics-unified-header
-    > .robotics-run-bar {
-    height: 46px;
-  }
-  .studio-v29.robotics-lab[data-arduino='true'][data-section]
+  .studio-v29.robotics-lab[data-section]
     .robotics-unified-header
     .robotics-run-bar
     :is(.robotics-run-buttons .robotics-button, .workbench-simulation-clock-button) {

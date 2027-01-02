@@ -4,12 +4,24 @@ import {
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
 import { parseRoboticsProject, type RoboticsProject } from './robotics-project';
-import { openCopy, standardAssembly } from './studio-garage';
+import { createCopy, customName, openCopy, standardAssembly } from './studio-garage';
 import { withArduinoCircuit } from './studio-arduino-wiring';
 import { worldForDrivePack } from './studio-dynamics';
 
 const key = (assembly: Assembly) => assembly.garage?.active ?? assembly.selected;
 const rover = (assembly: Assembly) => assembly.selected === 'user' || assembly.selected === 'round';
+
+function savedMeasurements(current: RoboticsProject, assembly: Assembly) {
+  const calibrations = { ...current.arduinoCalibrations };
+  if (rover(assembly)) {
+    const nominal = studioRobotGeometry(assembly);
+    const fields = Object.keys(nominal) as (keyof typeof nominal)[];
+    if (fields.some((field) => current.world.robot[field] !== nominal[field]))
+      calibrations[key(assembly)] = current.world.robot;
+    else delete calibrations[key(assembly)];
+  }
+  return calibrations;
+}
 
 function retainMeasurements(
   previous: Assembly,
@@ -35,13 +47,10 @@ export function changeArduinoAssembly(
 ): RoboticsProject {
   const previous = current.studioAssembly;
   const same = previous && key(previous) === key(assembly);
-  const calibrations = { ...current.arduinoCalibrations };
-  if (previous && rover(previous) && !current.studioDrive?.active && !same) {
-    const owner = key(previous);
-    if (canonical(current.world.robot) === canonical(studioRobotGeometry(previous))) {
-      delete calibrations[owner];
-    } else calibrations[owner] = current.world.robot;
-  }
+  const calibrations =
+    previous && !current.studioDrive?.active && !same
+      ? savedMeasurements(current, previous)
+      : { ...current.arduinoCalibrations };
   if (current.arduinoRobot) calibrations.user ??= current.arduinoRobot;
   const copied =
     assembly.garage?.active &&
@@ -71,7 +80,80 @@ export function changeArduinoAssembly(
     },
     arduinoCalibrations: calibrations,
   };
+  // An older Uno project can have factory FET wiring without a Studio recipe.
+  // Returning from an assignment must not treat it as a new board.
+  if (current.studioDrive?.active && current.arduinoSelection && !current.arduinoPreset)
+    return updated;
   return withArduinoCircuit(current, updated, canonical);
+}
+
+// A whole assignment enters simple mode in a single history entry. The
+// lesson chooses its own build, even if a different Studio return was saved.
+export function withArduinoLessonReturn(current: RoboticsProject, lesson: RoboticsProject) {
+  const original = current.studioAssembly;
+  const target = lesson.studioAssembly;
+  if (!original || !target) return { ok: true as const, project: lesson };
+  const prior = current.studioDrive?.active ? current.arduinoSelection : undefined;
+  const selected = prior?.selected ?? original.selected;
+  if ((current.studioDrive?.active && !prior) || (selected !== 'user' && selected !== 'round'))
+    return { ok: true as const, project: lesson };
+  const calibrations = prior
+    ? { ...current.arduinoCalibrations }
+    : savedMeasurements(current, original);
+  let custom = prior ? prior.custom : original.garage?.active;
+  let studioAssembly = target;
+  let world = lesson.world;
+  // A lesson can overwrite the built-in rover's parts. A named copy is
+  // already protected by standardAssembly. Only copy genuine overrides
+  // the lesson would discard, never a factory rover gaining a lesson tool.
+  const before = original.rovers?.[selected];
+  const after = target.rovers?.[selected];
+  if (
+    !custom &&
+    selected === target.selected &&
+    before &&
+    Object.keys(before).some((field) => {
+      const property = field as keyof typeof before;
+      return JSON.stringify(before[property]) !== JSON.stringify(after?.[property]);
+    })
+  ) {
+    if ((original.garage?.entries.length ?? 0) >= 32)
+      return {
+        ok: false as const,
+        message:
+          'В гараже уже 32 робота. Освободите место для копии сборки Arduino или откройте только поле.',
+      };
+    const backup = createCopy(original, customName(original), selected, false);
+    custom = backup.garage!.active!;
+    studioAssembly = { ...target, garage: { entries: backup.garage!.entries } };
+    const measured = calibrations[selected];
+    if (measured) {
+      calibrations[custom] = measured;
+      delete calibrations[selected];
+    }
+    const owner = custom;
+    world = {
+      ...world,
+      ...(world.rangeMounts && {
+        rangeMounts: world.rangeMounts.map((mount) =>
+          mount.owner === selected ? { ...mount, owner } : mount,
+        ),
+      }),
+      ...(world.rearLines && {
+        rearLines: world.rearLines.map((line) =>
+          line.owner === selected ? { ...line, owner } : line,
+        ),
+      }),
+    };
+  }
+  return parseRoboticsProject({
+    ...lesson,
+    studioAssembly,
+    world,
+    arduinoSelection: { from: key(studioAssembly), selected, custom },
+    arduinoCalibrations: calibrations,
+    arduinoRobot: calibrations.user,
+  });
 }
 
 export function switchStudioMode(
@@ -109,13 +191,7 @@ export function switchStudioMode(
     : saved.custom
       ? openCopy(base, saved.custom)
       : { ...base, selected: saved.selected };
-  const calibrations = { ...current.arduinoCalibrations };
-  if (rover(assembly)) {
-    const owner = key(assembly);
-    if (canonical(current.world.robot) !== canonical(studioRobotGeometry(assembly)))
-      calibrations[owner] = current.world.robot;
-    else delete calibrations[owner];
-  }
+  const calibrations = savedMeasurements(current, assembly);
   // The domain decoder normalizes simple-mode geometry. Give it the original
   // base calibration for stationary arms and avoid deriving a TT override
   // from a different rover's dimensions.

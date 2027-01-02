@@ -222,12 +222,19 @@ export async function checkArduinoLab(page) {
   await press(button('Остановить'));
   await press(button('Сбросить'));
   if (phone) {
-    await press(button('Наблюдение'));
-    await expect(scheme).toBeHidden();
+    const watch = button('Показать или скрыть связанные виды');
+    await press(watch);
+    await expect(scheme).toBeVisible();
     await expect(page.locator('#robotics-panel-field[data-watch="upper"]')).toBeVisible();
     await expect(page.locator('#robotics-panel-robot[data-watch="lower"]')).toBeVisible();
     await expect(page.locator('#robotics-panel-field .studio-observe-heading')).toBeVisible();
-    await press(button('Редактор'));
+    const circuitBounds = await scheme.boundingBox();
+    const fieldBounds = await page.locator('#robotics-panel-field').boundingBox();
+    assert(
+      circuitBounds && fieldBounds && circuitBounds.y + circuitBounds.height <= fieldBounds.y + 1,
+    );
+    await press(watch);
+    await expect(page.locator('#robotics-panel-field')).toBeHidden();
     await expect(scheme).toBeVisible();
   }
   await press(button('Открыть код'));

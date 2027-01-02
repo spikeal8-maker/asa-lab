@@ -817,7 +817,7 @@ export function RobotFieldEditor({
             import('@asa-lab/robotics/document').StudioDriveProgram['savedFields']
           >,
         ) => boolean;
-        lessons?: boolean;
+        arduino?: boolean;
         load: (id: string, scene: import('./studio-lessons').FieldSnapshot) => boolean;
       }
     | undefined;
@@ -4466,7 +4466,7 @@ export function RobotFieldEditor({
                   upload={() => jsonInputRef.current?.click()}
                   download={allowExport ? exportFieldFile : undefined}
                   savedFields={studioFields?.saved}
-                  lessons={studioFields?.lessons ?? true}
+                  arduino={studioFields?.arduino ?? false}
                   save={studioFields?.save}
                   apply={(scene, task) => {
                     if (

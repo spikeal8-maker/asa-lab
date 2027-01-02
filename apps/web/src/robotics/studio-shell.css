@@ -249,10 +249,6 @@
     grid-template-rows: minmax(0, 1fr) 0;
   }
   .studio-v29.robotics-lab[data-arduino='true'][data-linked-views='true']
-    .robotics-workspace[data-mobile-program-preview='true'][data-pane='editor'] {
-    grid-template-rows: minmax(0, 1fr) clamp(130px, 32dvh, 280px);
-  }
-  .studio-v29.robotics-lab[data-arduino='true'][data-linked-views='true']
     .robotics-workspace[data-mobile-program='true']
     > #robotics-panel-program {
     grid-area: 1/1/2/-1;
@@ -1029,7 +1025,8 @@
   grid-template-areas: 'program' 'preview';
   gap: 0;
 }
-.studio-v29 .robotics-workspace[data-mobile-program-preview='true'] {
+.studio-v29.robotics-lab[data-linked-views='true']
+  .robotics-workspace[data-mobile-program='true'][data-mobile-program-preview='true'][data-pane='editor'] {
   grid-template-rows: minmax(0, 1fr) clamp(140px, 36dvh, 300px);
 }
 .studio-v29 .robotics-workspace[data-mobile-program='true'] > #robotics-panel-program {
@@ -1082,7 +1079,8 @@
   }
 }
 @media (max-height: 520px) {
-  .studio-v29 .robotics-workspace[data-mobile-program-preview='true'] {
+  .studio-v29.robotics-lab[data-linked-views='true']
+    .robotics-workspace[data-mobile-program='true'][data-mobile-program-preview='true'][data-pane='editor'] {
     grid-template-rows: minmax(0, 1fr) clamp(110px, 38dvh, 190px);
   }
 }
@@ -1698,7 +1696,8 @@
   outline: 1px solid #879cff;
 }
 @media (max-width: 760px) {
-  .studio-v29 .robotics-workspace[data-mobile-program='true']:has(.robotics-studio-source) {
+  .studio-v29.robotics-lab[data-linked-views='true']
+    .robotics-workspace[data-mobile-program='true'] {
     padding: 0;
   }
 }

@@ -655,9 +655,9 @@ export function RoboticsWorkspace({
   // Legacy circuit-only documents have no Studio assembly to edit.
   const hasStudio = Boolean(studioDrive || local.robotProject.studioAssembly);
   const [precisionField, setPrecisionField] = useStudioDisclosure(projectId, 'precision-field');
-  // The coordinate editor has its own strict grid snap, side scale and
-  // full-width camera tools. Its layout follows the field into linked panes.
-  const detailed = !simple && hasStudio && precisionField && section !== 'robot';
+  // Strict snapping and the ruler are a field preference. Keep the same
+  // tools across both executors and when the field moves into an observer.
+  const detailed = hasStudio && precisionField && section !== 'robot';
   const studio = hasStudio && !detailed;
   const studioLayout = studio && (!split || simple);
   const arduinoProgram = hasStudio && !simple && section === 'program';
@@ -672,9 +672,7 @@ export function RoboticsWorkspace({
   const mobileBoth = mobileProgram && previewOpen && previewRobot && !monitors.only;
   const [dockCollapsed, setDockCollapsed] = useStudioDisclosure(projectId, 'mobile-field-folded');
   const previewToggle = useRef<HTMLButtonElement>(null);
-  const compactSplit = studio
-    ? mobileProgram || (!simple && electronicsObserver && studioCompact)
-    : split && workspaceWidth < 1024;
+  const compactSplit = studio ? mobileProgram : split && workspaceWidth < 1024;
   const [pane, setPane] = useState<'editor' | 'field'>('editor');
   const paneLayout = useRef({ section, pane, compactSplit, observationSubject });
   paneLayout.current = { section, pane, compactSplit, observationSubject };
@@ -684,10 +682,10 @@ export function RoboticsWorkspace({
   const editorVisible = split && (mobileProgram || !compactSplit || pane === 'editor');
   const observationVisible = mobileProgram
     ? previewOpen
-    : split && !(simple && studioCompact) && (compactSplit ? pane === 'field' : observerOpen);
+    : split && (compactSplit ? pane === 'field' : observerOpen);
   const narrowObserver = studio ? studioCompact : workspaceWidth < 1024;
   const sideVisible =
-    studioLayout && studioCompact && !mobileProgram
+    studio && studioCompact && !mobileProgram
       ? mobileMonitor
       : split
         ? observationVisible
@@ -734,14 +732,14 @@ export function RoboticsWorkspace({
     Math.min(ROBOTICS_OBSERVATION_MAX, workspaceWidth - ROBOTICS_FIELD_MIN),
   );
   const observationWidth = Math.min(observationPreference, observationMaximum);
-  const dedicatedObserver = electronicsObserver && !simple;
+  const dedicatedObserver = electronicsObserver;
   const paneWidth = dedicatedObserver
     ? observationWidth
     : section === 'program'
       ? editorWidth
       : sideWidth;
   const panels = useStudioPanels(workspaceWidth, sideVisible ? paneWidth : 0);
-  const compactWiring = simple && electronicsObserver && studioCompact;
+  const compactWiring = studio && simple && electronicsObserver && studioCompact;
   const wiringVisible = panels.open && !(compactWiring && mobileMonitor);
   const paneMinimum = dedicatedObserver
     ? ROBOTICS_OBSERVATION_MIN
@@ -983,8 +981,8 @@ export function RoboticsWorkspace({
   const selectedRateRef = useRef(1);
   const display = useFieldDisplay(projectId);
   const [workbenchGrid, setWorkbenchGrid] = useState(true);
-  const showGrid = studio ? display.grid : workbenchGrid;
-  const setShowGrid = studio ? display.setGrid : setWorkbenchGrid;
+  const showGrid = hasStudio ? display.grid : workbenchGrid;
+  const setShowGrid = hasStudio ? display.setGrid : setWorkbenchGrid;
   const codeOpen = editorVisible && (section === 'program' || codeDrawerVisible);
   const [codeMounted, setCodeMounted] = useState(false);
   const [codeWidth, setCodeWidth] = useState(() =>
@@ -1499,7 +1497,6 @@ export function RoboticsWorkspace({
     setCodeDrawerOpen(false);
     const saved = local.getCurrentProject().studioDrive;
     if (simple !== (mode !== 'arduino')) {
-      setPrecisionField(false);
       setPane('editor');
       setShortcutOwner('none');
       setMobileMonitor(false);
@@ -1759,6 +1756,10 @@ export function RoboticsWorkspace({
     else if (compactSplit) focusPane(pane === 'field' ? 'editor' : 'field');
     else if (narrowObserver) {
       if (mobileField && !mobileMonitor) setDockCollapsed(true);
+      if (electronicsObserver && !simple && !mobileMonitor) {
+        setCodeDrawerOpen(false);
+        controller.setLibraryOpen(false);
+      }
       setMobileMonitor((open) => !open);
     } else setObserverOpen((open) => !open);
   };
@@ -1770,16 +1771,16 @@ export function RoboticsWorkspace({
     resetWindows((n) => n + 1);
     showWindows(false);
     panels.resize(304);
-    if (!simple) setPrecisionField(false);
+    setPrecisionField(false);
     panels.setOpen(true);
     setObserverOpen(true);
     setObservationSubject('both');
     setObserverRatio(60);
     setSideWidth(roboticsSideWidth(264, workspaceWidth));
     setObservationPreference(240);
-    if (!simple && electronicsObserver) {
+    if (electronicsObserver) {
       setCodeDrawerOpen(false);
-      controller.setLibraryOpen(!studioCompact);
+      if (!simple) controller.setLibraryOpen(!studioCompact);
       if (compactSplit) focusPane('editor');
     }
     setEditorPreference(0);
@@ -2044,6 +2045,7 @@ export function RoboticsWorkspace({
                 cancelCircuitGesture();
                 controller.cancelFamilyPlacement();
                 setShortcutOwner('none');
+                if (studioCompact) setMobileMonitor(false);
                 setCodeDrawerOpen((current) => !current);
               }}
             />
@@ -2061,6 +2063,7 @@ export function RoboticsWorkspace({
           aria-controls="robotics-scheme"
           onClick={() => {
             setCodeDrawerOpen(false);
+            if (studioCompact) setMobileMonitor(false);
             controller.setLibraryOpen(codeDrawerVisible || !controller.libraryOpen);
           }}
         >
@@ -2343,7 +2346,7 @@ export function RoboticsWorkspace({
           anchor={windowsButton}
           restoreLayout={studioCompact ? resetStudioLayout : undefined}
           precision={
-            section === 'field' && !simple
+            section === 'field'
               ? {
                   active: detailed,
                   toggle: () => {
@@ -2371,7 +2374,7 @@ export function RoboticsWorkspace({
         data-mobile-both={mobileBoth}
         data-electronics-observer={electronicsObserver}
         data-observer-open={sideVisible}
-        data-observation-compact={studioLayout && studioCompact && sideVisible && !mobileProgram}
+        data-observation-compact={studio && studioCompact && sideVisible && !mobileProgram}
         data-mobile-monitor={mobileMonitor}
         data-monitor={fieldMonitor}
         data-monitor-reversed={monitorReversed}
@@ -2383,7 +2386,7 @@ export function RoboticsWorkspace({
         data-shortcut-owner={shortcutOwner}
         style={
           {
-            '--robotics-side-width': `${sideWidth}px`,
+            '--robotics-side-width': `${dedicatedObserver ? observationWidth : sideWidth}px`,
             '--robotics-editor-width': `${editorWidth}px`,
             '--robotics-observation-width': `${observationWidth}px`,
             '--studio-left':
@@ -2467,7 +2470,7 @@ export function RoboticsWorkspace({
               </>,
             )}
           <RobotFieldEditor
-            {...(studio ? { display } : {})}
+            {...(hasStudio ? { display } : {})}
             audio={audio}
             playing={playing}
             onReturn={returnToStart}
@@ -2477,15 +2480,21 @@ export function RoboticsWorkspace({
             circuitPing={circuitPing}
             studioAssembly={fieldAssembly}
             studioMode={studio}
-            autoFrameField={studio && (simple || !precisionField)}
+            autoFrameField={studio && !precisionField}
             onStudioAssemblyChange={local.setStudioAssembly}
             onPush={pushBall}
             studioFields={
-              studioDrive
+              hasStudio
                 ? {
-                    saved: studioDrive.savedFields ?? [],
-                    save: (savedFields) => local.setStudioDrive({ ...studioDrive, savedFields }),
-                    lessons: simple,
+                    saved: studioDrive?.savedFields ?? [],
+                    save: (savedFields) =>
+                      local.setStudioDrive({
+                        active: false,
+                        source: '',
+                        ...studioDrive,
+                        savedFields,
+                      }),
+                    arduino: !simple,
                     load: (id, scene) =>
                       local.loadStudioTask((project) => openStudioTask(project, id, scene)),
                   }
@@ -2730,7 +2739,7 @@ export function RoboticsWorkspace({
             ) : null}
             <details
               className="robotics-status-popover"
-              hidden={simpleProgram || (studio && !simple && section !== 'field')}
+              hidden={simpleProgram || (studio && section !== 'field')}
             >
               <summary
                 title={
@@ -2946,6 +2955,7 @@ export function RoboticsWorkspace({
               observation
               compactDock
               active
+              circuitPing={circuitPing}
               interactive={false}
               studioAssembly={fieldAssembly}
               world={sourceWorld}
@@ -3242,7 +3252,7 @@ export function RoboticsWorkspace({
           ref={separatorRef}
           className="robotics-side-resizer"
           role="separator"
-          hidden={compactSplit || !sideVisible}
+          hidden={compactSplit || !sideVisible || (studio && studioCompact)}
           aria-label={section === 'program' ? 'Ширина редактора' : 'Ширина панели наблюдения'}
           aria-orientation="vertical"
           aria-valuemin={paneMinimum}
