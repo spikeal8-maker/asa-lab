@@ -16,12 +16,17 @@ export async function checkArduinoParity(page) {
   const robot = page.locator('#robotics-panel-robot');
   const camera = field.locator('.studio-camera-rail');
   const catalog = field.locator('#robotics-field-catalog');
-  const fieldControls = () =>
-    tools
+  const fieldControls = async () => {
+    // The toolbar is mounted through a portal after the field is ready.
+    // evaluateAll alone would also accept a snapshot of an empty toolbar.
+    await expect(button('Выбирать предметы', tools)).toBeVisible();
+    await expect(button('Следовать за роботом', tools)).toBeVisible();
+    return tools
       .locator('[aria-label="Инструменты поля"] button')
       .evaluateAll((nodes) =>
         nodes.map((n) => n.getAttribute('aria-label') || n.title || n.textContent).filter(Boolean),
       );
+  };
   const restore = async () => {
     if (phone) await press(button('Окна', tools));
     await press(reset);
