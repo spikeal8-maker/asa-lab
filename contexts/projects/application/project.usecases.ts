@@ -479,7 +479,7 @@ export class OpenProjectUseCase {
     tenantId: string,
     projectId: string,
     actor: ProjectActor,
-    purpose?: 'own-preview',
+    purpose?: 'own-preview' | 'editor',
   ): Promise<UseCaseResult<{ project: Project; draft: ProjectDraft; versions: ProjectVersion[] }>> {
     const loaded =
       purpose === 'own-preview'
@@ -487,7 +487,12 @@ export class OpenProjectUseCase {
             includeVersions: false,
             ownPreview: true,
           })
-        : await this.repository.load(tenantId, projectId, actor);
+        : await this.repository.load(
+            tenantId,
+            projectId,
+            actor,
+            purpose === 'editor' ? { includePrivateClassroomCopy: true } : undefined,
+          );
     return loaded === null
       ? fail('project_not_found', 'project not found')
       : { ok: true, value: loaded };
@@ -580,7 +585,12 @@ export class SaveDraftUseCase {
       }
     }
     const prepared = this.repository.prepareDraftSave
-      ? await this.repository.prepareDraftSave(input.tenantId, input.projectId, input.actor)
+      ? await this.repository.prepareDraftSave(
+          input.tenantId,
+          input.projectId,
+          input.actor,
+          this.modules.replacementModuleKeys,
+        )
       : undefined;
     const loaded =
       prepared === undefined
@@ -616,23 +626,26 @@ export class SaveDraftUseCase {
       } catch {
         return fail('validation_error', 'Project document must be serializable.');
       }
-      const current =
-        loaded ??
-        (await this.repository.load(input.tenantId, input.projectId, input.actor, {
-          includeVersions: false,
-        }));
-      if (!current) return fail('project_not_found', 'project not found');
+      const currentDraft =
+        prepared?.previousDraft ??
+        loaded?.draft ??
+        (
+          await this.repository.load(input.tenantId, input.projectId, input.actor, {
+            includeVersions: false,
+          })
+        )?.draft;
+      if (!currentDraft) return fail('project_not_found', 'project not found');
       // An expected future revision could otherwise become true after a racing
       // format upgrade. Stale requests retain the existing CAS/replay path.
-      if (input.baseRevision > current.draft.revision)
+      if (input.baseRevision > currentDraft.revision)
         return fail(
           'project_revision_conflict',
           'Версия проекта изменилась. Текущая работа не была перезаписана.',
         );
-      if (input.baseRevision === current.draft.revision) {
+      if (input.baseRevision === currentDraft.revision) {
         try {
           const verdict: unknown = module.validateReplacement(
-            structuredClone(current.draft.document),
+            structuredClone(currentDraft.document),
             structuredClone(validatedDocument),
           );
           if (verdict === null || typeof verdict !== 'object' || Array.isArray(verdict))

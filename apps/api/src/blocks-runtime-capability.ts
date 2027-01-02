@@ -23,15 +23,14 @@ export interface BlocksRuntimeBinding {
   readonly mode: 'editor' | 'player';
   readonly versionId: string | null;
 }
+type AuthorityRequest = Readonly<
+  BlocksRuntimeBinding & { permissions: readonly BlocksRuntimePermission[] }
+>;
 export interface BlocksRuntimeAuthorityPort {
   /** Production wiring must re-read current Account/StudentSeat and Project Core authority. */
-  allows(
-    input: Readonly<
-      BlocksRuntimeBinding & {
-        permissions: readonly BlocksRuntimePermission[];
-      }
-    >,
-  ): Promise<boolean>;
+  allows(input: AuthorityRequest): Promise<boolean>;
+  /** Same decision with the current Project Core identity. A seat has userId=null. */
+  resolve?(input: AuthorityRequest): Promise<{ readonly userId: string | null } | null>;
 }
 export type BlocksCapabilityError =
   | 'invalid_request'
@@ -42,8 +41,9 @@ export type BlocksCapabilityError =
   | 'permission_denied'
   | 'authority_denied'
   | 'dependency_unavailable';
+// The current user is request-local metadata, never a JWT claim or part of the grant.
 export type BlocksCapabilityResult<T> =
-  | { readonly ok: true; readonly value: T }
+  | { readonly ok: true; readonly value: T; readonly userId?: string | null }
   | { readonly ok: false; readonly code: BlocksCapabilityError };
 export interface BlocksRuntimeGrant extends BlocksRuntimeBinding {
   readonly permissions: readonly BlocksRuntimePermission[];
@@ -163,6 +163,7 @@ export class BlocksRuntimeCapabilityService {
   readonly #runtimeOrigin: string;
   readonly #clock: () => number;
   readonly #allows: BlocksRuntimeAuthorityPort['allows'];
+  readonly #resolve: BlocksRuntimeAuthorityPort['resolve'];
   constructor(options: {
     key: Uint8Array;
     runtimeOrigin: string;
@@ -184,6 +185,7 @@ export class BlocksRuntimeCapabilityService {
       this.#runtimeOrigin = origin.origin;
       this.#clock = options.now ?? (() => Math.floor(Date.now() / 1000));
       this.#allows = options.authority.allows.bind(options.authority);
+      this.#resolve = options.authority.resolve?.bind(options.authority);
     } catch {
       throw new Error('Invalid Blocks capability configuration');
     }
@@ -196,12 +198,12 @@ export class BlocksRuntimeCapabilityService {
   async #authorize(
     binding: BlocksRuntimeBinding,
     permissions: readonly BlocksRuntimePermission[],
-  ): Promise<boolean> {
-    return (
-      (await this.#allows(
-        Object.freeze({ ...binding, permissions: Object.freeze([...permissions]) }),
-      )) === true
-    );
+  ): Promise<{ readonly userId?: string | null } | null> {
+    const input = Object.freeze({ ...binding, permissions: Object.freeze([...permissions]) });
+    if (!this.#resolve) return (await this.#allows(input)) === true ? {} : null;
+    const actor = await this.#resolve(input);
+    if (!actor || (actor.userId !== null && !uuid(actor.userId))) return null;
+    return { userId: actor.userId };
   }
   async issue(input: BlocksRuntimeBinding): Promise<
     BlocksCapabilityResult<{
@@ -214,8 +216,8 @@ export class BlocksRuntimeCapabilityService {
       if (!binding) return denied('invalid_request');
       const issuedAt = this.#now();
       const expiresAt = issuedAt + TTL;
-      if (!(await this.#authorize(binding, profile(binding.mode))))
-        return denied('authority_denied');
+      const current = await this.#authorize(binding, profile(binding.mode));
+      if (!current) return denied('authority_denied');
       const afterAuthority = this.#now();
       if (afterAuthority < issuedAt) return denied('dependency_unavailable');
       if (afterAuthority >= expiresAt) return denied('expired_token');
@@ -242,7 +244,7 @@ export class BlocksRuntimeCapabilityService {
       if (finished < afterAuthority) return denied('dependency_unavailable');
       if (finished >= expiresAt) return denied('expired_token');
       if (token.length > MAX_TOKEN_LENGTH) return denied('dependency_unavailable');
-      return { ok: true, value: Object.freeze({ token, expiresAt }) };
+      return { ok: true, value: Object.freeze({ token, expiresAt }), ...current };
     } catch {
       return denied('dependency_unavailable');
     }
@@ -299,11 +301,12 @@ export class BlocksRuntimeCapabilityService {
       )
         return denied('binding_mismatch');
       if (!grant.permissions.includes(permission)) return denied('permission_denied');
-      if (!(await this.#authorize(binding, [permission]))) return denied('authority_denied');
+      const current = await this.#authorize(binding, [permission]);
+      if (!current) return denied('authority_denied');
       const finished = this.#now();
       if (finished < startedAt) return denied('dependency_unavailable');
       if (finished >= grant.expiresAt) return denied('expired_token');
-      return { ok: true, value: grant };
+      return { ok: true, value: grant, ...current };
     } catch {
       return denied('dependency_unavailable');
     }

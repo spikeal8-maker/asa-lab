@@ -17,6 +17,7 @@ import {
   BlocksAssetIdentityConflictError,
   BlocksAssetStorageIntegrityError,
   BlocksAssetWriteMayHavePersistedError,
+  blocksObjectKey,
   type BlocksBlobStorePort,
 } from './blocks-asset-storage.js';
 import { measureFile } from './project-queue-trace.js';
@@ -257,11 +258,13 @@ export class BlocksAssetUploadPipeline {
         sha256: captured.sha256,
         sizeBytes: captured.sizeBytes,
       };
-      const alreadyDurable = await this.blobs.exists({
+      const identity = {
         tenantId: input.tenantId,
         sha256: reference.sha256,
         dataFormat: reference.dataFormat,
-      });
+        sizeBytes: reference.sizeBytes,
+      };
+      const alreadyDurable = await this.blobs.exists(identity);
       let reservation: { commit(): void; release(): void } | null = null;
       if (!alreadyDurable && input.uniqueByteBudget) {
         const reserved = input.uniqueByteBudget.reserve(reference.sizeBytes);
@@ -269,13 +272,11 @@ export class BlocksAssetUploadPipeline {
         reservation = reserved.value;
       }
       try {
-        const stored = await this.blobs.putImmutable({
-          tenantId: input.tenantId,
-          sha256: reference.sha256,
-          dataFormat: reference.dataFormat,
-          sizeBytes: reference.sizeBytes,
-          sourcePath: captured.path,
-        });
+        // The exact immutable object was already verified by HEAD. Always
+        // commit the tenant's alias, even if another upload stored these bytes.
+        const stored = alreadyDurable
+          ? { objectKey: blocksObjectKey(identity), created: false }
+          : await this.blobs.putImmutable({ ...identity, sourcePath: captured.path });
         if (reservation) {
           if (stored.created) reservation.commit();
           else reservation.release();

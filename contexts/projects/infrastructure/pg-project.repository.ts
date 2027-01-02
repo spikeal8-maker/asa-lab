@@ -18,6 +18,7 @@ import type {
   DuplicateProjectResult,
   ProjectActor,
   ProjectListFilter,
+  ProjectLoadOptions,
   ProjectRepositoryPort,
   PreparedDraftSave,
   SaveDraftInput,
@@ -53,6 +54,7 @@ interface PreviewRow {
 interface ProjectRow extends PreviewRow {
   id: string;
   project_scope: ProjectScope;
+  private_classroom_copy?: boolean;
   classroom_id: string | null;
   module_key: string;
   title: string;
@@ -87,6 +89,7 @@ function toProject(row: ProjectRow, preview: ProjectPreview | null = toPreview(r
   return {
     id: row.id,
     scope: row.project_scope,
+    ...(row.private_classroom_copy === true ? { privateClassroomCopy: true } : {}),
     classroomId: row.classroom_id,
     moduleKey: row.module_key,
     title: row.title,
@@ -444,6 +447,11 @@ export class PgProjectRepository implements ProjectRepositoryPort {
       projectTenantId = row.tenant_id;
       projectUserId = row.user_id;
     }
+    // Prepare the largest parameters before borrowing the write connection.
+    const documentJson = JSON.stringify(input.initialDocument);
+    const previewJson = input.initialPreview
+      ? JSON.stringify(input.initialPreview.descriptor)
+      : null;
     const create = async (client: pg.PoolClient): Promise<CreateProjectResult> => {
       await this.transactionGuard?.(client, {
         tenantId: projectTenantId,
@@ -578,10 +586,10 @@ export class PgProjectRepository implements ProjectRepositoryPort {
         [
           project.id,
           projectTenantId,
-          JSON.stringify(input.initialDocument),
+          documentJson,
           projectUserId,
           principalId,
-          input.initialPreview ? JSON.stringify(input.initialPreview.descriptor) : null,
+          previewJson,
           input.initialPreview?.digest ?? null,
         ],
       );
@@ -997,7 +1005,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
     tenantId: string,
     projectId: string,
     actor: ProjectActor,
-    options?: { readonly includeVersions: false; readonly ownPreview?: true },
+    options?: ProjectLoadOptions,
   ): Promise<{ project: Project; draft: ProjectDraft; versions: ProjectVersion[] } | null> {
     const access = await this.projectContext(tenantId, projectId, actor);
     if (access === null) return null;
@@ -1007,10 +1015,18 @@ export class PgProjectRepository implements ProjectRepositoryPort {
         actor: actor,
         projectId: projectId,
       });
+      // Only the editor needs this distribution flag. Keep the owner check in
+      // the canonical reader and share the authorized draft's statement snapshot.
+      const privateCopyProjection = options?.includePrivateClassroomCopy
+        ? `, CASE WHEN p.project_scope='personal' THEN EXISTS (
+              SELECT 1 FROM public.project_private_classroom_copies($3, ARRAY[p.id])
+            ) ELSE false END AS private_classroom_copy`
+        : '';
       const found = await client.query(
         `SELECT p.id,p.project_scope,p.classroom_id,p.module_key,p.title,p.status,p.created_at,
                 p.copied_from_project_id,p.copied_from_author,p.copied_from_title,p.copied_at,
                 d.document_json,d.revision,d.updated_at,d.preview_json,d.preview_digest
+                ${privateCopyProjection}
            FROM projects p
            JOIN project_drafts d ON d.tenant_id=p.tenant_id AND d.project_id=p.id
           WHERE p.tenant_id=$1 AND p.id=$2 AND ${ACCESS_SQL} ${options?.ownPreview ? OWN_PREVIEW_FILTER : ''}`,
@@ -1109,28 +1125,49 @@ export class PgProjectRepository implements ProjectRepositoryPort {
     tenantId: string,
     projectId: string,
     actor: ProjectActor,
+    replacementModuleKeys: readonly string[] = [],
   ): Promise<PreparedDraftSave | null> {
     // Capture identity before awaiting; the returned writer accepts no identity.
     const boundActor = structuredClone(actor);
     const access = await this.projectContext(tenantId, projectId, boundActor);
     if (!access) return null;
-    const moduleKey = await withTenantContext(this.pool, access.tenantId, async (client) => {
+    const prepared = await withTenantContext(this.pool, access.tenantId, async (client) => {
       await this.transactionGuard?.(client, {
         tenantId: access.tenantId,
         actor: boundActor,
         projectId,
       });
-      const result = await client.query<{ module_key: string }>(
-        `SELECT p.module_key FROM projects p
+      // The registry supplies an optimization hint only. Use the actual
+      // authorized module, never a module key from the editor request.
+      const previous = replacementModuleKeys.length
+        ? `, d.revision, CASE WHEN p.module_key = ANY($5::text[]) THEN d.document_json END AS previous_document`
+        : '';
+      const result = await client.query<{
+        module_key: string;
+        revision?: number;
+        previous_document?: unknown;
+      }>(
+        `SELECT p.module_key${previous} FROM projects p
            JOIN project_drafts d ON d.tenant_id=p.tenant_id AND d.project_id=p.id
           WHERE p.tenant_id=$1 AND p.id=$2 AND ${ACCESS_SQL}`,
-        [access.tenantId, projectId, boundActor.principalId, access.userId],
+        [
+          access.tenantId,
+          projectId,
+          boundActor.principalId,
+          access.userId,
+          ...(previous ? [replacementModuleKeys] : []),
+        ],
       );
-      return result.rows[0]?.module_key;
+      return result.rows[0];
     });
-    if (moduleKey === undefined) return null;
+    if (!prepared) return null;
     return {
-      moduleKey,
+      moduleKey: prepared.module_key,
+      ...(prepared.revision !== undefined &&
+      prepared.previous_document !== undefined &&
+      replacementModuleKeys.includes(prepared.module_key)
+        ? { previousDraft: { revision: prepared.revision, document: prepared.previous_document } }
+        : {}),
       save: (draft) =>
         this.saveDraftInContext(
           {
@@ -1159,6 +1196,9 @@ export class PgProjectRepository implements ProjectRepositoryPort {
     access: ResolvedProjectContext,
     recheckContext = false,
   ): Promise<ProjectDraft | null> {
+    // Serialization must not lengthen the Project row lock or occupy a pool slot.
+    const documentJson = JSON.stringify(input.document);
+    const previewJson = input.preview ? JSON.stringify(input.preview.descriptor) : null;
     // Prepared metadata is not authority: mutable classroom/legacy links must
     // still resolve to this context in the statement performing CAS or replay.
     const currentContextCte = recheckContext
@@ -1212,8 +1252,8 @@ export class PgProjectRepository implements ProjectRepositoryPort {
           input.projectId,
           input.actor.principalId,
           access.userId,
-          JSON.stringify(input.document),
-          input.preview ? JSON.stringify(input.preview.descriptor) : null,
+          documentJson,
+          previewJson,
           input.preview?.digest ?? null,
           input.baseRevision,
           input.mutationId,

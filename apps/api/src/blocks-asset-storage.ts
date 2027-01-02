@@ -1,4 +1,5 @@
-import { createReadStream, statSync } from 'node:fs';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import type pg from 'pg';
 import {
   GetObjectCommand,
@@ -45,10 +46,12 @@ export interface BlocksBlobStorePort {
     },
     options?: { readonly signal?: AbortSignal },
   ): Promise<BlocksBlobReadable | null>;
+  /** When supplied, sizeBytes must match as well as the immutable SHA marker. */
   exists(input: {
     readonly tenantId: string;
     readonly sha256: string;
     readonly dataFormat: BlocksAssetFormat;
+    readonly sizeBytes?: number;
   }): Promise<boolean>;
 }
 
@@ -180,10 +183,15 @@ export class S3BlocksBlobStore implements BlocksBlobStorePort {
     tenantId: string;
     sha256: string;
     dataFormat: BlocksAssetFormat;
+    sizeBytes?: number;
   }): Promise<boolean> {
     const existing = await this.headIntegrity(input);
     if (existing === null) return false;
-    if (existing.sha256 !== input.sha256) throw new BlocksAssetStorageIntegrityError();
+    if (
+      existing.sha256 !== input.sha256 ||
+      (input.sizeBytes !== undefined && existing.sizeBytes !== input.sizeBytes)
+    )
+      throw new BlocksAssetStorageIntegrityError();
     return true;
   }
   async putImmutable(input: {
@@ -197,7 +205,7 @@ export class S3BlocksBlobStore implements BlocksBlobStorePort {
     if (!Number.isSafeInteger(input.sizeBytes) || input.sizeBytes < 1) {
       throw new Error('Invalid Blocks object size.');
     }
-    const actualSize = statSync(input.sourcePath).size;
+    const actualSize = (await stat(input.sourcePath)).size;
     if (actualSize !== input.sizeBytes)
       throw new Error('Blocks object size changed before upload.');
     const existing = await this.headIntegrity(input);

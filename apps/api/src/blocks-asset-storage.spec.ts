@@ -224,6 +224,19 @@ describe('S3BlocksBlobStore immutable persistence', () => {
     ).rejects.toBeInstanceOf(BlocksAssetStorageIntegrityError);
   });
 
+  it('accepts a replay only when the stored byte count also matches the verified input', async () => {
+    const store = new S3BlocksBlobStore(config, {
+      async send(command) {
+        expect(command).toBeInstanceOf(HeadObjectCommand);
+        return headObject(sha256, 3);
+      },
+    });
+    const identity = { tenantId, sha256, dataFormat: 'png' as const };
+    await expect(store.exists({ ...identity, sizeBytes: 3 })).resolves.toBe(true);
+    await expect(store.exists({ ...identity, sizeBytes: 4 })).rejects.toBeInstanceOf(
+      BlocksAssetStorageIntegrityError,
+    );
+  });
   it('exists fails closed for wrong or missing SHA marker', async () => {
     for (const marker of ['b'.repeat(64), null] as const) {
       const store = new S3BlocksBlobStore(config, {

@@ -1,5 +1,5 @@
 import { decodeJwt } from 'jose';
-import type { ProjectActor, ProjectRepositoryPort } from '@asa-lab/projects';
+import type { ProjectActor } from '@asa-lab/projects';
 import type {
   BlocksCapabilityError,
   BlocksRuntimeCapabilityService,
@@ -9,7 +9,6 @@ import type {
 } from './blocks-runtime-capability.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const WRITE = new Set<BlocksRuntimePermission>(['asset:write', 'draft:write', 'snapshot:write']);
 
 type RuntimeRequestError = BlocksCapabilityError | 'unauthorized' | 'project_unavailable';
 export type BlocksRuntimeRequestResult =
@@ -60,7 +59,6 @@ function candidateBinding(token: string, projectId: string): BlocksRuntimeBindin
 }
 export class BlocksRuntimeRequestAuthorizer {
   constructor(
-    private readonly projects: ProjectRepositoryPort,
     private readonly capability: BlocksRuntimeCapabilityService,
     private readonly runtimeOrigin: string,
   ) {}
@@ -83,31 +81,15 @@ export class BlocksRuntimeRequestAuthorizer {
       permission: input.permission,
     });
     if (!verified.ok) return denied(verified.code);
-    const access = WRITE.has(input.permission) ? 'edit' : 'read';
-    try {
-      const current = await this.projects.authorize(
-        verified.value.tenantId,
-        verified.value.projectId,
-        verified.value.principalId,
-        access,
-      );
-      if (
-        !current ||
-        current.moduleKey !== 'blocks' ||
-        current.tenantId !== verified.value.tenantId ||
-        current.projectId !== verified.value.projectId
-      ) {
-        return denied('project_unavailable');
-      }
-      return {
-        ok: true,
-        value: {
-          grant: verified.value,
-          actor: { principalId: verified.value.principalId, userId: current.userId },
-        },
-      };
-    } catch {
-      return denied('dependency_unavailable');
-    }
+    // verify just resolved this exact permission against the live project ACL.
+    // A boolean-only authority cannot supply a Project Core actor.
+    if (verified.userId === undefined) return denied('project_unavailable');
+    return {
+      ok: true,
+      value: {
+        grant: verified.value,
+        actor: { principalId: verified.value.principalId, userId: verified.userId },
+      },
+    };
   }
 }

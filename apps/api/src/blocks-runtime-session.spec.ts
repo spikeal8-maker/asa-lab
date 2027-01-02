@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { decodeJwt } from 'jose';
 import type { ProjectRepositoryPort } from '@asa-lab/projects';
+import { BlocksProjectRuntimeAuthority } from './blocks-runtime-authority.js';
 import { BlocksRuntimeCapabilityService } from './blocks-runtime-capability.js';
 import { BlocksRuntimeSessionService } from './blocks-runtime-session.js';
 
@@ -66,7 +68,7 @@ function fixture(
   const capability = new BlocksRuntimeCapabilityService({
     key: new Uint8Array(32).fill(7),
     runtimeOrigin: ORIGIN,
-    authority: { allows: async () => true },
+    authority: new BlocksProjectRuntimeAuthority(repository),
     now: () => 1_700_000_000,
   });
   return {
@@ -76,6 +78,16 @@ function fixture(
   };
 }
 describe('BlocksRuntimeSessionService', () => {
+  it('does not report a noncanonical project id as a backend outage', async () => {
+    const f = fixture();
+    expect(
+      await f.service.issueEditor(
+        { tenantId: TENANT, principalId: PRINCIPAL, userId: USER },
+        'AAAAAAAA-4444-4444-8444-444444444444',
+      ),
+    ).toEqual({ ok: false, code: 'project_unavailable' });
+    expect(f.load).not.toHaveBeenCalled();
+  });
   it('issues a real editor token with the exact durable Blocks bootstrap', async () => {
     const f = fixture();
     const result = await f.service.issueEditor(
@@ -92,7 +104,23 @@ describe('BlocksRuntimeSessionService', () => {
       assets: [asset],
     });
     expect(result.value.runtimeToken.split('.')).toHaveLength(3);
+    expect(decodeJwt(result.value.runtimeToken)).not.toHaveProperty('userId');
+    expect(result.value).not.toHaveProperty('userId');
+    expect(f.load).toHaveBeenCalledExactlyOnceWith(
+      TENANT,
+      PROJECT,
+      { principalId: PRINCIPAL, userId: USER },
+      { includeVersions: false },
+    );
     expect(f.authorize).toHaveBeenCalledTimes(2);
+    expect(f.authorize).toHaveBeenNthCalledWith(1, TENANT, PROJECT, PRINCIPAL, 'edit');
+    expect(f.authorize).toHaveBeenNthCalledWith(2, TENANT, PROJECT, PRINCIPAL, 'edit');
+    expect(f.authorize.mock.invocationCallOrder[0]).toBeLessThan(
+      f.load.mock.invocationCallOrder[0]!,
+    );
+    expect(f.authorize.mock.invocationCallOrder[1]).toBeGreaterThan(
+      f.load.mock.invocationCallOrder[0]!,
+    );
   });
 
   it('denies a project from another module before returning bootstrap bytes', async () => {
@@ -114,6 +142,7 @@ describe('BlocksRuntimeSessionService', () => {
     await expect(
       f.service.issueEditor({ tenantId: TENANT, principalId: PRINCIPAL, userId: USER }, PROJECT),
     ).resolves.toEqual({ ok: false, code: 'project_unavailable' });
+    expect(f.load).toHaveBeenCalledOnce();
   });
 
   it('maps storage/project exceptions to dependency_unavailable without raw details', async () => {

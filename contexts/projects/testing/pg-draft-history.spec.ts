@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { PgProjectRepository } from '../infrastructure/pg-project.repository';
+import { OpenProjectUseCase } from '../application/project.usecases';
 
 const actor = { principalId: 'principal-1', userId: 'active-user' };
 const row = {
@@ -30,6 +31,7 @@ function fixture({
   draftExists = true,
   historyFails = false,
   writeDenied = false,
+  privateCopy = false,
 } = {}) {
   const history = vi.fn(async () => {
     if (historyFails) throw new Error('history query unavailable');
@@ -42,6 +44,10 @@ function fixture({
     if (sql.includes('UPDATE project_drafts d'))
       return { rows: writeDenied ? [] : [{ ...row, project_id: row.id, was_replayed: false }] };
     if (sql.includes('FROM project_versions')) return history();
+    if (sql.includes('AS private_classroom_copy'))
+      return { rows: draftExists ? [{ ...row, private_classroom_copy: privateCopy }] : [] };
+    if (sql.includes('AS previous_document'))
+      return { rows: draftExists ? [{ ...row, previous_document: row.document_json }] : [] };
     if (sql.includes('FROM projects p')) return { rows: draftExists ? [row] : [] };
     return { rows: [], command: sql === 'COMMIT' ? 'COMMIT' : '' };
   });
@@ -55,6 +61,33 @@ function fixture({
 }
 
 describe('draft saves omit unused history without changing the authorized project read', () => {
+  it.each([true, false])(
+    'reads the private copy marker on the editor query (%s)',
+    async (privateCopy) => {
+      const f = fixture({ privateCopy });
+      const result = await new OpenProjectUseCase(f.repository).execute(
+        'tenant',
+        row.id,
+        actor,
+        'editor',
+      );
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      if (privateCopy) expect(result.value.project.privateClassroomCopy).toBe(true);
+      else expect(result.value.project).not.toHaveProperty('privateClassroomCopy');
+      expect(result.value.versions).toHaveLength(2);
+      const reads = f.query.mock.calls.filter(([sql]) =>
+        sql.includes('project_private_classroom_copies'),
+      );
+      expect(reads).toHaveLength(1);
+      expect(reads[0][0]).toContain('JOIN project_drafts');
+      expect(reads[0][0]).toContain('public.project_private_classroom_copies($3, ARRAY[p.id])');
+      expect(reads[0][1]).toEqual(['resolved-tenant', row.id, actor.principalId, 'resolved-user']);
+      expect(f.context).toHaveBeenCalledTimes(1);
+      expect(f.connect).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('keeps full history for default loads and omits only history for the explicit projection', async () => {
     const f = fixture();
     const full = await f.repository.load('active-tenant', row.id, actor);
@@ -77,6 +110,7 @@ describe('draft saves omit unused history without changing the authorized projec
     const reads = f.query.mock.calls.filter(([sql]) => sql.includes('FROM projects p'));
     expect(reads).toHaveLength(2);
     expect(reads[1]).toEqual(reads[0]);
+    expect(reads[0][0]).not.toContain('project_private_classroom_copies');
     expect(reads[1][1]).toEqual(['resolved-tenant', row.id, actor.principalId, 'resolved-user']);
     expect(f.context).toHaveBeenCalledWith(
       expect.stringContaining('project_context_for_principal'),
@@ -136,6 +170,44 @@ describe('identity-bound draft save preparation', () => {
     baseRevision: 7,
     mutationId: '00000000-0000-4000-8000-000000000007',
   };
+
+  it.each([['electronics'], ['robotics']])(
+    'projects a previous draft only for registered replacement guards (%s)',
+    async (moduleKey) => {
+      const f = fixture();
+      const prepared = await f.repository.prepareDraftSave('tenant', row.id, actor, [moduleKey]);
+      expect(prepared?.previousDraft).toEqual(
+        moduleKey === row.module_key
+          ? { document: row.document_json, revision: row.revision }
+          : undefined,
+      );
+      const metadata = f.query.mock.calls.find(([sql]) => sql.includes('SELECT p.module_key'))!;
+      expect(metadata[0]).toContain(
+        'CASE WHEN p.module_key = ANY($5::text[]) THEN d.document_json',
+      );
+      expect(metadata[0]).toContain('JOIN project_drafts');
+      expect(metadata[0]).toContain('p.owner_principal_id = $3');
+      expect(metadata[1]).toEqual([
+        'resolved-tenant',
+        row.id,
+        actor.principalId,
+        'resolved-user',
+        [moduleKey],
+      ]);
+      expect(f.context).toHaveBeenCalledTimes(1);
+      expect(f.connect).toHaveBeenCalledTimes(1);
+      expect(f.history).not.toHaveBeenCalled();
+    },
+  );
+
+  it('serializes the draft before acquiring the writer and its project lock', async () => {
+    const f = fixture();
+    const target = await f.repository.prepareDraftSave('tenant', row.id, actor);
+    const toJSON = vi.fn(() => row.document_json);
+    await target!.save({ ...mutation, document: { toJSON } });
+    expect(toJSON).toHaveBeenCalledTimes(1);
+    expect(toJSON.mock.invocationCallOrder[0]).toBeLessThan(f.connect.mock.invocationCallOrder[1]);
+  });
 
   it('removes one pool acquisition and the old document transfer, preserving write predicates', async () => {
     const original = fixture();

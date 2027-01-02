@@ -452,6 +452,14 @@ describe('Blocks unique-byte budget handoff', () => {
       uniqueByteBudget: budget.port,
     });
     expect(budget.reserve).not.toHaveBeenCalled();
+    expect(h.blobs.exists).toHaveBeenCalledExactlyOnceWith({
+      tenantId: TENANT_ID,
+      sha256: sha256(PNG),
+      dataFormat: 'png',
+      sizeBytes: PNG.byteLength,
+    });
+    expect(h.blobs.putImmutable).not.toHaveBeenCalled();
+    expect(h.metadata.commit).toHaveBeenCalledOnce();
   });
 
   it('releases reserved bytes when S3 persistence fails before acceptance', async () => {

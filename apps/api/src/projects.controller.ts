@@ -226,9 +226,9 @@ export class ProjectsController {
   private analyse(moduleKey: string, document: unknown): unknown {
     const entry = this.moduleRegistry.get(moduleKey);
     const provider = entry?.provider;
-    if (!provider) return null;
+    if (!provider?.analyse) return null;
     const validated = provider.validate(document);
-    if (!validated.ok || !provider.analyse) return null;
+    if (!validated.ok) return null;
     return measureData('analyse', () => provider.analyse!(validated.payload));
   }
 
@@ -605,10 +605,11 @@ export class ProjectsController {
       context.tenantId,
       projectId,
       ProjectsController.actorOf(context),
+      'editor',
     );
     if (!result.ok) ProjectsController.reject(result.code, result.message);
     return {
-      project: await this.withPrivateClassroomCopy(context.principalId, result.value.project),
+      project: result.value.project,
       draft: result.value.draft,
       versions: result.value.versions,
       result: this.analyseDraft(

@@ -282,6 +282,10 @@ export class AppModule {
         measureData('preview', () => entry.provider?.createPreview(document) ?? null),
     });
     const projectModules: ModuleCatalogPort = {
+      replacementModuleKeys: moduleRegistry
+        .list()
+        .map((entry) => entry.moduleKey)
+        .filter((key) => moduleRegistry.get(key)?.provider?.validateReplacement !== undefined),
       get: (moduleKey) => {
         const entry = moduleRegistry.get(moduleKey);
         return entry?.provider ? toProjectModule(entry) : null;

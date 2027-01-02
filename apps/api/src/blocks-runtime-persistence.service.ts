@@ -69,11 +69,7 @@ export class BlocksRuntimePersistenceService {
       runtimeOrigin: runtime.runtimeOrigin,
       authority,
     });
-    const authorizer = new BlocksRuntimeRequestAuthorizer(
-      projects,
-      capability,
-      runtime.runtimeOrigin,
-    );
+    const authorizer = new BlocksRuntimeRequestAuthorizer(capability, runtime.runtimeOrigin);
 
     const objectConfig = readBlocksObjectStorageConfig(this.env);
     const blobs = new S3BlocksBlobStore(objectConfig);

@@ -42,6 +42,8 @@ export interface Project {
   readonly status: ProjectStatus;
   /** True only on a personal list row with an authorized immutable Learning origin. */
   readonly isLearningWork?: boolean;
+  /** Editor projection for the owner's private teacher copy. Never exposes the source. */
+  readonly privateClassroomCopy?: true;
   readonly createdAt: string;
   readonly updatedAt: string;
   /** Null while the project is empty, or on drafts saved before previews. */

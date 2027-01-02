@@ -14,11 +14,12 @@ const ORIGIN = 'http://localhost:4613';
 async function fixture() {
   let allowed = true;
   let moduleKey = 'blocks';
+  let userId: string | null = USER;
   const authorize = vi.fn(async (_tenant: string, projectId: string) =>
     allowed
       ? {
           tenantId: TENANT,
-          userId: USER,
+          userId,
           projectId,
           moduleKey,
           status: 'active' as const,
@@ -45,7 +46,10 @@ async function fixture() {
     authorize,
     capability,
     token: issued.value.token,
-    request: new BlocksRuntimeRequestAuthorizer(repository, capability, ORIGIN),
+    request: new BlocksRuntimeRequestAuthorizer(capability, ORIGIN),
+    setUser: (value: string | null) => {
+      userId = value;
+    },
     revoke: () => {
       allowed = false;
     },
@@ -68,6 +72,57 @@ describe('BlocksRuntimeRequestAuthorizer', () => {
     if (!result.ok) return;
     expect(result.value.actor).toEqual({ principalId: PRINCIPAL, userId: USER });
     expect(result.value.grant.projectId).toBe(PROJECT);
+    expect(result.value.grant).not.toHaveProperty('userId');
+    expect(f.authorize).toHaveBeenCalledExactlyOnceWith(TENANT, PROJECT, PRINCIPAL, 'edit');
+  });
+  it('uses the live actor once per asset request and does not cache authority by token', async () => {
+    const f = await fixture();
+    const request = {
+      authorization: `Bearer ${f.token}`,
+      origin: ORIGIN,
+      projectId: PROJECT,
+    };
+    f.setUser(null);
+    await expect(
+      f.request.authorize({ ...request, permission: 'asset:read' }),
+    ).resolves.toMatchObject({
+      ok: true,
+      value: { actor: { principalId: PRINCIPAL, userId: null } },
+    });
+    f.setUser(USER);
+    await expect(
+      f.request.authorize({ ...request, permission: 'asset:write' }),
+    ).resolves.toMatchObject({
+      ok: true,
+      value: { actor: { principalId: PRINCIPAL, userId: USER } },
+    });
+    f.revoke();
+    await expect(f.request.authorize({ ...request, permission: 'asset:read' })).resolves.toEqual({
+      ok: false,
+      code: 'authority_denied',
+    });
+    expect(f.authorize).toHaveBeenCalledTimes(3);
+    expect(f.authorize).toHaveBeenNthCalledWith(1, TENANT, PROJECT, PRINCIPAL, 'read');
+    expect(f.authorize).toHaveBeenNthCalledWith(2, TENANT, PROJECT, PRINCIPAL, 'edit');
+    expect(f.authorize).toHaveBeenNthCalledWith(3, TENANT, PROJECT, PRINCIPAL, 'read');
+  });
+  it('denies a signed token if the configured authority supplies no project identity', async () => {
+    const f = await fixture();
+    const capability = new BlocksRuntimeCapabilityService({
+      key: new Uint8Array(32).fill(9),
+      runtimeOrigin: ORIGIN,
+      authority: { allows: async () => true },
+      now: () => 1_700_000_000,
+    });
+    const request = new BlocksRuntimeRequestAuthorizer(capability, ORIGIN);
+    await expect(
+      request.authorize({
+        authorization: `Bearer ${f.token}`,
+        origin: ORIGIN,
+        projectId: PROJECT,
+        permission: 'asset:write',
+      }),
+    ).resolves.toEqual({ ok: false, code: 'project_unavailable' });
   });
   it('rejects wrong origin before capability or project checks', async () => {
     const f = await fixture();

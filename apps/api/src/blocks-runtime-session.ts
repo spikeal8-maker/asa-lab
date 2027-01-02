@@ -36,23 +36,12 @@ export class BlocksRuntimeSessionService {
     projectId: string,
   ): Promise<BlocksRuntimeSessionResult> {
     try {
-      const authority = await this.projects.authorize(
-        actor.tenantId,
-        projectId,
-        actor.principalId,
-        'edit',
-      );
-      if (
-        !authority ||
-        authority.moduleKey !== 'blocks' ||
-        authority.tenantId !== actor.tenantId ||
-        authority.projectId !== projectId
-      ) {
-        return { ok: false, code: 'project_unavailable' };
-      }
+      const { tenantId, principalId } = actor;
+      // The editor profile requires current edit authority before signing.
+      // Re-read that authority below after loading and validating the draft.
       const issued = await this.capability.issue({
-        tenantId: authority.tenantId,
-        principalId: actor.principalId,
+        tenantId,
+        principalId,
         projectId,
         mode: 'editor',
         versionId: null,
@@ -61,25 +50,31 @@ export class BlocksRuntimeSessionService {
         return {
           ok: false,
           code:
-            issued.code === 'authority_denied' ? 'project_unavailable' : 'dependency_unavailable',
+            issued.code === 'authority_denied' || issued.code === 'invalid_request'
+              ? 'project_unavailable'
+              : 'dependency_unavailable',
         };
       }
-      const opened = await this.projects.load(authority.tenantId, projectId, {
-        principalId: actor.principalId,
-        userId: authority.userId,
-      });
+      if (issued.userId === undefined) return { ok: false, code: 'project_unavailable' };
+      const opened = await this.projects.load(
+        tenantId,
+        projectId,
+        { principalId, userId: issued.userId },
+        { includeVersions: false },
+      );
       if (!opened || opened.project.moduleKey !== 'blocks' || opened.project.status === 'trashed') {
         return { ok: false, code: 'project_unavailable' };
       }
       const validation = BLOCKS_MODULE.provider?.validate(opened.draft.document);
       if (!validation?.ok) return { ok: false, code: 'project_invalid' };
-      const confirmed = await this.projects.authorize(
-        authority.tenantId,
-        projectId,
-        actor.principalId,
-        'edit',
-      );
-      if (!confirmed || confirmed.moduleKey !== 'blocks') {
+      const confirmed = await this.projects.authorize(tenantId, projectId, principalId, 'edit');
+      if (
+        !confirmed ||
+        confirmed.moduleKey !== 'blocks' ||
+        confirmed.tenantId !== tenantId ||
+        confirmed.projectId !== projectId ||
+        confirmed.status === 'trashed'
+      ) {
         return { ok: false, code: 'project_unavailable' };
       }
       return {

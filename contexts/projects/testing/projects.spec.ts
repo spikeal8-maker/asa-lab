@@ -220,7 +220,11 @@ describe('opt-in document replacement validation preserves atomic revision seman
     const { port } = repo({ load, saveDraft: save });
     if (prepared) port.prepareDraftSave = async () => ({ moduleKey: 'electronics', save });
     const module = { ...catalog().get('electronics')!, validateReplacement };
-    const usecase = new SaveDraftUseCase(port, { get: () => module, getCreatable: () => module });
+    const usecase = new SaveDraftUseCase(port, {
+      replacementModuleKeys: ['electronics'],
+      get: () => module,
+      getCreatable: () => module,
+    });
     return {
       usecase,
       port,
@@ -237,6 +241,51 @@ describe('opt-in document replacement validation preserves atomic revision seman
     (next as { schemaVersion: number }).schemaVersion
       ? { ok: false as const, message: 'format downgrade denied' }
       : { ok: true as const };
+
+  it('uses the authorized replacement projection and still checks the exact revision and payload', async () => {
+    const validate = vi.fn(floor);
+    const f = setup(true, validate);
+    const prepare = vi.fn(async () => ({
+      moduleKey: 'electronics',
+      previousDraft: structuredClone(f.stored()),
+      save: f.save,
+    }));
+    f.port.prepareDraftSave = prepare;
+    expect(await f.usecase.execute(input)).toMatchObject({ ok: false, code: 'validation_error' });
+    expect(prepare).toHaveBeenCalledWith('t1', 'p1', input.actor, ['electronics']);
+    expect(validate).toHaveBeenCalledWith(previous, input.document);
+    expect(f.save).not.toHaveBeenCalled();
+    expect(await f.usecase.execute({ ...input, baseRevision: 8 })).toMatchObject({
+      ok: false,
+      code: 'project_revision_conflict',
+    });
+    expect(f.save).not.toHaveBeenCalled();
+    expect(await f.usecase.execute({ ...input, document: { schemaVersion: 5 } })).toMatchObject({
+      ok: true,
+      value: { revision: 8 },
+    });
+    expect(f.save).toHaveBeenCalledTimes(1);
+    expect(f.load).not.toHaveBeenCalled();
+  });
+
+  it('keeps CAS authoritative when another writer wins after projecting the prior draft', async () => {
+    const f = setup(true, () => {
+      f.setStored({ revision: 8, document: previous });
+      return { ok: true };
+    });
+    f.port.prepareDraftSave = async () => ({
+      moduleKey: 'electronics',
+      previousDraft: structuredClone(f.stored()),
+      save: f.save,
+    });
+    expect(await f.usecase.execute(input)).toMatchObject({
+      ok: false,
+      code: 'project_revision_conflict',
+    });
+    expect(f.stored()).toEqual({ revision: 8, document: previous });
+    // The conflict still requires an authorized present-day read.
+    expect(f.load).toHaveBeenCalledTimes(1);
+  });
 
   it.each([false, true])(
     'denies a current revision downgrade without writing (prepared=%s)',

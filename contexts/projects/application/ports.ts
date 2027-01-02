@@ -130,6 +130,8 @@ export interface SaveSnapshotInput {
  */
 export interface PreparedDraftSave {
   readonly moduleKey: string;
+  /** From the same authorized read, only when the module needs a replacement check. */
+  readonly previousDraft?: Pick<ProjectDraft, 'document' | 'revision'>;
   save(
     input: Pick<SaveDraftInput, 'document' | 'preview' | 'baseRevision' | 'mutationId'>,
   ): Promise<ProjectDraft | null>;
@@ -165,8 +167,17 @@ export interface CreatableProjectModule extends ProjectModule {
 }
 
 export interface ModuleCatalogPort {
+  /** Optional query hint. The actual module validator still determines the checks. */
+  readonly replacementModuleKeys?: readonly string[];
   get(moduleKey: string): ProjectModule | null;
   getCreatable(moduleKey: string, options?: unknown): CreatableProjectModule | null;
+}
+
+export interface ProjectLoadOptions {
+  /** Omit unused history for internal readers. Default is full history. */
+  readonly includeVersions?: false;
+  readonly ownPreview?: true;
+  readonly includePrivateClassroomCopy?: true;
 }
 
 export interface ProjectRepositoryPort {
@@ -200,8 +211,7 @@ export interface ProjectRepositoryPort {
     tenantId: string,
     projectId: string,
     actor: ProjectActor,
-    /** Internal projection: return versions:[] without querying history; default is full history. */
-    options?: { readonly includeVersions: false; readonly ownPreview?: true },
+    options?: ProjectLoadOptions,
   ): Promise<{ project: Project; draft: ProjectDraft; versions: ProjectVersion[] } | null>;
   rename(
     tenantId: string,
@@ -216,11 +226,12 @@ export interface ProjectRepositoryPort {
     status: ProjectStatus,
   ): Promise<Project | null>;
   saveDraft(input: SaveDraftInput): Promise<ProjectDraft | null>;
-  /** Avoid fetching the previous document and resolving the same context twice. */
+  /** Resolve the previous document only for modules that validate replacements. */
   prepareDraftSave?(
     tenantId: string,
     projectId: string,
     actor: ProjectActor,
+    replacementModuleKeys?: readonly string[],
   ): Promise<PreparedDraftSave | null>;
   createCheckpoint(
     tenantId: string,
