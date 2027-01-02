@@ -30,6 +30,7 @@ function stackGoal(id: string) {
 type Props = {
   world: RoboticsWorldDocument;
   canStackWithCurrent?: boolean;
+  arduino?: boolean;
   apply: (scene: Snapshot, task?: string) => boolean;
   savedFields?: readonly Snapshot[] | undefined;
   save?: ((fields: readonly Snapshot[]) => boolean) | undefined;
@@ -45,6 +46,7 @@ export default function StudioFieldLibrary({
   currentLabel: current,
   startSaving = false,
   canStackWithCurrent = false,
+  arduino = false,
   apply,
   close,
   upload,
@@ -150,31 +152,39 @@ export default function StudioFieldLibrary({
     const loadingStack = stack && id === stack.id;
     ask({
       title: id ? 'Загрузить задание целиком?' : 'Открыть поле?',
-      description: loadingStack
-        ? '«' +
-          label +
-          '». ' +
-          stack.label +
-          '. ' +
-          stackGoal(stack.id) +
-          ' ' +
-          (id === 'asa-stack-current'
-            ? 'Поле и блоки заменятся. Настройки вашей сборки и текстовые черновики сохранятся.'
-            : 'Загрузим стандартного робота и заменим поле и блоки. Сборки в гараже и текстовые черновики сохранятся.')
-        : '«' +
-          label +
-          '». ' +
-          (id
-            ? 'Поле, сборка и её блоки заменятся. Текстовые черновики сохранятся.'
-            : 'Размеры, предметы и старт заменятся. Робот и программы сохранятся.'),
+      description:
+        (arduino && id
+          ? 'Задание откроется в упрощённом режиме. Схема и программа Arduino сохранятся. '
+          : '') +
+        (loadingStack
+          ? '«' +
+            label +
+            '». ' +
+            stack.label +
+            '. ' +
+            stackGoal(stack.id) +
+            ' ' +
+            (id === 'asa-stack-current'
+              ? 'Поле и блоки заменятся. Настройки вашей сборки и текстовые черновики сохранятся.'
+              : 'Загрузим стандартного робота и заменим поле и блоки. Сборки в гараже и текстовые черновики сохранятся.')
+          : '«' +
+            label +
+            '». ' +
+            (id
+              ? 'Поле, сборка и её блоки заменятся. Текстовые черновики сохранятся.'
+              : 'Размеры, предметы и старт заменятся. Робот и программы сохранятся.')),
       submit: id ? 'Загрузить задание' : 'Открыть поле',
       action: () => {
         dismiss();
-        if (apply(scene, id)) close();
-        else
-          setError(
-            'Не удалось разместить эту сборку. Проверьте её размеры и начальное положение на поле.',
-          );
+        try {
+          if (apply(scene, id)) close();
+          else
+            setError(
+              'Не удалось разместить эту сборку. Проверьте её размеры и начальное положение на поле.',
+            );
+        } catch (failure) {
+          setError(failure instanceof Error ? failure.message : 'Не удалось открыть задание.');
+        }
       },
     });
   }

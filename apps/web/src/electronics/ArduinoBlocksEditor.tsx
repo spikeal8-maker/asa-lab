@@ -175,6 +175,7 @@ export function ScratchWorkspace({
   initialWorkspace,
   initialize = false,
   inputPins,
+  idleWhenEmpty = false,
   programWorkspaceRef,
   onLayoutReady,
   onPaletteDrag,
@@ -187,6 +188,7 @@ export function ScratchWorkspace({
   initialWorkspace: string;
   initialize?: boolean;
   inputPins: readonly string[];
+  idleWhenEmpty?: boolean;
   programWorkspaceRef: MutableRefObject<ArduinoWorkspaceHandle | null>;
   onLayoutReady?: () => void;
   onPaletteDrag?: (() => void) | undefined;
@@ -208,6 +210,7 @@ export function ScratchWorkspace({
   const paletteScaleRef = useRef(paletteScale);
   const categoryRef = useRef(category);
   const inputPinsRef = useRef(inputPins);
+  const idleWhenEmptyRef = useRef(idleWhenEmpty);
   const refreshToolboxRef = useRef<(() => void) | null>(null);
   const appliedPalette = useRef({ category, flyoutWidth, paletteScale });
   const paletteDeferred = useRef(flyoutWidth === 0);
@@ -219,6 +222,7 @@ export function ScratchWorkspace({
   paletteScaleRef.current = paletteScale;
   categoryRef.current = category;
   inputPinsRef.current = inputPins;
+  idleWhenEmptyRef.current = idleWhenEmpty;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -487,7 +491,7 @@ export function ScratchWorkspace({
       updateBlockActivity();
       const nextWorkspace = serialize();
       if (nextWorkspace === lastWorkspace) return;
-      const source = generateArduinoCode(workspace, inputPinsRef.current);
+      const source = generateArduinoCode(workspace, inputPinsRef.current, idleWhenEmptyRef.current);
       usableWorkspace = true;
       lastWorkspace = nextWorkspace;
       changeRef.current(nextWorkspace, source);

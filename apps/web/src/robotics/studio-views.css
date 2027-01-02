@@ -273,22 +273,22 @@
   padding: 0;
 }
 @media (min-width: 901px) {
-  .studio-v29.robotics-lab[data-studio='true']
+  .studio-v29.robotics-lab[data-linked-views='true']
     .robotics-workspace[data-observer-open='true']
     > [data-watch='upper']:not([hidden]) {
     grid-area: 1/1/2/2 !important;
   }
-  .studio-v29.robotics-lab[data-studio='true']
+  .studio-v29.robotics-lab[data-linked-views='true']
     .robotics-workspace[data-observer-open='true']
     > [data-watch='lower']:not([hidden]) {
     grid-area: 3/1/4/2 !important;
   }
-  .studio-v29.robotics-lab[data-studio='true']
+  .studio-v29.robotics-lab[data-linked-views='true']
     .robotics-workspace[data-observer-open='true']
     > [data-watch='only']:not([hidden]) {
     grid-area: 1/1/-1/2 !important;
   }
-  .studio-v29.robotics-lab[data-studio='true']
+  .studio-v29.robotics-lab[data-linked-views='true']
     .robotics-workspace[data-observer-open='true']
     > #robotics-scheme[data-watch] {
     margin: 0;
@@ -300,7 +300,10 @@
   }
 }
 @media (max-width: 900px) {
-  .studio-v29.robotics-lab[data-studio='true']
+  .studio-v29 .robotics-field-panel[data-watch] {
+    container: linked-field / size;
+  }
+  .studio-v29.robotics-lab[data-linked-views='true']
     .robotics-workspace[data-observation-compact='true'] {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
@@ -308,28 +311,28 @@
     grid-template-areas: none !important;
     gap: 2px;
   }
-  .studio-v29.robotics-lab[data-studio='true']
+  .studio-v29.robotics-lab[data-linked-views='true']
     .robotics-workspace[data-observation-compact='true']
     > :is(.robotics-panel, .robotics-schematic):not([data-watch], [hidden]) {
     grid-area: 1/1/2/-1 !important;
     min-height: 0;
   }
-  .studio-v29.robotics-lab[data-studio='true']
+  .studio-v29.robotics-lab[data-linked-views='true']
     .robotics-workspace[data-observer-open='true']
     > [data-watch='only']:not([hidden]) {
     grid-area: 2/1/3/-1 !important;
   }
-  .studio-v29.robotics-lab[data-studio='true']
+  .studio-v29.robotics-lab[data-linked-views='true']
     .robotics-workspace[data-observer-open='true']
     > [data-watch='upper']:not([hidden]) {
     grid-area: 2/1/3/2 !important;
   }
-  .studio-v29.robotics-lab[data-studio='true']
+  .studio-v29.robotics-lab[data-linked-views='true']
     .robotics-workspace[data-observer-open='true']
     > [data-watch='lower']:not([hidden]) {
     grid-area: 2/2/3/3 !important;
   }
-  .studio-v29.robotics-lab[data-studio='true']
+  .studio-v29.robotics-lab[data-linked-views='true']
     .robotics-workspace[data-observer-open='true']
     > [data-watch]:not([hidden]):is(
       .studio-code-monitor,
@@ -338,7 +341,7 @@
     ) {
     display: flex !important;
   }
-  .studio-v29.robotics-lab[data-studio='true']
+  .studio-v29.robotics-lab[data-linked-views='true']
     .robotics-workspace[data-observer-open='true']
     > #robotics-panel-field[data-watch]:not([hidden]) {
     display: grid !important;
@@ -687,8 +690,16 @@
   border: 0;
 }
 
+/* Leave the centre of a narrow field free to follow the robot, while
+   keeping all six buttons visible in a short landscape preview. */
 @media (max-width: 900px) {
-  .studio-v29.robotics-lab[data-studio='true']:is(
+  @container linked-field (width < 265px) and (height >= 160px) {
+    .studio-v29 .robotics-workspace .studio-camera-rail {
+      grid-template-columns: repeat(2, 32px);
+      grid-template-rows: repeat(3, 32px);
+    }
+  }
+  .studio-v29.robotics-lab[data-linked-views='true']:is(
       [data-section='robot'],
       [data-section='electronics']
     )

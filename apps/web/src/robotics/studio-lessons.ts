@@ -1,6 +1,7 @@
 import { openArmStack } from './studio-terminal-stacking';
 import { parseStudioText } from './studio-text';
 import { standardAssembly } from './studio-garage';
+import { withArduinoLessonReturn } from './studio-arduino-mode';
 import { assemblyCalibration } from '@asa-lab/robotics/document';
 import {
   parseStudioBlockWorkspace,
@@ -73,6 +74,11 @@ export function exampleWorkspace(
 }
 export type FieldSnapshot = Pick<RoboticsWorldDocument, 'initialPose' | 'field'>;
 export function openStudioTask(project: RoboticsProject, id: string, scene: FieldSnapshot) {
+  const lesson = buildStudioTask(project, id, scene);
+  return lesson.ok ? withArduinoLessonReturn(project, lesson.project) : lesson;
+}
+
+function buildStudioTask(project: RoboticsProject, id: string, scene: FieldSnapshot) {
   const task = studioTasks.find((t) => t.id === id);
   const freight = id === 'asa-cargo';
   for (const model of ['arm-parallel', 'arm-articulated', 'arm-articulated-long'] as const) {

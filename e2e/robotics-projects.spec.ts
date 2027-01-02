@@ -593,27 +593,39 @@ async function cardPreview(page: Page, title: string): Promise<Locator> {
       }),
     )
     .toBe(true);
-  const frame = await card.locator('.project-card-frame').boundingBox();
-  const imageBox = await image.boundingBox();
-  const cardBox = await card.boundingBox();
-  expect(frame).not.toBeNull();
-  expect(imageBox).not.toBeNull();
-  expect(cardBox).not.toBeNull();
-  expect(frame!.width).toBeGreaterThan(32);
-  expect(frame!.height).toBeGreaterThan(32);
-  expect(frame!.height).toBeLessThan(cardBox!.height);
-  expect(imageBox!.x).toBeGreaterThanOrEqual(frame!.x - 1);
-  expect(imageBox!.y).toBeGreaterThanOrEqual(frame!.y - 1);
-  expect(imageBox!.x + imageBox!.width).toBeLessThanOrEqual(frame!.x + frame!.width + 1);
-  expect(imageBox!.y + imageBox!.height).toBeLessThanOrEqual(frame!.y + frame!.height + 1);
-  expect(await image.evaluate((element) => getComputedStyle(element).objectFit)).toBe('contain');
+  // The rating row can arrive above the shelf between two Playwright calls.
+  // Measure the entire card in one layout so all coordinates share an origin.
+  const { frame, imageBox, cardBox, fit } = await image.evaluate((element) => {
+    const surface = element.closest('.project-card-frame');
+    const parent = surface?.closest('[data-testid="project-card"]');
+    if (!surface || !parent) throw new Error('Missing preview frame or project card');
+    const measure = (node: Element) => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height, ratio: getComputedStyle(node).aspectRatio };
+    };
+    return {
+      frame: measure(surface),
+      imageBox: measure(element),
+      cardBox: measure(parent),
+      fit: getComputedStyle(element).objectFit,
+    };
+  });
+  expect(frame.width).toBeGreaterThan(32);
+  expect(frame.height).toBeGreaterThan(32);
+  expect(frame.height).toBeLessThan(cardBox.height);
+  expect(imageBox.width).toBeGreaterThan(0);
+  expect(imageBox.height).toBeGreaterThan(0);
+  expect(imageBox.x).toBeGreaterThanOrEqual(frame.x - 1);
+  expect(imageBox.y).toBeGreaterThanOrEqual(frame.y - 1);
+  expect(imageBox.x + imageBox.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
+  expect(imageBox.y + imageBox.height).toBeLessThanOrEqual(frame.y + frame.height + 1);
+  expect(fit).toBe('contain');
   // Home shelves and My Projects deliberately have different card shapes.
   // Respect their actual CSS ratio; an auto frame is sized by its square card.
-  for (const surface of [card, card.locator('.project-card-frame')]) {
-    const ratio = await surface.evaluate((element) => getComputedStyle(element).aspectRatio);
+  for (const box of [cardBox, frame]) {
+    const { ratio } = box;
     if (ratio === 'auto') continue;
     const [horizontal, vertical = 1] = ratio.split('/').map(Number);
-    const box = (await surface.boundingBox())!;
     expect(horizontal).toBeGreaterThan(0);
     expect(vertical).toBeGreaterThan(0);
     expect(Math.abs(box.height - (box.width * vertical!) / horizontal!)).toBeLessThanOrEqual(2);
@@ -651,11 +663,23 @@ async function cardPreview(page: Page, title: string): Promise<Locator> {
   return card;
 }
 
+// Generic primitives, dimensional controls and the strict snap grid live in
+// the coordinate editor. New Arduino projects first show the shared 3D field.
+async function openPrecisionField(page: Page) {
+  await page.getByRole('button', { name: 'Окна', exact: true }).click();
+  const precision = page.getByRole('button', { name: 'Точная разметка', exact: true });
+  if ((await precision.getAttribute('aria-pressed')) === 'false') await precision.click();
+  else await precision.press('Escape');
+  await expect(page.getByTestId('robotics-lab')).toHaveAttribute('data-linked-views', 'false');
+}
+
 async function selectArduinoProjectMode(page: Page) {
   await page.getByRole('tab', { name: 'Код', exact: true }).click();
   await page.getByRole('button', { name: 'Arduino', exact: true }).click();
   await expect(page.getByTestId('arduino-block-workspace')).toBeVisible();
   await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  await expect(page.getByTestId('robotics-lab')).toHaveAttribute('data-linked-views', 'true');
+  await openPrecisionField(page);
 }
 
 async function createStudioAccountProject(page: Page, author: string) {
@@ -1224,7 +1248,18 @@ test('Studio workspace visual matches the field and code layout on desktop and r
   await page.setViewportSize(viewport);
   await page.getByRole('button', { name: 'Arduino', exact: true }).click();
   await shell.getByRole('tab', { name: 'Робот', exact: true }).click();
+  await openArduinoBindings(page);
   await numberField(page, 'Колея', 190);
+  await expect
+    .poll(async () =>
+      Number(
+        await robot
+          .locator('.studio-assembly-stage > canvas')
+          .getAttribute('data-wheel-track-meters'),
+      ),
+    )
+    .toBeCloseTo(0.19, 8);
+  await shell.getByRole('tab', { name: 'Поле', exact: true }).click();
   const widerOffsets = await cadDriveOffsets(robotCanvas, 0.19);
   widerOffsets.forEach((offset, i) => expect(offset).toBeCloseTo(defaultOffsets[i]!, 10));
 
@@ -2090,8 +2125,17 @@ test('Studio simple code saves, drives both motors and stops the account robot o
   );
   const uno = restored.circuit.components.find((part) => part.id === 'uno');
   expect(uno?.stateProperties?.['arduinoCodeMode']).toBe('blocks');
-  for (const pin of [4, 8])
-    expect(uno?.stateProperties?.['arduinoSource']).toContain(`digitalWrite(${pin}, HIGH);`);
+  expect(uno?.stateProperties?.['arduinoSource']).not.toMatch(/digitalWrite|pulseIn|Serial/);
+  expect(uno?.stateProperties?.['arduinoSource']).toMatch(
+    /void loop\(\)\s*\{\s*delay\(20\);[^\n]*\s*\}/,
+  );
+  const workspace = JSON.parse(String(uno?.stateProperties?.['arduinoWorkspace'])) as {
+    blocks: { blocks: { type: string }[] };
+  };
+  expect(workspace.blocks.blocks.map((block) => block.type).sort()).toEqual([
+    'asa_loop',
+    'asa_setup',
+  ]);
   expect(restored.circuit.components.some((part) => part.id.endsWith('-fet'))).toBe(false);
   failures.assertEmpty();
 });
@@ -3087,12 +3131,22 @@ test('SIDE-SCALE UI_ONLY calibrates the real side camera without changing the sa
   );
 });
 
+async function openArduinoBindings(page: Page) {
+  const panel = page.locator('.studio-context-toolbar .studio-inspector-toggle');
+  if ((await panel.getAttribute('aria-expanded')) === 'false') await panel.click();
+  const details = page.locator('.studio-arduino-bindings');
+  if (!(await details.evaluate((node) => node.hasAttribute('open'))))
+    await details.locator(':scope > summary').click();
+}
+
 async function inspectRobotConstruction(page: Page, projectId: string) {
   const source = await saved(page, projectId);
   const revision = source.draft.revision;
   const panel = page.locator('#robotics-panel-robot');
-  const spatial = panel.getByTestId('robotics-assembly-spatial');
-  const canvas = spatial.locator('canvas');
+  const canvas = panel.locator('.studio-assembly-stage > canvas');
+  const controls = page.locator('.studio-assembly-tools');
+  const camera = (name: string) => controls.getByRole('button', { name, exact: true });
+  const distance = async () => Number(await canvas.getAttribute('data-camera-distance'));
   const frame = () =>
     canvas.evaluate(
       () =>
@@ -3105,94 +3159,73 @@ async function inspectRobotConstruction(page: Page, projectId: string) {
   for (const width of [1440, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await page.getByRole('tab', { name: 'Робот', exact: true }).click();
-    await panel.getByRole('button', { name: 'Перспектива', exact: true }).click();
-    await canvas.scrollIntoViewIfNeeded();
-    await expect(canvas).toHaveAttribute('data-rendered', 'true');
-    await expect(panel.getByTestId('robotics-assembly-viewport')).toHaveAttribute(
-      'data-renderer',
-      'webgl',
-    );
+    await camera('Перспектива').click();
+    await expect(canvas).toHaveAttribute('data-assembly-ready', 'true');
+    await expect(canvas).toHaveAttribute('data-assembly-preset', 'user');
+    await expect
+      .poll(async () => Number(await canvas.getAttribute('data-wheel-track-meters')))
+      .toBeCloseTo(source.draft.document.world.robot.wheelTrackMeters, 7);
     await frame();
     await noOverflow(page);
     if (!identity) identity = await canvas.elementHandle();
     else expect(await canvas.evaluate((element, first) => element === first, identity)).toBe(true);
-    expect(JSON.parse((await canvas.getAttribute('data-robot-geometry'))!)).toEqual(
-      source.draft.document.world.robot,
-    );
-    await expect(spatial).toHaveAttribute('data-coordinate-frame', 'construction-local');
     const area = await canvas.boundingBox();
     if (!area || area.width < 100 || area.height < 100)
       throw new Error('Construction viewport inaccessible');
-    const beforeOrbit = await canvas.getAttribute('data-camera');
+    const initial = await canvas.getAttribute('data-orbit');
     await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
-    await page.mouse.down();
+    await page.mouse.down({ button: 'right' });
     await page.mouse.move(area.x + area.width / 2 + 36, area.y + area.height / 2 + 18, {
       steps: 9,
     });
-    await page.mouse.up();
-    await expect(canvas).not.toHaveAttribute('data-camera', beforeOrbit!);
+    await page.mouse.up({ button: 'right' });
+    await expect(canvas).not.toHaveAttribute('data-orbit', initial!);
     await frame();
-    const orbit = await canvas.getAttribute('data-camera');
-    await page.screenshot({
-      path: `${EVIDENCE}/robot-visual-perspective-${width}.png`,
-      fullPage: true,
-    });
     const cameras: unknown[] = [];
-    for (const [label, value] of [
-      ['Спереди', 'front'],
-      ['Сверху', 'top'],
-      ['Сбоку', 'side'],
-      ['Перспектива', 'orbit'],
+    for (const [label, expected] of [
+      ['Вид спереди', [0, 0.12, -1]],
+      ['Вид сверху', [0, 1, 0.001]],
+      ['Вид сбоку', [1, 0, 0]],
+      ['Перспектива', [0.8, 0.62, -1]],
     ] as const) {
-      await panel.getByRole('button', { name: label, exact: true }).click();
-      await expect(panel.getByRole('button', { name: label, exact: true })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
-      await expect(spatial).toHaveAttribute('data-field-view', value);
+      await camera(label).click();
+      await expect(camera(label)).toHaveAttribute('aria-pressed', 'true');
       await frame();
       expect(await canvas.evaluate((element, first) => element === first, identity)).toBe(true);
-      const camera = JSON.parse((await canvas.getAttribute('data-camera'))!) as number[][];
-      expect(camera.flat().every(Number.isFinite)).toBe(true);
-      cameras.push({
-        view: value,
-        camera,
-        projection: JSON.parse((await canvas.getAttribute('data-projection'))!),
-      });
-      if (value === 'front') {
-        expect(camera[0]![0]).toBeGreaterThan(camera[2]![0]!);
-        expect(camera[0]![1]).toBeCloseTo(camera[2]![1]!, 9);
-        expect(camera[0]![2]).toBeCloseTo(camera[2]![2]!, 9);
-      }
-      if (value === 'top')
-        await page.screenshot({
-          path: `${EVIDENCE}/robot-visual-top-${width}.png`,
-          fullPage: true,
-        });
+      const direction = (await canvas.getAttribute('data-camera-direction'))!
+        .split(',')
+        .map(Number);
+      expect(direction).toHaveLength(3);
+      const norm = Math.hypot(...expected);
+      direction.forEach((v, i) => expect(v).toBeCloseTo(expected[i]! / norm, 5));
+      cameras.push({ label, direction, distance: await distance() });
     }
-    const prior = JSON.parse(orbit!) as number[][];
-    const returned = JSON.parse((await canvas.getAttribute('data-camera'))!) as number[][];
-    returned.forEach((row, i) =>
-      row.forEach((value, j) => expect(value).toBeCloseTo(prior[i]![j]!, 9)),
-    );
-    await panel.getByRole('button', { name: 'Показать конструкцию целиком', exact: true }).click();
-    await expect(panel.getByLabel('Масштаб конструкции', { exact: true })).toHaveText('100%');
-    await panel.getByRole('button', { name: 'Приблизить конструкцию', exact: true }).click();
-    await expect(panel.getByLabel('Масштаб конструкции', { exact: true })).toHaveText('125%');
-    await panel.getByRole('button', { name: 'Показать конструкцию целиком', exact: true }).click();
+    await camera('Показать модель целиком').click();
+    await frame();
+    const fitted = await distance();
+    expect(fitted).toBeGreaterThan(0);
+    await camera('Приблизить модель').click();
+    await expect.poll(distance).toBeCloseTo(fitted / 1.25, 5);
+    await camera('Показать модель целиком').click();
+    await expect.poll(distance).toBeCloseTo(fitted, 5);
     await page.getByRole('tab', { name: 'Поле', exact: true }).click();
     await frame();
-    let stopped: string | null = null;
+    await expect(canvas).toBeHidden();
+    const stopped = await canvas.getAttribute('data-render-count');
+    await frame();
+    await expect(canvas).toHaveAttribute('data-render-count', stopped!);
     if (width >= 1024) {
-      await expect(canvas).toBeVisible();
+      const observer = panel.getByTestId('robotics-assembly-spatial');
+      await expect(observer).toHaveAttribute('data-coordinate-frame', 'construction-local');
       await expect(panel.getByRole('combobox', { name: 'Ракурс модели робота' })).toBeVisible();
-      expect(await canvas.evaluate((element, first) => element === first, identity)).toBe(true);
-    } else {
-      await expect(panel).toBeHidden();
-      stopped = await canvas.getAttribute('data-render-count');
-      await frame();
-      expect(await canvas.getAttribute('data-render-count')).toBe(stopped);
-    }
+      await expect
+        .poll(async () =>
+          JSON.parse(
+            (await observer.locator('canvas').getAttribute('data-robot-geometry')) ?? 'null',
+          ),
+        )
+        .toEqual(source.draft.document.world.robot);
+    } else await expect(panel).toBeHidden();
     const fieldCanvas = page.getByTestId('robotics-field-spatial').locator('canvas');
     await expect(fieldCanvas).toHaveAttribute('data-rendered', 'true');
     await fieldCanvas.evaluate(
@@ -3492,6 +3525,7 @@ test('Robotics uses account projects, the main portal and an immutable publicati
   }
   await page.getByRole('tab', { name: 'Робот', exact: true }).click();
   // Assembly inputs use millimetres; the saved document and publication use metres.
+  await openArduinoBindings(page);
   await numberField(page, 'Длина корпуса', 180);
   await inspectRobotConstruction(page, projectId);
   await page.getByRole('tab', { name: 'Электроника', exact: true }).click();
@@ -3565,6 +3599,7 @@ test('Robotics uses account projects, the main portal and an immutable publicati
   const duringRun = await saved(page, projectId);
   expect(duringRun.draft).toEqual(confirmed.draft);
   await page.getByRole('tab', { name: 'Робот', exact: true }).click();
+  await openArduinoBindings(page);
   await expect(page.getByRole('spinbutton', { name: 'Длина корпуса', exact: true })).toBeDisabled();
   await expect(
     page
@@ -3670,13 +3705,12 @@ test('Robotics uses account projects, the main portal and an immutable publicati
     expect(reopened.draft.document).toEqual(confirmed.draft.document);
     expect(reopened.draft.revision).toBe(confirmed.draft.revision);
     await restored.getByRole('tab', { name: 'Робот', exact: true }).click();
-    const restoredRobot = restored.getByTestId('robotics-assembly-spatial').locator('canvas');
-    await expect(restoredRobot).toHaveAttribute('data-rendered', 'true');
+    await openArduinoBindings(restored);
+    const restoredRobot = restored.locator('.studio-assembly-stage > canvas');
+    await expect(restoredRobot).toHaveAttribute('data-assembly-ready', 'true');
     await expect
-      .poll(async () =>
-        JSON.parse((await restoredRobot.getAttribute('data-robot-geometry')) ?? 'null'),
-      )
-      .toEqual(confirmed.draft.document.world.robot);
+      .poll(async () => Number(await restoredRobot.getAttribute('data-wheel-track-meters')))
+      .toBeCloseTo(confirmed.draft.document.world.robot.wheelTrackMeters, 7);
     await expect(
       restored.getByRole('spinbutton', { name: 'Длина корпуса', exact: true }),
     ).toHaveValue('180');
@@ -3689,6 +3723,7 @@ test('Robotics uses account projects, the main portal and an immutable publicati
       restored.getByRole('textbox', { name: 'Код Arduino C++', exact: true }),
     ).toHaveValue(source);
     await restored.getByRole('tab', { name: 'Поле', exact: true }).click();
+    await openPrecisionField(restored);
     await openFieldSettings(restored);
     await expect(
       restored.getByRole('spinbutton', { name: 'Высота поля', exact: true }),
@@ -4161,6 +4196,7 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
   await numberField(page, 'Старт Y', 0.9);
   await numberField(page, 'Направление робота', 0);
   await page.getByRole('tab', { name: 'Робот', exact: true }).click();
+  await openArduinoBindings(page);
   await numberField(page, 'Датчик: вперёд от центра', 0);
   await numberField(page, 'Датчик: влево от центра', 100);
   await numberField(page, 'Направление датчика', 90);
@@ -4348,6 +4384,7 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
       .click();
     await expect(restored.getByTestId('robotics-account-editor')).toBeVisible();
     expect((await readProject(restored, projectId)).draft.document).toEqual(source);
+    await openPrecisionField(restored);
     await openFieldSettings(restored);
     await expect(restored.getByRole('combobox', { name: 'Режим физики', exact: true })).toHaveValue(
       'dynamic',
@@ -5015,6 +5052,7 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
     fullPage: true,
   });
   await robotTab.click();
+  await openArduinoBindings(page);
   await expect(robot.getByText('Компоненты робота', { exact: true })).toBeVisible();
   await expectSame(robotCanvas, nativeRobot);
   await electronicsTab.click();

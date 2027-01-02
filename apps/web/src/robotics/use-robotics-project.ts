@@ -405,18 +405,12 @@ export function useRoboticsSource(
     (make: (project: RoboticsProject) => ReturnType<typeof parseRoboticsProject>) => {
       if (runningRef.current || mechanicalLock.current) return false;
       flushProgram();
-      try {
-        const result = make(sourceRef.current);
-        if (!result.ok) {
-          setNotice(result.message);
-          return false;
-        }
-        replaceProgram(() => publish(result.project));
-        return true;
-      } catch (error) {
-        setNotice(messageOf(error));
-        return false;
-      }
+      // The gallery is a modal dialog. Report the reason there, where the
+      // learner can act on it, instead of hiding it behind the dialog.
+      const result = make(sourceRef.current);
+      if (!result.ok) throw new Error(result.message);
+      replaceProgram(() => publish(result.project));
+      return true;
     },
     [flushProgram, publish, replaceProgram],
   );

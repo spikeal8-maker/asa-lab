@@ -89,7 +89,19 @@ export async function checkArduinoCode(page) {
   await inside(editor.locator('.arduino-code-toolbar'));
   const blocks = editor.locator('.arduino-block-editor');
   await expect(blocks.locator('.blocklySvg')).toBeVisible();
+  const entries = blocks.locator('.blocklySvg > .blocklyWorkspace > .blocklyBlockCanvas');
+  await expect(entries.locator('.blocklyDraggable')).toHaveCount(2);
+  for (const type of ['asa_setup', 'asa_loop']) {
+    await expect(entries.locator('.' + type)).toBeVisible();
+  }
   const palette = editor.locator('.arduino-palette-toggle');
+  const sidebar = page.locator('.studio-context-toolbar .studio-inspector-toggle');
+  await expect(sidebar).toBeInViewport({ ratio: 1 });
+  const initialPalette = await palette.getAttribute('aria-expanded');
+  await press(sidebar);
+  await expect(palette).toHaveAttribute('aria-expanded', String(initialPalette !== 'true'));
+  await press(sidebar);
+  await expect(sidebar).toHaveAttribute('aria-expanded', initialPalette);
   await inside(palette);
   if ((await palette.getAttribute('aria-expanded')) === 'false') await press(palette);
   await press(editor.getByRole('tab', { name: 'Управление', exact: true }));
@@ -145,6 +157,7 @@ export async function checkArduinoCode(page) {
   const generated = editor.getByRole('textbox', { name: 'Сгенерированный код Arduino' });
   await inside(generated);
   await expect(generated).toHaveValue(/delay\(500\)/);
+  await expect(generated).not.toHaveValue(/delay\(20\)/);
   await inside(blocks);
   const generatedCode = await generated.inputValue();
   await mode('Текст');
@@ -152,7 +165,8 @@ export async function checkArduinoCode(page) {
   const source = editor.getByRole('textbox', { name: 'Код Arduino C++' });
   await inside(source);
   await expect(source).toHaveValue(generatedCode);
-  await press(editor.locator('.arduino-commands-button'));
+  await press(sidebar);
+  await expect(editor.locator('.arduino-commands-button')).toHaveAttribute('aria-expanded', 'true');
   const search = editor.getByRole('searchbox', { name: 'Поиск команды Arduino' });
   await editor.locator('.arduino-command-reference').evaluate(async (el) => {
     await Promise.all(el.getAnimations().map((animation) => animation.finished));

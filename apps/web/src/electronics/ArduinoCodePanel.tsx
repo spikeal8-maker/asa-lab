@@ -735,6 +735,9 @@ export function ArduinoCodePanel({
   programHandleRef,
   toolbarActions,
   toolbarAccessory,
+  renderSidebarToggle,
+  idleWhenEmpty = false,
+  layoutRevision,
   collapsiblePalette = false,
   allowDownload = true,
 }: {
@@ -748,6 +751,11 @@ export function ArduinoCodePanel({
   programHandleRef?: Ref<ArduinoCodePanelHandle>;
   toolbarActions?: ReactNode;
   toolbarAccessory?: ReactNode;
+  /** A host toolbar can mirror the active palette or reference without owning editor state. */
+  renderSidebarToggle?:
+    ((expanded: boolean, toggle: () => void, text: boolean) => ReactNode) | undefined;
+  idleWhenEmpty?: boolean;
+  layoutRevision?: number;
   /** Enable the built-in toggle only when the host has no palette control of its own. */
   collapsiblePalette?: boolean;
   allowDownload?: boolean;
@@ -820,6 +828,11 @@ export function ArduinoCodePanel({
   // An unset preference means it should expand when that check finds a blocker.
   const [diagnosticsOpen, setDiagnosticsOpen] = useState<boolean>();
   const [commandReferenceOpen, setCommandReferenceOpen] = useState(false);
+  useEffect(() => {
+    if (layoutRevision === undefined) return;
+    setPaletteVisible(null);
+    setCommandReferenceOpen(false);
+  }, [layoutRevision]);
   const [pendingMode, setPendingMode] = useState<ArduinoCodeMode | null>(null);
   const [blocks, setBlocks] = useState(() => loadedBlocks);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -972,13 +985,13 @@ export function ArduinoCodePanel({
       if (live) {
         next = {
           ...next,
-          source: generateArduinoCode(live, next.inputPins),
+          source: generateArduinoCode(live, next.inputPins, idleWhenEmpty),
         };
       } else if (!handle && next.workspaceJson) {
         next = {
           ...next,
           source: withSavedArduinoWorkspace(next.workspaceJson, (workspace) =>
-            generateArduinoCode(workspace, next.inputPins),
+            generateArduinoCode(workspace, next.inputPins, idleWhenEmpty),
           ),
         };
       }
@@ -1122,6 +1135,15 @@ export function ArduinoCodePanel({
         }
       }}
     >
+      {open &&
+        renderSidebarToggle &&
+        (program.mode === 'text'
+          ? renderSidebarToggle(
+              commandReferenceOpen,
+              () => setCommandReferenceOpen(!commandReferenceOpen),
+              true,
+            )
+          : renderSidebarToggle(showPalette, () => setPaletteVisible(!showPalette), false))}
       <HorizontalResizeHandle
         kind="drawer"
         direction={-1}
@@ -1330,6 +1352,7 @@ export function ArduinoCodePanel({
                 )
               }
               inputPins={program.inputPins}
+              idleWhenEmpty={idleWhenEmpty}
               programWorkspaceRef={programWorkspaceRef}
               onLayoutReady={() => {
                 if (pendingReveal.current === boardId) revealProgramStart();

@@ -10,7 +10,14 @@ import {
   hasLessonBlocks,
 } from '@asa-lab/robotics/document';
 import { createStudioEmptyField, parseRoboticsWorldDocument } from '../world';
-import { toRoboticsWebProject, parseRoboticsProject } from '../robotics-project';
+import {
+  toRoboticsWebProject,
+  parseRoboticsProject,
+  type RoboticsProject,
+} from '../robotics-project';
+import { switchStudioMode } from '../studio-arduino-mode';
+import { cargoTerminal } from '../studio-cargo-field';
+import { createCopy } from '../studio-garage';
 import {
   createMechanicalSession,
   createPusherSession,
@@ -30,6 +37,126 @@ const original = {
     cppEdited: true,
   },
 };
+describe('Arduino return after a Studio assignment', () => {
+  function open(result: ReturnType<typeof parseRoboticsProject>) {
+    if (!result.ok) throw Error(result.message);
+    return result.project;
+  }
+  function arduino(selected: 'user' | 'round', modified = false) {
+    return open(
+      parseRoboticsProject({
+        ...original,
+        studioDrive: { ...original.studioDrive, active: false },
+        studioAssembly: {
+          ...original.studioAssembly,
+          selected,
+          ...(modified && {
+            rovers: {
+              [selected]: {
+                ...(selected === 'round' && { parts: { sensor: 'sensor-ping3' } }),
+                placements: { sensor: { x: 0.005 } },
+              },
+            },
+          }),
+        },
+        world: {
+          ...original.world,
+          robot: { ...original.world.robot, wheelTrackMeters: 0.154 },
+          rearLines: [{ owner: selected, count: 2 }],
+          rangeMounts: [
+            {
+              owner: selected,
+              port: 2,
+              sensor: 'hc-sr04',
+              enabled: true,
+              forward: 0,
+              left: 0.08,
+              height: 0.07,
+              angle: Math.PI / 2,
+            },
+          ],
+        },
+      }),
+    );
+  }
+  function resume(project: RoboticsProject) {
+    const saved = open(parseRoboticsProject(JSON.parse(JSON.stringify(project))));
+    return open(switchStudioMode(saved, { ...saved.studioDrive!, active: false }, JSON.stringify));
+  }
+  it.each(['user', 'round'] as const)(
+    'protects modified %s parts, wiring, sketch and measurements through successive assignments',
+    (selected) => {
+      const project = arduino(selected, true);
+      const board = project.circuit.components.find((part) => part.id === 'uno')!;
+      board.position = { ...board.position, x: board.position.x + 1 };
+      board.stateProperties = {
+        arduinoCodeMode: 'text',
+        arduinoSource: 'void setup(){} void loop(){ delay(32); }',
+      };
+      const lesson = open(openStudioTask(project, 'asa-stack-' + selected, cargoTerminal().scene));
+      expect(lesson.studioDrive).toMatchObject({ active: true, mode: 'blocks' });
+      expect(lesson.studioAssembly?.rovers?.[selected]?.liftKit).toBe('gripper');
+      expect(lesson.studioAssembly?.garage?.active).toBeUndefined();
+      const arm = studioFields.find((f) => f.id === 'arm-articulated')!;
+      const second = open(openStudioTask(lesson, arm.id, studioScene(arm)));
+      expect(second.studioAssembly?.selected).toBe(arm.id);
+      const restored = resume(second);
+      expect(restored.circuit).toEqual(project.circuit);
+      expect(restored.world.robot).toEqual(project.world.robot);
+      expect(restored.studioAssembly?.garage?.entries).toHaveLength(1);
+      expect(restored.studioAssembly?.garage?.active).toBe('custom-1');
+      expect(restored.studioAssembly?.rovers?.[selected]).toEqual(
+        project.studioAssembly?.rovers?.[selected],
+      );
+      expect(restored.world.rangeMounts).toEqual([
+        { ...project.world.rangeMounts![0], owner: 'custom-1' },
+      ]);
+      expect(restored.world.rearLines).toEqual([{ owner: 'custom-1', count: 2 }]);
+    },
+  );
+  it('retains the original Uno board on a stock rover without allocating a copy', () => {
+    const project = arduino('user');
+    const line = studioFields.find((f) => f.id === 'line')!;
+    const restored = resume(open(openStudioTask(project, line.id, studioScene(line))));
+    expect(restored.studioAssembly?.garage).toBeUndefined();
+    expect(restored.circuit).toEqual(project.circuit);
+    expect(restored.world.robot).toEqual(project.world.robot);
+  });
+  it('reopens the same saved build after an EV3 assignment', () => {
+    const project = arduino('round');
+    const studioAssembly = createCopy(project.studioAssembly!, 'Перевозчик', 'round', false);
+    const lesson = open(
+      openStudioTask({ ...project, studioAssembly }, 'asa-cargo', cargoTerminal().scene),
+    );
+    expect(lesson.studioAssembly?.selected).toBe('ev3');
+    const restored = resume(lesson);
+    expect(restored.studioAssembly?.garage).toEqual(studioAssembly.garage);
+    expect(restored.world.robot).toEqual(project.world.robot);
+  });
+  it('rejects destructive replacements when the garage is full but allows another model', () => {
+    const source = arduino('user', true);
+    const entries = Array.from({ length: 32 }, (_, i) => ({
+      id: 'custom-' + (i + 1),
+      name: 'Робот ' + (i + 1),
+      model: 'user',
+      settings: {},
+    }));
+    const project = open(
+      parseRoboticsProject({
+        ...source,
+        studioAssembly: { ...source.studioAssembly, garage: { entries } },
+      }),
+    );
+    const snapshot = JSON.stringify(project);
+    expect(openStudioTask(project, 'asa-stack-user', cargoTerminal().scene)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('32 робота'),
+    });
+    expect(JSON.stringify(project)).toBe(snapshot);
+    expect(openStudioTask(project, 'asa-cargo', cargoTerminal().scene).ok).toBe(true);
+  });
+});
+
 describe('Studio v29 lessons', () => {
   it('exposes 48 mobile and 12 arm examples and all 36 non-empty tasks', () => {
     expect(studioExamples.filter((e) => e.family === 'mobile')).toHaveLength(48);

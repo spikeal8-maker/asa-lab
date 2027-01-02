@@ -115,6 +115,11 @@
   border-radius: 8px;
   grid-row: 1/-1;
 }
+.studio-v29 .robotics-workbench .workbench-stage {
+  /* The embedded stage shares a frame with the observation panes. Its
+     visible size must agree with the viewBox when a sidebar changes. */
+  transition: none;
+}
 .studio-v29 .studio-context-toolbar > .studio-circuit-actions {
   flex: 0 1 auto;
   min-width: 0;
@@ -242,10 +247,54 @@
   > .robotics-observation-switch {
   justify-content: center;
 }
-.studio-v29.robotics-lab[data-studio='false']
-  .robotics-workspace[data-compact-split='false']
-  > .robotics-program-panel[data-drawer-open='true'] {
-  top: 6px;
+/* In the coordinate view the inspector is still a panel, not the
+   electronics toolbar. Do not let its implicit grid track collapse the SVG. */
+.studio-v29.robotics-lab[data-studio='false'][data-arduino='false'][data-section='electronics']
+  .robotics-workspace[data-compact-split='true'][data-pane='editor'] {
+  grid-template-areas: 'editor' 'wiring';
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.studio-v29.robotics-lab[data-studio='false'][data-arduino='false'][data-section='electronics']
+  .robotics-workspace[data-compact-split='true'][data-pane='editor']
+  > #robotics-scheme.editing {
+  grid-area: editor;
+  position: relative;
+}
+.studio-v29.robotics-lab[data-studio='false'][data-arduino='false'][data-section='electronics']
+  .robotics-workspace[data-compact-split='true']
+  > .robotics-electronics-panel:not([hidden]) {
+  grid-area: wiring;
+  height: min(192px, 32dvh);
+}
+.studio-v29.robotics-lab[data-studio='false'][data-arduino='false'][data-section='electronics']
+  .robotics-electronics-panel
+  > .robotics-electronics-toolbar {
+  display: block;
+  height: 100%;
+  max-height: 100%;
+  overflow: auto;
+}
+@media (min-width: 901px) {
+  .studio-v29.robotics-lab[data-studio='false']
+    .robotics-workspace[data-compact-split='false']
+    > .robotics-program-panel[data-drawer-open='true'] {
+    top: 6px;
+  }
+}
+@media (max-width: 900px) {
+  /* The toolbar opens the shelf and dismisses the linked views together.
+     The native bottom tab would open the shelf on top of both previews. */
+  .studio-v29.robotics-lab[data-linked-views='true'][data-section='electronics']
+    .robotics-workspace[data-observation-compact='true']
+    .robotics-workbench.library-collapsed {
+    --wb-library-closed-height: 0px;
+  }
+  .studio-v29.robotics-lab[data-linked-views='true'][data-section='electronics']
+    .robotics-workspace[data-observation-compact='true']
+    .workbench-library.collapsed {
+    display: none;
+  }
 }
 .studio-v29.robotics-lab[data-section='electronics']
   .robotics-unified-header
@@ -268,9 +317,130 @@
 .studio-v29.robotics-lab
   .studio-circuit-actions
   .robotics-electronics-tools
-  :is(.workbench-wire-color > summary, .workbench-wire-style) {
+  :is(.workbench-wire-color, .workbench-wire-color > summary, .workbench-wire-style) {
   height: 30px;
   min-height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 40px;
+  width: 40px;
+  min-width: 40px;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+}
+.studio-v29.robotics-lab .studio-circuit-actions .workbench-wire-color > summary > span {
+  flex-basis: 21px;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+}
+.studio-v29.robotics-lab .studio-circuit-actions .workbench-wire-color > summary > svg {
+  width: 11px;
+  height: 11px;
+  margin: 0;
+}
+.studio-v29.robotics-lab .studio-circuit-actions .workbench-wire-style[aria-pressed='true'] {
+  color: var(--studio-accent);
+  background: var(--studio-soft);
+}
+.studio-v29.robotics-lab .studio-circuit-actions .workbench-toolbar-gap {
+  height: 24px;
+}
+.studio-v29.robotics-lab .studio-circuit-actions .workbench-tool.robotics-circuit-more {
+  display: none;
+}
+.studio-v29 .studio-circuit-actions .robotics-circuit-restore-wide {
+  order: 2;
+}
+@media (max-width: 760px) {
+  .studio-v29.robotics-lab .studio-circuit-actions .workbench-tool.robotics-circuit-restore-wide {
+    display: none;
+  }
+  .studio-v29.robotics-lab .studio-circuit-actions .workbench-tool.robotics-circuit-more {
+    display: grid;
+  }
+  .studio-v29.robotics-lab .studio-circuit-actions .robotics-circuit-more[aria-expanded='true'] {
+    background: var(--studio-soft);
+    color: var(--studio-accent);
+  }
+  .studio-v29.robotics-lab
+    .studio-circuit-actions
+    .robotics-electronics-tools
+    > .robotics-electronics-native-tools {
+    display: none;
+  }
+  .studio-v29 .robotics-circuit-more-menu {
+    position: fixed;
+    z-index: 60;
+    padding: 6px;
+    border: 1px solid var(--studio-line);
+    border-radius: 10px;
+    background: white;
+    box-shadow: 0 5px 16px #13285624;
+    overflow: auto;
+  }
+  .studio-v29 .robotics-circuit-more-menu .robotics-circuit-restore {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    width: 100%;
+    min-height: 36px;
+    padding: 4px;
+    border: 0;
+    border-top: 1px solid var(--studio-line);
+    background: white;
+    color: var(--studio-ink);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .studio-v29 .robotics-circuit-more-menu .robotics-circuit-restore svg {
+    width: 16px;
+    height: 16px;
+  }
+  .studio-v29
+    .studio-circuit-actions
+    .robotics-circuit-more-menu
+    .robotics-electronics-native-tools {
+    height: auto;
+  }
+  .studio-v29.robotics-lab
+    .studio-circuit-actions
+    .robotics-circuit-more-menu
+    .workbench-breadboard-tools {
+    display: grid;
+    grid-template-columns: repeat(6, 40px);
+    gap: 4px;
+    height: auto;
+    overflow: visible;
+  }
+  .studio-v29.robotics-lab
+    .studio-circuit-actions
+    .robotics-circuit-more-menu
+    :is(.workbench-toolbar-divider, .workbench-toolbar-gap) {
+    display: none;
+  }
+  .studio-v29.robotics-lab
+    .studio-circuit-actions
+    .robotics-electronics-toolbar
+    .robotics-circuit-more-menu
+    .workbench-breadboard-tools
+    :is(
+      .workbench-tool,
+      .workbench-wire-color,
+      .workbench-wire-color > summary,
+      .workbench-wire-style
+    ) {
+    width: 40px;
+    height: 40px;
+    border: 0;
+    background-color: #f3f6fa;
+  }
 }
 .studio-v29.robotics-lab .studio-circuit-actions .robotics-electronics-code {
   order: 0;
@@ -329,12 +499,56 @@
     .studio-context-toolbar
     > :is(.studio-circuit-actions, .studio-scheme-tools) {
     margin-left: auto;
-    max-width: calc(50% - 135px);
+    max-width: calc(50% - 160px);
   }
   .studio-v29.robotics-lab[data-section='electronics']
     .studio-context-toolbar
     .studio-reset-layout {
     margin-left: 0;
+  }
+}
+.studio-v29.robotics-lab[data-arduino='true'][data-section='program']
+  .studio-context-toolbar
+  .studio-windows-toggle {
+  margin-left: auto;
+}
+.studio-v29.robotics-lab[data-studio='false'][data-section='program']
+  .studio-context-toolbar
+  :is(.studio-inspector-toggle, .studio-reset-layout),
+.studio-v29.robotics-lab[data-studio='false'][data-section='electronics']
+  .studio-context-toolbar
+  .studio-reset-layout {
+  margin-inline-start: 0;
+}
+.studio-v29.robotics-lab[data-studio='false'] .studio-context-toolbar {
+  position: relative;
+}
+.studio-v29.robotics-lab[data-arduino='true'][data-section='program']
+  .studio-context-toolbar
+  > .studio-control-mode {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+@media (max-width: 760px) {
+  .studio-v29.robotics-lab[data-arduino='true'][data-section='electronics']
+    .studio-context-toolbar
+    > .studio-control-mode {
+    position: absolute;
+    left: min(50%, calc(100% - 172px));
+    transform: translateX(-50%);
+  }
+}
+@media (min-width: 761px) and (max-width: 1249px) {
+  .studio-v29.robotics-lab[data-studio='false'][data-section='electronics']
+    .studio-context-toolbar
+    > .studio-control-mode {
+    margin-inline: auto 0;
+  }
+  .studio-v29.robotics-lab[data-studio='false'][data-section='electronics']
+    .studio-context-toolbar
+    > .studio-circuit-actions {
+    margin-left: 8px;
   }
 }
 @media (max-width: 980px) {
@@ -351,9 +565,12 @@
   .studio-v29.robotics-lab[data-studio='true'][data-section='robot']
     .studio-context-toolbar:has(.studio-assembly-tools)
     .studio-history,
-  .studio-v29.robotics-lab[data-studio='true'][data-section='electronics']
+  .studio-v29.robotics-lab[data-arduino='false'][data-section='electronics']
     .studio-context-toolbar
     .studio-history {
+    display: none;
+  }
+  .studio-v29.robotics-lab[data-section='electronics'] .studio-scheme-tools > span {
     display: none;
   }
   .studio-v29.robotics-lab[data-studio='true'][data-section='robot']
@@ -379,20 +596,28 @@
 
 @media (max-width: 440px) {
   /* Leave room for the language picker with wider fallback fonts. */
-  .studio-v29.robotics-lab[data-studio='true'][data-section='program']
+  .studio-v29.robotics-lab[data-arduino='false'][data-section='program']
     .studio-context-toolbar:has(.studio-language-select) {
     column-gap: 1px;
   }
-  .studio-v29.robotics-lab[data-studio='true'][data-section='program']
+  .studio-v29.robotics-lab[data-arduino='false'][data-section='program']
     .studio-context-toolbar
     .studio-control-mode
     button {
     padding-inline: 2px;
   }
 }
+@media (max-width: 360px) {
+  .studio-v29.robotics-lab[data-studio='false'][data-arduino='false'][data-section='program']
+    .studio-context-toolbar
+    .studio-language-select {
+    width: 64px;
+    min-width: 0;
+    padding-inline: 2px;
+  }
+}
 
-/* The touch clock and transport buttons are taller than Studio's compact
-   toolbar. Reserve their full row on every Arduino tab, including Robot. */
+/* Use the same touch targets for both programming modes. */
 @media (max-width: 760px) {
   .studio-v29.robotics-lab[data-studio='false'] .robotics-unified-header.workbench-header {
     grid-template-rows: 46px 30px 42px;
@@ -403,5 +628,16 @@
   }
   .studio-v29.robotics-lab[data-studio='false'] .robotics-unified-header::before {
     inset-block-start: 76px;
+  }
+  .studio-v29.robotics-lab[data-section]
+    .robotics-unified-header
+    .robotics-run-bar
+    :is(.robotics-run-buttons .robotics-button, .workbench-simulation-clock-button) {
+    width: 44px;
+    min-width: 44px;
+    flex: 0 0 44px;
+    height: 44px;
+    min-height: 44px;
+    max-height: 44px;
   }
 }

@@ -158,13 +158,16 @@ function ToolbarPager({ back = false }: { back?: boolean }) {
         : strip.scrollWidth - strip.clientWidth - strip.scrollLeft;
       button.disabled = remaining < 2;
     };
-    const resize = new ResizeObserver(refresh);
-    resize.observe(strip);
-    for (const node of strip.querySelectorAll('button,output')) resize.observe(node);
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(refresh);
+    if (resize) {
+      resize.observe(strip);
+      for (const node of strip.querySelectorAll('button,output')) resize.observe(node);
+    } else window.addEventListener('resize', refresh);
     strip.addEventListener('scroll', refresh);
     refresh();
     return () => {
-      resize.disconnect();
+      if (resize) resize.disconnect();
+      else window.removeEventListener('resize', refresh);
       strip.removeEventListener('scroll', refresh);
     };
   }, [back]);
@@ -767,6 +770,7 @@ export function RobotFieldEditor({
   onStudioAssemblyChange,
   onPush,
   studioMode = Boolean(studioAssembly),
+  autoFrameField = studioMode,
   audio,
   allowExport = true,
   state,
@@ -803,6 +807,7 @@ export function RobotFieldEditor({
   onPush?: (() => void) | undefined;
   onStudioAssemblyChange?: (value: StudioAssemblyDocument) => boolean;
   studioMode?: boolean;
+  autoFrameField?: boolean;
   audio?: { enabled: boolean; setEnabled: (on: boolean) => void };
   studioFields?:
     | {
@@ -812,6 +817,7 @@ export function RobotFieldEditor({
             import('@asa-lab/robotics/document').StudioDriveProgram['savedFields']
           >,
         ) => boolean;
+        arduino?: boolean;
         load: (id: string, scene: import('./studio-lessons').FieldSnapshot) => boolean;
       }
     | undefined;
@@ -3811,7 +3817,7 @@ export function RobotFieldEditor({
                     world={spatialDraft ?? world}
                     roundRobot={roundRobot}
                     studioAssembly={studioAssembly}
-                    autoFrameField={studioMode}
+                    autoFrameField={autoFrameField}
                     stroke={drawingStroke}
                     state={spatialDraft ? previewState : state}
                     distance={topView && renderDraft ? previewDistance : distance}
@@ -4460,6 +4466,7 @@ export function RobotFieldEditor({
                   upload={() => jsonInputRef.current?.click()}
                   download={allowExport ? exportFieldFile : undefined}
                   savedFields={studioFields?.saved}
+                  arduino={studioFields?.arduino ?? false}
                   save={studioFields?.save}
                   apply={(scene, task) => {
                     if (

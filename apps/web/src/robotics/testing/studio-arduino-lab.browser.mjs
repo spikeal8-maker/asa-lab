@@ -1,8 +1,12 @@
 /* global document, window */
 import assert from 'node:assert/strict';
 import { expect } from '@playwright/test';
+import { checkArduinoParity } from './studio-arduino-parity.browser.mjs';
 
 export async function checkArduinoLab(page) {
+  await checkArduinoParity(page);
+  await page.reload({ timeout: 90000 });
+  await page.getByTestId('robotics-lab').waitFor();
   const width = page.viewportSize().width;
   const phone = width < 900;
   const press = async (locator) => (phone ? locator.tap() : locator.click());
@@ -14,11 +18,34 @@ export async function checkArduinoLab(page) {
   const library = scheme.locator('.workbench-library');
   const on = button('Arduino'),
     off = button('Упрощённый');
+  const panel = page.locator('.studio-context-toolbar .studio-inspector-toggle');
+  const card = (id) => page.locator('.studio-assembly-cards [data-model="' + id + '"]');
+  const openRobotPanel = async () => {
+    if ((await panel.getAttribute('aria-expanded')) === 'false') await press(panel);
+    await expect(panel).toHaveAttribute('aria-expanded', 'true');
+  };
+  const openBindings = async () => {
+    await openRobotPanel();
+    const details = page.locator('.studio-arduino-bindings');
+    if (!(await details.evaluate((node) => node.open)))
+      await press(details.locator(':scope > summary'));
+  };
   await tab('Робот');
   await model.selectOption('ev3');
   await press(on);
-  await expect(model).toBeHidden();
-  await expect(button('TT')).toHaveAttribute('aria-pressed', 'true');
+  await expect(model).toHaveValue('user');
+  await openRobotPanel();
+  await expect(card('user')).toHaveAttribute('aria-pressed', 'true');
+  await expect(card('ev3')).toHaveCount(0);
+  await expect(model.locator('option[value="ev3"]')).toHaveCount(0);
+  for (const id of ['arm-parallel', 'arm-articulated']) {
+    await expect(card(id)).toBeVisible();
+    await expect(card(id)).toBeDisabled();
+    await expect(model.locator('option[value="' + id + '"]')).toBeDisabled();
+  }
+  await press(panel);
+  await expect(card('user')).toBeHidden();
+  await openRobotPanel();
   for (const control of await page
     .locator(
       '.robotics-run-bar :is(.workbench-simulation-clock-button, .robotics-run-buttons button)',
@@ -26,9 +53,15 @@ export async function checkArduinoLab(page) {
     .all()) {
     await expect(control).toBeInViewport({ ratio: 1 });
   }
-  await press(button('N20'));
-  await expect(button('N20')).toHaveAttribute('aria-pressed', 'true');
+  await press(card('round'));
+  await expect(card('round')).toHaveAttribute('aria-pressed', 'true');
+  await openBindings();
   await expect(page.locator('.robotics-assembly-settings:visible')).toContainText('N20 1:100');
+  // The drive is opt-in. Use the same explicit example as a learner.
+  await tab('Код');
+  await press(page.locator('.robotics-code-extras > summary'));
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('combobox', { name: 'Пример программы' }).selectOption('safe-rover');
   await tab('Электроника');
   await expect(on).toHaveAttribute('aria-pressed', 'true');
   const tools = page.locator('.studio-context-toolbar');
@@ -51,14 +84,46 @@ export async function checkArduinoLab(page) {
       'A toolbar action is covered',
     );
   }
-  await expect(tools.getByRole('button', { name: /^Отменить/ })).toHaveCount(1);
+  const more = button('Ещё инструменты схемы');
+  if (width <= 760) await press(more);
+  const undo = tools.getByRole('button', { name: /^Отменить/ });
+  await expect(undo).toHaveCount(1);
+  await expect(undo).toBeInViewport({ ratio: 1 });
+  await expect(tools.getByRole('button', { name: 'Отразить' })).toBeInViewport({ ratio: 1 });
+  await press(tools.locator('.workbench-wire-color > summary'));
+  await press(tools.getByRole('menuitemradio', { name: 'Цвет провода: Красный' }));
+  if (width <= 760) await press(more);
+  const circuitInView = async () => {
+    await expect
+      .poll(() =>
+        stage.evaluate((node) => {
+          const bounds = node.getBoundingClientRect();
+          const parts = [...node.querySelectorAll('[data-component-id] > .workbench-part')];
+          return (
+            parts.length >= 7 &&
+            parts.every((part) => {
+              const box = part.getBoundingClientRect();
+              return (
+                box.width > 0 &&
+                box.left >= bounds.left - 1 &&
+                box.right <= bounds.right + 1 &&
+                box.top >= bounds.top - 1 &&
+                box.bottom <= bounds.bottom + 1
+              );
+            })
+          );
+        }),
+      )
+      .toBe(true);
+  };
   if ((await libraryButton.getAttribute('aria-expanded')) === 'false') await press(libraryButton);
   await expect(library).toBeVisible();
   await expect(library.getByRole('button', { name: 'Поиск компонентов' })).toBeVisible();
   const shelf = await library.boundingBox();
   const view = await stage.boundingBox();
   assert(view && shelf);
-  if (phone) {
+  await circuitInView();
+  if (width <= 980) {
     assert(
       shelf.width >= view.width - 2 && shelf.y >= view.y + view.height - 2,
       'The shelf spans the phone below the circuit',
@@ -79,7 +144,28 @@ export async function checkArduinoLab(page) {
   await expect(resistor).toBeVisible();
   await press(library.getByRole('button', { name: 'Переключить на сетку' }));
   await press(library.getByRole('button', { name: 'Закрыть поиск компонентов' }));
+  const canvas = scheme.locator('.workbench-canvas');
+  const zoom = stage.getByRole('button', { name: 'Увеличить масштаб', exact: true });
+  if (await zoom.isVisible()) {
+    await press(button('Вписать'));
+    const fitted = await canvas.getAttribute('viewBox');
+    await press(zoom);
+    await expect(canvas).not.toHaveAttribute('viewBox', fitted);
+    const manual = await canvas.getAttribute('viewBox');
+    await press(libraryButton);
+    await expect.poll(() => stage.boundingBox()).not.toEqual(view);
+    await expect(canvas).toHaveAttribute('viewBox', manual);
+    await tab('Робот');
+    await expect(page.locator('.studio-assembly-stage > canvas')).toBeVisible();
+    await tab('Электроника');
+    await expect(libraryButton).toHaveAttribute('aria-expanded', 'false');
+    await expect(canvas).toHaveAttribute('viewBox', manual);
+    await press(button('Вписать'));
+    await press(libraryButton);
+    await expect(canvas).toHaveAttribute('viewBox', fitted);
+  }
   await press(libraryButton);
+  await circuitInView();
   await press(button('Вписать'));
   for (const id of [
     'uno',
@@ -136,10 +222,19 @@ export async function checkArduinoLab(page) {
   await press(button('Остановить'));
   await press(button('Сбросить'));
   if (phone) {
-    await press(button('Наблюдение'));
-    await expect(scheme).toBeHidden();
-    await expect(page.getByRole('group', { name: 'Режим наблюдения' })).toBeVisible();
-    await press(button('Редактор'));
+    const watch = button('Показать или скрыть связанные виды');
+    await press(watch);
+    await expect(scheme).toBeVisible();
+    await expect(page.locator('#robotics-panel-field[data-watch="upper"]')).toBeVisible();
+    await expect(page.locator('#robotics-panel-robot[data-watch="lower"]')).toBeVisible();
+    await expect(page.locator('#robotics-panel-field .studio-observe-heading')).toBeVisible();
+    const circuitBounds = await scheme.boundingBox();
+    const fieldBounds = await page.locator('#robotics-panel-field').boundingBox();
+    assert(
+      circuitBounds && fieldBounds && circuitBounds.y + circuitBounds.height <= fieldBounds.y + 1,
+    );
+    await press(watch);
+    await expect(page.locator('#robotics-panel-field')).toBeHidden();
     await expect(scheme).toBeVisible();
   }
   await press(button('Открыть код'));
@@ -152,16 +247,20 @@ export async function checkArduinoLab(page) {
   await tab('Робот');
   await expect(model).toHaveValue('ev3');
   await press(on);
-  await expect(button('N20')).toHaveAttribute('aria-pressed', 'true');
-  await press(button('Создать свою сборку'));
-  const custom = page.getByRole('combobox', { name: 'Мои сборки' });
-  await expect(custom).toHaveValue('custom-1');
+  await openRobotPanel();
+  await expect(card('round')).toHaveAttribute('aria-pressed', 'true');
+  await press(button('Создать своего робота'));
+  await press(button('Копия сборки'));
+  await press(button('Создать'));
+  await expect(model).toHaveValue('custom-1');
+  await openBindings();
   const battery = page.getByRole('combobox', { name: 'Питание сборки' });
   await battery.selectOption('battery-holder-9v-open');
   await press(off);
   await expect(model).toHaveValue('ev3');
   await press(on);
-  await expect(custom).toHaveValue('custom-1');
+  await expect(model).toHaveValue('custom-1');
+  await openBindings();
   await expect(battery).toHaveValue('battery-holder-9v-open');
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
 }

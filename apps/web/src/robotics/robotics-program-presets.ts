@@ -65,7 +65,7 @@ type Block = ScratchBlocks.Block;
 /** Builds only the existing editor's blocks; their canonical generator owns C++. */
 function populateWorkspace(
   workspace: ScratchBlocks.Workspace,
-  id: RoboticsProgramPresetId,
+  id: RoboticsProgramPresetId | 'empty',
   variant: RoboticsPresetVariant,
 ): void {
   let nextId = 0;
@@ -126,6 +126,11 @@ function populateWorkspace(
   const setup = block('asa_setup');
   const loop = block('asa_loop');
   setup.moveBy(340, 80);
+  if (id === 'empty') {
+    // Both entry points should be in reach even on the first phone viewport.
+    loop.moveBy(340, 240);
+    return;
+  }
   loop.moveBy(340, (id === 'safe-rover' ? 600 : 570) + (variant === 'fet' ? 0 : 320));
   const bridge = () =>
     variant === 'fet'
@@ -239,10 +244,10 @@ function populateWorkspace(
 
 /** Pure preset data: no active editor, circuit, storage or simulation is modified. */
 export function createRoboticsProgramPreset(
-  id: RoboticsProgramPresetId,
+  id: RoboticsProgramPresetId | 'empty',
   variant: RoboticsPresetVariant = 'fet',
 ): RoboticsPresetProgram {
-  if (!ROBOTICS_PROGRAM_PRESETS.some((preset) => preset.id === id))
+  if (id !== 'empty' && !ROBOTICS_PROGRAM_PRESETS.some((preset) => preset.id === id))
     throw new Error('Неизвестный роботный пример программы.');
   // PING shares one wire. The native blocks configure pin direction once in
   // setup, so this example needs a text sketch that switches D13 every read.
@@ -258,7 +263,7 @@ export function createRoboticsProgramPreset(
     return {
       mode: 'blocks',
       workspaceJson: JSON.stringify(ScratchBlocks.serialization.workspaces.save(workspace)),
-      source: generateArduinoCode(workspace, inputPins),
+      source: generateArduinoCode(workspace, inputPins, true),
       inputPins,
     };
   } finally {

@@ -56,10 +56,9 @@ function starter(
   const circuit = layoutStudioCircuit(toRoboticsWebProject(diagram.project).circuit);
   const board = circuit.components.find((part) => part.id === 'uno');
   if (board) {
-    const preset = createRoboticsProgramPreset(
-      'safe-rover',
-      usesStudioPing({ studioAssembly }) ? 'l298n-ping' : 'l298n',
-    );
+    // Seed native setup/loop explicitly. No workspace would initialize the
+    // electronics LED example, and a driving example would start the wheels.
+    const preset = createRoboticsProgramPreset('empty');
     board.stateProperties = {
       arduinoCodeMode: preset.mode,
       arduinoSource: preset.source,

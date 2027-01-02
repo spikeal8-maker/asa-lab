@@ -979,12 +979,24 @@ for (const viewport of [
         for (const host of ['code-tab', 'electronics-drawer']) {
           if (host === 'code-tab') {
             await activate(page.getByRole('tab', { name: 'Код', exact: true }));
-            const language = page.getByRole('combobox', {
-              name: 'Режим программирования',
-              exact: true,
-            });
-            await language.selectOption('arduino');
-            await expect(language).toHaveValue('arduino');
+            const arduino = page.getByRole('button', { name: 'Arduino', exact: true });
+            await activate(arduino);
+            await expect(arduino).toHaveAttribute('aria-pressed', 'true');
+            const workspace = panel.getByTestId('arduino-block-workspace');
+            await expect(workspace).toBeVisible();
+            // The blank program has no inferred inputs. Load the real Serial +
+            // ultrasonic example to exercise automatic D0 and D2 on both hosts.
+            await activate(panel.locator('.robotics-code-extras > summary'));
+            page.once('dialog', (dialog) => dialog.accept());
+            await panel
+              .getByRole('combobox', { name: 'Пример программы', exact: true })
+              .selectOption('safe-rover');
+            await expect(
+              workspace.locator('.blocklyBlockCanvas .asa_serial_read').first(),
+            ).toBeAttached();
+            const extras = panel.locator('.robotics-code-extras');
+            if (await extras.evaluate((node) => node.hasAttribute('open')))
+              await activate(extras.locator(':scope > summary'));
             await expect(panel).toHaveAttribute('role', 'tabpanel');
             await expect(panel).toHaveAttribute('data-drawer-open', 'false');
           } else {
