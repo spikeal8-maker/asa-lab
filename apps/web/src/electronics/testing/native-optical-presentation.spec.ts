@@ -355,6 +355,27 @@ describe('speculative LED warmup', () => {
     expect(resident).toHaveBeenCalledTimes(1);
   });
 
+  it('releases the first mounted slot when a sibling needs the full preparation', () => {
+    const { port, assets, dark } = fixture();
+    const red = dark.ledAssets.get('red')!;
+    const finish = vi.fn();
+    const publish = vi.fn();
+    const reserve = vi.fn(() => ({ lease: { ...red, token: 'edge', asset: 'red-lit' }, finish }));
+    Object.assign(red, { reserve });
+    const candidate = {
+      ...observation('edge'),
+      assets,
+      readiness: new Map(),
+      canAcknowledge: () => true,
+    };
+    expect(port.withResidentAssets(candidate, publish)).toBe(false);
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(finish).toHaveBeenCalledOnce();
+    expect(candidate.readiness.size).toBe(0);
+    expect(publish).not.toHaveBeenCalled();
+    expect(port.getSnapshot().committed).toBe(dark);
+  });
+
   it('retires a pending warmup even when its replacement is already loaded', () => {
     const { port, assets } = fixture();
     const previous = { token: 'native:1:1', assets: new Map(assets).set('green', 'green-lit') };
@@ -428,6 +449,46 @@ describe('mounted vector render witness', () => {
     expect(port.hasMountedDarkOrigin()).toBe(false);
   });
 
+  it('requires the Arduino and every mounted digit before replacing a witnessed scan', () => {
+    vi.useFakeTimers();
+    try {
+      const port = new NativeOpticalPresentation();
+      const original = observation();
+      const digits = ['d1', 'd2', 'd3', 'd4'];
+      const value = {
+        ...original,
+        ledAssets: new Map(),
+        frame: {
+          ...original.frame,
+          brightness: new Map(),
+          sevenSegmentBrightness: new Map(
+            digits.map((id) => [id, { a: 70, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, dp: 0 }]),
+          ),
+        },
+      };
+      const ack = vi.fn();
+      port.setBarrier(ack);
+      port.propose(value, null);
+      const proposal = port.getSnapshot();
+      for (const id of ['uno', ...digits.slice(0, 3)]) port.rendered(id, proposal);
+      port.afterLayout(proposal);
+      expect(ack).not.toHaveBeenCalled();
+      port.rendered('d4', proposal);
+      port.afterLayout(proposal);
+      expect(ack).toHaveBeenCalledExactlyOnceWith(proposal);
+      port.commit(value);
+      const mounted = port.getSnapshot();
+      const [remove] = ['uno', ...digits].map((id) => port.rendered(id, mounted));
+      port.witnessAfterAnimationFrame();
+      expect(port.hasRenderWitness()).toBe(false);
+      vi.advanceTimersByTime(0);
+      expect(port.hasRenderWitness()).toBe(true);
+      remove!();
+      expect(port.hasRenderWitness()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('requires a post-RAF task and the same active mounted vector', () => {
     vi.useFakeTimers();
     try {

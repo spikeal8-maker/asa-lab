@@ -27,6 +27,15 @@ export function createLiveHostClock(source: ClockSource) {
   return {
     ...source,
     gestures: new GestureTimeline(),
+    // Merge adjacent idle editor ticks. The next 10 ms poll retains the
+    // actual elapsed time, and an intervening gesture dispatches immediately.
+    waitForPoll: (document: SchematicDocument, gap: number) =>
+      gap < 20_000 &&
+      source.enabled() &&
+      document.components.some(
+        (c) => c.kind === 'seven-segment' || c.componentTypeId === 'l298n-motor-driver',
+      ) &&
+      !document.components.some((c) => c.kind === 'led'),
     window: (scan: boolean, offset: number, mid: number, step: number) =>
       clockWindow(source, scan, offset, mid, step),
   };
@@ -167,7 +176,7 @@ function clockWindow(clock: ClockSource, scan: boolean, offset: number, mid: num
 /** The live input timeline is per generation. It is never serialized into the project. */
 class GestureTimeline {
   private readonly liveWipers = new Map<string, { position: number; order: number }>();
-  private lastGesture: { id: string; sample: number; placed: number } | undefined;
+  private lastGesture: { id: string; sample: number; placed: number; atStop: boolean } | undefined;
   reset() {
     this.liveWipers.clear();
     this.reanchor();
@@ -190,26 +199,33 @@ class GestureTimeline {
       });
     return events;
   }
-  // Bound a gesture's lead over a backlogged circuit to the current
-  // pair plus a short reversal gap. Preserve earlier admitted events.
-  place(at: number, id: string, committed: number, windowUs: number, earliest: number) {
-    const ceiling = committed + 2 * windowUs + 1;
+  // Bound the initial lead, then limit each gap separately. A shared
+  // ceiling collapses the third and later turns of a queued drag to 1 µs.
+  place(
+    at: number,
+    id: string,
+    committed: number,
+    windowUs: number,
+    earliest: number,
+    position: unknown,
+  ) {
     const previous = this.lastGesture;
-    // Leave room between backlogged turns even when both gestures arrive
-    // inside one delivery. Never replay a long stall as delayed human input.
     const spacing =
       previous?.id === id && previous.placed > committed
-        ? Math.min(Math.max(0, at - previous.sample), Math.floor(windowUs / 2))
+        ? // A real pause at a mechanical stop can span an entire delivery.
+          // Never lengthen short taps or invent a hold for coincident samples.
+          Math.min(
+            Math.max(0, at - previous.sample),
+            previous.atStop ? 2 * windowUs : Math.floor(windowUs / 2),
+          )
         : 0;
     const placed = Math.max(
       committed + 1,
       earliest,
-      Math.min(at, ceiling),
-      spacing && previous
-        ? Math.min(previous.placed + spacing, ceiling + Math.floor(windowUs / 2))
-        : 0,
+      Math.min(at, committed + 2 * windowUs + 1),
+      previous && spacing ? previous.placed + spacing : 0,
     );
-    this.lastGesture = { id, sample: at, placed };
+    this.lastGesture = { id, sample: at, placed, atStop: position === 0 || position === 1 };
     return placed;
   }
   admit(

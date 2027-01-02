@@ -53,6 +53,11 @@ export interface ElectronicsSimulationWorkerExecutor {
     horizon: number,
   ): string | null;
   discardPreparedAdvance?(generationId: number, preparedRequestId: string): void;
+  reviseUnclaimedWindows?(
+    generationId: number,
+    event?: ElectronicsTimedInputEvent,
+    elapsed?: number,
+  ): void;
   cancelActiveGeneration(): void;
   dispose(): void;
 }
@@ -230,7 +235,12 @@ export class ElectronicsLiveSimulationWorkerController {
       // Preserve the timestamp of the gesture, not the later React commit.
       // Already confirmed history and earlier inputs are immutable.
       if (sample !== undefined && Number.isSafeInteger(sample) && sample > eventAtMicroseconds)
-        events = [{ ...events[0]!, atMicroseconds: this.gestureTime(sample, events[0]!.targetId) }];
+        events = [
+          {
+            ...events[0]!,
+            atMicroseconds: this.gestureTime(sample, events[0]!.targetId, events[0]!.payload),
+          },
+        ];
       events = this.pointerTiming.place(
         previousDocument,
         document,
@@ -241,6 +251,18 @@ export class ElectronicsLiveSimulationWorkerController {
       );
     }
     this.lastRuntimeDocument = document;
+    if (
+      this.inFlight &&
+      !events.length &&
+      this.pendingInputEvents.length === 1 &&
+      !this.paused &&
+      this.callbacks?.liveClock?.enabled()
+    )
+      this.executor.reviseUnclaimedWindows?.(
+        this.generationId,
+        this.pendingInputEvents[0],
+        canonicalHorizon,
+      );
     const requestedHorizonMicroseconds = this.enqueueInputEvents(events, canonicalHorizon);
     if (requestedHorizonMicroseconds === null) return;
     if (
@@ -261,7 +283,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.pump();
   }
 
-  private gestureTime(at: number, id: string) {
+  private gestureTime(at: number, id: string, position: unknown) {
     return (
       this.gestures?.place(
         at,
@@ -269,6 +291,7 @@ export class ElectronicsLiveSimulationWorkerController {
         this.committedHorizonMicroseconds,
         this.observation.observationWindowMicroseconds,
         this.lastInputEventAtMicroseconds + 1,
+        position,
       ) ?? at
     );
   }
@@ -308,7 +331,7 @@ export class ElectronicsLiveSimulationWorkerController {
         targetId: id,
         operation: 'wiperPosition',
         payload: position,
-        atMicroseconds: this.gestureTime(at, id),
+        atMicroseconds: this.gestureTime(at, id, position),
       },
       horizon,
     );
@@ -478,6 +501,12 @@ export class ElectronicsLiveSimulationWorkerController {
     }
     this.balancedWakeDeadline = null;
     this.refreshOnReceipt = null;
+    // A sample inside the pair invalidates its second half.
+    if (this.inFlight && generationId !== null && !this.pendingInputEvents.length) {
+      const end = this.committedHorizonMicroseconds + 2 * COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
+      const next = events.length === 1 && events[0]!.atMicroseconds > end ? events[0] : undefined;
+      this.executor.reviseUnclaimedWindows?.(generationId, next, canonicalHorizonMicroseconds);
+    }
     this.pendingInputEvents.push(...events);
     const lastAt = events[events.length - 1]!.atMicroseconds;
     this.lastInputEventAtMicroseconds = Math.max(this.lastInputEventAtMicroseconds, lastAt);
@@ -822,27 +851,32 @@ export class ElectronicsLiveSimulationWorkerController {
     }
     const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     const isStartup = pendingTarget === this.startupTarget;
-    // A held presentation cursor is not new electrical work. Preserve equal-time
-    // yielded observations, live inputs and editor source synchronization.
-    if (
+    // Only unchanged polls may be deferred. Keep explicit input,
+    // a yielded continuation and source synchronization on the normal path.
+    const idlePoll =
       pendingTarget === this.latestTarget &&
-      this.pendingInputEvents.length === 0 &&
-      pendingTarget.requestedHorizonMicroseconds <= committed &&
-      sameArduinoSources(this.dispatchedDocument, document)
-    ) {
+      !this.pendingInputEvents.length &&
+      sameArduinoSources(this.dispatchedDocument, document);
+    const gap = pendingTarget.requestedHorizonMicroseconds - committed;
+    if (idlePoll && gap <= 0) {
       this.latestTarget = null;
       const wake = this.acknowledgedWake;
       if (wake && this.shouldBalanceSleep(wake)) this.pump();
       return;
     }
-    if (
-      pendingTarget === this.latestTarget &&
-      this.pendingInputEvents.length === 0 &&
-      !this.firstPositiveObservation &&
-      sameArduinoSources(this.dispatchedDocument, document) &&
-      this.reserveArduinoWake(pendingTarget.requestedHorizonMicroseconds, generationId, isCurrent)
-    )
-      return;
+    if (idlePoll && !this.firstPositiveObservation) {
+      if (
+        this.reserveArduinoWake(pendingTarget.requestedHorizonMicroseconds, generationId, isCurrent)
+      )
+        return;
+      if (
+        trigger !== 'reserved-wake' &&
+        committed > 0 &&
+        this.timedState.continuation?.clockProfileId === 'electrothermal-v1' &&
+        this.callbacks?.liveClock?.waitForPoll(document, gap)
+      )
+        return;
+    }
     if (!isCurrent()) return;
     const prepared = this.preparedWake;
     this.releaseWakeReservation(true);

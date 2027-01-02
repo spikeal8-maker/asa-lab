@@ -344,26 +344,41 @@ function ArduinoSourceEditor({
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, []);
-  // Keep the entire sketch and all line boxes, including long lines outside
-  // the viewport. Only colour tokens near the scroll position. The screen is
-  // an upper bound even when the drawer or Serial monitor changes height.
+  // The native textarea owns the full sketch. Keep the mirror's line boxes
+  // and text, but avoid shaping hidden rows twice. Horizontal scrolling needs
+  // the exact width of even an offscreen line, including tabs and wide glyphs.
   const lines = useMemo(() => tokenizeArduinoSource(source), [source]);
   const lineHeight = fontSize * 1.45;
   const firstLine = Math.floor(scroll.top / lineHeight) - 8;
   const lastLine = Math.ceil((scroll.top + screenHeight) / lineHeight) + 8;
+  // At the bottom a classic horizontal scrollbar also changes the maximum
+  // vertical offset, even when the longest line has scrolled out of view.
+  const revealWidth = scroll.left !== 0 || (scroll.top > 0 && lastLine >= lines.length - 1);
   const highlightedLines = useMemo(
     () =>
       lines.map((tokens, index) =>
         index >= firstLine && index <= lastLine ? (
           highlightedLine(tokens, index)
         ) : (
-          <span className="arduino-code-line" key={index}>
+          <span
+            className="arduino-code-line"
+            key={index}
+            style={revealWidth ? undefined : { contentVisibility: 'hidden' }}
+          >
             {tokens.map((token) => token.text).join('') + '\n'}
           </span>
         ),
       ),
-    [lines, firstLine, lastLine],
+    [lines, firstLine, lastLine, revealWidth],
   );
+  useLayoutEffect(() => {
+    // The first scroll can precede the wider mirror layout. Restore any
+    // offset the browser clamped before the full width was available.
+    if (revealWidth && highlightRef.current && textareaRef.current) {
+      highlightRef.current.scrollLeft = textareaRef.current.scrollLeft;
+      highlightRef.current.scrollTop = textareaRef.current.scrollTop;
+    }
+  }, [revealWidth]);
   const lineNumbers = useMemo(
     () => Array.from({ length: lines.length }, (_, index) => index + 1).join('\n'),
     [lines.length],
@@ -535,6 +550,8 @@ function ArduinoSourceEditor({
         aria-hidden="true"
       >
         {lineNumbers}
+        {/* Leave the gutter room to match the textarea with classic scrollbars. */}
+        <span style={{ height: 32 }} />
       </div>
       <pre className="arduino-code-highlight" ref={highlightRef} aria-hidden="true">
         {highlightedLines}

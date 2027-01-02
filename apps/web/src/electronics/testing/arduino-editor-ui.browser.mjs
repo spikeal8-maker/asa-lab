@@ -1499,6 +1499,42 @@ try {
       assert.equal(await panel.locator('.arduino-code-gutter').textContent(), numbers);
       assert.equal(await text.inputValue(), rover);
     }
+    // A long line outside the token window still determines the native
+    // horizontal scroll range. The mirror must follow it in both directions.
+    await text.fill(rover + '// ' + 'x'.repeat(350));
+    for (const left of [900, 0]) {
+      await text.evaluate((area, x) => {
+        area.scrollTop = 0;
+        area.scrollLeft = x;
+      }, left);
+      await panel.waitForFunction((x) => {
+        const area = document.querySelector('.arduino-source-editor textarea');
+        const highlight = document.querySelector('.arduino-code-highlight');
+        const last = highlight.querySelector('.arduino-code-line:last-child');
+        return (
+          Math.abs(area.scrollLeft - x) <= 1 &&
+          Math.abs(area.scrollLeft - highlight.scrollLeft) <= 1 &&
+          getComputedStyle(last).contentVisibility === (x ? 'visible' : 'hidden')
+        );
+      }, left);
+    }
+    await text.fill('// ' + 'x'.repeat(350) + '\n' + rover);
+    await text.evaluate((area) => {
+      area.scrollLeft = 0;
+      area.scrollTop = area.scrollHeight;
+    });
+    await panel.waitForFunction(() => {
+      const area = document.querySelector('.arduino-source-editor textarea');
+      const highlight = document.querySelector('.arduino-code-highlight');
+      const gutter = document.querySelector('.arduino-code-gutter');
+      return (
+        area.scrollTop > 0 &&
+        area.scrollLeft === 0 &&
+        Math.abs(area.scrollTop - highlight.scrollTop) <= 1 &&
+        Math.abs(area.scrollTop - gutter.scrollTop) <= 1 &&
+        getComputedStyle(highlight.firstElementChild).contentVisibility === 'visible'
+      );
+    });
     receipts.push({ width, zoom, mobile, typography });
     await panel.close();
     await context.close();

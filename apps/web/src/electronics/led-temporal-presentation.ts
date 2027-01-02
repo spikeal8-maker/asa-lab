@@ -662,8 +662,7 @@ export class LedTemporalPresentation {
       this.a === null ||
       !this.e ||
       this.l ||
-      this.displays.size ||
-      !this.b.size ||
+      (!this.displays.size && !this.b.size) ||
       this.c.size !== 1 ||
       this.playbackRate !== 1 ||
       this.pacingChanged
@@ -671,6 +670,15 @@ export class LedTemporalPresentation {
       return null;
     const target = Math.min(this.a, this.e.m + Math.max(0, wallMicroseconds - this.e.w));
     if (target <= this.d) return null;
+    if (this.displays.size) {
+      // A multiplexed display already has a measured scan window. Reuse
+      // the same projection as RAF, never mix it with a discrete pulse.
+      if (this.b.size) return null;
+      const values = this.o(target);
+      if (!values) return null;
+      if (sameOpticalFrame(this.j, { ...values, token: '' })) return null;
+      return this.reserveElapsedFrame(values);
+    }
     const points = new Set([target]);
     for (const { samples, completeSince } of this.b.values()) {
       if (completeSince > this.d) return null;
@@ -704,7 +712,11 @@ export class LedTemporalPresentation {
       return null;
     const lastUnaveraged = this.o(this.d, false);
     if (!lastUnaveraged || !sameOpticalFrame(this.j, { ...lastUnaveraged, token: '' })) return null;
-    const frame = { ...previous, token: `${this.g}:${++this.f}` };
+    return this.reserveElapsedFrame(previous);
+  }
+
+  private reserveElapsedFrame(values: Omit<LedPresentationFrame, 'token'>) {
+    const frame = { ...values, token: `${this.g}:${++this.f}` };
     this.stage(frame);
     this.elapsedFrame = { proposal: frame, slot: this.h + 1 };
     return frame;
@@ -1169,9 +1181,15 @@ export class LedTemporalPresentation {
     return this.j?.brightness ?? new Map();
   }
 
-  private n<T extends HeldPresentationSample>(samples: readonly T[], time: number) {
+  private sampleEnd(samples: readonly HeldPresentationSample[], time: number) {
     let end = samples.length - 1;
     while (end >= 0 && samples[end]!.atMicroseconds > time) end--;
+    return end;
+  }
+
+  private n<T extends HeldPresentationSample>(samples: readonly T[], time: number): readonly T[] {
+    const end = this.sampleEnd(samples, time);
+    if (end === samples.length - 1 && samples[end]?.atMicroseconds === time) return samples;
     if (end < 0) return [];
     const prefix = samples.slice(0, end + 1);
     const last = prefix.at(-1)!;
@@ -1197,7 +1215,7 @@ export class LedTemporalPresentation {
     const sevenSegmentBrightness = new Map<string, Readonly<Record<string, number>>>();
     for (const [id, branches] of this.displays) {
       const values: Record<string, number> = {};
-      const waves = new Map<string, ElectronicsLedTemporalSample[]>();
+      const waves = new Map<string, readonly ElectronicsLedTemporalSample[]>();
       for (const [segment, history] of branches) {
         if (history.completeSince > atMicroseconds) return null;
         const prefix = this.n(history.samples, atMicroseconds);
@@ -1234,7 +1252,7 @@ export class LedTemporalPresentation {
     const voltages = new Map<string, number>();
     for (const [id, { samples, completeSince }] of this.c) {
       if (completeSince > time) continue;
-      const last = this.n(samples, time).at(-1);
+      const last = samples[this.sampleEnd(samples, time)];
       if (last) voltages.set(id, last.voltage);
     }
     return voltages;
