@@ -12,6 +12,7 @@ import type {
   BlocksAssetMetadataPort,
   BlocksStoredAssetMetadata,
 } from './blocks-persistence.guard.js';
+import { measureFile } from './project-queue-trace.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -155,8 +156,8 @@ export class S3BlocksBlobStore implements BlocksBlobStorePort {
   }): Promise<{ sizeBytes: number; sha256: string } | null> {
     const Key = blocksObjectKey(input);
     try {
-      const result = (await this.client.send(
-        new HeadObjectCommand({ Bucket: this.config.bucket, Key }),
+      const result = (await measureFile('head', () =>
+        this.client.send(new HeadObjectCommand({ Bucket: this.config.bucket, Key })),
       )) as {
         ContentLength?: unknown;
         Metadata?: Record<string, string | undefined>;
@@ -207,17 +208,19 @@ export class S3BlocksBlobStore implements BlocksBlobStorePort {
       return { objectKey, created: false };
     }
     try {
-      await this.client.send(
-        new PutObjectCommand({
-          Bucket: this.config.bucket,
-          Key: objectKey,
-          Body: createReadStream(input.sourcePath),
-          ContentLength: input.sizeBytes,
-          IfNoneMatch: '*',
-          Metadata: {
-            [BLOCKS_OBJECT_SHA256_METADATA_KEY]: input.sha256,
-          },
-        }),
+      await measureFile('put', () =>
+        this.client.send(
+          new PutObjectCommand({
+            Bucket: this.config.bucket,
+            Key: objectKey,
+            Body: createReadStream(input.sourcePath),
+            ContentLength: input.sizeBytes,
+            IfNoneMatch: '*',
+            Metadata: {
+              [BLOCKS_OBJECT_SHA256_METADATA_KEY]: input.sha256,
+            },
+          }),
+        ),
       );
     } catch (problem) {
       if (isPreconditionFailed(problem)) {
@@ -275,9 +278,11 @@ export class S3BlocksBlobStore implements BlocksBlobStorePort {
   ): Promise<BlocksBlobReadable | null> {
     const Key = blocksObjectKey(input);
     try {
-      const result = (await this.client.send(
-        new GetObjectCommand({ Bucket: this.config.bucket, Key }),
-        options.signal ? { abortSignal: options.signal } : undefined,
+      const result = (await measureFile('get', () =>
+        this.client.send(
+          new GetObjectCommand({ Bucket: this.config.bucket, Key }),
+          options.signal ? { abortSignal: options.signal } : undefined,
+        ),
       )) as { Body?: unknown };
       if (!isAsyncBytes(result.Body)) {
         throw new Error('Blocks object store returned an unreadable body.');

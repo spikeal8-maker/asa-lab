@@ -9,6 +9,7 @@ import {
   BLOCKS_JSON_LIMIT,
   BLOCKS_ASSET_TOTAL_LIMIT,
 } from './blocks-durable-document.js';
+import { measureFile } from './project-queue-trace.js';
 
 export interface BlocksStoredAssetMetadata extends BlocksAssetReferenceV1 {
   readonly tenantId: string;
@@ -55,11 +56,13 @@ export class BlocksDraftPersistenceGuard implements ProjectDraftPersistenceGuard
     try {
       const document = await inspectBlocksDocument(input.document, this.jsonLimit, this.assetLimit);
       for (const ref of document.assets) {
-        const metadata = await this.metadata.resolve({
-          tenantId,
-          assetId: ref.assetId,
-          dataFormat: ref.dataFormat,
-        });
+        const metadata = await measureFile('resolve', () =>
+          this.metadata.resolve({
+            tenantId,
+            assetId: ref.assetId,
+            dataFormat: ref.dataFormat,
+          }),
+        );
         if (!metadata)
           return { ok: false, code: 'validation_error', message: 'blocks_asset_reference_missing' };
         if (

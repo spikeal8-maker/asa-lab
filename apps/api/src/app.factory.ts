@@ -1,4 +1,5 @@
 import { gameDatabase } from './game-change.js';
+import { projectQueueTrace } from './project-queue-trace.js';
 import { emitApplicationLog } from './application-log-store.js';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
@@ -305,7 +306,8 @@ export async function createApiApp(
         `${JSON.stringify({ time: new Date().toISOString(), revision: alertRevision, ...event })}\n`,
       );
     });
-    analytics = new ProductAnalyticsService(analyticsPool);
+    const trace = projectQueueTrace(options.pool, options.analyticsPool, options.localApiPort);
+    analytics = new ProductAnalyticsService(trace?.analytics ?? analyticsPool);
     acquisition = new ProductAnalyticsService(
       acquisitionPool,
       new AnalyticsDeliveryQueue(acquisitionPool !== null, Date.now, (value) => {
@@ -330,7 +332,7 @@ export async function createApiApp(
     ];
     const adapter = new FastifyAdapter({ genReqId: () => randomUUID(), logger: false });
     const app = await NestFactory.create<NestFastifyApplication>(
-      AppModule.forPool(pool, {
+      AppModule.forPool(trace?.main ?? pool, {
         productAnalytics: analytics,
         acquisitionAnalytics: acquisition,
         runtimeMetrics: metrics,
@@ -368,6 +370,7 @@ export async function createApiApp(
     // deliberate boundary cast lets the canonical plugin types apply.
     const fastify = app.getHttpAdapter().getInstance() as unknown as FastifyInstance;
     fastify.addHook('onClose', cleanup);
+    trace?.install(fastify);
     const blocksRuntimeOrigin = optionalBlocksRuntimeOrigin();
     registerBlocksRuntimeTransport(fastify, blocksRuntimeOrigin);
     registerCadDraftTransport(fastify);

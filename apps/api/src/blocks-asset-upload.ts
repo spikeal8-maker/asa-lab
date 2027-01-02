@@ -19,6 +19,7 @@ import {
   BlocksAssetWriteMayHavePersistedError,
   type BlocksBlobStorePort,
 } from './blocks-asset-storage.js';
+import { measureFile } from './project-queue-trace.js';
 
 const ASSET_ID = /^[a-f0-9]{32}$/;
 // Inert SVG 1.1 declaration used by the pinned Scratch library. Saxes does not
@@ -246,7 +247,9 @@ export class BlocksAssetUploadPipeline {
     }
     let captured: CapturedBlocksAsset | null = null;
     try {
-      captured = await captureBlocksAssetUpload(input.source, input.dataFormat, this.tempRoot);
+      captured = await measureFile('capture', () =>
+        captureBlocksAssetUpload(input.source, input.dataFormat, this.tempRoot),
+      );
       if (captured.assetId !== input.assetId) reject('blocks_asset_identity_mismatch');
       const reference: BlocksAssetReferenceV1 = {
         assetId: captured.assetId,
@@ -278,11 +281,13 @@ export class BlocksAssetUploadPipeline {
           else reservation.release();
           reservation = null;
         }
-        const committed = await this.metadata.commit({
-          tenantId: input.tenantId,
-          reference,
-          objectKey: stored.objectKey,
-        });
+        const committed = await measureFile('commit', () =>
+          this.metadata.commit({
+            tenantId: input.tenantId,
+            reference,
+            objectKey: stored.objectKey,
+          }),
+        );
         if (
           committed.tenantId !== input.tenantId ||
           committed.assetId !== reference.assetId ||

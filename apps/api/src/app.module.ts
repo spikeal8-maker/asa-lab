@@ -1,4 +1,5 @@
 import { CheckersNetworkController } from './checkers-network.controller.js';
+import { measureData } from './project-queue-trace.js';
 import { PersonalProgressController } from './personal-progress.controller.js';
 import { KnowledgeDeskController } from './knowledge-desk.controller.js';
 import { PublicationCommentsController } from './publication-comments.controller.js';
@@ -236,13 +237,15 @@ export class AppModule {
     const toProjectModule = (entry: RegisteredModule): ProjectModule => ({
       moduleKey: entry.manifest.moduleKey,
       defaultProjectTitlePrefix: entry.manifest.defaultProjectTitlePrefix,
-      validateDocument: (value) => validationMessage(entry, value),
+      validateDocument: (value) => measureData('validate', () => validationMessage(entry, value)),
       ...(entry.provider?.validateReplacement !== undefined
         ? {
             validateReplacement: (previous: unknown, next: unknown) => {
               if (typeof entry.provider?.validateReplacement !== 'function')
                 return { ok: false as const, message: 'Invalid document replacement validation' };
-              const result = entry.provider!.validateReplacement!(previous, next);
+              const result = measureData('replace', () =>
+                entry.provider!.validateReplacement!(previous, next),
+              );
               if (
                 result &&
                 typeof result === 'object' &&
@@ -275,7 +278,8 @@ export class AppModule {
         : {}),
       // Project Core hands back the document it just validated, so the provider
       // sees its own payload type and the validation never runs twice.
-      describePreview: (document) => entry.provider?.createPreview(document) ?? null,
+      describePreview: (document) =>
+        measureData('preview', () => entry.provider?.createPreview(document) ?? null),
     });
     const projectModules: ModuleCatalogPort = {
       get: (moduleKey) => {

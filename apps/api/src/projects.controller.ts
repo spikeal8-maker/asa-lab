@@ -1,3 +1,4 @@
+import { measureData } from './project-queue-trace.js';
 import {
   Body,
   Controller,
@@ -228,7 +229,7 @@ export class ProjectsController {
     if (!provider) return null;
     const validated = provider.validate(document);
     if (!validated.ok || !provider.analyse) return null;
-    return provider.analyse(validated.payload);
+    return measureData('analyse', () => provider.analyse!(validated.payload));
   }
 
   private analyseDraft(request: FastifyRequest, moduleKey: string, document: unknown): unknown {

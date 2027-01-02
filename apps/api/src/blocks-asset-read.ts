@@ -6,6 +6,7 @@ import {
 import type { ProjectActor, ProjectRepositoryPort } from '@asa-lab/projects';
 import type { BlocksAssetMetadataPort } from './blocks-persistence.guard.js';
 import type { BlocksBlobReadable, BlocksBlobStorePort } from './blocks-asset-storage.js';
+import { measureFile } from './project-queue-trace.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ASSET_ID = /^[a-f0-9]{32}$/;
@@ -79,7 +80,9 @@ export class BlocksDraftAssetReader {
       if (matches.length === 0) return denied('asset_not_found');
       if (matches.length !== 1) return denied('dependency_unavailable');
       const reference = { ...matches[0]! };
-      const stored = await this.metadata.resolve({ tenantId, assetId, dataFormat });
+      const stored = await measureFile('resolve', () =>
+        this.metadata.resolve({ tenantId, assetId, dataFormat }),
+      );
       if (
         !stored ||
         stored.tenantId !== tenantId ||
