@@ -380,6 +380,69 @@ export class PgProjectRepository implements ProjectRepositoryPort {
     return row ? { tenantId: row.tenant_id, userId: row.user_id } : null;
   }
 
+  /** Resolve a Seat's own editor in its active tenant without waiting for the
+   * pool twice. A linked or classroom project may live elsewhere, so a miss
+   * falls back to the full context resolver after releasing this connection. */
+  private async withDraftRead<T>(
+    tenantId: string,
+    projectId: string,
+    actor: ProjectActor,
+    ownPreview: boolean,
+    read: (
+      client: pg.PoolClient,
+      access: ResolvedProjectContext,
+      predicate: string,
+      values: [string, string, string, string | null],
+    ) => Promise<T | null>,
+  ): Promise<T | null> {
+    const guard = this.transactionGuard;
+    const principalId = actor.principalId;
+    if (
+      !ownPreview &&
+      guard &&
+      actor.userId === null &&
+      actor.studentSession?.tenantId === tenantId
+    ) {
+      const local = await withTenantContext(this.pool, tenantId, async (client) => {
+        const found = await client.query<{ module_key: string }>(
+          `SELECT p.module_key FROM public.projects p
+            WHERE p.tenant_id=$1 AND p.id=$2
+              AND p.project_scope='personal' AND p.owner_principal_id=$3
+              AND p.module_key IN ('blocks','electronics','three-d','robotics')
+              AND EXISTS (
+                SELECT 1 FROM public.project_context_for_principal($3,$2) c
+                 WHERE c.tenant_id=p.tenant_id AND c.user_id IS NULL
+              )`,
+          [tenantId, projectId, principalId],
+        );
+        const moduleKey = found.rows[0]?.module_key;
+        if (!moduleKey) return null;
+        // The module came from the same authorized RLS read as the context.
+        // A guard rejection or a later failed ownership check is final.
+        await guard(client, { tenantId, actor, moduleKey });
+        const result = await read(
+          client,
+          { tenantId, userId: null },
+          "p.project_scope='personal' AND p.owner_principal_id=$3 AND p.module_key=$4",
+          [tenantId, projectId, principalId, moduleKey],
+        );
+        return { result };
+      });
+      if (local) return local.result;
+    }
+    const access = await this.projectContext(tenantId, projectId, actor);
+    if (!access) return null;
+    return withTenantContext(this.pool, access.tenantId, async (client) => {
+      await guard?.(client, { tenantId: access.tenantId, actor, projectId });
+      return read(client, access, ownPreview ? `${ACCESS_SQL} ${OWN_PREVIEW_FILTER}` : ACCESS_SQL, [
+        access.tenantId,
+        projectId,
+        principalId,
+        access.userId,
+      ]);
+    });
+  }
+
   async authorize(
     tenantId: string,
     projectId: string,
@@ -1007,69 +1070,68 @@ export class PgProjectRepository implements ProjectRepositoryPort {
     actor: ProjectActor,
     options?: ProjectLoadOptions,
   ): Promise<{ project: Project; draft: ProjectDraft; versions: ProjectVersion[] } | null> {
-    const access = await this.projectContext(tenantId, projectId, actor);
-    if (access === null) return null;
-    return withTenantContext(this.pool, access.tenantId, async (client) => {
-      await this.transactionGuard?.(client, {
-        tenantId: access.tenantId,
-        actor: actor,
-        projectId: projectId,
-      });
-      // Only the editor needs this distribution flag. Keep the owner check in
-      // the canonical reader and share the authorized draft's statement snapshot.
-      const privateCopyProjection = options?.includePrivateClassroomCopy
-        ? `, CASE WHEN p.project_scope='personal' THEN EXISTS (
+    return this.withDraftRead(
+      tenantId,
+      projectId,
+      structuredClone(actor),
+      !!options?.ownPreview,
+      async (client, access, predicate, values) => {
+        // Only the editor needs this distribution flag. Keep the owner check in
+        // the canonical reader and share the authorized draft's statement snapshot.
+        const privateCopyProjection = options?.includePrivateClassroomCopy
+          ? `, CASE WHEN p.project_scope='personal' THEN EXISTS (
               SELECT 1 FROM public.project_private_classroom_copies($3, ARRAY[p.id])
             ) ELSE false END AS private_classroom_copy`
-        : '';
-      const found = await client.query(
-        `SELECT p.id,p.project_scope,p.classroom_id,p.module_key,p.title,p.status,p.created_at,
+          : '';
+        const found = await client.query(
+          `SELECT p.id,p.project_scope,p.classroom_id,p.module_key,p.title,p.status,p.created_at,
                 p.copied_from_project_id,p.copied_from_author,p.copied_from_title,p.copied_at,
                 d.document_json,d.revision,d.updated_at,d.preview_json,d.preview_digest
                 ${privateCopyProjection}
            FROM projects p
            JOIN project_drafts d ON d.tenant_id=p.tenant_id AND d.project_id=p.id
-          WHERE p.tenant_id=$1 AND p.id=$2 AND ${ACCESS_SQL} ${options?.ownPreview ? OWN_PREVIEW_FILTER : ''}`,
-        [access.tenantId, projectId, actor.principalId, access.userId],
-      );
-      const row = found.rows[0];
-      if (!row) return null;
-      const versions =
-        options?.includeVersions === false
-          ? { rows: [] }
-          : await client.query(
-              `SELECT id, project_id, version_no, label, created_at
+          WHERE p.tenant_id=$1 AND p.id=$2 AND ${predicate}`,
+          values,
+        );
+        const row = found.rows[0];
+        if (!row) return null;
+        const versions =
+          options?.includeVersions === false
+            ? { rows: [] }
+            : await client.query(
+                `SELECT id, project_id, version_no, label, created_at
            FROM project_versions
           WHERE tenant_id=$1 AND project_id=$2
           ORDER BY version_no DESC`,
-              [access.tenantId, projectId],
-            );
-      return {
-        project: toProject(row as ProjectRow),
-        draft: {
-          projectId,
-          document: row.document_json,
-          revision: row.revision,
-          updatedAt: String(row.updated_at),
-          preview: toPreview(row as PreviewRow),
-        },
-        versions: versions.rows.map(
-          (version: {
-            id: string;
-            project_id: string;
-            version_no: number;
-            label: string | null;
-            created_at: string;
-          }) => ({
-            id: version.id,
-            projectId: version.project_id,
-            versionNo: version.version_no,
-            label: version.label ?? null,
-            createdAt: String(version.created_at),
-          }),
-        ),
-      };
-    });
+                [access.tenantId, projectId],
+              );
+        return {
+          project: toProject(row as ProjectRow),
+          draft: {
+            projectId,
+            document: row.document_json,
+            revision: row.revision,
+            updatedAt: String(row.updated_at),
+            preview: toPreview(row as PreviewRow),
+          },
+          versions: versions.rows.map(
+            (version: {
+              id: string;
+              project_id: string;
+              version_no: number;
+              label: string | null;
+              created_at: string;
+            }) => ({
+              id: version.id,
+              projectId: version.project_id,
+              versionNo: version.version_no,
+              label: version.label ?? null,
+              createdAt: String(version.created_at),
+            }),
+          ),
+        };
+      },
+    );
   }
 
   async rename(
@@ -1129,38 +1191,33 @@ export class PgProjectRepository implements ProjectRepositoryPort {
   ): Promise<PreparedDraftSave | null> {
     // Capture identity before awaiting; the returned writer accepts no identity.
     const boundActor = structuredClone(actor);
-    const access = await this.projectContext(tenantId, projectId, boundActor);
-    if (!access) return null;
-    const prepared = await withTenantContext(this.pool, access.tenantId, async (client) => {
-      await this.transactionGuard?.(client, {
-        tenantId: access.tenantId,
-        actor: boundActor,
-        projectId,
-      });
-      // The registry supplies an optimization hint only. Use the actual
-      // authorized module, never a module key from the editor request.
-      const previous = replacementModuleKeys.length
-        ? `, d.revision, CASE WHEN p.module_key = ANY($5::text[]) THEN d.document_json END AS previous_document`
-        : '';
-      const result = await client.query<{
-        module_key: string;
-        revision?: number;
-        previous_document?: unknown;
-      }>(
-        `SELECT p.module_key${previous} FROM projects p
+    const resolved = await this.withDraftRead(
+      tenantId,
+      projectId,
+      boundActor,
+      false,
+      async (client, access, predicate, values) => {
+        // The registry supplies an optimization hint only. Use the actual
+        // authorized module, never a module key from the editor request.
+        const previous = replacementModuleKeys.length
+          ? `, d.revision, CASE WHEN p.module_key = ANY($5::text[]) THEN d.document_json END AS previous_document`
+          : '';
+        const result = await client.query<{
+          module_key: string;
+          revision?: number;
+          previous_document?: unknown;
+        }>(
+          `SELECT p.module_key${previous} FROM projects p
            JOIN project_drafts d ON d.tenant_id=p.tenant_id AND d.project_id=p.id
-          WHERE p.tenant_id=$1 AND p.id=$2 AND ${ACCESS_SQL}`,
-        [
-          access.tenantId,
-          projectId,
-          boundActor.principalId,
-          access.userId,
-          ...(previous ? [replacementModuleKeys] : []),
-        ],
-      );
-      return result.rows[0];
-    });
-    if (!prepared) return null;
+          WHERE p.tenant_id=$1 AND p.id=$2 AND ${predicate}`,
+          previous ? [...values, replacementModuleKeys] : values,
+        );
+        const prepared = result.rows[0];
+        return prepared ? { prepared, access } : null;
+      },
+    );
+    if (!resolved) return null;
+    const { prepared, access } = resolved;
     return {
       moduleKey: prepared.module_key,
       ...(prepared.revision !== undefined &&
