@@ -2,11 +2,15 @@ import type { RoboticsProject } from './document.js';
 
 type Circuit = RoboticsProject['circuit'];
 
-/** Split the generated motor supply lead. Logic power and the common ground stay connected. */
-export function withStudioSwitch(circuit: Circuit, enabled: boolean): Circuit {
+/** Switch only the driver logic rail. VS remains a return path for flyback current. */
+export function withStudioSwitch(circuit: Circuit, enabled: boolean, legacy: boolean): Circuit {
+  // The old VS connection is reconstructed only to recognize unedited
+  // saved projects, including assemblies with a temporarily missing part.
   const feed = circuit.connections.find(
     ({ from, to }) =>
-      from.componentId === 'battery' && to.componentId === 'studio-l298n' && to.terminal === '+12V',
+      from.componentId === (legacy ? 'battery' : 'uno') &&
+      to.componentId === 'studio-l298n' &&
+      to.terminal === (legacy ? '+12V' : '+5V'),
   );
   if (!feed) return circuit;
   const id = 'studio-power-switch';
@@ -23,7 +27,7 @@ export function withStudioSwitch(circuit: Circuit, enabled: boolean): Circuit {
         electricalModelVersion: 1,
         modelProfileId: 'slide-switch-spst',
         modelProfileVersion: 1,
-        name: 'Питание двигателей',
+        name: legacy ? 'Питание двигателей' : 'Питание логики L298N',
         position: { x: 630, y: 240 },
         rotation: 0,
         value: 0,

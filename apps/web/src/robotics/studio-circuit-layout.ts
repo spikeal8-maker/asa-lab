@@ -9,7 +9,7 @@ const logic = '#d95b19';
 
 // Keep the transducer, controller, bridge and motors in separate lanes. Positions
 // refer to the top left of each rotated catalogue part, not to its SVG origin.
-function place(part: SchematicComponent): SchematicComponent {
+function place(part: SchematicComponent, logicSwitch: boolean): SchematicComponent {
   const at = (x: number, y: number, rotation: 0 | 90 | 180 | 270 = 0) => ({
     ...part,
     position: { x, y },
@@ -23,7 +23,7 @@ function place(part: SchematicComponent): SchematicComponent {
     case 'studio-l298n':
       return at(955, 522);
     case 'studio-power-switch':
-      return at(879, 351, 180);
+      return logicSwitch ? at(861, 496, 180) : at(879, 351, 180);
     case 'left-motor':
       return at(970, 225, 270);
     case 'right-motor':
@@ -46,8 +46,20 @@ function place(part: SchematicComponent): SchematicComponent {
 // Only generated diagrams call this function. Do not edit the saved Arduino
 // document or substitute coordinates for unavailable terminals.
 export function layoutStudioCircuit(circuit: SchematicDocument): SchematicDocument {
-  const components = circuit.components.map(place);
+  // Older assemblies switch the battery lead. Keep their factory routing
+  // intact so that a hand-edited circuit can be distinguished from a preset.
+  const logicSwitch = circuit.connections.some(
+    ({ from, to }) =>
+      (from.componentId === 'uno' &&
+        to.componentId === 'studio-power-switch' &&
+        to.terminal === 'common') ||
+      (from.componentId === 'studio-power-switch' && to.terminal === '+5V'),
+  );
+  const components = circuit.components.map((part) => place(part, logicSwitch));
   const parts = new Map(components.map((part) => [part.id, part]));
+  // Leave the actuator between ENA and the pair of motor supply wires.
+  const groundX = logicSwitch ? 947 : 890;
+  const powerX = logicSwitch ? 959 : 938;
   const connections = circuit.connections.map((wire) => {
     const pin = ({ componentId, terminal }: typeof wire.from) => {
       const part = parts.get(componentId);
@@ -106,7 +118,7 @@ export function layoutStudioCircuit(circuit: SchematicDocument): SchematicDocume
         return down('#586031', 580);
       case 'GND':
         return pp3
-          ? path(ground, { x: a.x, y: 435 }, { x: 890, y: 435 }, { x: 890, y: b.y })
+          ? path(ground, { x: a.x, y: 435 }, { x: groundX, y: 435 }, { x: groundX, y: b.y })
           : path(
               ground,
               { x: a.x - 38, y: a.y },
@@ -115,10 +127,12 @@ export function layoutStudioCircuit(circuit: SchematicDocument): SchematicDocume
               { x: 236, y: 396 },
               { x: 406, y: 396 },
               { x: 406, y: 432 },
-              { x: 890, y: 432 },
-              { x: 890, y: b.y },
+              { x: groundX, y: 432 },
+              { x: groundX, y: b.y },
             );
       case '+5V':
+        if (logicSwitch)
+          return path(logic, { x: a.x, y: 448 }, { x: 935, y: 448 }, { x: 935, y: b.y });
         return path(
           logic,
           { x: 163, y: a.y },
@@ -128,9 +142,16 @@ export function layoutStudioCircuit(circuit: SchematicDocument): SchematicDocume
         );
       case '+12V': {
         const supplyY = wire.from.componentId === 'battery' ? (pp3 ? 414 : 14) : 290;
-        return path(power, { x: a.x, y: supplyY }, { x: 938, y: supplyY }, { x: 938, y: b.y });
+        return path(
+          power,
+          { x: a.x, y: supplyY },
+          { x: powerX, y: supplyY },
+          { x: powerX, y: b.y },
+        );
       }
       case 'common':
+        if (logicSwitch)
+          return path(logic, { x: 163, y: a.y }, { x: 163, y: 448 }, { x: b.x, y: 448 });
         return pp3
           ? path(
               power,

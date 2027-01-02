@@ -41,6 +41,7 @@ import {
 import { resetLayout, type FieldChange } from './studio-field-reset';
 import { projectDrive, worldForDrivePack } from './studio-dynamics';
 import { changeArduinoAssembly, switchStudioMode } from './studio-arduino-mode';
+import { updateFactorySwitch } from './studio-arduino-wiring';
 import { layoutStudioCircuit } from './studio-circuit-layout';
 import type { RoboticsWorldDocument, RoboticsWorldState } from './world';
 import { previewCircuitAt } from './robotics-preview-playback';
@@ -214,6 +215,13 @@ export function useRoboticsSource(
     },
     [],
   );
+  // Run once on opening an older diagram. Keep the update undoable, and
+  // never reroute a switch while a learner edits or undoes a change.
+  useEffect(() => {
+    const project = sourceRef.current;
+    const updated = updateFactorySwitch(project, bytes);
+    if (updated !== project) publish(updated);
+  }, [openRevision, publish]);
   const restoreField = useCallback((displaced?: RoboticsWorldDocument) => {
     const visible = fieldProjectFor(sourceRef.current, displaced ?? null);
     // Drop contact-only undo steps and stale redo positions after a full

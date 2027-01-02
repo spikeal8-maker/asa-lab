@@ -1,3 +1,28 @@
+/* At fit-to-screen the lever can be just 2 px high. The transparent
+   stroke only belongs to the running switch, never to its wiring tools. */
+.robotics-lab.studio-v29[data-studio='false']:has(.robotics-run-buttons .is-running)
+  #robotics-scheme
+  [data-component-id='studio-power-switch']
+  [data-testid='spdt-actuator']
+  > rect:first-child {
+  stroke: transparent;
+  stroke-width: 24px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: all;
+  cursor: pointer;
+}
+.robotics-lab.studio-v29[data-studio='false']:has(.robotics-run-buttons .is-running)
+  #robotics-scheme
+  .workbench-terminal-hit[data-terminal-component-id='studio-power-switch'] {
+  pointer-events: none;
+}
+.studio-v29 [data-drive-off='true'] .robotics-header-notice-details > summary {
+  background: #e6f1fa;
+  color: #295675;
+}
+.studio-v29 [data-drive-off='true'] .robotics-header-notice-icon {
+  background: #346a91;
+}
 .studio-v29 .studio-control-mode {
   display: inline-flex;
   align-items: stretch;
