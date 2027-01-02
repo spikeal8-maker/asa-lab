@@ -9,7 +9,7 @@ import { configureProductionLibrary } from '../../electronics/production-manifes
 import { createDefaultRoboticsProject } from '../robotics-project';
 import { sweepEditorRobot } from '@asa-lab/robotics/world-authoring';
 import { createRoboticsBall, createRoboticsBody } from '@asa-lab/robotics/world-document';
-import { bareChassis } from '../studio-garage';
+import { bareChassis, createCopy, discardCopy, openCopy } from '../studio-garage';
 import { createRoboticsWorldV3Document, createRoboticsWorldDocument } from '../world';
 import { ROBOTICS_LOCAL_PROJECT_KEY, useLocalRoboticsProject } from '../use-local-robotics-project';
 
@@ -115,7 +115,11 @@ describe('robotics local project host', () => {
           }),
         ).toBe(true);
       });
-      expect(currentDocument().components.some((part) => part.id === sensor)).toBe(false);
+      // The N20 preview is based on its mounted hardware and is independent
+      // of the missing sensor in this separate, hand-edited TT circuit.
+      expect(currentDocument().components.some((part) => part.id === sensor)).toBe(
+        selected === 'round',
+      );
       const before = local.getCurrentProject();
       const field = { ...before.world.field, gridMeters: 0.2 };
       act(() => {
@@ -323,6 +327,35 @@ describe('robotics local project host', () => {
     expect(local.getCurrentProject().arduinoRobot).toBeUndefined();
   });
 
+  it('forgets a removed Arduino build before the garage can reuse its ID', () => {
+    mount();
+    const program = { active: true, source: 'motors.stop()' };
+    act(() => {
+      expect(local.setStudioAssembly({ version: 1, selected: 'user', arms: {} })).toBe(true);
+      expect(local.setStudioDrive(program)).toBe(true);
+      expect(local.setStudioDrive({ ...program, active: false })).toBe(true);
+      const copy = createCopy(local.getCurrentProject().studioAssembly!, 'TT', 'user', false);
+      expect(local.setStudioAssembly(copy)).toBe(true);
+      const { world } = local.getCurrentProject();
+      expect(local.setWorld({ ...world, robot: { ...world.robot, wheelTrackMeters: 0.18 } })).toBe(
+        true,
+      );
+      expect(local.setStudioDrive(program)).toBe(true);
+      const saved = local.getCurrentProject();
+      expect(saved.arduinoSelection?.custom).toBe('custom-1');
+      expect(saved.arduinoCalibrations?.['custom-1']?.wheelTrackMeters).toBe(0.18);
+      const selected = openCopy(saved.studioAssembly!, 'custom-1');
+      expect(local.setStudioAssembly(selected)).toBe(true);
+      expect(local.setStudioAssembly(discardCopy(selected))).toBe(true);
+      expect(local.getCurrentProject().arduinoCalibrations?.['custom-1']).toBeUndefined();
+      expect(local.getCurrentProject().arduinoSelection).toBeUndefined();
+      const next = createCopy(local.getCurrentProject().studioAssembly!, 'N20', 'round', false);
+      expect(next.garage?.active).toBe('custom-1');
+      expect(local.setStudioAssembly(next)).toBe(true);
+      expect(local.setStudioDrive({ ...program, active: false })).toBe(true);
+      expect(local.getCurrentProject().world.robot.wheelTrackMeters).not.toBe(0.18);
+    });
+  });
   it('materialises the legacy four-cell TT and preserves it when editing and reopening', async () => {
     const project = createDefaultRoboticsProject();
     localStorage.setItem(

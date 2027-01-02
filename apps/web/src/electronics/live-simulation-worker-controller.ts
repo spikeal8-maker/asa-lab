@@ -22,14 +22,16 @@ import { ElectronicsSimulationWorkerClient } from './simulation-worker-client';
 import type { LiveHostClock } from './worker-clock';
 import type { SimulationClockDelivery } from './simulation-worker-protocol';
 import {
-  acknowledgedArduinoWake,
   planArduinoWake,
   requestInitialArduinoTime,
   type ArduinoWake,
-  type ArduinoWakeSnapshot,
 } from './live-simulation-arduino-wake';
 import { LivePointerTiming } from './live-pointer-timing';
-import { LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS } from './led-temporal-presentation';
+import {
+  boundedInputObservationHorizon,
+  COMPLETE_OBSERVATION_WINDOW_MICROSECONDS,
+  LiveObservation,
+} from './live-simulation-observation';
 
 export interface ElectronicsSimulationWorkerExecutor {
   beginGeneration(projectSessionId: string): number;
@@ -68,6 +70,9 @@ type DisplaySample = readonly [SolveResult, ElectronicsLedTemporalObservation];
 
 export interface LiveSimulationWorkerCallbacks {
   readonly liveClock?: LiveHostClock;
+  /** Opt in to shorter requests when an interactive host has a costly circuit.
+   * The monotonic clock measures worker latency, never simulated time. */
+  readonly observationClockMs?: () => number;
   /** Optional host ceiling; the canonical engine retains its own input limit. */
   readonly inputEventLimit?: number;
   readonly onInputBudget?: (budget: LiveSimulationInputBudget) => void;
@@ -107,24 +112,6 @@ interface SimulationTarget {
   readonly requestedHorizonMicroseconds: number;
 }
 
-const RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS = 100_000;
-// Limit complete observations to 25 ms of model time even during catch-up.
-// A 100 ms observation grid aliases a 50 ms HIGH / 50 ms LOW sketch.
-const COMPLETE_OBSERVATION_WINDOW_MICROSECONDS = LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS;
-
-function boundedInputObservationHorizon(
-  eventAtMicroseconds: number,
-  ceilingMicroseconds: number,
-): number {
-  return Math.max(
-    eventAtMicroseconds,
-    Math.min(
-      ceilingMicroseconds,
-      eventAtMicroseconds + RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS,
-    ),
-  );
-}
-
 export class ElectronicsLiveSimulationWorkerController {
   private generationId: number | null = null;
   private projectSessionId: string | null = null;
@@ -161,7 +148,7 @@ export class ElectronicsLiveSimulationWorkerController {
     readonly horizon: number;
   } | null = null;
   private wakeReservation: { readonly token: object; readonly cancel: () => void } | null = null;
-  private observationWindowMicroseconds = COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
+  private observation = new LiveObservation();
   private firstPositiveObservation = false;
   private inFlight = false;
   private inFlightKind: 'preflight' | 'advance' | null = null;
@@ -173,11 +160,6 @@ export class ElectronicsLiveSimulationWorkerController {
     advance: SimulationClockDelivery;
     inputEventCount: number;
   } | null = null;
-  private readonly serialPrograms = new Map<
-    string,
-    { fingerprint: string | undefined; revision: number }
-  >();
-
   constructor(
     private readonly executor: ElectronicsSimulationWorkerExecutor = ElectronicsSimulationWorkerClient.forLiveController(),
     private readonly inputTiming: 'exact' | 'pointer' = 'exact',
@@ -254,7 +236,7 @@ export class ElectronicsLiveSimulationWorkerController {
         document,
         events,
         this.pendingInputEvents,
-        this.observationWindowMicroseconds,
+        this.observation.observationWindowMicroseconds,
         this.paused || events[0]!.atMicroseconds > eventAtMicroseconds ? undefined : receivedUs,
       );
     }
@@ -285,7 +267,7 @@ export class ElectronicsLiveSimulationWorkerController {
         at,
         id,
         this.committedHorizonMicroseconds,
-        this.observationWindowMicroseconds,
+        this.observation.observationWindowMicroseconds,
         this.lastInputEventAtMicroseconds + 1,
       ) ?? at
     );
@@ -537,11 +519,10 @@ export class ElectronicsLiveSimulationWorkerController {
     if (!projectSessionId) return;
     this.resetGenerationState();
     this.canonicalDocument = document;
-    this.serialPrograms.clear();
+    this.observation = new LiveObservation();
     this.lastRuntimeDocument = document;
     this.latestTarget = { requestedHorizonMicroseconds: canonicalHorizonMicroseconds };
     this.startupTarget = { requestedHorizonMicroseconds: 0 };
-    this.observationWindowMicroseconds = COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
     this.callbacks?.onSerialProjection?.([]);
     const generationId = this.executor.beginGeneration(projectSessionId);
     this.generationId = generationId;
@@ -629,7 +610,7 @@ export class ElectronicsLiveSimulationWorkerController {
       wake.coalesceIdlePolls &&
       (wake.dueMicroseconds === this.balancedWakeDeadline ||
         wake.dueMicroseconds - this.committedHorizonMicroseconds >
-          this.observationWindowMicroseconds)
+          this.observation.dispatchWindowMicroseconds)
     );
   }
 
@@ -651,7 +632,7 @@ export class ElectronicsLiveSimulationWorkerController {
       wake.coalesceIdlePolls && this.callbacks?.allowIdlePollCoalescing?.() === true;
     if (!ownsIdlePoll()) return false;
     const committed = this.committedHorizonMicroseconds;
-    const window = this.observationWindowMicroseconds;
+    const window = this.observation.dispatchWindowMicroseconds;
     const gap = wake.dueMicroseconds - committed;
     const balanced = coalesceIdlePolls && this.shouldBalanceSleep(wake);
     const plan = planArduinoWake({
@@ -879,8 +860,8 @@ export class ElectronicsLiveSimulationWorkerController {
                 (this.firstPositiveObservation &&
                 pendingTarget === this.latestTarget &&
                 this.pendingInputEvents.length === 0
-                  ? Math.min(1000, this.observationWindowMicroseconds)
-                  : this.observationWindowMicroseconds),
+                  ? Math.min(1000, this.observation.dispatchWindowMicroseconds)
+                  : this.observation.dispatchWindowMicroseconds),
             ),
           ),
         };
@@ -956,6 +937,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.dispatchedDocument = document;
     const sent =
       clockEnd === undefined ? target : { ...target, clockRevision: this.hostDemandRevision };
+    const record = this.observation.start(this.callbacks?.observationClockMs);
     void this.executor
       .advance(
         generationId,
@@ -965,7 +947,17 @@ export class ElectronicsLiveSimulationWorkerController {
         inputEvents,
         ...preparation,
       )
-      .then((advance) => this.completeAdvance(generationId, sent, advance, inputEvents.length))
+      .then((advance) => {
+        if (
+          record &&
+          generationId === this.generationId &&
+          advance.executionStatus === 'ready' &&
+          advance.committedHorizonMicroseconds > committed
+        ) {
+          record(advance.committedHorizonMicroseconds - committed);
+        }
+        this.completeAdvance(generationId, sent, advance, inputEvents.length);
+      })
       .catch((error) => this.fail(generationId, error));
     this.publishInputBudget();
   }
@@ -1038,37 +1030,19 @@ export class ElectronicsLiveSimulationWorkerController {
     this.acceptedInputEventCount += inputEventCount;
     const previouslyCommitted = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     this.timedState = advance.state;
-    // UI-only identity from the accepted MCU state: source text or TX contents
-    // cannot distinguish a reset with identical output from a retained stream.
-    const fingerprints = new Map<string, string>();
-    this.acknowledgedWake = null;
-    try {
-      const snapshot = JSON.parse(
-        advance.state.continuation?.serializedState ?? '{}',
-      ) as ArduinoWakeSnapshot;
-      for (const board of snapshot.boards ?? [])
-        if (typeof board.runtime?.programFingerprint === 'string')
-          fingerprints.set(board.componentId, board.runtime.programFingerprint);
-      this.acknowledgedWake = acknowledgedArduinoWake(advance, snapshot, this.balancedWakeDeadline);
-    } catch {
-      // An absent/invalid optional continuation supplies no program identity or wake.
-      fingerprints.clear();
-    }
+    const { wake, serial } = this.observation.accept(
+      advance,
+      this.projectSessionId,
+      generationId,
+      this.balancedWakeDeadline,
+      Boolean(this.callbacks?.observationClockMs),
+    );
+    this.acknowledgedWake = wake;
     if (
       !this.acknowledgedWake?.coalesceIdlePolls ||
       this.acknowledgedWake.dueMicroseconds !== this.balancedWakeDeadline
     )
       this.balancedWakeDeadline = null;
-    const serial = advance.serial.map((entry) => {
-      const fingerprint = fingerprints.get(entry.componentId);
-      const previous = this.serialPrograms.get(entry.componentId);
-      const revision = (previous?.revision ?? 0) + (previous?.fingerprint !== fingerprint ? 1 : 0);
-      this.serialPrograms.set(entry.componentId, { fingerprint, revision });
-      return {
-        ...entry,
-        streamGeneration: `${this.projectSessionId}:${generationId}:${revision}`,
-      };
-    });
     this.callbacks?.onSerialProjection?.(serial);
     if (generationId !== this.generationId) return;
     this.retimePendingInputsAfterCommitted(
@@ -1079,8 +1053,8 @@ export class ElectronicsLiveSimulationWorkerController {
       if (target !== this.startupTarget) {
         const progress = advance.committedHorizonMicroseconds - previouslyCommitted;
         if (progress > 0)
-          this.observationWindowMicroseconds = Math.min(
-            this.observationWindowMicroseconds,
+          this.observation.observationWindowMicroseconds = Math.min(
+            this.observation.observationWindowMicroseconds,
             progress,
           );
         // A yielded checkpoint is not a frame. Ask the same engine to complete

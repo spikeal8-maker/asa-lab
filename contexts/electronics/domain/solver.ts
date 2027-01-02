@@ -202,7 +202,7 @@ import {
   INCANDESCENT_LAMP_PROFILE,
   type IncandescentLampFilamentState,
 } from './models/incandescent-lamp-model.js';
-import { resolveBrushedMotorProfileSelection } from './models/brushed-motor-profiles.js';
+import { resolveBrushedMotorProfileSelection } from './models/motor-assembly-registry.js';
 import {
   advanceBrushedMotorTransientState,
   brushedMotorCompanion,

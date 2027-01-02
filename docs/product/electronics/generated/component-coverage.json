@@ -4,7 +4,7 @@
     "catalogPath": "apps/web/public/assets/electronics/component-database/catalog.json",
     "catalogSha256": "16f8d95f3fff5235ec8b6aa579f8525fa3d6150cd4719631f1954b91b57c9ec1",
     "modelIdentityPath": "contexts/electronics/domain/model-identity.ts",
-    "modelIdentitySha256": "63c0da536a3eb7769707a557108eea8d31e2ac5473c5c8656af45c899d0dcc40",
+    "modelIdentitySha256": "7286f21552e2653db9f16ca1b01fc7444eb100c6fb8dc150e47675d0d23e83e7",
     "modelRegistryPath": "contexts/electronics/domain/model-registry.ts",
     "modelRegistrySha256": "24ec8e61c9a71cb1add3627964e80ccd7a8e15e34c6a5525dd9f997aa07a550e",
     "inspectorProfilePath": "apps/web/src/electronics/component-information.ts",

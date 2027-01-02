@@ -5,6 +5,23 @@ import {
   registerArduinoBlocks,
 } from '../electronics/arduino-blocks';
 
+import type { RoboticsProject } from './robotics-project';
+
+export type RoboticsPresetVariant = 'fet' | 'l298n' | 'l298n-ping';
+
+export function roboticsPresetVariant(
+  circuit: RoboticsProject['circuit'],
+  sensorId: string,
+): RoboticsPresetVariant {
+  if (!circuit.components.some((part) => part.componentTypeId === 'l298n-motor-driver'))
+    return 'fet';
+  return circuit.components.some(
+    (part) => part.id === sensorId && part.componentTypeId === 'ultrasonic-sensor',
+  )
+    ? 'l298n-ping'
+    : 'l298n';
+}
+
 export type RoboticsProgramPresetId = 'safe-rover' | 'turn-left' | 'push-one-shot';
 
 export const DEFAULT_ROBOTICS_PROGRAM_PRESET_ID: RoboticsProgramPresetId = 'safe-rover';
@@ -37,7 +54,7 @@ export const ROBOTICS_PROGRAM_PRESETS: readonly RoboticsProgramPresetMetadata[] 
 ];
 
 export interface RoboticsPresetProgram {
-  readonly mode: 'blocks';
+  readonly mode: 'blocks' | 'text';
   readonly workspaceJson: string;
   readonly source: string;
   readonly inputPins: readonly string[];
@@ -46,7 +63,11 @@ export interface RoboticsPresetProgram {
 type Block = ScratchBlocks.Block;
 
 /** Builds only the existing editor's blocks; their canonical generator owns C++. */
-function populateWorkspace(workspace: ScratchBlocks.Workspace, id: RoboticsProgramPresetId): void {
+function populateWorkspace(
+  workspace: ScratchBlocks.Workspace,
+  id: RoboticsProgramPresetId,
+  variant: RoboticsPresetVariant,
+): void {
   let nextId = 0;
   const block = (type: string): Block => workspace.newBlock(type, `robotics-${id}-${++nextId}`);
 
@@ -105,12 +126,23 @@ function populateWorkspace(workspace: ScratchBlocks.Workspace, id: RoboticsProgr
   const setup = block('asa_setup');
   const loop = block('asa_loop');
   setup.moveBy(340, 80);
-  loop.moveBy(340, id === 'safe-rover' ? 600 : 570);
+  loop.moveBy(340, (id === 'safe-rover' ? 600 : 570) + (variant === 'fet' ? 0 : 320));
+  const bridge = () =>
+    variant === 'fet'
+      ? []
+      : [
+          comment('L298N · D5 левый, D6 правый. Направление вперёд'),
+          write(4, true),
+          write(7, false),
+          write(8, true),
+          write(12, false),
+        ];
 
   if (id !== 'safe-rover') {
     body(setup, 'DO', [
       comment('Один импульс при запуске'),
       ...motors(false, false),
+      ...bridge(),
       ...motors(id === 'push-one-shot', true),
       wait(id === 'push-one-shot' ? 800 : 500, 'MILLISECONDS'),
       ...motors(false, false),
@@ -161,6 +193,7 @@ function populateWorkspace(workspace: ScratchBlocks.Workspace, id: RoboticsProgr
     setVariable('safeStopEchoUs', number(3480)),
     setVariable('duration', number(0)),
     ...motors(false, false),
+    ...bridge(),
   ]);
 
   const pulse = block('asa_pulse_in');
@@ -205,14 +238,20 @@ function populateWorkspace(workspace: ScratchBlocks.Workspace, id: RoboticsProgr
 }
 
 /** Pure preset data: no active editor, circuit, storage or simulation is modified. */
-export function createRoboticsProgramPreset(id: RoboticsProgramPresetId): RoboticsPresetProgram {
+export function createRoboticsProgramPreset(
+  id: RoboticsProgramPresetId,
+  variant: RoboticsPresetVariant = 'fet',
+): RoboticsPresetProgram {
   if (!ROBOTICS_PROGRAM_PRESETS.some((preset) => preset.id === id))
     throw new Error('Неизвестный роботный пример программы.');
+  // PING shares one wire. The native blocks configure pin direction once in
+  // setup, so this example needs a text sketch that switches D13 every read.
+  if (variant === 'l298n-ping' && id === 'safe-rover') return pingProgram();
   registerArduinoBlocks();
   const workspace = new ScratchBlocks.Workspace();
   ScratchBlocks.Events.disable();
   try {
-    populateWorkspace(workspace, id);
+    populateWorkspace(workspace, id, variant);
     applyArduinoBlockDefaults(workspace);
     // HC-SR04 ECHO stays an input even in a one-shot sketch that does not read it.
     const inputPins = ['2'];
@@ -226,4 +265,55 @@ export function createRoboticsProgramPreset(id: RoboticsProgramPresetId): Roboti
     workspace.dispose();
     ScratchBlocks.Events.enable();
   }
+}
+
+function pingProgram(): RoboticsPresetProgram {
+  return {
+    mode: 'text',
+    workspaceJson: '',
+    inputPins: [],
+    source: `// Uno · L298N · PING))) на D13
+int command = 70;
+unsigned long duration;
+void setup() {
+  Serial.begin(9600);
+  pinMode(5, OUTPUT);
+  pinMode(6, OUTPUT);
+  digitalWrite(5, LOW);
+  digitalWrite(6, LOW);
+  pinMode(4, OUTPUT);
+  pinMode(7, OUTPUT);
+  pinMode(8, OUTPUT);
+  pinMode(12, OUTPUT);
+  digitalWrite(4, HIGH);
+  digitalWrite(7, LOW);
+  digitalWrite(8, HIGH);
+  digitalWrite(12, LOW);
+}
+void loop() {
+  digitalWrite(5, LOW);
+  digitalWrite(6, LOW);
+  pinMode(13, OUTPUT);
+  digitalWrite(13, LOW);
+  delayMicroseconds(2);
+  digitalWrite(13, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(13, LOW);
+  pinMode(13, INPUT);
+  duration = pulseIn(13, HIGH, 30000);
+  if (Serial.available() > 0) {
+    command = Serial.read();
+  }
+  if (command == 76) {
+    digitalWrite(6, HIGH);
+  } else if (command == 82) {
+    digitalWrite(5, HIGH);
+  } else if (command == 70 && duration > 3480) {
+    digitalWrite(5, HIGH);
+    digitalWrite(6, HIGH);
+  }
+  Serial.println(duration);
+  delay(50);
+}`,
+  };
 }

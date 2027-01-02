@@ -2,6 +2,7 @@ import { studioAxleError, studioRobotGeometry } from './studio-geometry.js';
 import { rangeSockets, usesStudioPing, pingRangeError } from './studio-range.js';
 import type { RoboticsProject } from './document.js';
 import { createInitialRoboticsProject } from './default-project.js';
+import { withStudioSwitch } from './studio-arduino-switch.js';
 import { measureRoboticsDistance } from './world.js';
 import { generateStudioBlockPython, type StudioBlockWorkspace } from './studio-blocks.js';
 import { lowerStudioCpp, type SensorComparison, type SensorCondition } from './studio-cpp.js';
@@ -501,7 +502,13 @@ export function studioRoverAssemblyError(
   }
   const axleError = studioAxleError(id, rover);
   if (axleError) return axleError;
-  if (rover?.parts?.powerSwitch !== null && rover?.powerSwitchOn === false)
+  // In Arduino the real SPST in the circuit can be switched while the
+  // sketch runs. Its contact, not the mechanical preset, controls the rail.
+  if (
+    project.studioDrive?.active &&
+    rover?.parts?.powerSwitch !== null &&
+    rover?.powerSwitchOn === false
+  )
     return 'Включите питание в разделе «Робот».';
   return null;
 }
@@ -527,13 +534,23 @@ export function studioHardwareError(project: RoboticsProject, rangeHeight?: numb
   if (!assembly) return null;
   const error = studioRoverAssemblyError(project);
   if (error) return error;
-  if (assembly.selected === 'round')
-    return 'Для N20 доступна кинематика. Электрический профиль этого мотора ещё не подключён.';
   if (assembly.selected === 'ev3')
     return 'Для EV3 используйте кинематику. Программа Arduino не управляет блоком EV3.';
-  if (assembly.selected !== 'user')
+  if (assembly.selected !== 'user' && assembly.selected !== 'round')
     return 'Управляйте суставами манипулятора в разделе «Робот». Его основание неподвижно.';
   if (!project.studioDrive?.active) {
+    const { leftMotorId, rightMotorId } = project.world.bindings;
+    for (const motor of project.circuit.components) {
+      if (motor.id !== leftMotorId && motor.id !== rightMotorId) continue;
+      if (motor.componentTypeId !== 'gearmotor') continue;
+      const n20 = motor.stateProperties?.['motorAssemblyProfileId'] === N20;
+      if (n20 !== (assembly.selected === 'round'))
+        return (
+          'На схеме и на роботе разные двигатели. Выберите шасси ' +
+          (n20 ? 'N20' : 'TT') +
+          ' или замените моторы на схеме.'
+        );
+    }
     const sonar = project.circuit.components.find(
       (part) => part.id === project.world.bindings.distanceSensorId,
     );
@@ -550,20 +567,35 @@ export function studioHardwareError(project: RoboticsProject, rangeHeight?: numb
 }
 
 type DriveComponent = RoboticsProject['circuit']['components'][number];
+const N20 = 'sparkfun-12125-n20-100to1';
 function powerSource(component: DriveComponent, pack: string): DriveComponent {
-  if (pack === 'battery-2x18650') {
-    // The catalog has no discharge curve for Li-ion. Model the Studio 2S nominal
-    // voltage with the existing bench supply; never substitute a four-AA holder.
+  if (pack === 'battery-holder-9v-open') {
     return {
       ...component,
-      componentTypeId: 'regulated-power-supply',
-      variantId: 'regulated-power-supply',
-      electricalModelId: 'regulated-dc-supply',
-      modelProfileId: 'asa-bench-supply-30v-5a',
-      name: 'Источник 7,4 В · эквивалент 2 × 18650',
-      value: 7.4,
+      componentTypeId: 'battery-9v',
+      variantId: 'battery-9v',
+      modelProfileId: 'generic-battery-9v',
+      name: 'Крона · 9 В',
+      value: 9,
       pinIds: ['positive', 'negative'],
-      stateProperties: { outputEnabled: true, voltageSetpointVolt: 7.4, currentLimitAmp: 5 },
+      stateProperties: {},
+    };
+  }
+  if (pack === 'battery-2x18650' || pack === 'battery-2x18650-longmount') {
+    // Same physical 2S holder, thermal profile and terminal convention as
+    // the electronics workbench. Resistance is a nominal teaching estimate.
+    return {
+      ...component,
+      componentTypeId: 'battery-holder-aa-2',
+      variantId: 'battery-holder-aa-2',
+      modelProfileId: 'generic-battery-pack-aa-2',
+      name: '2 × 18650 · 7,4 В',
+      value: 7.4,
+      stateProperties: {
+        cellFormat: '18650',
+        internalResistanceOhm: 0.1,
+        maxContinuousCurrentAmp: 2.55,
+      },
     };
   }
   const cells = Number(/^battery-([3468])aa$/.exec(pack)?.[1]);
@@ -588,13 +620,17 @@ export function prepareStudioDriveProject(
   | { ok: false; project: RoboticsProject; message: string } {
   if (!project.studioDrive?.active) return { ok: true, project };
   const hardwareError = studioHardwareError(project, rangeHeight);
-  if (hardwareError && project.studioAssembly?.selected !== 'user')
+  const model = project.studioAssembly?.selected;
+  if (hardwareError && model !== 'user' && model !== 'round')
     return { ok: false, project, message: hardwareError };
   const ping = usesStudioPing(project);
+  const rover =
+    model === 'round' || model === 'user' ? project.studioAssembly?.rovers?.[model] : undefined;
+  const parts = rover?.parts;
   const pack =
-    project.studioAssembly?.rovers?.user?.parts?.battery ??
-    (project.studioAssembly ? 'battery-2x18650' : 'battery-4aa');
-  const bench = pack === 'battery-2x18650';
+    parts?.battery ??
+    (model === 'round' ? 'battery-2x18650-longmount' : model ? 'battery-2x18650' : 'battery-4aa');
+  const pp3 = pack === 'battery-holder-9v-open';
   const preset = createInitialRoboticsProject();
   const bindings = preset.world.bindings;
   const compatible = Object.entries(bindings).every(
@@ -620,7 +656,7 @@ export function prepareStudioDriveProject(
   });
   type End = Circuit['connections'][number]['from'];
   function pin(endpoint: End): End {
-    if (bench && endpoint.componentId === 'battery')
+    if (pp3 && endpoint.componentId === 'battery')
       return { ...endpoint, terminal: endpoint.terminal === 'BAT+' ? 'positive' : 'negative' };
     if (
       ping &&
@@ -664,7 +700,7 @@ export function prepareStudioDriveProject(
       regulatorJumperInstalled: false,
     },
   };
-  const circuit: Circuit = {
+  const wired: Circuit = {
     ...preset.circuit,
     connections: [
       ...preset.circuit.connections
@@ -676,9 +712,18 @@ export function prepareStudioDriveProject(
               !(ping && componentId === bindings.distanceSensorId && terminal === 'echo'),
           ),
         )
-        .map((wire) => ({ ...wire, from: pin(wire.from), to: pin(wire.to) })),
-      connect('battery', bench ? 'positive' : 'BAT+', '+12V'),
-      connect('battery', bench ? 'negative' : 'BAT-', 'GND'),
+        .map((wire) => ({
+          ...wire,
+          // Uno's GND header and both power grounds are one net. Keep the
+          // rangefinder and battery returns on separate physical sockets.
+          from:
+            model && wire.from.componentId === bindings.boardId && wire.to.componentId === 'battery'
+              ? { ...wire.from, terminal: 'power-gnd-2' }
+              : pin(wire.from),
+          to: pin(wire.to),
+        })),
+      connect('battery', pp3 ? 'positive' : 'BAT+', '+12V'),
+      connect('battery', pp3 ? 'negative' : 'BAT-', 'GND'),
       connect(bindings.boardId, 'power-5v', '+5V'),
       connect(bindings.leftMotorId, 'positive', 'OUT1'),
       connect(bindings.leftMotorId, 'negative', 'OUT2'),
@@ -710,6 +755,17 @@ export function prepareStudioDriveProject(
               },
             };
           if (component.id === 'battery') return powerSource(component, pack);
+          if (motorIds.has(component.id)) {
+            const left = component.id === bindings.leftMotorId;
+            return {
+              ...component,
+              name:
+                (left ? 'Левый' : 'Правый') + (model === 'round' ? ' · N20 1:100' : ' · TT 1:48'),
+              ...(model === 'round'
+                ? { modelProfileId: N20, stateProperties: { motorAssemblyProfileId: N20 } }
+                : {}),
+            };
+          }
           if (component.id === bindings.distanceSensorId && ping)
             return {
               ...component,
@@ -742,10 +798,13 @@ export function prepareStudioDriveProject(
       driver,
     ],
   };
+  const circuit =
+    model && parts?.powerSwitch !== null
+      ? withStudioSwitch(wired, rover?.powerSwitchOn !== false)
+      : wired;
   if (hardwareError) {
     // The disabled preview must not redraw a deleted motor or leave a dangling wire.
     // Keep the authored Arduino circuit untouched so switching editors is reversible.
-    const parts = project.studioAssembly?.rovers?.user?.parts;
     const ids: Record<string, string> = {
       controller: bindings.boardId,
       driver: driverId,

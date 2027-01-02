@@ -1077,9 +1077,6 @@ export function StudioWiringInspector({
   const attached = (id: string) => component(id)?.name ?? '—';
   const arm = model === 'arm-parallel' || model === 'arm-articulated';
   const ev3 = model === 'ev3';
-  const motors = studioAssembly?.rovers?.round;
-  const moduleName = (slot: string, name: string) =>
-    motors?.parts?.[slot] === null ? 'Снят' : name;
   return (
     <div className="studio-wiring-inspector" id="studio-wiring-inspector">
       <header>
@@ -1102,7 +1099,7 @@ export function StudioWiringInspector({
               : 'Готовая схема связывает команды программы с установленными модулями.'}
         </p>
       </section>
-      {model === 'user' && (
+      {(model === 'user' || model === 'round') && (
         <Connections
           title="Подключения Arduino"
           rows={[
@@ -1128,28 +1125,15 @@ export function StudioWiringInspector({
                   ['Цвет', 'S3'],
                   ['Дальномер', 'S4'],
                 ]
-              : model === 'round'
-                ? [
-                    ['Контроллер', moduleName('controller', 'Arduino Uno')],
-                    ['Драйвер моторов', moduleName('driver', 'L298N')],
-                    ['Левый мотор', moduleName('motorLeft', 'N20')],
-                    ['Правый мотор', moduleName('motorRight', 'N20')],
-                    [
-                      'Дальномер',
-                      moduleName(
-                        'sensor',
-                        motors?.parts?.sensor === 'sensor-ping3' ? 'PING)))' : 'HC-SR04',
-                      ),
-                    ],
-                  ]
-                : [
-                    ['Контроллер', attached(boardId)],
-                    ['Драйвер моторов', driver?.name ?? '—'],
-                    ['Питание', attached('battery')],
-                    ['Левый мотор', attached(leftMotorId)],
-                    ['Правый мотор', attached(rightMotorId)],
-                    ['Дальномер', attached(distanceSensorId)],
-                  ]
+              : [
+                  ['Контроллер', attached(boardId)],
+                  ['Драйвер моторов', driver?.name ?? '—'],
+                  ['Питание', attached('battery')],
+                  ['Выключатель', attached('studio-power-switch')],
+                  ['Левый мотор', attached(leftMotorId)],
+                  ['Правый мотор', attached(rightMotorId)],
+                  ['Дальномер', attached(distanceSensorId)],
+                ]
         }
       />
       <button

@@ -551,6 +551,148 @@ async function completeCanonicalStart(
   await flush();
 }
 
+it.each([true, false])(
+  'bounds a slow request for Serial only when the host opts in (adaptive=%s)',
+  async (adaptive) => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const onFailure = vi.fn();
+    let now = 0;
+    let host = 0;
+    const callbacks = {
+      ...(adaptive ? { observationClockMs: () => now } : {}),
+      readHostHorizonMicroseconds: () => host,
+      onResult: vi.fn(),
+      onFailure,
+    };
+    controller.start('drive', serialCircuit, callbacks);
+    await completeCanonicalStart(executor, 1);
+    host = 100_000;
+    controller.update(serialCircuit, host);
+    const finish = async (index: number, at: number, ms: number) => {
+      const advance = executor.advances[index]!;
+      expect(advance.requestedHorizonMicroseconds).toBe(at);
+      now += ms;
+      advance.deferred.resolve(timedAdvance('ready', at, at));
+      await flush();
+    };
+    await finish(1, 1_000, 2_000);
+    controller.sendSerialRx('uno', 'A', host);
+    const end = adaptive ? 1_050 : 26_000;
+    await finish(2, end, 100);
+    expect(executor.advances[3]!.inputEvents).toEqual([
+      { atMicroseconds: end + 1, targetId: 'uno', operation: 'serialRx', payload: 'A' },
+    ]);
+    await finish(3, adaptive ? 1_100 : 51_000, 1);
+    // A faster circuit can grow again, keeping the original demand and one RX event.
+    expect(executor.advances[4]).toMatchObject({
+      requestedHorizonMicroseconds: adaptive ? 1_200 : 76_000,
+      inputEvents: [],
+    });
+    controller.stop();
+    host = 0;
+    controller.start('fresh', serialCircuit, callbacks);
+    await completeCanonicalStart(executor, 2);
+    host = 100_000;
+    controller.update(serialCircuit, host);
+    await finish(6, 1_000, 2);
+    expect(executor.advances[7]!.requestedHorizonMicroseconds).toBe(26_000);
+    expect(onFailure).not.toHaveBeenCalled();
+    controller.dispose();
+  },
+);
+
+it.each([
+  ['pulseIn timeout', { pulseWait: { terminal: 'd2' }, resumeAtMs: 1000.05 }, 1_050],
+  ['short delay', { resumeAtMs: 1.01 }, 1_010],
+  ['serial input', { serial: { wait: {} }, resumeAtMs: 55 }, 1_050],
+  ['delay', { resumeAtMs: 55.085 }, 26_000],
+  ['busy polling', { resumeAtMs: 1.001 }, 1_050],
+] as const)('uses the MCU state after a slow cold start (%s)', async (_, runtime, next) => {
+  const executor = new FakeExecutor();
+  const controller = new ElectronicsLiveSimulationWorkerController(executor);
+  let now = 0;
+  let host = 0;
+  controller.start('drive', serialCircuit, {
+    observationClockMs: () => now,
+    readHostHorizonMicroseconds: () => host,
+    onResult: vi.fn(),
+    onFailure: vi.fn(),
+  });
+  await completeCanonicalStart(executor, 1);
+  host = 100_000;
+  controller.update(serialCircuit, host);
+  const first = timedAdvance('ready', 1_000, 1_000);
+  now = 2_000;
+  executor.advances[1]!.deferred.resolve({
+    ...first,
+    state: {
+      ...first.state,
+      continuation: {
+        ...first.state.continuation!,
+        clockProfileId: 'electrothermal-v1',
+        serializedState: JSON.stringify({ boards: [{ componentId: 'uno', runtime }] }),
+      },
+    },
+  });
+  await flush();
+  expect(executor.advances[2]!.requestedHorizonMicroseconds).toBe(next);
+  controller.dispose();
+});
+
+it('honours early echo and the earliest timer without losing the busy loop budget', async () => {
+  const executor = new FakeExecutor();
+  const controller = new ElectronicsLiveSimulationWorkerController(executor);
+  let now = 0;
+  let host = 0;
+  controller.start('drive', serialCircuit, {
+    observationClockMs: () => now,
+    readHostHorizonMicroseconds: () => host,
+    onResult: vi.fn(),
+    onFailure: vi.fn(),
+  });
+  await completeCanonicalStart(executor, 1);
+  host = 100_000;
+  controller.update(serialCircuit, host);
+  async function finish(at: number, elapsed: number, runtimes: unknown[], echoAt?: number) {
+    const call = executor.advances.at(-1)!;
+    expect(call.requestedHorizonMicroseconds).toBe(at);
+    const step = timedAdvance('ready', at, at);
+    now += elapsed;
+    call.deferred.resolve({
+      ...step,
+      state: {
+        ...step.state,
+        continuation: {
+          ...step.state.continuation!,
+          clockProfileId: 'electrothermal-v1',
+          serializedState: JSON.stringify({
+            boards: runtimes.map((runtime, index) => ({ componentId: String(index), runtime })),
+            hcSr04: [{ runtime: { echoEndMicroseconds: echoAt } }],
+          }),
+        },
+      },
+    });
+    await flush();
+  }
+  const pulse = { pulseWait: { terminal: 'd2' }, resumeAtMs: 1_000.05 };
+  await finish(1_000, 2_000, [pulse], 1_010);
+  await finish(1_010, 10, [{ resumeAtMs: 1.011 }]);
+  await finish(1_110, 100, [{ resumeAtMs: 90 }, { resumeAtMs: 20 }]);
+  await finish(20_000, 10, [{ resumeAtMs: 20.001 }]);
+  // The cheap timer wait must not turn the following busy request into 25 ms.
+  await finish(20_100, 1, [pulse]);
+  await finish(20_300, 1, [pulse]);
+  await finish(20_700, 1, [pulse]);
+  await finish(21_500, 1, [pulse]);
+  await finish(22_500, 2_000, [pulse], 25_100);
+  await finish(23_500, 2_000, [pulse], 25_100);
+  await finish(24_500, 2_000, [pulse], 25_100);
+  await finish(25_100, 10, [{ resumeAtMs: 25.101 }]);
+  expect(executor.advances.at(-1)!.requestedHorizonMicroseconds).toBe(25_150);
+  controller.dispose();
+});
+
 it.each(['elapsed', 'reanchor', 'stop', 'scan'] as const)(
   'refills elapsed drive time once before paint (%s)',
   async (action) => {

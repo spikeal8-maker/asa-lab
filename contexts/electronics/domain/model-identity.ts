@@ -228,6 +228,13 @@ export function resolveElectricalModelIdentity(input: {
   readonly stateProperties?: Readonly<Record<string, ProductionStateValue>>;
 }): ElectricalModelIdentity {
   if (input.componentTypeId) {
+    // Both assemblies use the two-terminal gearmotor footprint. Only an
+    // explicit N20 winding selection can select its electrical identity.
+    if (
+      input.componentTypeId === 'gearmotor' &&
+      input.stateProperties?.['motorAssemblyProfileId'] === 'sparkfun-12125-n20-100to1'
+    )
+      return identity('dc-motor', 'sparkfun-12125-n20-100to1');
     const exact = EXACT_IDENTITIES[input.componentTypeId];
     if (exact) return exact;
     return identity('unsupported', `unsupported-${input.componentTypeId}`);
