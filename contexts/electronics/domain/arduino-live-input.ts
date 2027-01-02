@@ -1,7 +1,7 @@
 import type { ElectronicsDocument, SchematicComponent } from './document.js';
 import { isArduinoUno } from './arduino-model.js';
 import { ARDUINO_SERIAL_RX_INGRESS_TEXT_LIMIT } from './arduino-serial-runtime.js';
-import type { ArduinoCircuitInputEvent } from './arduino-circuit-scheduler.js';
+import { integerTime } from './arduino-clock-physics.js';
 import { REGULATED_POWER_SUPPLY_PROFILE } from './models/regulated-power-supply-model.js';
 import {
   SIGNAL_GENERATOR_MAX_AMPLITUDE_VPP,
@@ -10,6 +10,64 @@ import {
   SIGNAL_GENERATOR_MIN_FREQUENCY_HZ,
   SIGNAL_GENERATOR_MIN_OFFSET_VOLT,
 } from './models/signal-generator-model.js';
+
+const MAX_PENDING_INPUTS = 1024;
+// Space for the committed levels of up to 300 components (at most five
+// independent controls each) and the engine's recent history. Bound the
+// entire array even when a caller supplies a corrupt continuation cursor.
+const MAX_INPUTS_WITH_CHECKPOINT = 2048 + MAX_PENDING_INPUTS;
+
+export interface ArduinoCircuitInputEvent {
+  readonly atMicroseconds: number;
+  readonly componentId: string;
+  readonly property:
+    | 'state'
+    | 'wiperPosition'
+    | 'illumination'
+    | 'temperatureCelsius'
+    | 'moisturePercent'
+    | 'motionDetected'
+    | 'distanceMeters'
+    | 'echoAvailable'
+    | 'serialRx'
+    | 'voltageSetpointVolt'
+    | 'currentLimitAmp'
+    | 'outputEnabled'
+    | 'waveform'
+    | 'frequencyHz'
+    | 'amplitudeVpp'
+    | 'dcOffsetVolt'
+    | 'voltsPerDivision'
+    | 'timePerDivisionMs'
+    | 'triggerLevelVolt'
+    | 'displayEnabled'
+    | 'measurementMode'
+    | 'outputLoadTorqueNewtonMeter'
+    | 'shaftLocked';
+  readonly value: boolean | number | string;
+}
+
+export function validInputs(
+  document: ElectronicsDocument,
+  inputs: readonly ArduinoCircuitInputEvent[],
+  committed: number,
+): boolean {
+  return (
+    Array.isArray(inputs) &&
+    inputs.length <= MAX_INPUTS_WITH_CHECKPOINT &&
+    inputs.length - committed <= MAX_PENDING_INPUTS &&
+    inputs.every((event, index) => {
+      if (
+        !event ||
+        !integerTime(event.atMicroseconds) ||
+        (index > 0 && event.atMicroseconds < inputs[index - 1]!.atMicroseconds)
+      )
+        return false;
+      const component = document.components.find((entry) => entry.id === event.componentId);
+      return component !== undefined && validInputValue(component, event);
+    })
+  );
+}
 
 export function validInputValue(
   component: SchematicComponent,
