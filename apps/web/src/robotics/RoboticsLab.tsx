@@ -2072,7 +2072,10 @@ export function RoboticsWorkspace({
       )}
       {simple && electronicsObserver && (
         <div className="studio-scheme-tools">
-          <StudioIcon name="electronics" /> {showHardware ? 'Устройства и порты' : 'Готовая схема'}
+          <span>
+            <StudioIcon name="electronics" />{' '}
+            {showHardware ? 'Устройства и порты' : 'Готовая схема'}
+          </span>
           {!showHardware && (
             <button
               type="button"
@@ -2099,7 +2102,7 @@ export function RoboticsWorkspace({
           <StudioIcon name="split" />
         </button>
       )}
-      {hasStudio && !studioCompact && (
+      {hasStudio && (!studioCompact || (simple && electronicsObserver)) && (
         <button
           type="button"
           className="studio-reset-layout"
@@ -2111,7 +2114,7 @@ export function RoboticsWorkspace({
         </button>
       )}
       {arduinoProgram && <div className="studio-sidebar-host" ref={setSidebarHost} />}
-      {studioLayout &&
+      {(studioLayout || simpleProgram || (simple && electronicsObserver)) &&
         (!studioCompact || section === 'robot' || electronicsObserver) &&
         !(arm && simpleProgram && armProgram?.mode === 'poses') && (
           <button
@@ -2121,7 +2124,7 @@ export function RoboticsWorkspace({
               simpleProgram
                 ? commandsOpen || !!codeTool
                 : electronicsObserver
-                  ? wiringVisible
+                  ? wiringVisible && editorVisible
                   : panels.open
             }
             aria-controls={
@@ -2142,6 +2145,11 @@ export function RoboticsWorkspace({
                 : 'Показать или скрыть компоненты'
             }
             onClick={() => {
+              if (electronicsObserver && compactSplit && !editorVisible) {
+                focusPane('editor');
+                panels.setOpen(true);
+                return;
+              }
               if (compactWiring && mobileMonitor) {
                 setMobileMonitor(false);
                 panels.setOpen(true);

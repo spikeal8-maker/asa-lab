@@ -108,7 +108,22 @@ export async function checkArduinoParity(page) {
   await tab('Поле');
   await expect(page.getByTestId('robotics-lab')).toHaveAttribute('data-linked-views', 'false');
   assert.deepEqual(await sampleBall(), placed);
-  await restore();
+  await tab('Код');
+  if (phone && page.viewportSize().width <= 440) {
+    const more = button('Ещё инструменты кода', tools);
+    await press(more);
+    await expect(more).toHaveAttribute('aria-expanded', 'true');
+    await press(more);
+  }
+  await press(button('Окна', tools));
+  await expect(button('Окна', tools)).toHaveAttribute('aria-expanded', 'true');
+  await press(button('Окна', tools));
+  await tab('Электроника');
+  await press(right);
+  await expect(wiring).toBeHidden();
+  await press(reset);
+  await expect(wiring).toBeVisible();
+  await expect(page.getByTestId('robotics-lab')).toHaveAttribute('data-linked-views', 'true');
   await tab('Код');
   await press(button('Arduino', tools));
   await tab('Поле');

@@ -507,7 +507,7 @@
     margin-left: 0;
   }
 }
-.studio-v29.robotics-lab[data-studio='false'][data-section='program']
+.studio-v29.robotics-lab[data-arduino='true'][data-section='program']
   .studio-context-toolbar
   .studio-windows-toggle {
   margin-left: auto;
@@ -523,7 +523,7 @@
 .studio-v29.robotics-lab[data-studio='false'] .studio-context-toolbar {
   position: relative;
 }
-.studio-v29.robotics-lab[data-studio='false'][data-section='program']
+.studio-v29.robotics-lab[data-arduino='true'][data-section='program']
   .studio-context-toolbar
   > .studio-control-mode {
   position: absolute;
@@ -531,7 +531,7 @@
   transform: translateX(-50%);
 }
 @media (max-width: 760px) {
-  .studio-v29.robotics-lab[data-studio='false'][data-section='electronics']
+  .studio-v29.robotics-lab[data-arduino='true'][data-section='electronics']
     .studio-context-toolbar
     > .studio-control-mode {
     position: absolute;
@@ -565,9 +565,12 @@
   .studio-v29.robotics-lab[data-studio='true'][data-section='robot']
     .studio-context-toolbar:has(.studio-assembly-tools)
     .studio-history,
-  .studio-v29.robotics-lab[data-studio='true'][data-section='electronics']
+  .studio-v29.robotics-lab[data-arduino='false'][data-section='electronics']
     .studio-context-toolbar
     .studio-history {
+    display: none;
+  }
+  .studio-v29.robotics-lab[data-section='electronics'] .studio-scheme-tools > span {
     display: none;
   }
   .studio-v29.robotics-lab[data-studio='true'][data-section='robot']
@@ -593,14 +596,23 @@
 
 @media (max-width: 440px) {
   /* Leave room for the language picker with wider fallback fonts. */
-  .studio-v29.robotics-lab[data-studio='true'][data-section='program']
+  .studio-v29.robotics-lab[data-arduino='false'][data-section='program']
     .studio-context-toolbar:has(.studio-language-select) {
     column-gap: 1px;
   }
-  .studio-v29.robotics-lab[data-studio='true'][data-section='program']
+  .studio-v29.robotics-lab[data-arduino='false'][data-section='program']
     .studio-context-toolbar
     .studio-control-mode
     button {
+    padding-inline: 2px;
+  }
+}
+@media (max-width: 360px) {
+  .studio-v29.robotics-lab[data-studio='false'][data-arduino='false'][data-section='program']
+    .studio-context-toolbar
+    .studio-language-select {
+    width: 64px;
+    min-width: 0;
     padding-inline: 2px;
   }
 }

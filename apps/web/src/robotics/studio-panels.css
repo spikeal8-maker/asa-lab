@@ -44,7 +44,8 @@
   background: #4864ef;
   border-radius: 4px;
 }
-.studio-scheme-tools {
+.studio-scheme-tools,
+.studio-scheme-tools > span {
   display: flex;
   align-items: center;
   gap: 6px;

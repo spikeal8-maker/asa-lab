@@ -1273,14 +1273,15 @@
 }
 
 @media (max-width: 440px) {
-  .studio-v29.robotics-lab[data-studio='true'][data-section='program']
+  .studio-v29.robotics-lab[data-arduino='false'][data-section='program']
     .studio-context-toolbar:has(.studio-language-select) {
     --studio-code-action: clamp(25px, calc((100vw - 100px) / 9), 34px);
     gap: 2px;
   }
-  .studio-v29.robotics-lab[data-studio='true'][data-section='program']
+  .studio-v29.robotics-lab[data-arduino='false'][data-section='program']
     .studio-context-toolbar:has(.studio-language-select)
     :is(
+      .robotics-pane-choice button,
       .studio-program-preview-toggle,
       .studio-history button,
       .studio-code-tool,
