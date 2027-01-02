@@ -846,6 +846,7 @@ describe('Arduino wake reservation', () => {
     executor = new FakeExecutor(),
     first = { requested: 1000, received: 1000 },
     onInitialReady?: () => void,
+    initialPreparationId?: string,
   ) {
     const controller = new ElectronicsLiveSimulationWorkerController(executor);
     let horizon = 0;
@@ -904,7 +905,9 @@ describe('Arduino wake reservation', () => {
     };
     executor.preflights[0]!.resolve(result(1));
     await flush();
-    await complete();
+    await complete(
+      initialPreparationId ? (step) => ({ ...step, initialPreparationId }) : undefined,
+    );
     const initialFrame = presentation.prepareFrame(0)!;
     expect(presentation.acknowledgeFrame(initialFrame, 0)).toBe(true);
     tick(first.requested);
@@ -973,6 +976,35 @@ describe('Arduino wake reservation', () => {
       preparedRequestId: 'initial-led',
     });
     expect(controller.committedHorizonMicroseconds).toBe(1000);
+    controller.dispose();
+  });
+
+  it('sends only H0 until time elapses, then uses its ID without resending the circuit', async () => {
+    const executor = Object.assign(new FakeExecutor(), {
+      prepareAdvance: vi.fn(() => 'duplicate'),
+      discardPreparedAdvance: vi.fn(),
+    });
+    const mount = vi.fn(() => {
+      expect(executor.advances).toHaveLength(1);
+      expect(executor.advances[0]!.requestedHorizonMicroseconds).toBe(0);
+    });
+    const { controller } = await start(
+      true,
+      withSketch(quietSource.replaceAll('delay(60)', 'delay(10000)')),
+      false,
+      executor,
+      { requested: 800, received: 800 },
+      mount,
+      'zero',
+    );
+    expect(mount).toHaveBeenCalledOnce();
+    expect(executor.prepareAdvance).not.toHaveBeenCalled();
+    expect(executor.advances).toHaveLength(2);
+    expect(executor.advances[1]).toMatchObject({
+      requestedHorizonMicroseconds: 800,
+      preparedRequestId: 'zero',
+    });
+    expect(controller.committedHorizonMicroseconds).toBe(800);
     controller.dispose();
   });
 

@@ -45,7 +45,9 @@ export interface ElectronicsSimulationWorkerExecutor {
     preparedRequestId?: string,
     prepareThroughMicroseconds?: number,
     clockThroughMicroseconds?: number,
+    liveClock?: boolean,
   ): Promise<SimulationClockDelivery>;
+  suspendClock?(generationId: number): void;
   prepareAdvance?(
     generationId: number,
     document: SchematicDocument,
@@ -431,6 +433,7 @@ export class ElectronicsLiveSimulationWorkerController {
 
   /** A host transition drops obsolete wall demand, never input/continuation work. */
   reanchorHostDemand(): void {
+    if (this.generationId !== null) this.executor.suspendClock?.(this.generationId);
     this.hostDemandRevision++;
     this.gestures?.reanchor();
     this.refreshOnReceipt = null;
@@ -447,6 +450,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.paused = paused;
     this.refreshOnReceipt = null;
     if (paused) {
+      if (this.generationId !== null) this.executor.suspendClock?.(this.generationId);
       this.pointerTiming.clearTravel();
       this.balancedWakeDeadline = null;
       this.releaseWakeReservation();
@@ -949,14 +953,32 @@ export class ElectronicsLiveSimulationWorkerController {
         elapsed = clock - this.horizonOffsetMicroseconds;
     }
     const pair = mixed && noInput && elapsed >= next;
-    const preparation: [id?: string | undefined, through?: number | undefined, clock?: number] =
-      admitted
-        ? [admitted.id]
-        : clockEnd !== undefined
-          ? [undefined, warmThrough, clockEnd]
-          : pair
-            ? [undefined, next]
-            : [];
+    const preparation: [
+      id?: string | undefined,
+      through?: number | undefined,
+      clock?: number | undefined,
+      live?: boolean,
+    ] = admitted
+      ? [admitted.id]
+      : clockEnd !== undefined
+        ? [undefined, warmThrough, clockEnd]
+        : pair
+          ? [undefined, next]
+          : [];
+    // A private branch is useful even on a single short poll. It cannot
+    // grant time or publish observations. Manual playback never opts in.
+    if (
+      noInput &&
+      !admitted &&
+      committed > 0 &&
+      this.timedState.continuation?.clockProfileId === 'electrothermal-v1' &&
+      this.callbacks?.liveClock?.enabled() &&
+      document.components.some(
+        (part) => part.kind === 'seven-segment' || part.componentTypeId === 'l298n-motor-driver',
+      ) &&
+      !document.components.some((part) => part.kind === 'led')
+    )
+      preparation[3] = true;
     // Complete time zero before pursuing host ticks or inputs queued after Start.
     if (!isStartup) {
       if (this.inputTarget) this.inputTarget = null;
@@ -1126,8 +1148,9 @@ export class ElectronicsLiveSimulationWorkerController {
     if (isStartup) {
       this.firstPositiveObservation = this.callbacks?.readHostHorizonMicroseconds !== undefined;
       this.startupTarget = null;
-      // Only the editor prepares the zero checkpoint in parallel. One microsecond
-      // stops before the first MCU instruction. Only elapsed time can claim it.
+      // The dedicated editor Worker already imports H0 after replying. Reuse its
+      // request ID instead of shipping the same document and state again. Other
+      // executors need an explicit preparation. Both wait for elapsed time.
       const runtime = this.lastRuntimeDocument;
       if (
         this.firstPositiveObservation &&
@@ -1144,7 +1167,9 @@ export class ElectronicsLiveSimulationWorkerController {
         this.executor.prepareAdvance
       ) {
         const state = this.timedState;
-        const id = this.executor.prepareAdvance(generationId, completedDocument, state, 1);
+        const id =
+          advance.initialPreparationId ||
+          this.executor.prepareAdvance(generationId, completedDocument, state, 1);
         if (generationId !== this.generationId) return;
         if (
           id &&

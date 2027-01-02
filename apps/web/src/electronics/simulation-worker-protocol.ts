@@ -24,6 +24,8 @@ export interface SimulationPreflightRequest extends SimulationWorkerRequestBase 
 }
 
 export interface SimulationAdvanceRequest extends SimulationWorkerRequestBase {
+  /** Live 1× only. A Worker may retain elapsed observations, never publish ahead. */
+  readonly liveClock?: true;
   readonly preparedRequestId?: string;
   /** Elapsed private work beyond this delivery. Never a publication grant. */
   readonly prepareThroughMicroseconds?: number;
@@ -41,6 +43,7 @@ export interface SimulationAdvanceRequest extends SimulationWorkerRequestBase {
 export interface SimulationPrepareRequest extends Omit<
   SimulationAdvanceRequest,
   | 'kind'
+  | 'liveClock'
   | 'preparedRequestId'
   | 'inputEvents'
   | 'prepareThroughMicroseconds'
@@ -104,6 +107,8 @@ export function completeClockObservation(
 
 /** The two observations remain separate. No input event or Serial byte is replayed. */
 export interface SimulationClockDelivery extends SimulationTimedAdvancePayload {
+  /** Live client only. Reuse the zero checkpoint instead of sending it twice. */
+  readonly initialPreparationId?: string;
   readonly following?: SimulationTimedAdvancePayload;
 }
 
@@ -155,6 +160,10 @@ export type ElectronicsSimulationWorkerResponse =
 type Reference = Omit<SimulationAdvanceRequest, 'document'> & {
   readonly documentRequestId: string;
 };
+
+export interface SimulationSuspendClock extends SimulationWorkerRequestBase {
+  readonly kind: 'suspend-clock';
+}
 
 export type DocumentMessage = ElectronicsSimulationWorkerMessage | Reference;
 
