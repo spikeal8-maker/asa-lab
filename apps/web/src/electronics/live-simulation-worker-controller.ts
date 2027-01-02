@@ -251,6 +251,18 @@ export class ElectronicsLiveSimulationWorkerController {
       );
     }
     this.lastRuntimeDocument = document;
+    if (
+      this.inFlight &&
+      !events.length &&
+      this.pendingInputEvents.length === 1 &&
+      !this.paused &&
+      this.callbacks?.liveClock?.enabled()
+    )
+      this.executor.reviseUnclaimedWindows?.(
+        this.generationId,
+        this.pendingInputEvents[0],
+        canonicalHorizon,
+      );
     const requestedHorizonMicroseconds = this.enqueueInputEvents(events, canonicalHorizon);
     if (requestedHorizonMicroseconds === null) return;
     if (
@@ -489,8 +501,7 @@ export class ElectronicsLiveSimulationWorkerController {
     }
     this.balancedWakeDeadline = null;
     this.refreshOnReceipt = null;
-    // A sample inside the granted pair invalidates its second half.
-    // In that case even a revised successor would start at a stale checkpoint.
+    // A sample inside the pair invalidates its second half.
     if (this.inFlight && generationId !== null && !this.pendingInputEvents.length) {
       const end = this.committedHorizonMicroseconds + 2 * COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
       const next = events.length === 1 && events[0]!.atMicroseconds > end ? events[0] : undefined;

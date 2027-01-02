@@ -10,6 +10,7 @@ import {
   ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
   liveDocumentReceiver,
   elapsedPairs,
+  revisableEnd,
   nextWindowId,
   type SimulationAdvanceRequest,
   type SimulationDiscardPreparation,
@@ -136,7 +137,8 @@ scope.onmessage = (event): void => {
     let current = request;
     const active = () => request.generationId >= activeGeneration && token === activeRequest;
     const pairs = elapsedPairs(request);
-    const windows = pairs ? new Map<string, SimulationAdvanceRequest>() : undefined;
+    const end = revisableEnd(request, pairs);
+    const windows = end === undefined ? undefined : new Map<string, SimulationAdvanceRequest>();
     let discard: SimulationDiscardPreparation | undefined;
     const revoked = (id: string) =>
       discard !== undefined &&
@@ -150,7 +152,12 @@ scope.onmessage = (event): void => {
         const id = notice.preparedRequestId;
         const first = nextWindowId(request.requestId);
         const second = nextWindowId(first);
-        if (id !== first && id !== second && !(pairs === 2 && id === nextWindowId(second))) return;
+        if (
+          id !== first &&
+          !(pairs && id === second) &&
+          !(pairs === 2 && id === nextWindowId(second))
+        )
+          return;
         discard = notice;
         const ready = windows.get(id);
         if (ready && notice.replacementInput) replaceWindow(ready, notice, active);
@@ -201,7 +208,8 @@ scope.onmessage = (event): void => {
             response.ok &&
             response.kind === 'advance' &&
             response.advance.following &&
-            current.clockThroughMicroseconds === request.streamThroughMicroseconds
+            current.clockThroughMicroseconds === end &&
+            response.advance.following.committedHorizonMicroseconds === end
           ) {
             const last = response.advance.following;
             const tail = nextWindow(current, last.state, last.committedHorizonMicroseconds);

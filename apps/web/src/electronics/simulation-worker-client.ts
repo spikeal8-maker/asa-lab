@@ -10,6 +10,7 @@ import {
   completeClockObservation,
   liveDocumentSender,
   elapsedPairs,
+  revisableEnd,
   nextWindowId,
   type ElectronicsSimulationWorkerRequest,
   type SimulationPrepareRequest,
@@ -291,7 +292,8 @@ export class ElectronicsSimulationWorkerClient {
       if (!claim) {
         this.stream = undefined;
         let left = elapsedPairs(request);
-        if (left) {
+        const end = this.streamEnabled ? revisableEnd(request, left) : undefined;
+        if (end !== undefined) {
           const pending = new Map<string, ElectronicsSimulationWorkerResponse | null>();
           let id = request.requestId;
           while (left-- > 0) {
@@ -302,7 +304,7 @@ export class ElectronicsSimulationWorkerClient {
             document,
             generationId,
             pending,
-            tail: { id: nextWindowId(id), through: limit! + 50_000 },
+            tail: { id: nextWindowId(id), through: end + 50_000 },
           };
         }
       }

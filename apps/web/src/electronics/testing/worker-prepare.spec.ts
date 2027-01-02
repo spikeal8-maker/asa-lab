@@ -404,6 +404,59 @@ it('streams only elapsed pairs and revokes them on a changed input, state or gen
     const highAgain = await turn(accepted.following!.state, 250_000, 1);
     expect(replies.some((reply) => reply.requestId.startsWith(root + '/next'))).toBe(false);
 
+    // A turn arrives before the UI receives a short pair. Nothing may run
+    // ahead until a later host poll covers the next two full intervals.
+    for (const boundary of [314_200, 325_000]) {
+      const pair = client.advance(
+        gen,
+        display,
+        structuredClone(highAgain),
+        300_000,
+        [],
+        undefined,
+        undefined,
+        boundary,
+      );
+      const input = {
+        targetId: 'pot',
+        operation: 'wiperPosition',
+        payload: 0,
+        atMicroseconds: 325_001,
+      };
+      const count = sent.length;
+      client.reviseUnclaimedWindows(gen, input, boundary + 49_999);
+      expect(sent).toHaveLength(count);
+      client.reviseUnclaimedWindows(gen, input, boundary + 50_000);
+      const revised = sent.length;
+      expect(revised).toBe(count + 1);
+      client.reviseUnclaimedWindows(gen, input, boundary + 60_000);
+      const previous = await pair;
+      const state = previous.following!.state;
+      const result = await client.advance(
+        gen,
+        display,
+        state,
+        boundary + 25_000,
+        [input],
+        undefined,
+        undefined,
+        boundary + 50_000,
+      );
+      expect(sent).toHaveLength(revised);
+      const reference = await client.advance(
+        gen,
+        display,
+        structuredClone(state),
+        boundary + 25_000,
+        [input],
+        undefined,
+        undefined,
+        boundary + 50_000,
+      );
+      expect(result).toStrictEqual(reference);
+      expect(result.following?.committedHorizonMicroseconds).toBe(boundary + 50_000);
+    }
+
     for (const timing of ['early', 'buffered', 'changed', 'second', 'more', 'tail', 'future']) {
       const pair = client.advance(
         gen,

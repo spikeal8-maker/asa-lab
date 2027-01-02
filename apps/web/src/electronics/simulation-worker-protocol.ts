@@ -272,6 +272,25 @@ export function elapsedPairs(request: SimulationAdvanceRequest): number {
   return limit === end + 50_000 ? 1 : limit === end + 100_000 ? 2 : 0;
 }
 
+// A single pair can end between two 25 ms ticks. It has no spare grant,
+// but its exact terminal checkpoint can serve an input after a later poll.
+export function revisableEnd(request: SimulationAdvanceRequest, pairs: number) {
+  if (pairs) return request.streamThroughMicroseconds;
+  const end = request.clockThroughMicroseconds;
+  const mid = request.requestedHorizonMicroseconds;
+  return end !== undefined &&
+    Number.isSafeInteger(end) &&
+    end > mid &&
+    end <= mid + 25_000 &&
+    request.streamThroughMicroseconds === undefined &&
+    request.preparedRequestId === undefined &&
+    request.prepareThroughMicroseconds === undefined &&
+    request.state?.continuation?.clockProfileId === 'electrothermal-v1' &&
+    request.state.continuation.committedHorizonMicroseconds === mid - 25_000
+    ? end
+    : undefined;
+}
+
 export function nextWindowId(id: string) {
   return id + '/next';
 }

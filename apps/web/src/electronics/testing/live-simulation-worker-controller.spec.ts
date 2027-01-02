@@ -2657,12 +2657,14 @@ describe('Electronics canonical Worker controller', () => {
       if (['during', 'boundary', 'later', 'gesture', 'equal-time'].includes(mode))
         controller.update(displayWithPot(0.4), Math.max(host, sample));
       if (mode === 'boundary') expect(revise).toHaveBeenCalledWith(1, undefined, 51000);
-      if (mode === 'later')
-        expect(revise).toHaveBeenCalledWith(
-          1,
-          expect.objectContaining({ atMicroseconds: 51001 }),
-          51001,
-        );
+      if (mode === 'later') {
+        const input = expect.objectContaining({ atMicroseconds: 51001 });
+        expect(revise).toHaveBeenCalledWith(1, input, 51001);
+        host = 101000;
+        controller.update(displayWithPot(0.4), host);
+        expect(revise).toHaveBeenLastCalledWith(1, input, host);
+        expect(executor.advances).toHaveLength(3);
+      }
       if (mode === 'paused') controller.setPaused(true);
       if (mode === 'reanchor') controller.reanchorHostDemand();
       if (mode === 'cap') host = 31000;
