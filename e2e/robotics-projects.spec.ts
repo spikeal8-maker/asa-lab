@@ -593,27 +593,39 @@ async function cardPreview(page: Page, title: string): Promise<Locator> {
       }),
     )
     .toBe(true);
-  const frame = await card.locator('.project-card-frame').boundingBox();
-  const imageBox = await image.boundingBox();
-  const cardBox = await card.boundingBox();
-  expect(frame).not.toBeNull();
-  expect(imageBox).not.toBeNull();
-  expect(cardBox).not.toBeNull();
-  expect(frame!.width).toBeGreaterThan(32);
-  expect(frame!.height).toBeGreaterThan(32);
-  expect(frame!.height).toBeLessThan(cardBox!.height);
-  expect(imageBox!.x).toBeGreaterThanOrEqual(frame!.x - 1);
-  expect(imageBox!.y).toBeGreaterThanOrEqual(frame!.y - 1);
-  expect(imageBox!.x + imageBox!.width).toBeLessThanOrEqual(frame!.x + frame!.width + 1);
-  expect(imageBox!.y + imageBox!.height).toBeLessThanOrEqual(frame!.y + frame!.height + 1);
-  expect(await image.evaluate((element) => getComputedStyle(element).objectFit)).toBe('contain');
+  // The rating row can arrive above the shelf between two Playwright calls.
+  // Measure the entire card in one layout so all coordinates share an origin.
+  const { frame, imageBox, cardBox, fit } = await image.evaluate((element) => {
+    const surface = element.closest('.project-card-frame');
+    const parent = surface?.closest('[data-testid="project-card"]');
+    if (!surface || !parent) throw new Error('Missing preview frame or project card');
+    const measure = (node: Element) => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height, ratio: getComputedStyle(node).aspectRatio };
+    };
+    return {
+      frame: measure(surface),
+      imageBox: measure(element),
+      cardBox: measure(parent),
+      fit: getComputedStyle(element).objectFit,
+    };
+  });
+  expect(frame.width).toBeGreaterThan(32);
+  expect(frame.height).toBeGreaterThan(32);
+  expect(frame.height).toBeLessThan(cardBox.height);
+  expect(imageBox.width).toBeGreaterThan(0);
+  expect(imageBox.height).toBeGreaterThan(0);
+  expect(imageBox.x).toBeGreaterThanOrEqual(frame.x - 1);
+  expect(imageBox.y).toBeGreaterThanOrEqual(frame.y - 1);
+  expect(imageBox.x + imageBox.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
+  expect(imageBox.y + imageBox.height).toBeLessThanOrEqual(frame.y + frame.height + 1);
+  expect(fit).toBe('contain');
   // Home shelves and My Projects deliberately have different card shapes.
   // Respect their actual CSS ratio; an auto frame is sized by its square card.
-  for (const surface of [card, card.locator('.project-card-frame')]) {
-    const ratio = await surface.evaluate((element) => getComputedStyle(element).aspectRatio);
+  for (const box of [cardBox, frame]) {
+    const { ratio } = box;
     if (ratio === 'auto') continue;
     const [horizontal, vertical = 1] = ratio.split('/').map(Number);
-    const box = (await surface.boundingBox())!;
     expect(horizontal).toBeGreaterThan(0);
     expect(vertical).toBeGreaterThan(0);
     expect(Math.abs(box.height - (box.width * vertical!) / horizontal!)).toBeLessThanOrEqual(2);
