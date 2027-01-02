@@ -489,14 +489,13 @@ export class ElectronicsLiveSimulationWorkerController {
     }
     this.balancedWakeDeadline = null;
     this.refreshOnReceipt = null;
-    // While the granted pair is in flight, the worker can already apply
-    // the first queued sample to its unclaimed successor.
-    if (this.inFlight && generationId !== null && !this.pendingInputEvents.length)
-      this.executor.reviseUnclaimedWindows?.(
-        generationId,
-        events.length === 1 ? events[0] : undefined,
-        canonicalHorizonMicroseconds,
-      );
+    // A sample inside the granted pair invalidates its second half.
+    // In that case even a revised successor would start at a stale checkpoint.
+    if (this.inFlight && generationId !== null && !this.pendingInputEvents.length) {
+      const end = this.committedHorizonMicroseconds + 2 * COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
+      const next = events.length === 1 && events[0]!.atMicroseconds > end ? events[0] : undefined;
+      this.executor.reviseUnclaimedWindows?.(generationId, next, canonicalHorizonMicroseconds);
+    }
     this.pendingInputEvents.push(...events);
     const lastAt = events[events.length - 1]!.atMicroseconds;
     this.lastInputEventAtMicroseconds = Math.max(this.lastInputEventAtMicroseconds, lastAt);
@@ -841,27 +840,32 @@ export class ElectronicsLiveSimulationWorkerController {
     }
     const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     const isStartup = pendingTarget === this.startupTarget;
-    // A held presentation cursor is not new electrical work. Preserve equal-time
-    // yielded observations, live inputs and editor source synchronization.
-    if (
+    // Only unchanged polls may be deferred. Keep explicit input,
+    // a yielded continuation and source synchronization on the normal path.
+    const idlePoll =
       pendingTarget === this.latestTarget &&
-      this.pendingInputEvents.length === 0 &&
-      pendingTarget.requestedHorizonMicroseconds <= committed &&
-      sameArduinoSources(this.dispatchedDocument, document)
-    ) {
+      !this.pendingInputEvents.length &&
+      sameArduinoSources(this.dispatchedDocument, document);
+    const gap = pendingTarget.requestedHorizonMicroseconds - committed;
+    if (idlePoll && gap <= 0) {
       this.latestTarget = null;
       const wake = this.acknowledgedWake;
       if (wake && this.shouldBalanceSleep(wake)) this.pump();
       return;
     }
-    if (
-      pendingTarget === this.latestTarget &&
-      this.pendingInputEvents.length === 0 &&
-      !this.firstPositiveObservation &&
-      sameArduinoSources(this.dispatchedDocument, document) &&
-      this.reserveArduinoWake(pendingTarget.requestedHorizonMicroseconds, generationId, isCurrent)
-    )
-      return;
+    if (idlePoll && !this.firstPositiveObservation) {
+      if (
+        this.reserveArduinoWake(pendingTarget.requestedHorizonMicroseconds, generationId, isCurrent)
+      )
+        return;
+      if (
+        trigger !== 'reserved-wake' &&
+        committed > 0 &&
+        this.timedState.continuation?.clockProfileId === 'electrothermal-v1' &&
+        this.callbacks?.liveClock?.waitForPoll(document, gap)
+      )
+        return;
+    }
     if (!isCurrent()) return;
     const prepared = this.preparedWake;
     this.releaseWakeReservation(true);

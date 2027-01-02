@@ -2526,6 +2526,8 @@ describe('Electronics canonical Worker controller', () => {
     'equal-time',
     'backlog',
     'turns',
+    'tick',
+    'tick-input',
     'manual',
   ] as const)(
     'grants at most two elapsed intervals and rechecks the second before acceptance (%s)',
@@ -2569,6 +2571,23 @@ describe('Electronics canonical Worker controller', () => {
       controller.update(start, host);
       executor.advances[1]!.deferred.resolve(step(host));
       await flush();
+      if (mode === 'tick' || mode === 'tick-input') {
+        host = 20_999;
+        controller.update(start, host);
+        expect(executor.advances).toHaveLength(2);
+        if (mode === 'tick') {
+          host++;
+          controller.update(start, host);
+          expect(executor.advances[2]!.requestedHorizonMicroseconds).toBe(host);
+        } else {
+          controller.sampleWiper(start, 'pot', 1, 15000, 1);
+          expect(executor.advances[2]!.inputEvents).toMatchObject([
+            { payload: 1, atMicroseconds: 15000 },
+          ]);
+        }
+        controller.stop();
+        return;
+      }
       if (mode === 'turns') {
         // A busy worker holds the same pair across several direction changes.
         // Each sampled interval must survive, even after the initial lead is exhausted.
@@ -2624,6 +2643,8 @@ describe('Electronics canonical Worker controller', () => {
         return;
       }
       expect(call.clockThroughMicroseconds).toBe(51_000);
+      const revise = vi.fn();
+      Object.assign(executor, { reviseUnclaimedWindows: revise });
       order = 2;
       sample =
         mode === 'equal-time'
@@ -2635,6 +2656,13 @@ describe('Electronics canonical Worker controller', () => {
               : 41000;
       if (['during', 'boundary', 'later', 'gesture', 'equal-time'].includes(mode))
         controller.update(displayWithPot(0.4), Math.max(host, sample));
+      if (mode === 'boundary') expect(revise).toHaveBeenCalledWith(1, undefined, 51000);
+      if (mode === 'later')
+        expect(revise).toHaveBeenCalledWith(
+          1,
+          expect.objectContaining({ atMicroseconds: 51001 }),
+          51001,
+        );
       if (mode === 'paused') controller.setPaused(true);
       if (mode === 'reanchor') controller.reanchorHostDemand();
       if (mode === 'cap') host = 31000;

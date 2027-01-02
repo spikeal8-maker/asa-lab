@@ -27,6 +27,15 @@ export function createLiveHostClock(source: ClockSource) {
   return {
     ...source,
     gestures: new GestureTimeline(),
+    // Merge adjacent idle editor ticks. The next 10 ms poll retains the
+    // actual elapsed time, and an intervening gesture dispatches immediately.
+    waitForPoll: (document: SchematicDocument, gap: number) =>
+      gap < 20_000 &&
+      source.enabled() &&
+      document.components.some(
+        (c) => c.kind === 'seven-segment' || c.componentTypeId === 'l298n-motor-driver',
+      ) &&
+      !document.components.some((c) => c.kind === 'led'),
     window: (scan: boolean, offset: number, mid: number, step: number) =>
       clockWindow(source, scan, offset, mid, step),
   };
