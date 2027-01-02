@@ -7,7 +7,19 @@ import {
 } from '@asa-lab/electronics/engine';
 import { buildAssembly } from '../assemblies';
 import { ElectronicsSimulationWorkerClient } from '../simulation-worker-client';
-import { elapsedPairs, type DocumentMessage } from '../simulation-worker-protocol';
+import {
+  elapsedPairs,
+  liveDocumentSender,
+  type DocumentMessage,
+} from '../simulation-worker-protocol';
+import {
+  asaSimulationKernel,
+  evaluateSimulationWorkerRequestBatched,
+} from '../simulation-worker-evaluator';
+import {
+  installSimulationWorker,
+  type ElectronicsSimulationWorkerScope,
+} from '../simulation-worker-runtime';
 import { rover } from '../robot-assembly';
 import { fourDigitAssembly } from '../four-digit-assembly';
 import {
@@ -205,6 +217,113 @@ it('joins one elapsed rover interval only after an exact grant, without publishi
     vi.unstubAllGlobals();
   }
 }, 15000);
+
+it.each([rover, fourDigitAssembly()])(
+  'replays elapsed $id steps byte-for-byte after the editor stops polling',
+  async (recipe) => {
+    const doc = fixture(recipe);
+    let at = 0;
+    let tick: (() => void) | undefined;
+    const replies: ElectronicsSimulationWorkerResponse[] = [];
+    const scope: ElectronicsSimulationWorkerScope = {
+      onmessage: null,
+      postMessage: (response) => replies.push(structuredClone(response)),
+    };
+    let firstPrivateHit: boolean | undefined;
+    installSimulationWorker(
+      scope,
+      {
+        ...asaSimulationKernel,
+        async advance(request, active, cache) {
+          const response = await asaSimulationKernel.advance(request, active, cache);
+          if (request.requestId.includes('/private/') && firstPrivateHit === undefined)
+            firstPrivateHit = !!(response?.ok && response.metrics.pipelineHit);
+          return response;
+        },
+      },
+      {
+        now: () => at,
+        schedule(run) {
+          tick = run;
+          return () => {
+            tick = undefined;
+          };
+        },
+      },
+    );
+    const post = liveDocumentSender((data) =>
+      scope.onmessage!(new MessageEvent('message', { data: structuredClone(data) })),
+    );
+    let state = resetElectronicsTimedState();
+    const advance = async (target: number, paired: boolean) => {
+      post({
+        kind: 'advance',
+        generationId: 1,
+        projectSessionId: recipe.id,
+        requestId: String(target),
+        protocolVersion: ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
+        engineRevision: ELECTRONICS_SIMULATION_ENGINE_REVISION,
+        document: doc,
+        liveClock: true,
+        state,
+        requestedHorizonMicroseconds: target,
+        ...(paired && { clockThroughMicroseconds: target + 25000 }),
+        ...(!paired && target === 50000 && { prepareThroughMicroseconds: 75000 }),
+      });
+      await vi.waitFor(() => expect(replies).toHaveLength(1), { interval: 2, timeout: 3000 });
+      const response = replies.shift()!;
+      if (!response.ok || response.kind !== 'advance') throw Error('Missing reply');
+      return response;
+    };
+    state = (await advance(25000, false)).advance.state;
+    state = (await advance(50000, false)).advance.state;
+    // Freeze host requests. Only the worker's monotonic clock advances.
+    for (at = 35; at <= 360; at += 25) {
+      await vi.waitFor(() => expect(tick).toBeDefined(), { interval: 2 });
+      const run = tick!;
+      tick = undefined;
+      run();
+    }
+    await vi.waitFor(() => expect(tick).toBeDefined(), { interval: 2 });
+    expect(replies).toHaveLength(0);
+    expect(firstPrivateHit).toBe(true);
+    for (let target = 75000; target <= 375000; target += 50000) {
+      const pair = await advance(target, true);
+      expect(pair.metrics.pipelineHit).toBe(true);
+      const { following, ...first } = pair.advance;
+      expect(following).toBeDefined();
+      for (const point of [first, following!]) {
+        const direct = await evaluateSimulationWorkerRequestBatched(
+          {
+            kind: 'advance',
+            generationId: 1,
+            projectSessionId: recipe.id,
+            requestId: 'independent',
+            protocolVersion: ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
+            engineRevision: ELECTRONICS_SIMULATION_ENGINE_REVISION,
+            document: doc,
+            state,
+            requestedHorizonMicroseconds: point.committedHorizonMicroseconds,
+          },
+          () => true,
+        );
+        if (!direct?.ok || direct.kind !== 'advance') throw Error('Missing reference');
+        expect(point).toEqual(direct.advance);
+        state = direct.advance.state;
+      }
+    }
+    post({
+      kind: 'cancel-generation',
+      requestId: 'stop',
+      generationId: 1,
+      projectSessionId: recipe.id,
+      protocolVersion: ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
+      engineRevision: ELECTRONICS_SIMULATION_ENGINE_REVISION,
+    });
+    expect(tick).toBeUndefined();
+  },
+  15000,
+);
 
 // Exercise the actual transport on both sides. A sleeping host cannot accept
 // results just because they have already arrived from the background thread.

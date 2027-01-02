@@ -6,8 +6,6 @@ import {
 } from './live-simulation-inputs';
 import { resetElectronicsTimedState } from '@asa-lab/electronics/timed-state';
 import type {
-  ElectronicsArduinoSerialProjection,
-  ElectronicsLedTemporalObservation,
   ElectronicsTimedInputEvent,
   ElectronicsTimedState,
 } from '@asa-lab/electronics/engine';
@@ -19,7 +17,12 @@ import {
   workerFailure,
 } from './simulation-failure';
 import { ElectronicsSimulationWorkerClient } from './simulation-worker-client';
-import type { LiveHostClock } from './worker-clock';
+import type {
+  DisplaySample,
+  ElectronicsSimulationWorkerExecutor,
+  LiveSimulationInputBudget,
+  LiveSimulationWorkerCallbacks,
+} from './live-simulation-contract';
 import type { SimulationClockDelivery } from './simulation-worker-protocol';
 import {
   planArduinoWake,
@@ -33,83 +36,11 @@ import {
   LiveObservation,
 } from './live-simulation-observation';
 
-export interface ElectronicsSimulationWorkerExecutor {
-  beginGeneration(projectSessionId: string): number;
-  preflight(generationId: number, document: SchematicDocument): Promise<SolveResult>;
-  advance(
-    generationId: number,
-    document: SchematicDocument,
-    state: ElectronicsTimedState,
-    requestedHorizonMicroseconds: number,
-    inputEvents?: readonly ElectronicsTimedInputEvent[],
-    preparedRequestId?: string,
-    prepareThroughMicroseconds?: number,
-    clockThroughMicroseconds?: number,
-  ): Promise<SimulationClockDelivery>;
-  prepareAdvance?(
-    generationId: number,
-    document: SchematicDocument,
-    state: ElectronicsTimedState,
-    horizon: number,
-  ): string | null;
-  discardPreparedAdvance?(generationId: number, preparedRequestId: string): void;
-  reviseUnclaimedWindows?(
-    generationId: number,
-    event?: ElectronicsTimedInputEvent,
-    elapsed?: number,
-  ): void;
-  cancelActiveGeneration(): void;
-  dispose(): void;
-}
-
-export interface LiveSimulationInputBudget {
-  readonly limit: number;
-  readonly admitted: number;
-  readonly accepted: number;
-  readonly pending: number;
-  readonly inFlight: number;
-  readonly exhausted: boolean;
-}
-
-type DisplaySample = readonly [SolveResult, ElectronicsLedTemporalObservation];
-
-export interface LiveSimulationWorkerCallbacks {
-  readonly liveClock?: LiveHostClock;
-  /** Opt in to shorter requests when an interactive host has a costly circuit.
-   * The monotonic clock measures worker latency, never simulated time. */
-  readonly observationClockMs?: () => number;
-  /** Optional host ceiling; the canonical engine retains its own input limit. */
-  readonly inputEventLimit?: number;
-  readonly onInputBudget?: (budget: LiveSimulationInputBudget) => void;
-  readonly onGenerationPending?: () => void;
-  /** Allows mounting hidden native resources while the real time-zero request is in flight. */
-  readonly onPreflightAssets?: (
-    result: SolveResult,
-    document: SchematicDocument,
-  ) => void | Promise<void>;
-  readonly onInitialReceipt?: () => void;
-  readonly onInitialReady?: (hostHorizonOffsetMicroseconds: number) => void;
-  /** Read current bounded host demand at dispatch; null pauses ordinary host work. */
-  readonly readHostHorizonMicroseconds?: () => number | null;
-  /** Elapsed time before display backpressure. May only authorize private work. */
-  readonly readPreparationHorizonMicroseconds?: () => number | null;
-  /** Defer idle polls only when the host has no active optical averaging to age out. */
-  readonly allowIdlePollCoalescing?: () => boolean;
-  /** Arm an asynchronous real host wake, or return null when this clock cannot schedule it. */
-  readonly scheduleArduinoWake?: (
-    hostDueMicroseconds: number,
-    dispatch: () => void,
-  ) => (() => void) | null;
-  readonly onResult: (
-    result: SolveResult,
-    ledTemporal?: ElectronicsLedTemporalObservation,
-    clockProfileId?: NonNullable<ElectronicsTimedState['continuation']>['clockProfileId'],
-    earlierScans?: readonly DisplaySample[],
-  ) => void;
-  readonly onCommittedHorizon?: (committedHorizonMicroseconds: number) => void;
-  readonly onSerialProjection?: (serial: readonly ElectronicsArduinoSerialProjection[]) => void;
-  readonly onFailure: (failure: SimulationFailure) => void;
-}
+export type {
+  ElectronicsSimulationWorkerExecutor,
+  LiveSimulationInputBudget,
+  LiveSimulationWorkerCallbacks,
+} from './live-simulation-contract';
 
 interface SimulationTarget {
   readonly sampled?: boolean;
@@ -431,6 +362,7 @@ export class ElectronicsLiveSimulationWorkerController {
 
   /** A host transition drops obsolete wall demand, never input/continuation work. */
   reanchorHostDemand(): void {
+    if (this.generationId !== null) this.executor.suspendClock?.(this.generationId);
     this.hostDemandRevision++;
     this.gestures?.reanchor();
     this.refreshOnReceipt = null;
@@ -447,6 +379,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.paused = paused;
     this.refreshOnReceipt = null;
     if (paused) {
+      if (this.generationId !== null) this.executor.suspendClock?.(this.generationId);
       this.pointerTiming.clearTravel();
       this.balancedWakeDeadline = null;
       this.releaseWakeReservation();
@@ -949,14 +882,32 @@ export class ElectronicsLiveSimulationWorkerController {
         elapsed = clock - this.horizonOffsetMicroseconds;
     }
     const pair = mixed && noInput && elapsed >= next;
-    const preparation: [id?: string | undefined, through?: number | undefined, clock?: number] =
-      admitted
-        ? [admitted.id]
-        : clockEnd !== undefined
-          ? [undefined, warmThrough, clockEnd]
-          : pair
-            ? [undefined, next]
-            : [];
+    const preparation: [
+      id?: string | undefined,
+      through?: number | undefined,
+      clock?: number | undefined,
+      live?: boolean,
+    ] = admitted
+      ? [admitted.id]
+      : clockEnd !== undefined
+        ? [undefined, warmThrough, clockEnd]
+        : pair
+          ? [undefined, next]
+          : [];
+    // A private branch is useful even on a single short poll. It cannot
+    // grant time or publish observations. Manual playback never opts in.
+    if (
+      noInput &&
+      !admitted &&
+      committed > 0 &&
+      this.timedState.continuation?.clockProfileId === 'electrothermal-v1' &&
+      this.callbacks?.liveClock?.enabled() &&
+      document.components.some(
+        (part) => part.kind === 'seven-segment' || part.componentTypeId === 'l298n-motor-driver',
+      ) &&
+      !document.components.some((part) => part.kind === 'led')
+    )
+      preparation[3] = true;
     // Complete time zero before pursuing host ticks or inputs queued after Start.
     if (!isStartup) {
       if (this.inputTarget) this.inputTarget = null;
@@ -1126,8 +1077,9 @@ export class ElectronicsLiveSimulationWorkerController {
     if (isStartup) {
       this.firstPositiveObservation = this.callbacks?.readHostHorizonMicroseconds !== undefined;
       this.startupTarget = null;
-      // Only the editor prepares the zero checkpoint in parallel. One microsecond
-      // stops before the first MCU instruction. Only elapsed time can claim it.
+      // The dedicated editor Worker already imports H0 after replying. Reuse its
+      // request ID instead of shipping the same document and state again. Other
+      // executors need an explicit preparation. Both wait for elapsed time.
       const runtime = this.lastRuntimeDocument;
       if (
         this.firstPositiveObservation &&
@@ -1144,7 +1096,9 @@ export class ElectronicsLiveSimulationWorkerController {
         this.executor.prepareAdvance
       ) {
         const state = this.timedState;
-        const id = this.executor.prepareAdvance(generationId, completedDocument, state, 1);
+        const id =
+          advance.initialPreparationId ||
+          this.executor.prepareAdvance(generationId, completedDocument, state, 1);
         if (generationId !== this.generationId) return;
         if (
           id &&

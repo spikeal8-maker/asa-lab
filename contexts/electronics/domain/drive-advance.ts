@@ -148,7 +148,8 @@ interface DriveAdvance {
   advance(
     prior: CapacitorTransientState,
     targetMs: number,
-  ): { state: CapacitorTransientState; components: Projection } | undefined;
+    canSleep?: (components: Projection) => boolean,
+  ): { state: CapacitorTransientState; components: Projection; sleeping?: boolean } | undefined;
   hold(state: CapacitorTransientState): Projection | undefined;
   servoEdge(
     state: CapacitorTransientState,
@@ -340,7 +341,7 @@ function prepareDriveAdvance(
     servoUpdated = true;
     return hold(state);
   };
-  const advance: DriveAdvance['advance'] = (prior, targetMs) => {
+  const advance: DriveAdvance['advance'] = (prior, targetMs, canSleep) => {
     const milliseconds = targetMs - prior.simulationTimeMs;
     const thermal = prior.thermal[0];
     if (
@@ -365,8 +366,6 @@ function prepareDriveAdvance(
       supply.internalPower === undefined
     )
       return;
-    const held = step(advanced.motors, 0);
-    if (!held || !checked(held)) return;
     const heat = advanceThermalState(
       profile,
       {
@@ -382,8 +381,14 @@ function prepareDriveAdvance(
       seconds,
     );
     if (heat.failed || !Number.isFinite(heat.temperatureCelsius)) return;
-    const components = project(held);
+    // A sleeping Uno cannot read back winding voltages. The checked
+    // transient sample is sufficient only for stable peripheral signals.
+    const signals = canSleep && project(advanced);
+    const sleeping = !!(signals && canSleep(signals));
+    const components = sleeping ? signals : hold({ ...prior, motors: advanced.motors });
+    if (!components) return;
     return {
+      sleeping,
       state: {
         ...prior,
         simulationTimeMs: targetMs,

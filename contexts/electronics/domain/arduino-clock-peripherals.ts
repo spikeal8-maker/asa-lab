@@ -245,7 +245,23 @@ export function createSleepingDriveProbe(document: ElectronicsDocument) {
     });
   };
   let paired: boolean | undefined;
-  return (frame: SolveResult) => {
+  const stableSignals = (
+    components: readonly Pick<
+      SolveResult['components'][number],
+      'componentId' | 'terminalVoltages'
+    >[],
+  ) => {
+    // Keep an inner band around nominal rails. Dropout, floating
+    // mid-levels and transitions retain the full second quality check.
+    return sensors.every((c) => {
+      const v = components.find((s) => s.componentId === c.id)?.terminalVoltages;
+      if (!v) return false;
+      const supply = Number(v.vcc) - Number(v.gnd);
+      const signal = Number(v.signal ?? v.trigger) - Number(v.gnd);
+      return Math.abs(supply - 5) < 0.1 && (Math.abs(signal) < 0.1 || Math.abs(signal - 5) < 0.1);
+    });
+  };
+  const accepts = (frame: SolveResult) => {
     if (
       !(paired ??= pairedWiring(frame)) ||
       !frame.transientState?.motors?.length ||
@@ -256,14 +272,7 @@ export function createSleepingDriveProbe(document: ElectronicsDocument) {
       return false;
     const driver = frame.components.find((c) => c.componentId === bridge.id);
     if (!driver?.energized || !driver.lit) return false;
-    // Keep an inner band around nominal rails. Dropout, floating
-    // mid-levels and transitions retain the full second quality check.
-    return sensors.every((c) => {
-      const v = frame.components.find((s) => s.componentId === c.id)?.terminalVoltages;
-      if (!v) return false;
-      const supply = Number(v.vcc) - Number(v.gnd);
-      const signal = Number(v.signal ?? v.trigger) - Number(v.gnd);
-      return Math.abs(supply - 5) < 0.1 && (Math.abs(signal) < 0.1 || Math.abs(signal - 5) < 0.1);
-    });
+    return stableSignals(frame.components);
   };
+  return { accepts, stableSignals };
 }

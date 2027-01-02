@@ -3,7 +3,12 @@ import {
   createSleepingDriveProbe,
 } from './arduino-clock-peripherals.js';
 import { type ScanBank, sameScanDocument } from './passive-scan.js';
-import { validInputValue, applyInput, sameInput } from './arduino-live-input.js';
+import {
+  type ArduinoCircuitInputEvent,
+  validInputs,
+  applyInput,
+  sameInput,
+} from './arduino-live-input.js';
 import {
   admitClockRequest,
   checkClockProgram,
@@ -120,41 +125,8 @@ import {
   type ServoMotorRuntimeState,
 } from './models/servo-runtime.js';
 
-const MAX_PENDING_INPUTS = 1024;
-// Space for the committed levels of up to 300 components (at most five
-// independent controls each) and the engine's recent history. Bound the
-// entire array even when a caller supplies a corrupt continuation cursor.
-const MAX_INPUTS_WITH_CHECKPOINT = 2048 + MAX_PENDING_INPUTS;
 const MAX_BOARDS = 8;
-export interface ArduinoCircuitInputEvent {
-  readonly atMicroseconds: number;
-  readonly componentId: string;
-  readonly property:
-    | 'state'
-    | 'wiperPosition'
-    | 'illumination'
-    | 'temperatureCelsius'
-    | 'moisturePercent'
-    | 'motionDetected'
-    | 'distanceMeters'
-    | 'echoAvailable'
-    | 'serialRx'
-    | 'voltageSetpointVolt'
-    | 'currentLimitAmp'
-    | 'outputEnabled'
-    | 'waveform'
-    | 'frequencyHz'
-    | 'amplitudeVpp'
-    | 'dcOffsetVolt'
-    | 'voltsPerDivision'
-    | 'timePerDivisionMs'
-    | 'triggerLevelVolt'
-    | 'displayEnabled'
-    | 'measurementMode'
-    | 'outputLoadTorqueNewtonMeter'
-    | 'shaftLocked';
-  readonly value: boolean | number | string;
-}
+export type { ArduinoCircuitInputEvent } from './arduino-live-input.js';
 
 export interface ArduinoCircuitClockState {
   readonly version: 1;
@@ -273,28 +245,6 @@ interface OwnedClockPause {
 }
 type ClockSuspension = HcSr04ClockSuspension | ArduinoCircuitShaftBarrier | OwnedClockPause;
 type ClockResponse = HcSr04EnvironmentSample | ArduinoCircuitShaftSample | undefined;
-
-function validInputs(
-  document: ElectronicsDocument,
-  inputs: readonly ArduinoCircuitInputEvent[],
-  committed: number,
-): boolean {
-  return (
-    Array.isArray(inputs) &&
-    inputs.length <= MAX_INPUTS_WITH_CHECKPOINT &&
-    inputs.length - committed <= MAX_PENDING_INPUTS &&
-    inputs.every((event, index) => {
-      if (
-        !event ||
-        !integerTime(event.atMicroseconds) ||
-        (index > 0 && event.atMicroseconds < inputs[index - 1]!.atMicroseconds)
-      )
-        return false;
-      const component = document.components.find((entry) => entry.id === event.componentId);
-      return component !== undefined && validInputValue(component, event);
-    })
-  );
-}
 
 /**
  * Opt-in DC/RC coupling, not the web/transient solver's default clock.
@@ -1487,7 +1437,7 @@ function* iterateArduinoCircuitClock(
     !usesPwm &&
     !trackSquareWave &&
     originalOwnedProducers()
-      ? sleepingDriveProbe
+      ? sleepingDriveProbe.accepts
       : undefined;
   // Keep the validated instruction cursor only inside this private batch.
   // Serial, servo edges and program changes replace its state or source.
@@ -1999,9 +1949,30 @@ function* iterateArduinoCircuitClock(
       time === inputs[nextInputIndex]?.atMicroseconds
     )
       driveAdvance = undefined;
+    const sleeping =
+      sleepingDriveProbe &&
+      physicsDue &&
+      !failureDue &&
+      !sensorOutputChanged &&
+      !pwmDue &&
+      time < targetMicroseconds &&
+      time < (inputs[nextInputIndex]?.atMicroseconds ?? Number.POSITIVE_INFINITY) &&
+      currentRuntime &&
+      !pendingProgramLoads.size &&
+      !currentRuntime.pulseWait &&
+      !currentRuntime.interrupts &&
+      !currentRuntime.ultrasonicAdapter &&
+      Math.round(currentRuntime.resumeAtMs * 1000) > time &&
+      nextToneTime() > time &&
+      arduinoServoNextDueMicroseconds(currentRuntime.servo) > time;
+    // The public observation still runs the full solver at the requested horizon.
     let driveSample =
-      driveAdvance && physicalState && time < targetMicroseconds
-        ? driveAdvance.advance(physicalState, time / 1000)
+      driveAdvance && physicalState
+        ? driveAdvance.advance(
+            physicalState,
+            time / 1000,
+            sleeping ? sleepingDriveProbe.stableSignals : undefined,
+          )
         : undefined;
     let heldPoint: ReturnType<typeof passiveSample>;
     let toneSample: Pick<SolveResult, 'components'> | undefined;
@@ -2010,6 +1981,12 @@ function* iterateArduinoCircuitClock(
     } else if (driveSample) {
       physicalState = driveSample.state;
       cachedFrame = undefined;
+      if (driveSample.sleeping) {
+        if (observeSensors(driveSample, time)) driveAdvance = undefined;
+        reachedMicroseconds = time;
+        clockEvents++;
+        continue;
+      }
     } else if (hasPhysics && !winding) {
       heldPoint = passiveSample(time);
       if (heldPoint) {
@@ -2045,23 +2022,7 @@ function* iterateArduinoCircuitClock(
         }
         // A sleeping CPU cannot consume ADC, pulse or interrupt inputs on
         // this tick. Still observe all peripherals at their normal timestamp.
-        if (
-          sleepingDriveProbe &&
-          physicsDue &&
-          !failureDue &&
-          !sensorOutputChanged &&
-          !pwmDue &&
-          time < targetMicroseconds &&
-          time < (inputs[nextInputIndex]?.atMicroseconds ?? Number.POSITIVE_INFINITY) &&
-          currentRuntime &&
-          !pendingProgramLoads.size &&
-          !currentRuntime.pulseWait &&
-          !currentRuntime.interrupts &&
-          !currentRuntime.ultrasonicAdapter &&
-          Math.round(currentRuntime.resumeAtMs * 1000) > time &&
-          nextToneTime() > time &&
-          sleepingDriveProbe(advanced)
-        ) {
+        if (sleeping && sleepingDriveProbe.accepts(advanced)) {
           if (observeSensors(advanced, time)) driveAdvance = undefined;
           cachedFrame = undefined;
           reachedMicroseconds = time;

@@ -4,8 +4,10 @@
   "modules": [
     "apps/web/src/electronics/live-simulation-arduino-wake.ts",
     "apps/web/src/electronics/live-simulation.ts",
+    "apps/web/src/electronics/simulation-worker-clock.ts",
     "apps/web/src/electronics/simulation-worker-evaluator.ts",
     "apps/web/src/electronics/simulation-worker-protocol.ts",
+    "apps/web/src/electronics/simulation-worker-runtime.ts",
     "apps/web/src/electronics/simulation.worker.ts",
     "contexts/electronics/domain/arduino-adc-observation.ts",
     "contexts/electronics/domain/arduino-block-support.ts",

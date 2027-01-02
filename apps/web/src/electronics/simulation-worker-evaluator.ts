@@ -5,11 +5,12 @@ import {
   prepareDedicatedElectronicsSleepingWake,
   prepareElectronicsSnapshot,
   projectElectronicsArduinoSerial,
-  type createElectronicsWorkerElectricalTemplateOwner,
+  createElectronicsWorkerElectricalTemplateOwner,
   type ElectronicsTimedAdvanceResult,
 } from '@asa-lab/electronics/engine';
 import { simulationInputDigest, simulationModelSetDigest } from '@asa-lab/electronics/simulation';
 import type { SchematicDocument, SolveResult } from '../api';
+import type { SimulationKernel } from './simulation-worker-kernel';
 import { calculateSimulationPreflight } from './live-simulation';
 import { acknowledgedArduinoWake, type ArduinoWakeSnapshot } from './live-simulation-arduino-wake';
 import {
@@ -27,6 +28,24 @@ import {
 type EvaluationRequest = SimulationPreflightRequest | SimulationAdvanceRequest;
 type ElectricalTemplateOwner = ReturnType<typeof createElectronicsWorkerElectricalTemplateOwner>;
 const yieldWorkerTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+export const asaSimulationKernel: SimulationKernel<ElectricalTemplateOwner> = {
+  open: createElectronicsWorkerElectricalTemplateOwner,
+  close: (owner) => owner.dispose(),
+  discard: discardElapsedObservation,
+  inspect: evaluateSimulationWorkerRequest,
+  advance: evaluateDedicatedSimulationWorkerRequest,
+  prepare: prepareDedicatedSimulationWorkerWake,
+  sameState: sameMessageData,
+  handoff(source, destination) {
+    // A drive poll may have funded one more step before the editor stalled.
+    // The autonomous clock must claim that ticket instead of solving it again.
+    const ticket = elapsed.get(source);
+    if (!ticket) return;
+    elapsed.delete(source);
+    elapsed.set(destination, ticket);
+  },
+};
 
 function failure(
   request: EvaluationRequest,
@@ -385,15 +404,29 @@ export function evaluateDedicatedSimulationWorkerRequest(
     // A normal advance is the sole grant. Its request token has already
     // superseded the previous reply, so validate the NEW live token and
     // the entire owned snapshot. Only an import (no ticks) needs no hint id.
+    // The first LED slice names the exact H0 reply. It must not claim any
+    // later sleeping prefix, even if an old ID is replayed.
     const start = performance.now();
     try {
       if (
         request.kind === 'advance' &&
         isCurrent() &&
-        request.preparedRequestId === undefined &&
         (request.inputEvents === undefined ||
           (Array.isArray(request.inputEvents) && !request.inputEvents.length)) &&
-        warm.expected.state.continuation?.clockProfileId === 'electrothermal-v1' &&
+        (warm.expected.state.continuation?.clockProfileId === 'electrothermal-v1'
+          ? request.preparedRequestId === undefined
+          : warm.expected.state.continuation?.clockProfileId === 'electrothermal-events-v2' &&
+            warm.expected.state.continuation.committedHorizonMicroseconds === 0 &&
+            warm.expected.requestedHorizonMicroseconds === 1 &&
+            !!request.preparedRequestId &&
+            request.preparedRequestId === warm.expected.requestId &&
+            request.requestId !== request.preparedRequestId &&
+            Number.isSafeInteger(request.requestedHorizonMicroseconds) &&
+            request.requestedHorizonMicroseconds > 0 &&
+            request.requestedHorizonMicroseconds <= 1_000 &&
+            request.prepareThroughMicroseconds === undefined &&
+            request.clockThroughMicroseconds === undefined &&
+            request.streamThroughMicroseconds === undefined) &&
         sameCheckpoint(request, warm.expected)
       ) {
         const session = warm.prefix.claim(request.requestedHorizonMicroseconds);
@@ -447,7 +480,22 @@ const elapsed = new WeakMap<
   }
 >();
 
-export function discardElapsedObservation(owner: ElectricalTemplateOwner) {
+export function discardElapsedObservation(
+  owner: ElectricalTemplateOwner,
+  discardedRequestId?: string,
+) {
+  // Before the first LED edge the permission names H0 itself, without a
+  // separate prepare-advance message. Revoke only that outstanding import.
+  const warm = discardedRequestId && initialWake.get(owner);
+  if (
+    warm &&
+    warm.expected.requestId === discardedRequestId &&
+    warm.expected.state.continuation?.clockProfileId === 'electrothermal-events-v2' &&
+    warm.expected.state.continuation.committedHorizonMicroseconds === 0
+  ) {
+    initialWake.delete(owner);
+    warm.prefix.dispose();
+  }
   const prior = elapsed.get(owner);
   if (!prior) return;
   elapsed.delete(owner);

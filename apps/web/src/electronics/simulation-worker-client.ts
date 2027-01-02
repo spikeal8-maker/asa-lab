@@ -14,6 +14,7 @@ import {
   nextWindowId,
   type ElectronicsSimulationWorkerRequest,
   type SimulationPrepareRequest,
+  type SimulationSuspendClock,
   type SimulationDiscardPreparation,
   type ElectronicsSimulationWorkerResponse,
   type SimulationAdvanceRequest,
@@ -28,6 +29,7 @@ export interface ElectronicsSimulationWorkerLike {
   onmessageerror: ((event: MessageEvent) => void) | null;
   postMessage(message: ElectronicsSimulationWorkerRequest): void;
   postPreparation?(message: SimulationPrepareRequest | SimulationDiscardPreparation): void;
+  suspendClock?(message: SimulationSuspendClock): void;
   terminate(): void;
 }
 
@@ -48,7 +50,7 @@ function defaultWorkerFactory(live = false): ElectronicsSimulationWorkerLike {
   });
   const post = worker.postMessage.bind(worker);
   return Object.assign(worker, {
-    ...(live ? { postMessage: liveDocumentSender(post) } : {}),
+    ...(live ? { postMessage: liveDocumentSender(post), suspendClock: post } : {}),
     postPreparation: (message: SimulationPrepareRequest | SimulationDiscardPreparation) =>
       post(message),
   });
@@ -222,6 +224,15 @@ export class ElectronicsSimulationWorkerClient {
     }
   }
 
+  suspendClock(generationId: number): void {
+    if (!this.worker?.suspendClock || !this.isCurrent(generationId)) return;
+    try {
+      this.worker.suspendClock({ ...this.requestBase(generationId), kind: 'suspend-clock' });
+    } catch {
+      // Unclaimed checkpoints are private and cannot advance the paused clock.
+    }
+  }
+
   advance(
     generationId: number,
     document: SchematicDocument,
@@ -231,6 +242,7 @@ export class ElectronicsSimulationWorkerClient {
     preparedRequestId?: string,
     prepareThroughMicroseconds?: number,
     clockThroughMicroseconds?: number,
+    liveClock = false,
   ): Promise<SimulationClockDelivery> {
     try {
       const base = this.requestBase(generationId);
@@ -276,6 +288,7 @@ export class ElectronicsSimulationWorkerClient {
       const request: SimulationAdvanceRequest = {
         ...base,
         requestId: claim ?? base.requestId,
+        ...(liveClock && this.streamEnabled ? { liveClock: true as const } : {}),
         kind: 'advance',
         ...(preparedRequestId === undefined ? {} : { preparedRequestId }),
         ...(limit !== undefined
@@ -384,6 +397,15 @@ export class ElectronicsSimulationWorkerClient {
             };
           } else this.stream = undefined;
         }
+        if (
+          this.streamEnabled &&
+          requestedHorizonMicroseconds === 0 &&
+          response.advance.executionStatus === 'ready' &&
+          response.advance.committedHorizonMicroseconds === 0 &&
+          response.advance.state.continuation?.clockProfileId === 'electrothermal-events-v2' &&
+          response.advance.ledTemporal?.components.length
+        )
+          return { ...response.advance, initialPreparationId: response.requestId };
         return response.advance;
       });
     } catch (error) {

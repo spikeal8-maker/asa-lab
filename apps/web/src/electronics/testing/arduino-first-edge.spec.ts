@@ -1,6 +1,7 @@
 import * as engine from '@asa-lab/electronics/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  discardElapsedObservation,
   evaluateDedicatedSimulationWorkerRequest,
   evaluateSimulationWorkerRequestBatched,
   prepareDedicatedSimulationWorkerWake,
@@ -348,6 +349,121 @@ describe('Arduino startup observation', () => {
     expect(dispose).toHaveBeenCalledOnce();
     expect(claim).not.toHaveBeenCalled();
     wake?.dispose();
+    owner.dispose();
+  });
+
+  it.each([1, 800, 1_000])(
+    'claims the private H0 import once at %i elapsed microseconds',
+    async (elapsed) => {
+      const { owner, start, prepare, claim } = setup();
+      const hint = await start();
+      expect(prepare).toHaveBeenCalledOnce();
+      expect(claim).not.toHaveBeenCalled();
+      const request: SimulationAdvanceRequest = {
+        ...structuredClone(hint),
+        kind: 'advance',
+        requestId: 'first',
+        preparedRequestId: 'zero',
+        requestedHorizonMicroseconds: elapsed,
+      };
+      const response = await evaluateDedicatedSimulationWorkerRequest(request, () => true, owner);
+      const canonical = await evaluateSimulationWorkerRequestBatched(request, () => true);
+      expect(claim).toHaveBeenCalledExactlyOnceWith(elapsed);
+      expect(prepare).toHaveBeenCalledOnce();
+      if (
+        !response?.ok ||
+        response.kind !== 'advance' ||
+        !canonical?.ok ||
+        canonical.kind !== 'advance'
+      )
+        throw Error('Missing first result');
+      expect(response.metrics.preparedComputeMs).toEqual(expect.any(Number));
+      expect(response.advance).toEqual(canonical.advance);
+      const replay = await evaluateDedicatedSimulationWorkerRequest(request, () => true, owner);
+      expect(replay?.ok && replay.metrics.preparedComputeMs).toBeUndefined();
+      expect(claim).toHaveBeenCalledOnce();
+      owner.dispose();
+    },
+  );
+
+  it.each([
+    'stale',
+    'zero',
+    'beyond',
+    'input',
+    'document',
+    'state',
+    'project',
+    'generation',
+    'stop',
+    'failed-import',
+  ] as const)('does not claim the H0 import after %s', async (mode) => {
+    const { owner, start, prepare, claim, dispose } = setup();
+    if (mode === 'failed-import') prepare.mockImplementationOnce(() => null);
+    const hint = await start();
+    const request: SimulationAdvanceRequest = {
+      ...hint,
+      kind: 'advance',
+      requestId: 'first',
+      preparedRequestId: mode === 'stale' ? 'unknown' : 'zero',
+      requestedHorizonMicroseconds: mode === 'zero' ? 0 : mode === 'beyond' ? 1_001 : 800,
+      ...(mode === 'input'
+        ? {
+            inputEvents: [
+              { operation: 'serialRx', payload: 'F', atMicroseconds: 1, targetId: 'uno' },
+            ],
+          }
+        : {}),
+      ...(mode === 'document' ? { document: { ...hint.document, annotations: [] } } : {}),
+      ...(mode === 'state' ? { state: engine.resetElectronicsTimedState() } : {}),
+      ...(mode === 'project' ? { projectSessionId: 'other' } : {}),
+      ...(mode === 'generation' ? { generationId: 2 } : {}),
+    };
+    const response = await evaluateDedicatedSimulationWorkerRequest(
+      request,
+      () => mode !== 'stop',
+      owner,
+    );
+    expect(claim).not.toHaveBeenCalled();
+    if (mode !== 'failed-import') expect(dispose).toHaveBeenCalledOnce();
+    if (mode === 'stop') expect(response).toBeNull();
+    else {
+      const canonical = await evaluateSimulationWorkerRequestBatched(request, () => true);
+      if (
+        !response?.ok ||
+        response.kind !== 'advance' ||
+        !canonical?.ok ||
+        canonical.kind !== 'advance'
+      )
+        throw Error('Missing ordinary fallback');
+      expect(response.metrics.preparedComputeMs).toBeUndefined();
+      expect(response.advance).toEqual(canonical.advance);
+    }
+    owner.dispose();
+  });
+
+  it('revokes an unused H0 import only for the matching discard', async () => {
+    const { owner, start, dispose, claim } = setup();
+    const hint = await start();
+    discardElapsedObservation(owner, 'other');
+    expect(dispose).not.toHaveBeenCalled();
+    discardElapsedObservation(owner, 'zero');
+    discardElapsedObservation(owner, 'zero');
+    expect(dispose).toHaveBeenCalledOnce();
+    const next = await evaluateDedicatedSimulationWorkerRequest(
+      {
+        ...hint,
+        kind: 'advance',
+        requestId: 'resumed',
+        preparedRequestId: 'zero',
+        requestedHorizonMicroseconds: 400,
+      },
+      () => true,
+      owner,
+    );
+    expect(claim).not.toHaveBeenCalled();
+    expect(next).toMatchObject({ ok: true, advance: { committedHorizonMicroseconds: 400 } });
+    expect(next?.ok && next.metrics.preparedComputeMs).toBeUndefined();
     owner.dispose();
   });
 

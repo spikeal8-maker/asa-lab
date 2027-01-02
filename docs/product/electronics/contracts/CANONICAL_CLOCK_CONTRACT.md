@@ -350,6 +350,28 @@ is never revoked by a new input. Once all granted private pairs have been claime
 the final checkpoint can serve one new wiper request only if the incoming
 host time already covers that entire pair. No poll extends the grant.
 
+The dedicated Worker binds a kernel through `SimulationKernel`. The transport
+retains generation, request and document identity, and the kernel owns its
+private state and caches. A replacement must implement the same protocol and
+preserve the meaning of its checkpoints. A kernel without an exact state
+comparison cannot reuse background observations. Switching implementations
+requires a new session. The renderer never calls into a running kernel.
+
+For normal live motor and multiplexed circuits without discrete LEDs, a Worker
+can continue from a complete response while the host is busy. Its monotonic
+clock starts at that response. Each additional 25 ms observation requires at
+least that much elapsed time. The Worker retains up to 16 unpublished steps.
+No timer grants a public horizon. Only an ordinary host request with the exact
+generation, document, checkpoint and interval can claim one step or a pair.
+Pausing or reanchoring interrupts the private clock. New input, a changed
+document, a mismatched interval or a failed check discards unclaimed work.
+Faults, Serial and intermediate samples still cross the ordinary host boundary.
+
+At startup the live client may identify the prepared zero checkpoint by its
+original response ID instead of uploading the same document again. The first
+positive request still has to match that checkpoint and supply 1–1000 µs of
+elapsed demand. The zero response itself does not execute a future instruction.
+
 A display scan with one Arduino and no discrete LEDs can offer its measured
 vector between refreshes after a post-frame task verifies the prior mounted
 vector. The proposal still needs joint layout of the board and every digit.

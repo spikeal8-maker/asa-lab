@@ -176,6 +176,20 @@ it.each(['swapped', 'loaded', 'echo'] as const)(
   15000,
 );
 
+it.each([false, true])(
+  'matches full drive at sleeping ticks, immediate wake and servo boundaries (DO=%s)',
+  (digital) => {
+    const step = compare(fixture(digital));
+    for (const us of [0, 60_000, 999, 1, 1000, 1001, 16_999, 25_000]) {
+      expect(step(us).executionStatus).toBe('ready');
+    }
+    expect(
+      step(25_000, ['front', 'distanceMeters', 0.08], ['uno', 'serialRx', 'UC']).executionStatus,
+    ).toBe('ready');
+    expect(step(50_000, ['lineR', 'wiperPosition', 0.9]).executionStatus).toBe('ready');
+  },
+);
+
 it('retains the electrical fault if a bridge enable wire is removed', () => {
   const circuit = fixture();
   circuit.connections = circuit.connections.filter((w) => w.to.terminal !== 'ENB');
