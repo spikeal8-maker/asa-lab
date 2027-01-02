@@ -53,7 +53,7 @@ import {
   isElectrolyticCapacitor,
   type CapacitorTransientState,
 } from './models/capacitor-transient-model.js';
-import { canonicalBrushedMotorProfileRegistry } from './models/brushed-motor-profiles.js';
+import { canonicalBrushedMotorProfileRegistry } from './models/motor-assembly-registry.js';
 import { BRUSHED_MOTOR_TRANSIENT_MODEL_VERSION } from './models/brushed-motor-transient-model.js';
 import { canonicalRegulatedPowerSupplyProfileRegistry } from './models/regulated-power-supply-model.js';
 import { canonicalPiezoAudioProfileRegistry } from './models/piezo-audio-model.js';

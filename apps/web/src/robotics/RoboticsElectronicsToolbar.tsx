@@ -33,7 +33,7 @@ export function RoboticsElectronicsToolbar({
         className="workbench-tool"
         aria-label="Вписать"
         data-workbench-tooltip="Вписать электрическую схему в экран"
-        onClick={() => controller.fitSceneScaled(0.5)}
+        onClick={() => controller.fitSceneScaled(1)}
       >
         <ViewIcon />
       </button>

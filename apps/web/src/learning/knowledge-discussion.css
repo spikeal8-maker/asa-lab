@@ -1,0 +1,245 @@
+.kdc {
+  container: discussion / inline-size;
+  min-width: 0;
+  max-width: var(--kd-measure, 44.5rem);
+  margin: 2rem auto 1rem;
+  border-top: 1px solid #d6e3ec;
+  padding-top: 1.15rem;
+  color: #173751;
+  line-height: 1.5;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+.kdc.kdc-reports {
+  max-width: 54rem;
+  border: 0;
+  padding-top: 0;
+  margin-top: 1rem;
+}
+.kdc ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kdc li {
+  padding: 1.1rem 0 0.6rem;
+}
+.kdc li + li {
+  border-top: 1px solid #e1eaf0;
+}
+.kdc-top,
+.kdc h2,
+.kdc-by,
+.kdc-actions,
+.kdc-submit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.58rem;
+}
+.kdc-top {
+  justify-content: space-between;
+  margin-bottom: 0.8rem;
+}
+.kdc h2 {
+  font-size: 1.2rem;
+  color: #153855;
+  line-height: 1.3;
+  margin: 0;
+}
+.kdc h2 span {
+  font-size: 1rem;
+  color: #4a657c;
+  font-weight: 500;
+}
+.kdc svg {
+  flex-shrink: 0;
+}
+.kdc h2 svg {
+  color: #126798;
+  width: 1.1em;
+  height: 1.1em;
+}
+.kdc button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: auto;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 0.35rem 0.55rem;
+  gap: 0.38rem;
+  font: inherit;
+  font-size: 0.89rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: normal;
+  border: 1px solid transparent;
+  border-radius: 0.65rem;
+  color: #375875;
+  background: transparent;
+  cursor: pointer;
+}
+.kdc button:is(:hover, :focus-visible):enabled {
+  background: #eaf5fb;
+  color: #074e7a;
+}
+.kdc button:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+.kdc :is(button, textarea, a):focus-visible {
+  outline: 2px solid #0b6ca2;
+  outline-offset: 2px;
+}
+.kdc .kdc-like {
+  padding: 0.4rem 0.8rem;
+  border: 1px solid #c1d5e2;
+  font-size: 0.96rem;
+  min-height: 40px;
+  border-radius: 3rem;
+  font-variant-numeric: tabular-nums;
+}
+.kdc .kdc-like[aria-pressed='true'] {
+  color: #ac254a;
+  border-color: #efb6c4;
+  background: #fff1f4;
+}
+.kdc-write {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.6rem 0;
+  flex-wrap: wrap;
+}
+.kdc-write textarea {
+  flex: 1 1 12rem;
+  box-sizing: border-box;
+  margin: 0;
+  border: 1px solid #b5cbd9;
+  border-radius: 0.75rem;
+  background: white;
+  color: #14324b;
+  padding: 0.65rem 0.8rem;
+  min-width: 0;
+  font: inherit;
+  resize: vertical;
+  min-height: 3rem;
+}
+.kdc-submit {
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.kdc-submit small {
+  color: #4b677a;
+}
+.kdc .kdc-primary,
+.kdc .kdc-primary:is(:hover, :focus-visible):enabled {
+  color: white;
+  background: #0b659a;
+  min-height: 44px;
+  min-width: 44px;
+}
+.kdc .kdc-primary:hover:enabled {
+  background: #084a75;
+}
+.kdc-primary svg {
+  width: 20px;
+  height: 20px;
+}
+.kdc-by,
+.kdc-muted,
+.kdc-actions {
+  color: #51697f;
+  font-size: 0.9rem;
+}
+.kdc-by bdi {
+  color: #183953;
+  font-size: 1rem;
+  font-weight: 650;
+}
+.kdc-initial {
+  border-radius: 50%;
+  width: 1.9rem;
+  height: 1.9rem;
+  display: grid;
+  place-items: center;
+  color: #19567d;
+  background: #e2eff7;
+  font-weight: 700;
+}
+.kdc li .kdc-text {
+  margin: 0.25rem 0 0 2.48rem;
+  font-size: 1rem;
+  white-space: pre-wrap;
+}
+.kdc-actions {
+  gap: 0.15rem;
+  margin-left: 1.92rem;
+}
+.kdc-actions span {
+  padding-left: 0.55rem;
+}
+.kdc-actions svg {
+  width: 1rem;
+  height: 1rem;
+}
+.kdc .kdc-more,
+.kdc-error button {
+  color: #105984;
+  border-color: #c3d6e2;
+  padding-inline: 1rem;
+  min-height: 42px;
+}
+.kdc-error,
+.kdc .kdc-danger {
+  color: #9c2331;
+  margin-block: 0.35rem;
+}
+.kdc-error button {
+  margin-left: 0.5rem;
+}
+.kdc-reports li > a {
+  font-weight: 650;
+  color: #125a88;
+  text-underline-offset: 0.18em;
+}
+.kdc-reasons {
+  margin-block: 0.75rem;
+  padding: 0.7rem 0.9rem;
+  background: #fff6dd;
+  color: #63431b;
+  border-radius: 0.7rem;
+  font-size: 0.95rem;
+}
+.kdc-reasons p {
+  margin: 0.25rem 0 0;
+  white-space: pre-wrap;
+}
+.kdc-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@container discussion (max-width: 28rem) {
+  .kdc h2 {
+    font-size: 1.05rem;
+    gap: 0.35rem;
+  }
+  .kdc button {
+    min-height: 44px;
+  }
+  .kdc li .kdc-text,
+  .kdc-actions {
+    margin-left: 0;
+  }
+  .kdc-actions {
+    gap: 0.25rem;
+  }
+  .kdc li textarea {
+    flex-basis: 100%;
+  }
+}

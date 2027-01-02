@@ -325,6 +325,23 @@ export async function createProjectCollectionsFixture(page: Page) {
         url.search === '?id=' + article.id
       )
         return reply({ ...article, body: 'Две стрелки наружу обозначают излучение света.' });
+      if (
+        entry === 'home' &&
+        options.withArticle &&
+        path === '/api/knowledge-desk/community/' + article.id &&
+        url.search === ''
+      )
+        return reply({
+          id: article.id,
+          liked: false,
+          canLike: true,
+          likeCount: 3,
+          commentCount: 0,
+          canComment: true,
+          admin: false,
+          items: [],
+          nextBefore: null,
+        });
       if (path === '/api/projects' && entry === 'projects')
         return reply({
           items: options.emptyProjects

@@ -110,7 +110,7 @@ describe('Studio assembly and native drive', () => {
     expect(studioHardwareError(project({ accessoryPowerOn: false }))).toBeNull();
     expect(studioRoverAssemblyError(project({ powerSwitchOn: false }, 'round'))).toMatch(/питание/);
   });
-  it.each(['round', 'ev3', 'arm-articulated', 'arm-parallel', 'arm-articulated-long'] as const)(
+  it.each(['ev3', 'arm-articulated', 'arm-parallel', 'arm-articulated-long'] as const)(
     'never substitutes TT electronics for %s',
     (selected) => {
       const input = project({}, selected);
@@ -222,25 +222,40 @@ describe('Studio assembly and native drive', () => {
       /PING/,
     );
   });
-  it.each(['sensor-ping3', 'sensor-hcsr04'])(
-    'runs a two-cell nominal supply and %s on the native clock',
-    (sensor) => {
-      const { circuit } = prepare({ parts: { sensor } });
-      expect(circuit.components.find((c) => c.id === 'battery')).toMatchObject({ value: 7.4 });
-      const request = { requestedHorizonMicroseconds: 65_000, inputEvents: [], maxEvents: 1024 };
-      let step = advanceElectronicsToHorizon(circuit, {
-        ...request,
-        state: resetElectronicsTimedState(),
+  it.each([
+    ['user', 'sensor-hcsr04'],
+    ['user', 'sensor-ping3'],
+    ['round', 'sensor-hcsr04'],
+    ['round', 'sensor-ping3'],
+  ] as const)('runs a two-cell pack for %s and %s on the native clock', (model, sensor) => {
+    const result = prepareStudioDriveProject(project({ parts: { sensor } }, model));
+    if (!result.ok) throw Error(result.message);
+    const { circuit } = result.project;
+    expect(circuit.components.find((c) => c.id === 'battery')).toMatchObject({
+      componentTypeId: 'battery-holder-aa-2',
+      value: 7.4,
+      stateProperties: { cellFormat: '18650' },
+    });
+    for (const id of ['left-motor', 'right-motor']) {
+      const profile = model === 'round' ? 'sparkfun-12125-n20-100to1' : 'adafruit-3777-tt-48to1';
+      expect(circuit.components.find((c) => c.id === id)).toMatchObject({
+        modelProfileId: profile,
+        stateProperties: { motorAssemblyProfileId: profile },
       });
-      while (step.executionStatus === 'yielded')
-        step = advanceElectronicsToHorizon(circuit, { ...request, state: step.state });
-      expect(step.executionStatus, JSON.stringify(step.diagnostics)).toBe('ready');
-      expect(step.observation.solved).toBe(true);
-      expect(step.observation.quality?.passed).toBe(true);
-      for (const id of ['left-motor', 'right-motor'])
-        expect(
-          step.observation.components.find((c) => c.componentId === id)?.outputRpm,
-        ).toBeGreaterThan(0);
-    },
-  );
+    }
+    const request = { requestedHorizonMicroseconds: 65_000, inputEvents: [], maxEvents: 1024 };
+    let step = advanceElectronicsToHorizon(circuit, {
+      ...request,
+      state: resetElectronicsTimedState(),
+    });
+    while (step.executionStatus === 'yielded')
+      step = advanceElectronicsToHorizon(circuit, { ...request, state: step.state });
+    expect(step.executionStatus, JSON.stringify(step.diagnostics)).toBe('ready');
+    expect(step.observation.solved).toBe(true);
+    expect(step.observation.quality?.passed).toBe(true);
+    for (const id of ['left-motor', 'right-motor'])
+      expect(
+        step.observation.components.find((c) => c.componentId === id)?.outputRpm,
+      ).toBeGreaterThan(0);
+  });
 });

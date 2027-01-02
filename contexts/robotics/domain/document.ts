@@ -41,6 +41,7 @@ import {
 import { STUDIO_DRIVE_MAX_SOURCE_LENGTH, type StudioDriveProgram } from './studio-drive.js';
 import { parseStudioBlockWorkspace } from './studio-blocks.js';
 import { parseStudioAssembly, type StudioAssemblyDocument } from './studio-assembly.js';
+import { parseArduinoState, type ArduinoState } from './studio-arduino.js';
 
 export {
   parseStudioAssembly,
@@ -101,7 +102,7 @@ export {
 export type { RoboticsWorldDocument } from './world.js';
 
 /** Authored source only. Project Core owns identity, title, rights and revision. */
-export interface RoboticsProject {
+export interface RoboticsProject extends ArduinoState {
   readonly studioAssembly?: StudioAssemblyDocument;
   /** Manual calibration, parked while Studio drives the actual CAD chassis. */
   readonly arduinoRobot?: RoboticsWorldDocument['robot'];
@@ -309,6 +310,7 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
         circuit: { ...circuit, simulation: { ...circuit.simulation, running: false } },
         world: normalized.world,
         ...(studioAssembly ? { studioAssembly } : {}),
+        ...parseArduinoState(source, studioAssembly, studioDrive?.active),
         ...(arduinoRobot ? { arduinoRobot } : {}),
         ...(studioDrive ? { studioDrive } : {}),
       },

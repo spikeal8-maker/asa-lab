@@ -270,6 +270,7 @@ describe('Course Builder structure forward upgrade', () => {
         '0398', // 0398_personal_rating.sql
         '0399', // 0399_knowledge_media.sql
         '0400', // 0400_knowledge_editorial_rights.sql
+        '0401', // 0401_knowledge_community.sql
         '0402', // 0402_games_platform_standings.sql
       ];
       const pre153 = plan.filter((item) => Number(item.version) <= 152);
@@ -700,6 +701,7 @@ describe('Course Builder structure forward upgrade', () => {
           '0398', // 0398_personal_rating.sql
           '0399', // 0399_knowledge_media.sql
           '0400', // 0400_knowledge_editorial_rights.sql
+          '0401', // 0401_knowledge_community.sql
           '0402', // 0402_games_platform_standings.sql
         ]);
         expect(

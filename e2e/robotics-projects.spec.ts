@@ -653,9 +653,7 @@ async function cardPreview(page: Page, title: string): Promise<Locator> {
 
 async function selectArduinoProjectMode(page: Page) {
   await page.getByRole('tab', { name: 'Код', exact: true }).click();
-  await page
-    .getByRole('combobox', { name: 'Режим программирования', exact: true })
-    .selectOption('arduino');
+  await page.getByRole('button', { name: 'Arduino', exact: true }).click();
   await expect(page.getByTestId('arduino-block-workspace')).toBeVisible();
   await page.getByRole('tab', { name: 'Поле', exact: true }).click();
 }
@@ -1224,7 +1222,7 @@ test('Studio workspace visual matches the field and code layout on desktop and r
     JSON.stringify({ revision: process.env['ASA_BUILD_REVISION'], viewport, geometry }, null, 2),
   );
   await page.setViewportSize(viewport);
-  await form.selectOption('arduino');
+  await page.getByRole('button', { name: 'Arduino', exact: true }).click();
   await shell.getByRole('tab', { name: 'Робот', exact: true }).click();
   await numberField(page, 'Колея', 190);
   const widerOffsets = await cadDriveOffsets(robotCanvas, 0.19);
@@ -2076,10 +2074,25 @@ test('Studio simple code saves, drives both motors and stops the account robot o
     JSON.stringify({ source, ...motion }, null, 2),
   );
   await code.click();
-  await mode.selectOption('arduino');
+  await page.getByRole('button', { name: 'Arduino', exact: true }).click();
   await expect(page.getByTestId('arduino-block-workspace')).toBeVisible();
   const restored = (await saved(page, projectId)).draft.document;
-  expect(restored.circuit).toEqual(original.circuit);
+  expect(restored.studioDrive).toMatchObject({ active: false, mode: 'python', source });
+  expect(restored.circuit.components).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: 'studio-l298n', componentTypeId: 'l298n-motor-driver' }),
+      expect.objectContaining({ id: 'studio-power-switch', componentTypeId: 'switch-spst' }),
+      expect.objectContaining({ id: 'left-motor', componentTypeId: 'gearmotor' }),
+      expect.objectContaining({ id: 'right-motor', componentTypeId: 'gearmotor' }),
+      expect.objectContaining({ id: 'sonar' }),
+      expect.objectContaining({ id: 'battery', value: 7.4 }),
+    ]),
+  );
+  const uno = restored.circuit.components.find((part) => part.id === 'uno');
+  expect(uno?.stateProperties?.['arduinoCodeMode']).toBe('blocks');
+  for (const pin of [4, 8])
+    expect(uno?.stateProperties?.['arduinoSource']).toContain(`digitalWrite(${pin}, HIGH);`);
+  expect(restored.circuit.components.some((part) => part.id.endsWith('-fet'))).toBe(false);
   failures.assertEmpty();
 });
 
@@ -3343,8 +3356,12 @@ async function inspectHeaderControls(page: Page, projectId: string) {
         expect(await pose()).toEqual(pausedPose);
       }
       if (tab === 'Код') {
+        const board = page.locator('.robotics-program-shell .arduino-board-select');
+        await expect(board).toHaveValue(source.draft.document.world.bindings.boardId);
+        await expect(board).toHaveAttribute('data-single', 'true');
+        await expect(board).toBeHidden();
         for (const control of [
-          page.getByRole('combobox', { name: 'Программируемая плата', exact: true }),
+          page.getByRole('button', { name: 'Arduino', exact: true }),
           page.locator('.arduino-mode-menu > summary'),
           page.getByRole('button', {
             name:
@@ -3453,7 +3470,7 @@ test('Robotics uses account projects, the main portal and an immutable publicati
   );
   await page.getByRole('textbox', { name: 'Название проекта', exact: true }).fill(title);
   await page.getByRole('textbox', { name: 'Название проекта', exact: true }).press('Tab');
-  const initial = await readProject(page, projectId);
+  const initial = await saved(page, projectId);
   expect(initial.project.moduleKey).toBe('robotics');
   expect(initial.draft.document.schemaVersion).toBe(3);
   const initialUno = initial.draft.document.circuit.components.find((part) => part.id === 'uno')!;

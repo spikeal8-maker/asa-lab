@@ -6,6 +6,15 @@ import {
   liftTravel,
   openGap,
 } from '@asa-lab/robotics/document';
+import { roboticsPresetVariant } from './robotics-program-presets';
+import {
+  createCopy,
+  customName,
+  currentCopy,
+  openCopy,
+  standardAssembly,
+  updateRover,
+} from './studio-garage';
 import { readArmSensor } from './studio-arm-sensors';
 import { fittedDrive, rangeMount } from './studio-dynamics';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -766,6 +775,8 @@ function LabRobotAssemblyPanel({
   onOpenElectronics,
 }: RobotAssemblyPanelProps) {
   const world = project.world;
+  const custom = studioAssembly && currentCopy(studioAssembly);
+  const canCopy = (studioAssembly?.garage?.entries.length ?? 0) < 32;
   const rackDimensions =
     studioAssembly &&
     (studioAssembly.selected === 'user' || studioAssembly.selected === 'round') &&
@@ -819,6 +830,7 @@ function LabRobotAssemblyPanel({
       ),
     [liveDistance, world, state.pose, state.balls, state.bodies, studioAssembly, state.chassis],
   );
+  const preset = roboticsPresetVariant(project.circuit, world.bindings.distanceSensorId);
   const labelOf = (component: SchematicDocument['components'][number]) =>
     component.name ? `${component.name} · ${component.id}` : component.id;
   return (
@@ -1012,6 +1024,123 @@ function LabRobotAssemblyPanel({
           </div>
         </div>
         <div className="robotics-assembly-settings" hidden={observation || !active}>
+          {!observation && studioAssembly && (
+            <section className="robotics-settings-group studio-arduino-chassis">
+              <h3>Шасси Arduino</h3>
+              <div role="group" aria-label="Стандартное шасси">
+                {(['user', 'round'] as const).map((model) => (
+                  <button
+                    type="button"
+                    className="robotics-button"
+                    key={model}
+                    aria-pressed={!currentCopy(studioAssembly) && studioAssembly.selected === model}
+                    disabled={running}
+                    onClick={() => {
+                      if (!currentCopy(studioAssembly) && studioAssembly.selected === model) return;
+                      onStudioAssemblyChange({
+                        ...standardAssembly(studioAssembly),
+                        selected: model,
+                      });
+                    }}
+                  >
+                    {model === 'user' ? 'TT' : 'N20'}
+                  </button>
+                ))}
+              </div>
+              {(studioAssembly.selected === 'user' || studioAssembly.selected === 'round') && (
+                <button
+                  type="button"
+                  className="robotics-button studio-copy-arduino"
+                  disabled={running || !canCopy}
+                  onClick={() => {
+                    const model = studioAssembly.selected;
+                    if (model === 'user' || model === 'round')
+                      onStudioAssemblyChange(
+                        createCopy(studioAssembly, customName(studioAssembly), model, false),
+                      );
+                  }}
+                >
+                  {canCopy ? 'Создать свою сборку' : 'Сохранено 32 сборки'}
+                </button>
+              )}
+              {!!studioAssembly.garage?.entries.length && (
+                <label className="robotics-select-field">
+                  Мои сборки
+                  <select
+                    disabled={running}
+                    value={currentCopy(studioAssembly)?.id ?? ''}
+                    onChange={(event) =>
+                      onStudioAssemblyChange(openCopy(studioAssembly, event.target.value))
+                    }
+                  >
+                    <option disabled value="">
+                      Выберите сборку
+                    </option>
+                    {studioAssembly.garage.entries
+                      .filter((item) => item.model === 'user' || item.model === 'round')
+                      .map((entry) => (
+                        <option key={entry.id} value={entry.id}>
+                          {entry.name} · {entry.model === 'user' ? 'TT' : 'N20'}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
+              {custom &&
+                (['sensor', 'battery'] as const).map((slot) => {
+                  const round = custom.model === 'round';
+                  const choices =
+                    slot === 'sensor'
+                      ? [
+                          ['sensor-hcsr04', 'HC-SR04'],
+                          ['sensor-ping3', 'PING)))'],
+                        ]
+                      : round
+                        ? [
+                            ['battery-2x18650-longmount', '2 × 18650'],
+                            ['battery-holder-9v-open', 'Крона 9 В'],
+                          ]
+                        : [
+                            ['battery-2x18650', '2 × 18650'],
+                            ...[3, 4, 6, 8].map((n) => ['battery-' + n + 'aa', n + ' × AA']),
+                          ];
+                  const installed = custom.settings.parts?.[slot];
+                  return (
+                    <label className="robotics-select-field" key={slot}>
+                      {slot === 'sensor' ? 'Дальномер сборки' : 'Питание сборки'}
+                      <select
+                        disabled={running}
+                        value={installed === null ? '' : (installed ?? choices[0]![0])}
+                        onChange={(event) =>
+                          onStudioAssemblyChange(
+                            updateRover(studioAssembly, custom.model, {
+                              ...custom.settings,
+                              parts: { ...custom.settings.parts, [slot]: event.target.value },
+                            }),
+                          )
+                        }
+                      >
+                        {installed === null && (
+                          <option disabled value="">
+                            Не установлен
+                          </option>
+                        )}
+                        {choices.map(([id, label]) => (
+                          <option key={id} value={id}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                })}
+              <p className="robotics-help">
+                {custom
+                  ? 'Стандартная схема обновляется вместе со сборкой. Если меняли схему вручную, проверьте подключения в разделе «Электроника».'
+                  : 'Создайте копию, чтобы изменить дальномер и питание. Подключения настраиваются в разделе «Электроника».'}
+              </p>
+            </section>
+          )}
           {error || bindingError ? (
             <p role="alert" className="robotics-field-error robotics-scene-error">
               {error ?? bindingError}
@@ -1180,31 +1309,28 @@ function LabRobotAssemblyPanel({
             </div>
           </section>
           <details className="robotics-settings-group">
-            <summary>Схема и ограничения</summary>
+            <summary>Выводы учебных примеров</summary>
             <p className="robotics-help">
-              Учебные примеры рассчитаны на D5 — левый мотор, D6 — правый, D13 — Trig, D2 — Echo.
-              Здесь назначаются детали, а соединения выводов изменяются в «Электронике». LOW
-              отключает питание мотора и оставляет свободный выбег. Обратного хода и обратной
-              нагрузки на мотор при контакте пока нет.
+              D5 управляет левым мотором, D6 — правым. Чтобы отключить привод, подайте LOW на его
+              вывод.
+            </p>
+            {preset !== 'fet' && (
+              <p className="robotics-help">
+                На L298N направление слева задают D4 и D7, справа — D8 и D12. Для реверса поменяйте
+                HIGH и LOW местами в соответствующей паре.
+              </p>
+            )}
+            <p className="robotics-help">
+              {preset === 'l298n-ping'
+                ? 'У PING))) сигнал и эхо идут через D13. В примере плата меняет режим вывода перед приёмом эха.'
+                : 'У HC-SR04 импульс идёт через D13 (Trig), эхо возвращается на D2 (Echo).'}
             </p>
           </details>
-          <a href={studioCadCredits} target="_blank" rel="noreferrer">
-            Источники 3D-модели TT
-          </a>
-          <details className="robotics-settings-group">
-            <summary>Arduino · будущие модули</summary>
-            <ul className="robotics-future-modules">
-              {['Драйвер с реверсом', 'Датчик цвета', 'Датчик линии', 'Энкодер'].map((label) => (
-                <li key={label}>
-                  <span className="robotics-module-placeholder" aria-hidden="true" />
-                  <span>
-                    {label}
-                    <small>Модель ещё не подключена</small>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </details>
+          {studioAssembly?.selected !== 'round' && (
+            <a href={studioCadCredits} target="_blank" rel="noreferrer">
+              Источники 3D-модели TT
+            </a>
+          )}
         </div>
       </div>
     </>

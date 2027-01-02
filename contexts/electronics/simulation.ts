@@ -120,7 +120,7 @@ export {
   type MotorProfileSource,
   type MotorReferencePoint,
   type MotorTransmissionProfile,
-} from './domain/models/brushed-motor-profiles.js';
+} from './domain/models/motor-assembly-registry.js';
 export {
   BRUSHED_MOTOR_AMBIENT_TEMPERATURE_CELSIUS,
   BRUSHED_MOTOR_DAMAGE_EXPOSURE_SECONDS,

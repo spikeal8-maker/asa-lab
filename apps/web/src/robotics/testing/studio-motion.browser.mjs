@@ -1,6 +1,8 @@
 /* global document,console,process,HTMLCanvasElement,window */
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
+import { checkArduinoLab } from './studio-arduino-lab.browser.mjs';
+import { checkArduinoCode } from './studio-arduino-code.browser.mjs';
 import { checkFieldSurface } from './studio-surface.browser.mjs';
 import { checkCargoField } from './studio-cargo-field.browser.mjs';
 import { checkStackDrag } from './studio-stack-drag.browser.mjs';
@@ -553,6 +555,28 @@ try {
     await painted(p, 'canvas[data-studio-renderer=cpu][data-assembly-ready="true"]');
     assert.deepEqual(errors, []);
     console.log('PASS permanent WebGL loss recovers the open field and assembly');
+    for (const [width, height] of [
+      [1440, 900],
+      [320, 720],
+    ]) {
+      const lab = await browser.newPage({
+        viewport: { width, height },
+        hasTouch: width < 900,
+        isMobile: width < 900,
+      });
+      lab.setDefaultTimeout(20000);
+      lab.on('pageerror', (error) => errors.push(error.message));
+      try {
+        await lab.goto(url, { timeout: 90000 });
+        await checkArduinoLab(lab);
+        await lab.reload({ timeout: 90000 });
+        await checkArduinoCode(lab);
+        assert.deepEqual(errors, []);
+        console.log('PASS Arduino rover, wiring, native code and Serial', width);
+      } finally {
+        await lab.close();
+      }
+    }
     const touchReset = await browser.newPage({
       viewport: { width: 1440, height: 900 },
       hasTouch: true,

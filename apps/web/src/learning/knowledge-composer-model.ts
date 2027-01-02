@@ -1,3 +1,4 @@
+import { callouts, calloutMarker, isCallout, parseCallout } from './knowledge-composer-callout';
 import {
   parseStoryMedia,
   numberPrefix,
@@ -14,6 +15,7 @@ export const styles = {
   quote: 'Цитата',
   bullet: 'Список',
   number: 'Нумерация',
+  ...callouts,
 };
 export type TextStyle = keyof typeof styles;
 type Kind = TextStyle | 'rule' | 'table' | 'media' | 'lamp';
@@ -39,6 +41,11 @@ export function parseDocument(body: string) {
     ordinal = number ? ordinal + 1 : 1;
     const prefix = number ?? /^(## |### |> |- )/u.exec(line)?.[0];
     const previous = blocks.at(-1);
+    const callout = parseCallout(line);
+    if (callout) {
+      blocks.push(block(callout.kind, callout.text));
+      continue;
+    }
     if (trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length > 1) {
       if (previous?.kind === 'table') previous.value += '\n' + line;
       else blocks.push(block('table', line));
@@ -59,6 +66,7 @@ export function printDocument(blocks: Block[]) {
     .map((row, index) => {
       if (row.kind === 'number') return ++order + '. ' + row.value;
       order = 0;
+      if (isCallout(row.kind)) return row.value.trim() ? calloutMarker(row.kind) + row.value : '';
       if (row.kind === 'table' && blocks[index - 1]?.kind === 'table') return '\n' + row.value;
       return (isText(row) ? prefixes[row.kind] : '') + row.value;
     })

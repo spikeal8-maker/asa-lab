@@ -808,7 +808,7 @@ export function projectDrive(project: {
 }) {
   if (project.world.physicsProfile !== 'rigid-body-3d-v1') return;
   if (project.studioDrive?.active) return instrumented(project.world, project.studioAssembly);
-  if (project.studioAssembly?.selected === 'user')
+  if (project.studioAssembly?.selected === 'user' || project.studioAssembly?.selected === 'round')
     return fittedDrive(project.studioAssembly, project.world.robot);
   return undefined;
 }

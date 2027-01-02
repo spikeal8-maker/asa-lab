@@ -227,6 +227,18 @@ describe('informational lesson blocks', () => {
       ),
     ).toBe(true);
     expect(addMenu?.textContent).toContain('+ Текст');
+    const choices = document.querySelectorAll(
+      '.lesson-quick-actions button, .lesson-block-add [role="menuitem"]',
+    );
+    for (const choice of choices) {
+      expect(choice.textContent?.trim()).toBeTruthy();
+      expect(
+        choice.querySelector('svg[aria-hidden="true"][focusable="false"] path')?.getAttribute('d'),
+      ).toBeTruthy();
+    }
+    expect(
+      document.querySelectorAll('.lesson-block-grip svg:not([data-icon="grip"])'),
+    ).toHaveLength(blocks.length);
     expect(markup).toContain('type="button"');
   });
 

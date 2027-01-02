@@ -18,8 +18,12 @@ export const PRE_HC_SR04_V2_MODEL_SET_DIGEST =
  * Before the regulator, servo and segment model updates the model set was
  * sha256:c9d071a28f921d20755e9e46a3d241444996ab5f72304154b5be455c84d38084.
  * Component identities are unchanged. Old runtime state cannot be resumed. */
-export const L298N_MODEL_SET_DIGEST =
+export const PRE_N20_MODEL_SET_DIGEST =
   'sha256:fe012983ff0c922e678223accee76d34e06336d4a1da13660c6423ecf92311a2';
+/** The L298N model set now includes a selectable 100:1 N20 winding.
+ * No default or previous motor profile changed. Old runs must restart. */
+export const L298N_MODEL_SET_DIGEST =
+  'sha256:48a9ea63c8c524e795b0fb6888e8a15ad12250bd8fb20d17df051bda2083bd05';
 /** The accepted 43-entry identity registry after the ultrasonic output repair. */
 export const PRE_L298N_REGISTRY_SHA256 =
   'sha256:034b43f0b12c97a0e5b19d7e33ff9af90c097733478bd754065f6e8967911783';

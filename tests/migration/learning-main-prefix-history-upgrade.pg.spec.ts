@@ -884,7 +884,11 @@ const upgradeArtifacts = [
     '0400_knowledge_editorial_rights.sql',
     '3032950b89655c35f1b42a50edddef4619a4ebfe46c8972c6dd036a580f37701',
   ],
-
+  [
+    '0401',
+    '0401_knowledge_community.sql',
+    'f88d7a652e2c3bfd1ff88b1a51f3166c7a15e7801325afe7fee77057d653db81',
+  ],
   [
     '0402',
     '0402_games_platform_standings.sql',

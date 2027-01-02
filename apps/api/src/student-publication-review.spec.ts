@@ -86,6 +86,55 @@ describe('exact private publication review artifact', () => {
     ).toBeNull();
   });
 
+  it('attaches a newly created school robot with its real battery, driver and power switch', () => {
+    const source = registry.get('robotics')!.provider!.createEmptyProject();
+    const reviewed = createStudentPublicationReviewArtifact(
+      registry,
+      'robotics',
+      source,
+      projectId,
+      1,
+    );
+    expect(reviewed).toMatchObject({
+      schemaVersion: 7,
+      viewerFamily: 'robotics',
+      circuit: {
+        components: expect.arrayContaining([
+          expect.objectContaining({
+            id: 'battery',
+            value: 7.4,
+            stateProperties: expect.objectContaining({
+              cellFormat: '18650',
+              internalResistanceOhm: 0.1,
+            }),
+          }),
+          expect.objectContaining({ id: 'studio-l298n', componentTypeId: 'l298n-motor-driver' }),
+          expect.objectContaining({ id: 'studio-power-switch', componentTypeId: 'switch-spst' }),
+        ]),
+      },
+    });
+  });
+  it('keeps the lithium cell format specific to supported holders', () => {
+    const source = createInitialRoboticsProject();
+    for (const [id, cellFormat] of [
+      [source.world.bindings.boardId, '18650'],
+      ['battery', 'unknown'],
+    ] as const) {
+      const changed = {
+        ...source,
+        circuit: {
+          ...source.circuit,
+          components: source.circuit.components.map((c) =>
+            c.id === id ? { ...c, stateProperties: { ...c.stateProperties, cellFormat } } : c,
+          ),
+        },
+      };
+      expect(changed.circuit.components.some((c) => c.id === id)).toBe(true);
+      expect(
+        createStudentPublicationReviewArtifact(registry, 'robotics', changed, projectId, 1),
+      ).toBeNull();
+    }
+  });
   it('retains the saved robot circuit, sensor bindings, Blockly and bounded raster on the field', () => {
     const source = createInitialRoboticsProject();
     const photo = {

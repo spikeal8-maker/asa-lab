@@ -78,6 +78,18 @@ export function createRoboticsPublicationReviewArtifact(
         stateProperties[key] = value;
         continue;
       }
+      // The one- and two-cell holders share the AA terminals. The 18650
+      // discriminator is required for both geometry and thermal simulation.
+      if (key === 'cellFormat') {
+        if (
+          value !== '18650' ||
+          (component.componentTypeId !== 'battery-holder-aa-1' &&
+            component.componentTypeId !== 'battery-holder-aa-2')
+        )
+          return null;
+        stateProperties[key] = value;
+        continue;
+      }
       if (!circuitState.has(key)) return null;
       if (editorOnly.has(key)) continue;
       if (key === 'arduinoWorkspace') {

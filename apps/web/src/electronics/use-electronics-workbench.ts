@@ -234,6 +234,8 @@ export interface ElectronicsWorkbenchHostOptions {
   /** Only the full electronics editor can replace an empty scene with a build. */
   readonly allowAssemblies?: boolean;
   readonly runtimeInputEventLimit?: number;
+  /** Adapt worker request sizes for an embedded, interactive simulation. */
+  readonly adaptiveObservation?: boolean;
   /** A local host has no diagnostics backend; ordinary editors keep reporting. */
   readonly reportSimulationDiagnostics?: boolean;
   /** Embedded editors may scope keyboard commands to their active editing page. */
@@ -267,6 +269,7 @@ function useWorkbenchCore(
   options: ElectronicsWorkbenchHostOptions,
 ) {
   const runtimeInputEventLimit = options.runtimeInputEventLimit;
+  const adaptiveObservation = options.adaptiveObservation === true;
   const reportSimulationDiagnostics = options.reportSimulationDiagnostics !== false;
   const keyboardShortcutsEnabled = options.keyboardShortcutsEnabled !== false;
   const {
@@ -1158,6 +1161,7 @@ function useWorkbenchCore(
                 setRuntimeInputBudget(budget);
               },
             }),
+        ...(adaptiveObservation ? { observationClockMs: () => window.performance.now() } : {}),
         liveClock: hostClock.session(() => currentSession() && !!session?.active),
         readHostHorizonMicroseconds: () => {
           return currentSession() && session?.active ? readHostHorizonMicroseconds() : null;
@@ -1341,6 +1345,7 @@ function useWorkbenchCore(
   }, [
     confirmSimulationStarted,
     projectId,
+    adaptiveObservation,
     reportSimulationDiagnostics,
     runtimeInputEventLimit,
     setGenerationPending,

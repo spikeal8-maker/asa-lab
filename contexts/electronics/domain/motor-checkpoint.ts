@@ -3,7 +3,7 @@ import { solveLinear } from './linear-system.js';
 import {
   resolveBrushedMotorProfileSelection,
   type BrushedMotorAssemblyProfile,
-} from './models/brushed-motor-profiles.js';
+} from './models/motor-assembly-registry.js';
 import {
   advanceBrushedMotorTransientState,
   brushedMotorCompanion,

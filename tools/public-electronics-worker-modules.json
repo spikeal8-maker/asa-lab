@@ -52,6 +52,8 @@
     "contexts/electronics/domain/models/l298n-input-network.ts",
     "contexts/electronics/domain/models/l298n-pwm-model.ts",
     "contexts/electronics/domain/models/linear-dc-models.ts",
+    "contexts/electronics/domain/models/motor-assembly-registry.ts",
+    "contexts/electronics/domain/models/n20-gearmotor.ts",
     "contexts/electronics/domain/models/nonlinear-dc-models.ts",
     "contexts/electronics/domain/models/npn-dc-model.ts",
     "contexts/electronics/domain/models/piezo-audio-model.ts",

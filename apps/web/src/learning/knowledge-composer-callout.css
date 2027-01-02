@@ -1,0 +1,90 @@
+.kd-callout[data-callout='tip'],
+.kc-callouts [data-callout='tip'] {
+  --note-ink: #075f59;
+  --note-bg: #effaf6;
+  --note-tint: #cbeee2;
+}
+.kd-callout[data-callout='important'],
+.kc-callouts [data-callout='important'] {
+  --note-ink: #8d4006;
+  --note-bg: #fff7e8;
+  --note-tint: #ffe4b2;
+}
+.kd-callout[data-callout='example'],
+.kc-callouts [data-callout='example'] {
+  --note-ink: #135c98;
+  --note-bg: #eef6ff;
+  --note-tint: #cfe7ff;
+}
+.kd-callout[data-callout='question'],
+.kc-callouts [data-callout='question'] {
+  --note-ink: #654192;
+  --note-bg: #f7f3ff;
+  --note-tint: #e8dbff;
+}
+.kd-callout {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(0.65rem, 2cqi, 1rem);
+  margin: 1.2em auto;
+  max-width: var(--kd-measure, 44.5rem);
+  border: 1px solid var(--note-tint);
+  padding: clamp(0.8rem, 2.7cqi, 1.25rem);
+  border-radius: 1rem;
+  background: var(--note-bg);
+  color: #19384e;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+.kd-callout-icon {
+  display: grid;
+  place-content: center;
+  width: clamp(2rem, 6cqi, 2.6rem);
+  aspect-ratio: 1;
+  background: var(--note-tint);
+  color: var(--note-ink);
+  border-radius: 0.75rem;
+}
+.kd-callout-title {
+  color: var(--note-ink);
+  font-weight: 700;
+  font-size: 1rem;
+  display: block;
+  line-height: 1.4;
+  margin-bottom: 0.2em;
+}
+.kd-callout-copy {
+  line-height: 1.55;
+  font-size: clamp(1rem, 0.95rem + 0.35cqi, 1.12rem);
+}
+.kd-callout-copy .kc-text {
+  padding: 0;
+  min-height: 1.55em;
+}
+.kc-block .kd-callout {
+  margin-block: 0.3em;
+}
+.kc .kc-callouts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.35rem;
+  padding-top: 0.35rem;
+}
+.kc .kc-bar .kc-callouts button {
+  color: var(--note-ink);
+  background: var(--note-bg);
+  width: 100%;
+  border: 1px solid var(--note-tint);
+  padding: 0.45rem;
+}
+.kc .kc-callouts button[aria-pressed='true'] {
+  color: var(--note-ink);
+  background: var(--note-tint);
+  border-color: currentColor;
+}
+@container knowledge-composer (max-width:31rem) {
+  .kc .kc-callouts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
