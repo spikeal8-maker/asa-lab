@@ -20,8 +20,10 @@ const request = (cookies: Record<string, string>) => ({ cookies }) as Request;
 
 it('keeps one completion across seat and linked account retries, class boundaries and revocation', async () => {
   const db = new PGlite();
+  const reads: string[] = [];
   const client = {
     async query(sql: string, params?: unknown[]) {
+      reads.push(sql);
       if (params?.length) return db.query(sql, params);
       const rows = await db.exec(sql);
       return { rows: rows.at(-1)?.rows ?? [] };
@@ -102,7 +104,17 @@ it('keeps one completion across seat and linked account retries, class boundarie
     const read = async () =>
       (await api.courseRuns(seat.session())).items.find((item) => item.id === run)!.sections[0]!
         .lessons[0]!;
+    reads.length = 0;
     const { id: lesson, completedAt } = await read();
+    expect(
+      reads.map((sql) =>
+        sql.includes('classroom_student_session_context')
+          ? 'session'
+          : sql.includes('classroom_course_runs_for_seat_v2')
+            ? 'lessons'
+            : sql,
+      ),
+    ).toEqual(['session', 'lessons']);
     expect(completedAt).toBeNull();
     const session = randomUUID();
     const start = { session, seq: 0, seconds: 0, videos: [] };
@@ -133,10 +145,14 @@ it('keeps one completion across seat and linked account retries, class boundarie
       api.setCourseLessonProgress(other.session(), run, lesson, { completed: true }),
     ).rejects.toMatchObject({ status: 404 });
     expect(await read()).toMatchObject(first);
+    reads.length = 0;
     const fromAccount = (await api.accountCourseRuns(account())).items.find(
       (item) => item.id === run,
     );
     expect(fromAccount?.sections[0]?.lessons[0]).toMatchObject({ id: lesson, ...first });
+    expect(reads.join(' ')).not.toMatch(
+      /learning_canonical_evidence|learning_origin_|classroom_course_activity_occurrences/,
+    );
 
     await db.exec('RESET ROLE');
     await db.query('UPDATE classroom_student_sessions SET revoked_at=now() WHERE seat_id=$1', [

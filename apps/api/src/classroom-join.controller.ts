@@ -459,6 +459,25 @@ function courseActivityOccurrenceMap(
   return result;
 }
 
+// The authorized lesson list already includes material completion. Assignment
+// projections can also belong to a material via an embedded activity (0171).
+// Keep the full path for every mixed list and any ambiguous row.
+function onlyReadingMaterials(rows: SeatCourseRunRow[]): boolean {
+  return rows.every(
+    (row) =>
+      row.lesson_kind === 'material' &&
+      row.classroom_assignment_id === null &&
+      row.project_id === null &&
+      row.modern_activity_run_id == null &&
+      row.modern_provenance == null &&
+      row.legacy_provenance == null &&
+      Array.isArray(row.lesson_blocks) &&
+      row.lesson_blocks.every(
+        (block) => typeof block?.type === 'string' && block.type !== 'activity',
+      ),
+  );
+}
+
 function seatCourseRuns(
   rows: SeatCourseRunRow[],
   projections: CanonicalProjectionMap = new Map(),
@@ -1520,11 +1539,12 @@ export class ClassroomJoinController {
   @Get('account/course-runs')
   async accountCourseRuns(@Req() request: FastifyRequest) {
     const context = await this.courseAccount(request);
-    const [result, canonicalSnapshot, occurrences, origins] = await Promise.all([
-      this.requirePool().query(ACCOUNT_COURSE_LESSON_LIST_SQL, [
-        context.accountId,
-        context.principalId,
-      ]),
+    const { rows } = await this.requirePool().query<SeatCourseRunRow>(
+      ACCOUNT_COURSE_LESSON_LIST_SQL,
+      [context.accountId, context.principalId],
+    );
+    if (onlyReadingMaterials(rows)) return { items: seatCourseRuns(rows) };
+    const [canonicalSnapshot, occurrences, origins] = await Promise.all([
       this.canonical().forAccountCourseRuns(context.accountId),
       this.requirePool().query(
         // The viewer check enumerates accessible occurrences. Run it once per
@@ -1560,7 +1580,7 @@ export class ClassroomJoinController {
     ]);
     return {
       items: seatCourseRuns(
-        result.rows as SeatCourseRunRow[],
+        rows,
         canonicalSnapshot.projections,
         occurrences.rows as CourseActivityOccurrenceRow[],
         origins,
@@ -1808,8 +1828,11 @@ export class ClassroomJoinController {
   @Get('me/course-runs')
   async courseRuns(@Req() request: FastifyRequest) {
     const seat = await this.currentSeat(request, 'course');
-    const [result, canonicalSnapshot, occurrences, origins] = await Promise.all([
-      this.requirePool().query(SEAT_COURSE_LESSON_LIST_SQL, [seat.seat_id]),
+    const { rows } = await this.requirePool().query<SeatCourseRunRow>(SEAT_COURSE_LESSON_LIST_SQL, [
+      seat.seat_id,
+    ]);
+    if (onlyReadingMaterials(rows)) return { items: seatCourseRuns(rows) };
+    const [canonicalSnapshot, occurrences, origins] = await Promise.all([
       this.canonical().forSeatCourseRuns(seat.seat_id),
       this.requirePool().query(
         // The viewer check enumerates accessible occurrences. Run it once per
@@ -1846,7 +1869,7 @@ export class ClassroomJoinController {
     ]);
     return {
       items: seatCourseRuns(
-        result.rows as SeatCourseRunRow[],
+        rows,
         canonicalSnapshot.projections,
         occurrences.rows as CourseActivityOccurrenceRow[],
         origins,
